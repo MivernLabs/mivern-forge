@@ -1,0 +1,14 @@
+apiVersion: mivern.resources/v1
+kind: Dataset
+name: authored-number-rows
+adapter: example.number_rows@1
+source:
+  id: example/authored-numbers
+  # Authored fixture identity, not a claim about a published upstream revision.
+  revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+inputs:
+  rows:
+    path: numbers.jsonl
+    sha256: 452e556b1bcef5790ee67db7f7a3f2fd8f3afd1d787ec8ed5fd9a857af1aee8d
+config:
+  multiplier: 2

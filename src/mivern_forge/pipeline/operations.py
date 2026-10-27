@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from mivern_forge.pipeline.artifacts import (
+    CONTRACT,
+    NAME,
+    ArtifactDraft,
+    ArtifactManifest,
+    ArtifactRef,
+    ContractRegistry,
+    Producer,
+    Record,
+    digest,
+)
+
+
+class Port(Record):
+    kind: str = Field(min_length=1)
+    contract: str = Field(pattern=CONTRACT)
+
+
+@dataclass(frozen=True)
+class BoundParameters:
+    value: BaseModel
+    semantic: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TaskContext:
+    workdir: Path
+    inputs: dict[str, Path]
+    input_refs: dict[str, ArtifactRef]
+    input_manifests: dict[str, ArtifactManifest]
+    semantic_parameters: dict[str, Any]
+    log: Callable[[str], None]
+    check_cancelled: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class Operation:
+    name: str
+    parameters: type[BaseModel]
+    bind: Callable[[BaseModel, Path], BoundParameters]
+    execute: Callable[[TaskContext, BaseModel], dict[str, ArtifactDraft]]
+    inputs: dict[str, Port]
+    outputs: dict[str, Port]
+    code_sha256: str
+    environment_sha256: str
+    replay_safe: bool = False
+    funded: bool = False
+    default_cache: Literal["reuse", "never"] = "never"
+
+    def identity(self) -> dict[str, Any]:
+        return {
+            "operation": self.name,
+            "code_sha256": self.code_sha256,
+            "environment_sha256": self.environment_sha256,
+            "inputs": {name: port.model_dump() for name, port in sorted(self.inputs.items())},
+            "outputs": {name: port.model_dump() for name, port in sorted(self.outputs.items())},
+        }
+
+    def producer(self, task_key: str) -> Producer:
+        return Producer(
+            operation=self.name,
+            code_sha256=self.code_sha256,
+            environment_sha256=self.environment_sha256,
+            task_key=task_key,
+        )
+
+
+class OperationRegistry:
+    def __init__(self, contracts: ContractRegistry) -> None:
+        self.contracts = contracts
+        self._operations: dict[str, Operation] = {}
+
+    def register(self, operation: Operation) -> None:
+        if operation.name in self._operations:
+            raise ValueError(f"Duplicate operation registration: {operation.name}")
+        operation.producer("0" * 64)  # Validate identity before allowing any execution.
+        if not operation.outputs:
+            raise ValueError("An operation must declare at least one artifact output")
+        if any(not re.fullmatch(NAME, name) for name in (*operation.inputs, *operation.outputs)):
+            raise ValueError("Invalid operation port name")
+        for port in (*operation.inputs.values(), *operation.outputs.values()):
+            self.contracts.require(port.contract)
+        self._operations[operation.name] = operation
+
+    def require(self, name: str) -> Operation:
+        if name not in self._operations:
+            raise ValueError(f"Unsupported pipeline operation: {name}")
+        return self._operations[name]
+
+
+def code_identity(*paths: Path) -> str:
+    checksum = hashlib.sha256()
+    for path in paths:
+        content = path.read_bytes()
+        checksum.update(len(content).to_bytes(8, "big"))
+        checksum.update(content)
+    return checksum.hexdigest()
+
+
+def environment_identity(*packages: str) -> str:
+    return digest(
+        {
+            "python": list(sys.version_info[:3]),
+            "packages": {name: version(name) for name in sorted(packages)},
+        }
+    )

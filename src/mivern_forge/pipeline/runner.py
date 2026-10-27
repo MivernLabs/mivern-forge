@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from pathlib import Path
+from typing import Any
+
+from mivern_forge.pipeline.artifacts import ArtifactRef, digest
+from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
+from mivern_forge.pipeline.planning import (
+    CompiledPlan,
+    PlannedStep,
+    compile_pipeline,
+    step_reference,
+)
+from mivern_forge.pipeline.state import StateStore, controller_lock
+from mivern_forge.pipeline.storage import FileArtifactStore
+
+
+class PipelineCancelled(ValueError):
+    pass
+
+
+class LocalRunner:
+    def __init__(
+        self,
+        workspace: str | Path,
+        registry: OperationRegistry,
+        store: FileArtifactStore | None = None,
+    ) -> None:
+        self.workspace = Path(workspace).resolve()
+        self.registry = registry
+        self.store = store or FileArtifactStore(self.workspace / "artifacts", registry.contracts)
+        self.store.validate_control_workspace(self.workspace)
+        self.state = StateStore(self.workspace)
+
+    def plan(self, config: str | Path) -> CompiledPlan:
+        return compile_pipeline(config, self.registry, self.store)
+
+    def _check_cancelled(self, run_id: str) -> None:
+        if self.state.cancelled(run_id):
+            raise PipelineCancelled("Pipeline cancellation requested")
+
+    def _verified_outputs(
+        self,
+        values: dict[str, Any],
+        step: PlannedStep,
+        task_key: str,
+        inputs: dict[str, ArtifactRef],
+    ) -> dict[str, ArtifactRef]:
+        if set(values) != set(step.operation.outputs):
+            raise ValueError("Incomplete operation output set")
+        refs = {name: ArtifactRef.model_validate(value) for name, value in values.items()}
+        lineage = tuple(ref.identity() for _, ref in sorted(inputs.items()))
+        for name, ref in refs.items():
+            port = step.operation.outputs[name]
+            _, manifest = self.store.read(ref)
+            if (
+                (ref.kind, ref.contract) != (port.kind, port.contract)
+                or manifest.producer != step.operation.producer(task_key)
+                or manifest.lineage != lineage
+            ):
+                raise ValueError("Output producer, contract or lineage does not match the task")
+        return refs
+
+    def _step(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        inputs: dict[str, ArtifactRef],
+    ) -> dict[str, ArtifactRef]:
+        for ref in inputs.values():
+            self.store.read(ref)
+        task_key = digest(
+            {
+                "operation": step.operation.identity(),
+                "params": step.parameters.semantic,
+                "inputs": {
+                    name: ref.identity().model_dump() for name, ref in sorted(inputs.items())
+                },
+            }
+        )
+        old = self.state.task(run_id, step.name)
+        if old["task_key"] == task_key:
+            candidates = json.loads(old["outputs_json"] or "{}")
+            if old["attempt_id"] and not candidates:
+                try:
+                    candidates = {
+                        name: self.store.recover(old["attempt_id"], name).model_dump(mode="json")
+                        for name in step.operation.outputs
+                    }
+                except ValueError:
+                    candidates = {}
+            if candidates:
+                try:
+                    refs = self._verified_outputs(candidates, step, task_key, inputs)
+                except ValueError as error:
+                    self.state.event(run_id, step.name, "invalidated", str(error))
+                else:
+                    self.state.finish_task(
+                        run_id,
+                        step.name,
+                        task_key,
+                        candidates,
+                        cache=step.cache == "reuse",
+                        attempt_id=old["attempt_id"],
+                    )
+                    self.state.event(run_id, step.name, "reused", "verified owned attempt")
+                    return refs
+            if old["attempt_id"] and not step.operation.replay_safe:
+                raise ValueError("No verified output/checkpoint; operation does not permit replay")
+
+        if step.cache == "reuse":
+            cached = self.state.cached(task_key)
+            if cached is not None:
+                try:
+                    refs = self._verified_outputs(cached, step, task_key, inputs)
+                except ValueError:
+                    self.state.invalidate(task_key)
+                    self.state.event(
+                        run_id, step.name, "invalidated", "shared cache failed verification"
+                    )
+                else:
+                    self.state.finish_task(run_id, step.name, task_key, cached, cache=True)
+                    self.state.event(run_id, step.name, "reused", "verified shared cache")
+                    return refs
+
+        attempt = uuid.uuid4().hex
+        self.state.start_attempt(run_id, step.name, task_key, attempt)
+        self.state.event(run_id, step.name, "started", attempt)
+        workdir = self.workspace / "work" / attempt
+        try:
+            workdir.mkdir(parents=True, exist_ok=False)
+            manifests, paths = {}, {}
+            for name, ref in inputs.items():
+                paths[name], manifests[name] = self.store.read(ref)
+            context = TaskContext(
+                workdir=workdir,
+                inputs=paths,
+                input_refs=inputs,
+                input_manifests=manifests,
+                semantic_parameters=step.parameters.semantic,
+                log=lambda message: self.state.event(run_id, step.name, "log", message),
+                check_cancelled=lambda: self._check_cancelled(run_id),
+            )
+            context.check_cancelled()
+            drafts = step.operation.execute(context, step.parameters.value)
+            context.check_cancelled()
+            if set(drafts) != set(step.operation.outputs):
+                raise ValueError("Operation returned an incomplete or undeclared output set")
+            for ref in inputs.values():
+                self.store.read(ref)  # Consumers must leave immutable inputs unchanged.
+            refs = {}
+            for name, draft in drafts.items():
+                port = step.operation.outputs[name]
+                if (draft.kind, draft.contract) != (port.kind, port.contract):
+                    raise ValueError("Operation output does not satisfy its declared port")
+                refs[name] = self.store.publish(
+                    draft,
+                    workdir / name,
+                    step.operation.producer(task_key),
+                    tuple(ref.identity() for _, ref in sorted(inputs.items())),
+                    attempt,
+                    name,
+                )
+            values = {name: ref.model_dump(mode="json") for name, ref in refs.items()}
+            self._verified_outputs(values, step, task_key, inputs)
+            self.state.finish_task(
+                run_id, step.name, task_key, values, cache=step.cache == "reuse", attempt_id=attempt
+            )
+            self.state.event(run_id, step.name, "succeeded", attempt)
+            return refs
+        except Exception as error:
+            self.state.fail_task(
+                run_id, step.name, str(error), cancelled=isinstance(error, PipelineCancelled)
+            )
+            raise
+
+    def run(
+        self,
+        config: str | Path,
+        *,
+        run_id: str | None = None,
+        resume: bool = False,
+    ) -> dict[str, Any]:
+        plan = self.plan(config)  # Structural/domain failures create no control state.
+        run_id = run_id or plan.default_run_id
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id):
+            raise ValueError("Invalid pipeline run ID")
+        if resume and not self.state.path.exists():
+            raise ValueError("Cannot resume a run without existing local state")
+        with controller_lock(self.workspace):
+            self.state.initialize()
+            if resume:
+                self.state.status(run_id)
+            self.state.register(run_id, plan.key, plan.snapshot, [step.name for step in plan.steps])
+            status = self.state.status(run_id)
+            if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
+                raise ValueError("Run needs an explicit pipeline resume")
+            self.state.set_run_status(run_id, "running", clear_cancel=resume)
+            outputs: dict[str, dict[str, ArtifactRef]] = {}
+            try:
+                for step in plan.steps:
+                    self._check_cancelled(run_id)
+                    inputs = {}
+                    for name, value in step.spec.inputs.items():
+                        if isinstance(value, str):
+                            producer, output = step_reference(value)
+                            inputs[name] = outputs[producer][output]
+                        else:
+                            inputs[name] = value
+                    outputs[step.name] = self._step(run_id, step, inputs)
+                self._check_cancelled(run_id)
+            except PipelineCancelled:
+                self.state.set_run_status(run_id, "cancelled")
+                self.state.event(run_id, None, "cancelled")
+            except Exception as error:
+                self.state.set_run_status(run_id, "failed")
+                self.state.event(run_id, None, "failed", str(error))
+                raise
+            else:
+                self.state.set_run_status(run_id, "succeeded")
+                self.state.event(run_id, None, "succeeded")
+            return self.state.status(run_id)
