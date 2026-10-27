@@ -1,0 +1,14 @@
+apiVersion: mivern.resources/v1
+kind: Dataset
+name: separate-authored-benchmark
+adapter: example.number_rows@1
+source:
+  id: example/authored-benchmark
+  # Authored fixture identity, not a published upstream commit.
+  revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+inputs:
+  rows:
+    path: benchmark.jsonl
+    sha256: 716d9d40854fee62cc5888ea6353f27a9ba0ad6d88b7fbbcfa34f239d18c8c3a
+config:
+  multiplier: 1

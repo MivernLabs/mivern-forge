@@ -1,0 +1,9 @@
+apiVersion: mivern.forge.learning/v1
+kind: TrainingRecipe
+name: authored-scalar-construction
+adapter: example.fixture.train@1
+dataset_contract: example.number_rows/v1
+model_capability: example.scalar_predictor/v1
+config:
+  factor_increment: 1
+  bias_increment: 1

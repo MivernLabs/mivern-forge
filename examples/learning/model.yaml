@@ -1,0 +1,14 @@
+apiVersion: mivern.forge.learning/v1
+kind: Model
+name: authored-scalar-initialization
+adapter: example.fixture.scalar@1
+source:
+  id: example/authored-initialization
+  sha256: 3333fc28bab419d9e2745ec4a79c843c371c25b427bb32b99a65a1cc7a4fcafa
+capability: example.scalar_predictor/v1
+inputs:
+  initialization:
+    path: initialization.json
+    sha256: 3333fc28bab419d9e2745ec4a79c843c371c25b427bb32b99a65a1cc7a4fcafa
+config:
+  fixture_only: true

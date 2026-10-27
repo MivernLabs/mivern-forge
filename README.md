@@ -17,8 +17,18 @@ and bounded receipt collection. It is validated offline; all public live transpo
 methods are disabled. See `docs/forge-modal.md` in the repository. The
 `mivern-forge[modal]` extra pins the separately installed SDK boundary.
 
-Independent model/recipe/benchmark resources, authorized remote execution,
-and trainer/evaluator/publisher integration remain subsequent work. Existing
+Independent model, training-recipe and evaluation-protocol bindings now connect
+injected trainers and evaluators to ordinary registered operations. Typed reports
+retain metric definitions, model/data identities and explicit coverage. The
+authored learning example exercises these interfaces without fitting a model:
+
+```bash
+python packages/mivern-forge/examples/learning_pipeline.py /tmp/forge-learning-example
+```
+
+See `docs/forge-learning.md` for resource pins, training lineage and benchmark-only
+use. Authorized remote execution, real trainer/evaluator integration, checkpoint
+compatibility and publishing remain subsequent work. Existing
 embedding trainers and Harmonics source/admission logic remain application
 adapters. See the repository's `docs/mivern-forge.md` for the scope and migration
 map; the pipeline extraction does not complete the framework.

@@ -1,0 +1,17 @@
+apiVersion: mivern.forge.learning/v1
+kind: EvaluationProtocol
+name: authored-scalar-check
+adapter: example.fixture.evaluate@1
+benchmark_contract: example.number_rows/v1
+model_capability: example.scalar_predictor/v1
+metrics:
+  - id: mae
+    definition: example.mean_absolute_error/v1
+    unit: scalar
+    direction: minimize
+    aggregation: mean
+required_scopes:
+  - authored-benchmark
+config:
+  expected_factor: 2
+  expected_bias: 1
