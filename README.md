@@ -7,6 +7,8 @@ manifests, registered typed operations, static pipeline planning, and a serial l
 runner with verified reuse and SQLite state. Typed invocation controllers and an
 explicitly driven local provider add durable submission ownership, reconciliation,
 bounded logs and cooperative cancellation.
+Typed operation tasks connect registered parameter schemas, resource bindings and
+artifact references to that invocation layer through the existing local runner.
 It requires Python 3.11+, Pydantic and PyYAML. It does not require a model, retrieval
 schema, ML library or provider SDK.
 
@@ -43,8 +45,8 @@ loader and resolver directly, so resource use does not require a pipeline. Its
 original contract. It is a local, per-input byte-bounded resolver, not an acquisition
 service or a resolver for arbitrary model and benchmark resources.
 
-The invocation example queues a typed dataset request, explicitly runs its local
-worker and reconciles the result from disk:
+The invocation example uses the generic task bridge to prepare a dataset and feed
+its artifact to a separate report operation:
 
 ```bash
 python packages/mivern-forge/examples/dataset_invocation.py /tmp/forge-invocation-example
@@ -59,11 +61,13 @@ python packages/mivern-forge/examples/dataset_invocation.py /tmp/forge-invocatio
 
 Submission/status/reconciliation do not run workers. `QueuedLocalProvider.run()`
 does so synchronously, without a daemon or background process. Deadlines and
-cancellation are cooperative; the dataset example checks them before and after
-the existing pipeline run. A claimed execution without terminal evidence becomes
+cancellation are cooperative and reach checks inside registered operations.
+A claimed execution without terminal evidence becomes
 unknown and cannot rerun automatically. Invocation state is local POSIX metadata,
 separate from the pipeline's artifact/cache identities. This is the invocation
-lifecycle slice, not the generic Operation envelope or a remote Modal bridge.
+lifecycle with a typed local operation envelope; a remote Modal bridge remains
+separate work. See `docs/forge-operation-tasks.md` in the repository for the task
+identity, resource binding and verification contract.
 
 The mounted Modal Volume v1 adapter accepts an injected `commit()`/`reload()`
 object; it does not create resources or import the Modal SDK. Controllers use local

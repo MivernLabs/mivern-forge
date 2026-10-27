@@ -1,4 +1,4 @@
-"""Queue, execute and reconcile a typed dataset invocation on local POSIX storage."""
+"""Deliver dataset preparation and reporting through the same typed task bridge."""
 
 from __future__ import annotations
 
@@ -7,78 +7,148 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TypeVar
 
 import dataset_pipeline
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from mivern_forge.execution.invocations import (
-    InvocationContext,
-    InvocationController,
-    InvocationRecord,
-)
+from mivern_forge.execution.invocations import InvocationController
 from mivern_forge.execution.local import QueuedLocalProvider
-from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes
-from mivern_forge.pipeline.operations import code_identity
+from mivern_forge.execution.tasks import OperationTaskAdapter, TaskInvocation, TaskResult
+from mivern_forge.pipeline.artifacts import (
+    ArtifactDraft,
+    ArtifactManifest,
+    Record,
+    canonical_bytes,
+)
+from mivern_forge.pipeline.operations import (
+    BoundParameters,
+    Operation,
+    OperationRegistry,
+    Port,
+    TaskContext,
+    code_identity,
+    environment_identity,
+)
 from mivern_forge.pipeline.runner import LocalRunner
-from mivern_forge.resources.dataset import ResolvedLocalDataset
+
+ParametersT = TypeVar("ParametersT", bound=BaseModel)
+REPORT_CONTRACT = "example.number_summary/v1"
 
 
-class DatasetRequest(InvocationRecord):
-    resource: str = Field(min_length=1)
-    resource_key: str = Field(pattern=r"^dataset-[0-9a-f]{64}$")
-    pipeline_workspace: str = Field(min_length=1)
+class SummaryParameters(Record):
+    label: str = Field(default="authored numbers", min_length=1, max_length=100)
 
 
-class DatasetResult(InvocationRecord):
-    dataset: ArtifactRef
-    pipeline_run_id: str
+class NumberSummary(Record):
+    label: str
+    rows: int = Field(ge=1, le=100)
+    total: int
+    minimum: int
+    maximum: int
+    source_artifact_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-def verify_dataset_binding(
-    runner: LocalRunner, dataset: ArtifactRef, expected: ResolvedLocalDataset
-) -> None:
-    _, manifest = runner.store.read(dataset)
-    if manifest.provenance.get("resource") != expected.snapshot():
-        raise ValueError("Prepared artifact differs from the accepted invocation dataset resource")
+def bind_summary(raw: BaseModel, base: Path) -> BoundParameters:
+    if not isinstance(raw, SummaryParameters):
+        raise TypeError("Expected summary parameters")
+    return BoundParameters(raw, raw.model_dump(mode="json"))
 
 
-def build_dataset(request: DatasetRequest, context: InvocationContext) -> DatasetResult:
-    context.check_cancelled()
-    resource = Path(request.resource)
-    expected = dataset_pipeline.resolve_recipe(resource)
-    if expected.key != request.resource_key:
-        raise ValueError("Dataset inputs changed after invocation submission")
-    workspace = Path(request.pipeline_workspace)
-    workspace.mkdir(parents=True, exist_ok=True)
-    config = workspace / "dataset-pipeline.json"
-    config.write_bytes(
-        canonical_bytes(
-            {
-                "apiVersion": "mivern.pipeline/v1",
-                "kind": "Pipeline",
-                "name": "dataset-invocation-example",
-                "steps": {
-                    "prepare": {
-                        "operation": "example.dataset.prepare@1",
-                        "params": {"resource": request.resource},
-                    }
-                },
-            }
+def summarize_dataset(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
+    if not isinstance(raw, SummaryParameters):
+        raise TypeError("Expected summary parameters")
+    rows = dataset_pipeline.read_rows((context.inputs["dataset"] / "rows.jsonl").read_bytes())
+    values = []
+    for row in rows:
+        context.check_cancelled()
+        values.append(row.value)
+    report = NumberSummary(
+        label=raw.label,
+        rows=len(values),
+        total=sum(values),
+        minimum=min(values),
+        maximum=max(values),
+        source_artifact_id=context.input_refs["dataset"].artifact_id,
+    )
+    output = context.workdir / "report"
+    output.mkdir()
+    (output / "summary.json").write_bytes(canonical_bytes(report.model_dump(mode="json")))
+    context.log(f"Summarized {report.rows} authored rows")
+    return {
+        "report": ArtifactDraft(
+            kind="report",
+            contract=REPORT_CONTRACT,
+            files={"summary.json": "application/json"},
+            metadata={"authored_example": True},
+        )
+    }
+
+
+def validate_summary(root: Path, manifest: ArtifactManifest) -> None:
+    if {item.path for item in manifest.payloads} != {"summary.json"}:
+        raise ValueError("A number summary requires exactly summary.json")
+    NumberSummary.model_validate_json((root / "summary.json").read_bytes())
+
+
+def make_registry() -> OperationRegistry:
+    registry = dataset_pipeline.make_registry()
+    registry.contracts.register(REPORT_CONTRACT, validate_summary)
+    registry.register(
+        Operation(
+            name="example.dataset.summarize@1",
+            parameters=SummaryParameters,
+            bind=bind_summary,
+            execute=summarize_dataset,
+            inputs={"dataset": Port(kind="dataset", contract=dataset_pipeline.CONTRACT)},
+            outputs={"report": Port(kind="report", contract=REPORT_CONTRACT)},
+            code_sha256=code_identity(Path(__file__), Path(dataset_pipeline.__file__)),
+            environment_sha256=environment_identity("pydantic", "pyyaml"),
+            replay_safe=True,
+            default_cache="reuse",
         )
     )
-    runner = LocalRunner(workspace, dataset_pipeline.make_registry())
-    status = runner.run(config)
-    context.check_cancelled()
-    task = runner.state.task(status["run_id"], "prepare")
-    dataset = ArtifactRef.model_validate(json.loads(task["outputs_json"])["dataset"])
-    verify_dataset_binding(runner, dataset, expected)
-    context.log(f"Verified prepared dataset {dataset.artifact_id}")
-    return DatasetResult(
-        job_id=request.job_id,
-        invocation_id=request.invocation_id,
-        dataset=dataset,
-        pipeline_run_id=status["run_id"],
+    return registry
+
+
+def deliver_task(
+    adapter: OperationTaskAdapter[ParametersT],
+    request: TaskInvocation[ParametersT],
+    workspace: Path,
+) -> TaskResult:
+    provider = QueuedLocalProvider(
+        workspace / "provider",
+        request_model=adapter.request_model,
+        result_model=TaskResult,
+        worker_key=adapter.worker_key,
+        worker=adapter.worker,
     )
+    controller = InvocationController(
+        workspace / "controller",
+        provider,
+        adapter.request_model,
+        TaskResult,
+        worker_key=adapter.worker_key,
+    )
+    previous = controller.status(request.invocation_id)
+    latest = controller.status()
+    if previous is not None and latest is not None:
+        if latest.intent.invocation_id != request.invocation_id:
+            raise ValueError("This example only reattaches the latest invocation")
+    deadline = previous.intent.deadline if previous else datetime.now(UTC) + timedelta(seconds=60)
+    queued = controller.submit(request, deadline=deadline)
+    if queued.outcome.state == "pending":
+        if queued.handle is None:
+            raise ValueError("Pending local work must have an accepted handle")
+        provider.run(queued.handle)
+    controller.reconcile()
+    result = controller.result()
+    adapter.verify_result(request, result)
+    return result
+
+
+def job_id(workspace: Path, operation: str) -> str:
+    return hashlib.sha256(f"{workspace}:{operation}".encode()).hexdigest()[:32]
 
 
 def main() -> None:
@@ -91,59 +161,51 @@ def main() -> None:
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     resource = args.resource.resolve()
-    registry = dataset_pipeline.make_registry()
-    worker_key = (
-        "example.dataset@1:"
-        + code_identity(Path(__file__), Path(dataset_pipeline.__file__))
-        + ":"
-        + registry.require("example.dataset.prepare@1").code_sha256
-    )
-    provider = QueuedLocalProvider(
-        workspace / "provider",
-        request_model=DatasetRequest,
-        result_model=DatasetResult,
-        worker_key=worker_key,
-        worker=build_dataset,
-    )
-    controller = InvocationController(
-        workspace / "controller",
-        provider,
-        DatasetRequest,
-        DatasetResult,
-        worker_key=worker_key,
-    )
-    expected = dataset_pipeline.resolve_recipe(resource)
-    request = DatasetRequest(
-        job_id=hashlib.sha256(str(workspace).encode()).hexdigest()[:32],
-        invocation_id=args.invocation_id,
-        resource=str(resource),
-        resource_key=expected.key,
-        pipeline_workspace=str(workspace / "pipeline"),
-    )
-    previous = controller.status(request.invocation_id)
-    latest = controller.status()
-    if previous is not None and latest is not None:
-        if latest.intent.invocation_id != request.invocation_id:
-            raise ValueError("This example only reattaches the latest invocation")
-    deadline = previous.intent.deadline if previous else datetime.now(UTC) + timedelta(seconds=60)
-    queued = controller.submit(request, deadline=deadline)
-    if queued.outcome.state == "pending":
-        if queued.handle is None:
-            raise ValueError("Pending local work must have an accepted provider handle")
-        provider.run(queued.handle)
-    status = controller.reconcile()
-    result = controller.result()
+    registry = make_registry()
     runner = LocalRunner(workspace / "pipeline", registry)
-    verify_dataset_binding(runner, result.dataset, expected)
-    events = runner.state.logs(result.pipeline_run_id)
+    preparation = OperationTaskAdapter(
+        operation_name="example.dataset.prepare@1",
+        parameters_model=dataset_pipeline.PrepareParameters,
+        registry=registry,
+        runner=runner,
+    )
+    prepare_request = preparation.prepare(
+        dataset_pipeline.PrepareParameters(resource=str(resource)),
+        job_id=job_id(workspace, "prepare"),
+        invocation_id=args.invocation_id,
+        run_id="dataset-example",
+        base_dir=resource.parent,
+        inputs={},
+    )
+    prepared = deliver_task(preparation, prepare_request, workspace / "preparation")
+    summary = OperationTaskAdapter(
+        operation_name="example.dataset.summarize@1",
+        parameters_model=SummaryParameters,
+        registry=registry,
+        runner=runner,
+    )
+    summary_request = summary.prepare(
+        SummaryParameters(),
+        job_id=job_id(workspace, "summary"),
+        invocation_id=args.invocation_id,
+        run_id="summary-example",
+        base_dir=resource.parent,
+        inputs={"dataset": prepared.outputs["dataset"]},
+    )
+    summarized = deliver_task(summary, summary_request, workspace / "summary")
+    report_root, _ = runner.store.read(summarized.outputs["report"])
+    report = NumberSummary.model_validate_json((report_root / "summary.json").read_bytes())
+    events = runner.state.logs(prepared.run_id)
     print(
         json.dumps(
             {
-                "state": status.outcome.state,
-                "invocation_id": result.invocation_id,
-                "artifact_id": result.dataset.artifact_id,
-                "pipeline_run_id": result.pipeline_run_id,
+                "state": "succeeded",
+                "invocation_id": prepared.invocation_id,
+                "artifact_id": prepared.outputs["dataset"].artifact_id,
+                "report_artifact_id": summarized.outputs["report"].artifact_id,
+                "pipeline_run_id": prepared.run_id,
                 "pipeline_started_events": sum(event["event"] == "started" for event in events),
+                "summary": report.model_dump(mode="json"),
             }
         )
     )

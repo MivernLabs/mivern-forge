@@ -19,7 +19,7 @@ ResultT = TypeVar("ResultT", bound="InvocationRecord")
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
-def specialize_model(model: type[ModelT], *parameters: type[InvocationRecord]) -> type[ModelT]:
+def specialize_model(model: type[ModelT], *parameters: type[BaseModel]) -> type[ModelT]:
     """Resolve Pydantic's runtime generic class and verify its model ancestry."""
     specialized = model.__class_getitem__(parameters)
     if not isinstance(specialized, type) or not issubclass(specialized, model):

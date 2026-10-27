@@ -3,19 +3,23 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mivern_forge.pipeline.artifacts import ArtifactRef, digest
+from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
 from mivern_forge.pipeline.planning import (
     CompiledPlan,
+    PipelineSpec,
     PlannedStep,
     compile_pipeline,
+    compile_pipeline_spec,
     step_reference,
 )
 from mivern_forge.pipeline.state import StateStore, controller_lock
 from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 
 
 class PipelineCancelled(ValueError):
@@ -38,9 +42,13 @@ class LocalRunner:
     def plan(self, config: str | Path) -> CompiledPlan:
         return compile_pipeline(config, self.registry, self.store)
 
-    def _check_cancelled(self, run_id: str) -> None:
+    def _check_cancelled(
+        self, run_id: str, check_cancelled: Callable[[], None] | None = None
+    ) -> None:
         if self.state.cancelled(run_id):
             raise PipelineCancelled("Pipeline cancellation requested")
+        if check_cancelled is not None:
+            check_cancelled()
 
     def _verified_outputs(
         self,
@@ -64,22 +72,43 @@ class LocalRunner:
                 raise ValueError("Output producer, contract or lineage does not match the task")
         return refs
 
-    def _step(
+    def verified_step_outputs(
         self,
         run_id: str,
         step: PlannedStep,
         inputs: dict[str, ArtifactRef],
     ) -> dict[str, ArtifactRef]:
+        """Verify current inputs and read outputs of a succeeded task matching the semantics.
+
+        This does not recover partial attempts, execute operations or change local state.
+        """
+        task_key = semantic_task_key(
+            OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
+        )
+        task = self.state.task(run_id, step.name)
+        if task["status"] != "succeeded":
+            raise ValueError("Pipeline task has not succeeded")
+        if task["task_key"] != task_key:
+            raise ValueError("Pipeline task does not match the expected semantic task key")
         for ref in inputs.values():
             self.store.read(ref)
-        task_key = digest(
-            {
-                "operation": step.operation.identity(),
-                "params": step.parameters.semantic,
-                "inputs": {
-                    name: ref.identity().model_dump() for name, ref in sorted(inputs.items())
-                },
-            }
+        return self._verified_outputs(
+            json.loads(task["outputs_json"] or "{}"), step, task_key, inputs
+        )
+
+    def _step(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        inputs: dict[str, ArtifactRef],
+        *,
+        check_cancelled: Callable[[], None] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> dict[str, ArtifactRef]:
+        for ref in inputs.values():
+            self.store.read(ref)
+        task_key = semantic_task_key(
+            OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
         )
         old = self.state.task(run_id, step.name)
         if old["task_key"] == task_key:
@@ -135,14 +164,20 @@ class LocalRunner:
             manifests, paths = {}, {}
             for name, ref in inputs.items():
                 paths[name], manifests[name] = self.store.read(ref)
+
+            def log_message(message: str) -> None:
+                self.state.event(run_id, step.name, "log", message)
+                if log is not None:
+                    log(message)
+
             context = TaskContext(
                 workdir=workdir,
                 inputs=paths,
                 input_refs=inputs,
                 input_manifests=manifests,
                 semantic_parameters=step.parameters.semantic,
-                log=lambda message: self.state.event(run_id, step.name, "log", message),
-                check_cancelled=lambda: self._check_cancelled(run_id),
+                log=log_message,
+                check_cancelled=lambda: self._check_cancelled(run_id, check_cancelled),
             )
             context.check_cancelled()
             drafts = step.operation.execute(context, step.parameters.value)
@@ -183,8 +218,63 @@ class LocalRunner:
         *,
         run_id: str | None = None,
         resume: bool = False,
+        expected_plan_key: str | None = None,
+        check_cancelled: Callable[[], None] | None = None,
+        log: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
+        """Run the current plan, optionally requiring an accepted semantic plan key.
+
+        Cancellation checks include local state and the per-run callback. The callback
+        must raise PipelineCancelled to request cancellation; other exceptions fail the run.
+        Operation log messages are recorded locally before being forwarded to ``log``.
+        """
         plan = self.plan(config)  # Structural/domain failures create no control state.
+        return self._run_plan(
+            plan,
+            run_id=run_id,
+            resume=resume,
+            expected_plan_key=expected_plan_key,
+            check_cancelled=check_cancelled,
+            log=log,
+        )
+
+    def run_spec(
+        self,
+        spec: PipelineSpec,
+        *,
+        base_dir: str | Path,
+        run_id: str | None = None,
+        resume: bool = False,
+        expected_plan_key: str | None = None,
+        check_cancelled: Callable[[], None] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Compile and run an in-memory spec with the same guards and callbacks as run.
+
+        Relative operation parameter paths are resolved against ``base_dir``.
+        """
+        plan = compile_pipeline_spec(spec, base_dir, self.registry, self.store)
+        return self._run_plan(
+            plan,
+            run_id=run_id,
+            resume=resume,
+            expected_plan_key=expected_plan_key,
+            check_cancelled=check_cancelled,
+            log=log,
+        )
+
+    def _run_plan(
+        self,
+        plan: CompiledPlan,
+        *,
+        run_id: str | None,
+        resume: bool,
+        expected_plan_key: str | None,
+        check_cancelled: Callable[[], None] | None,
+        log: Callable[[str], None] | None,
+    ) -> dict[str, Any]:
+        if expected_plan_key is not None and plan.key != expected_plan_key:
+            raise ValueError("Pipeline plan does not match the expected plan key")
         run_id = run_id or plan.default_run_id
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id):
             raise ValueError("Invalid pipeline run ID")
@@ -202,7 +292,7 @@ class LocalRunner:
             outputs: dict[str, dict[str, ArtifactRef]] = {}
             try:
                 for step in plan.steps:
-                    self._check_cancelled(run_id)
+                    self._check_cancelled(run_id, check_cancelled)
                     inputs = {}
                     for name, value in step.spec.inputs.items():
                         if isinstance(value, str):
@@ -210,8 +300,10 @@ class LocalRunner:
                             inputs[name] = outputs[producer][output]
                         else:
                             inputs[name] = value
-                    outputs[step.name] = self._step(run_id, step, inputs)
-                self._check_cancelled(run_id)
+                    outputs[step.name] = self._step(
+                        run_id, step, inputs, check_cancelled=check_cancelled, log=log
+                    )
+                self._check_cancelled(run_id, check_cancelled)
             except PipelineCancelled:
                 self.state.set_run_status(run_id, "cancelled")
                 self.state.event(run_id, None, "cancelled")

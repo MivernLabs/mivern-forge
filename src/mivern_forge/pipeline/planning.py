@@ -80,6 +80,18 @@ def compile_pipeline(
         spec = PipelineSpec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
     except yaml.YAMLError as error:
         raise ValueError(f"Invalid pipeline YAML: {error}") from error
+    return compile_pipeline_spec(spec, path.parent, registry, store)
+
+
+def compile_pipeline_spec(
+    spec: PipelineSpec,
+    base_dir: str | Path,
+    registry: OperationRegistry,
+    store: FileArtifactStore | None = None,
+) -> CompiledPlan:
+    """Compile an in-memory specification, resolving parameters against its declaring base."""
+    spec = PipelineSpec.model_validate(spec.model_dump(mode="python"))
+    base_dir = Path(base_dir).resolve()
     operations = {name: registry.require(step.operation) for name, step in spec.steps.items()}
     dependencies: dict[str, set[str]] = {}
     for name, step in spec.steps.items():
@@ -123,7 +135,7 @@ def compile_pipeline(
     for name in ordered:
         step, operation = spec.steps[name], operations[name]
         raw = operation.parameters.model_validate(step.params)
-        bound = operation.bind(raw, path.parent)
+        bound = operation.bind(raw, base_dir)
         steps.append(PlannedStep(name, step, operation, bound, tuple(sorted(dependencies[name]))))
         snapshots[name] = {
             "operation": operation.identity(),
