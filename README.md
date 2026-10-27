@@ -12,7 +12,12 @@ artifact references to that invocation layer through the existing local runner.
 It requires Python 3.11+, Pydantic and PyYAML. It does not require a model, retrieval
 schema, ML library or provider SDK.
 
-Independent model/recipe/benchmark resources, generic remote execution,
+An optional Modal adapter adds journal-backed ownership, mounted operation workers
+and bounded receipt collection. It is validated offline; all public live transport
+methods are disabled. See `docs/forge-modal.md` in the repository. The
+`mivern-forge[modal]` extra pins the separately installed SDK boundary.
+
+Independent model/recipe/benchmark resources, authorized remote execution,
 and trainer/evaluator/publisher integration remain subsequent work. Existing
 embedding trainers and Harmonics source/admission logic remain application
 adapters. See the repository's `docs/mivern-forge.md` for the scope and migration
@@ -65,8 +70,7 @@ cancellation are cooperative and reach checks inside registered operations.
 A claimed execution without terminal evidence becomes
 unknown and cannot rerun automatically. Invocation state is local POSIX metadata,
 separate from the pipeline's artifact/cache identities. This is the invocation
-lifecycle with a typed local operation envelope; a remote Modal bridge remains
-separate work. See `docs/forge-operation-tasks.md` in the repository for the task
+lifecycle with a typed operation envelope. See `docs/forge-operation-tasks.md` for the task
 identity, resource binding and verification contract.
 
 The mounted Modal Volume v1 adapter accepts an injected `commit()`/`reload()`
