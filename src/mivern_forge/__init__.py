@@ -1,1 +1,1 @@
-"""Mivern Forge: lightweight artifact contracts and serial local pipelines."""
+"""Mivern Forge: independent resources, artifacts and typed local execution."""
