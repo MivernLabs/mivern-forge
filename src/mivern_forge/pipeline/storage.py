@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
+
+from pydantic import ConfigDict, Field
 
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
@@ -12,9 +20,97 @@ from mivern_forge.pipeline.artifacts import (
     ContractRegistry,
     Payload,
     Producer,
+    Record,
     file_digest,
     relative_path,
 )
+
+
+class PublicationLimits(Record):
+    """Trusted limits for one publication, independent of its artifact contract."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    max_payload_bytes: int = Field(ge=0)
+    max_files: int = Field(gt=0)
+    max_manifest_bytes: int = Field(gt=0)
+
+
+def preflight_publication(
+    draft: ArtifactDraft, source: Path, limits: PublicationLimits
+) -> dict[str, int]:
+    """Pin ordinary payload sizes and reject excess allocations before store writes."""
+    if len(draft.files) > limits.max_files:
+        raise ValueError("Artifact exceeds publication file allocation")
+    sizes: dict[str, int] = {}
+    total = 0
+    for name in sorted(draft.files):
+        original = FileArtifactStore._payload(source, name)
+        info = original.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"Artifact requires ordinary payload files: {name}")
+        total += info.st_size
+        if total > limits.max_payload_bytes:
+            raise ValueError("Artifact exceeds publication byte allocation")
+        sizes[name] = info.st_size
+    return sizes
+
+
+def _read_pinned(stream: BinaryIO, size: int, writer: BinaryIO | None = None) -> str:
+    checksum = hashlib.sha256()
+    remaining = size
+    while remaining:
+        chunk = stream.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise ValueError("Artifact payload shrank during publication")
+        checksum.update(chunk)
+        if writer is not None:
+            writer.write(chunk)
+        remaining -= len(chunk)
+    if stream.read(1):
+        raise ValueError("Artifact payload grew during publication")
+    return checksum.hexdigest()
+
+
+@contextmanager
+def _ordinary_reader(path: Path) -> Iterator[BinaryIO]:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as reader:
+        if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
+            raise ValueError("Artifact requires ordinary payload files")
+        yield reader
+
+
+def _pinned_digest(path: Path, size: int) -> tuple[str, int]:
+    with _ordinary_reader(path) as reader:
+        return _read_pinned(reader, size), size
+
+
+def _copy_pinned(original: Path, target: Path, size: int) -> tuple[str, int]:
+    with _ordinary_reader(original) as reader:
+        with target.open("xb") as writer:
+            checksum = _read_pinned(reader, size, writer)
+            writer.flush()
+            os.fsync(writer.fileno())
+    if _pinned_digest(original, size) != (checksum, size):
+        raise ValueError("Artifact payload changed during publication")
+    return checksum, size
+
+
+def _encode_manifest(manifest: ArtifactManifest, max_bytes: int) -> bytes:
+    encoder = json.JSONEncoder(
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    encoded = bytearray()
+    for chunk in encoder.iterencode(manifest.model_dump(mode="json")):
+        remaining = max_bytes - len(encoded)
+        if len(chunk) > remaining:
+            raise ValueError("Artifact exceeds publication manifest allocation")
+        payload = chunk.encode("utf-8")
+        if len(payload) > remaining:
+            raise ValueError("Artifact exceeds publication manifest allocation")
+        encoded.extend(payload)
+    return bytes(encoded)
 
 
 def _sync_directory(path: Path) -> None:
@@ -113,8 +209,11 @@ class FileArtifactStore:
         lineage: tuple[ArtifactIdentity, ...],
         attempt_id: str,
         output: str,
+        *,
+        limits: PublicationLimits | None = None,
     ) -> ArtifactRef:
         self.contracts.require(draft.contract)
+        sizes = preflight_publication(draft, source, limits) if limits is not None else None
         path = f"attempts/{relative_path(attempt_id)}/{relative_path(output)}"
         directory = self._directory(path)
         # Never reopen a partial or committed attempt for writing.
@@ -133,12 +232,16 @@ class FileArtifactStore:
             original = self._payload(source, name)
             target = payload_root / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            with original.open("rb") as reader, target.open("xb") as writer:
-                shutil.copyfileobj(reader, writer, 1024 * 1024)
-                writer.flush()
-                os.fsync(writer.fileno())
-            expected = file_digest(original)
-            if file_digest(target) != expected:
+            if sizes is None:
+                with original.open("rb") as reader, target.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer, 1024 * 1024)
+                    writer.flush()
+                    os.fsync(writer.fileno())
+                expected = file_digest(original)
+            else:
+                expected = _copy_pinned(original, target, sizes[name])
+            observed = file_digest(target) if sizes is None else _pinned_digest(target, sizes[name])
+            if observed != expected:
                 raise ValueError(f"Payload changed during publication: {name}")
             payloads.append(
                 Payload(
@@ -160,10 +263,11 @@ class FileArtifactStore:
             splits=draft.splits,
             metadata=draft.metadata,
         )
+        encoded = None if limits is None else _encode_manifest(manifest, limits.max_manifest_bytes)
         self.contracts.validate(payload_root, manifest)
         self._commit(directory)  # Payloads must be durable before any completion manifest.
         with (directory / "artifact.json").open("xb") as writer:
-            writer.write(manifest.encode())
+            writer.write(manifest.encode() if encoded is None else encoded)
             writer.flush()
             os.fsync(writer.fileno())
         self._commit(directory)  # Completion manifest is written last and committed separately.

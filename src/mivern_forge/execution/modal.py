@@ -7,7 +7,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import get_ident
+from threading import Event, Lock
 from typing import Generic, Literal, Self, TypeVar
 
 from pydantic import ConfigDict, Field, model_validator
@@ -16,6 +16,7 @@ from mivern_forge.execution._modal_contracts import (
     AppEvidence,
     AppIdentity,
     ModalBinding,
+    ModalInvocationOwnership,
     ModalTransport,
     WorkerEnvelope,
     WorkerReceipt,
@@ -29,6 +30,7 @@ from mivern_forge.execution._persistence import DurableFiles, PersistenceUncerta
 from mivern_forge.execution.invocations import (
     Active,
     InvocationIntent,
+    InvocationRecord,
     LogEntry,
     LogPage,
     ProviderError,
@@ -130,6 +132,36 @@ class ModalInvocationProvider(Generic[RequestT, ResultT]):
     def provider_id(self) -> str:
         return self._provider_id
 
+    def owned_invocation(
+        self, *, job_id: str, invocation_id: str
+    ) -> ModalInvocationOwnership[RequestT] | None:
+        """Read one bounded atomic journal snapshot without locking or mutating it.
+
+        Safe to call from transport admission while submission holds the journal
+        lock. This projects ownership evidence, not launch or network authority.
+        """
+        identity = InvocationRecord(job_id=job_id, invocation_id=invocation_id)
+        files = DurableFiles(
+            self.root / f"{identity.job_id}-{identity.invocation_id}",
+            max_bytes=self.binding.limits.max_control_bytes,
+        )
+        payload = files.read("journal.json")
+        if payload is None:
+            return None
+        journal = self._journal_model.model_validate_json(payload)
+        intent = journal.envelope.intent
+        if (intent.job_id, intent.invocation_id) != (job_id, invocation_id):
+            raise ValueError("Modal journal does not own the requested invocation")
+        if journal.envelope != self._envelope(intent):
+            raise ValueError("Modal journal owns different intent or placement")
+        model = specialize_model(ModalInvocationOwnership[RequestT], self.request_model)
+        return model(
+            envelope=journal.envelope,
+            launch_claimed=journal.launch_claimed,
+            app=journal.app,
+            call_id=journal.call_id,
+        )
+
     def _latch_uncertainty(self) -> None:
         self._uncertain = True
         for files in self._files.values():
@@ -225,38 +257,49 @@ class ModalInvocationProvider(Generic[RequestT, ResultT]):
                 self._accept(accepted, envelope.handle)
                 journal = self._replace(journal, launch_claimed=True)
                 self._write(files, journal)
-                callbacks_open = True
-                submitting_thread = get_ident()
+                callbacks_closed = Event()
+                callback_lock = Lock()
+
+                def check_history() -> None:
+                    self._ensure_writable()
+                    try:
+                        current = self._load(files, envelope)
+                    except (OSError, ValueError):
+                        self._latch_uncertainty()
+                        raise
+                    if current != journal:
+                        self._latch_uncertainty()
+                        raise ValueError("Modal submission callback lost journal ownership")
 
                 def check_callback() -> None:
-                    self._ensure_writable()
-                    if not callbacks_open or get_ident() != submitting_thread:
-                        raise ValueError(
-                            "Modal submission callbacks are closed or on another thread"
-                        )
-                    if self._load(files, envelope) != journal:
-                        raise ValueError("Modal submission callback lost journal ownership")
+                    if callbacks_closed.is_set():
+                        raise ValueError("Modal submission callbacks are closed")
+                    check_history()
 
                 def app_started(identity: AppIdentity) -> None:
                     nonlocal journal
-                    check_callback()
-                    identity = AppIdentity.model_validate_json(identity.model_dump_json())
-                    if journal.app is not None:
-                        if journal.app != identity:
-                            raise ValueError("An owned Modal app identity is immutable")
-                        return
-                    journal = self._replace(journal, app=identity)
-                    self._write(files, journal)
+                    with callback_lock:
+                        check_callback()
+                        identity = AppIdentity.model_validate_json(identity.model_dump_json())
+                        if journal.app is not None:
+                            if journal.app != identity:
+                                raise ValueError("An owned Modal app identity is immutable")
+                            return
+                        journal = self._replace(journal, app=identity)
+                        self._write(files, journal)
 
                 def call_submitted(call_id: str) -> None:
                     nonlocal journal
-                    check_callback()
-                    if journal.app is None:
-                        raise ValueError("Persist the owned app before the function call")
-                    if journal.call_id is not None and journal.call_id != call_id:
-                        raise ValueError("An owned Modal call identity is immutable")
-                    journal = self._replace(journal, call_id=call_id)
-                    self._write(files, journal)
+                    with callback_lock:
+                        check_callback()
+                        if journal.app is None:
+                            raise ValueError("Persist the owned app before the function call")
+                        if journal.call_id is not None:
+                            if journal.call_id != call_id:
+                                raise ValueError("An owned Modal call identity is immutable")
+                            return
+                        journal = self._replace(journal, call_id=call_id)
+                        self._write(files, journal)
 
                 try:
                     try:
@@ -266,23 +309,30 @@ class ModalInvocationProvider(Generic[RequestT, ResultT]):
                             call_submitted=call_submitted,
                         )
                     finally:
-                        callbacks_open = False
-                    if journal.app is None or journal.call_id is None:
-                        raise ProviderError(
-                            "Modal submission returned without persisted app/call IDs"
-                        )
+                        # Close before waiting on an in-flight SDK callback so a
+                        # queued callback cannot enter after transport submission exits.
+                        callbacks_closed.set()
+                    with callback_lock:
+                        check_history()
+                        if journal.app is None or journal.call_id is None:
+                            raise ProviderError(
+                                "Modal submission returned without persisted app/call IDs"
+                            )
                 except BaseException as error:
-                    if not self._uncertain:
-                        try:
-                            journal = self._replace(journal, last_error=self._describe(error))
-                            self._write(files, journal)
-                        finally:
-                            reporting_error = sys.exception()
-                            if reporting_error is not None and reporting_error is not error:
-                                error.add_note(
-                                    f"Could not record Modal submission uncertainty: {reporting_error}"
-                                )
-                                raise error from error.__cause__
+                    with callback_lock:
+                        if not self._uncertain:
+                            try:
+                                check_history()
+                                journal = self._replace(journal, last_error=self._describe(error))
+                                self._write(files, journal)
+                            finally:
+                                reporting_error = sys.exception()
+                                if reporting_error is not None and reporting_error is not error:
+                                    error.add_note(
+                                        "Could not record Modal submission uncertainty: "
+                                        f"{reporting_error}"
+                                    )
+                                    raise error from error.__cause__
                     if not isinstance(error, Exception):
                         self._latch_uncertainty()
                     raise

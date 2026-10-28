@@ -1,7 +1,9 @@
-"""Optional Modal SDK boundary; live execution is deliberately disabled.
+"""Optional Modal SDK boundary; network operations require application admission.
 
 The private RPC routines accept injected clients for offline contract checks.
 Their deadlines are cooperative and do not establish a hard wall-clock bound.
+Admission gates Forge's explicit calls. SDK 1.5.5 can independently commit mounted
+writes during container teardown, including after an explicit commit failed.
 """
 
 from __future__ import annotations
@@ -9,29 +11,96 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import json
 import math
 import re
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar, cast
+from datetime import UTC, datetime, timedelta
+from threading import Lock
+from typing import Any, Literal, Never, TypeVar, cast
 
 from mivern_forge.execution._modal_contracts import (
     MAX_CONTROL_BYTES,
+    AppAccess,
     AppEvidence,
     AppIdentity,
+    CancelAccess,
+    ControlReadAccess,
     ModalBinding,
+    ModalMountedVolumeAdmission,
+    ModalNetworkAction,
+    ModalNetworkAdmission,
+    MountedVolumeAccess,
+    SubmitAccess,
 )
 
 _ResultT = TypeVar("_ResultT")
+_AccessT = TypeVar("_AccessT")
 
 
 class ModalLiveExecutionDisabled(RuntimeError):
     """This provider has no authorized live execution path."""
 
 
-def _require_live_execution() -> None:
+def _require_live_execution() -> Never:
     raise ModalLiveExecutionDisabled("Forge Modal live execution is disabled")
+
+
+def _aware_datetime(value: object) -> datetime:
+    if inspect.isawaitable(value):
+        if inspect.iscoroutine(value):
+            value.close()
+        raise TypeError("Modal admission callbacks must be synchronous")
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise ValueError("Modal admission deadlines and clocks require aware datetimes")
+    return value
+
+
+def _remaining(deadline: datetime, clock: Callable[[], datetime]) -> float:
+    remaining = (deadline - _aware_datetime(clock())).total_seconds()
+    if remaining <= 0:
+        raise TimeoutError("Modal network admission deadline expired")
+    return remaining
+
+
+def _admitted_deadline(
+    admission: Callable[[_AccessT], datetime] | None,
+    action: _AccessT,
+    *,
+    clock: Callable[[], datetime],
+    timeout: float,
+) -> datetime:
+    if admission is None:
+        _require_live_execution()
+    started = _aware_datetime(clock())
+    deadline = min(_aware_datetime(admission(action)), started + timedelta(seconds=timeout))
+    _remaining(deadline, clock)
+    return deadline
+
+
+def _invocation_deadline(envelope_json: str, *, max_bytes: int) -> datetime:
+    if len(envelope_json.encode("utf-8")) > max_bytes:
+        raise ValueError("Worker envelope exceeds its byte bound")
+    # Concrete request and ownership validation belong to application admission.
+    # This boundary independently enforces the invocation's absolute time bound.
+    envelope: object = json.loads(envelope_json)
+    if not isinstance(envelope, dict):
+        raise ValueError("Worker envelope must be an object")
+    intent = envelope.get("intent")
+    if not isinstance(intent, dict) or not isinstance(intent.get("deadline"), str):
+        raise ValueError("Worker envelope requires an absolute invocation deadline")
+    return _aware_datetime(datetime.fromisoformat(intent["deadline"]))
+
+
+def _execution_window(
+    binding: ModalBinding, deadline: datetime, clock: Callable[[], datetime]
+) -> None:
+    remaining = _remaining(deadline, clock)
+    required = binding.limits.startup_timeout_seconds + binding.limits.timeout_seconds
+    if remaining < required:
+        raise TimeoutError("Invocation has insufficient remaining startup and execution time")
 
 
 def _positive_timeout(timeout: float) -> None:
@@ -128,25 +197,46 @@ class _SdkBoundary:
         *,
         app_started: Callable[[AppIdentity], None],
         call_submitted: Callable[[str], None],
+        admission: Callable[[], float] | None = None,
     ) -> None:
         synchronizer = _SdkBoundary.synchronizer()
         volume = synchronizer._translate_in(composition.volume)
         app = synchronizer._translate_in(composition.app)
         worker = synchronizer._translate_in(composition.worker)
-        async with asyncio.timeout(binding.limits.rpc_timeout_seconds):
+        async with asyncio.timeout(binding.limits.rpc_timeout_seconds) as deadline:
+
+            def admit_stage() -> None:
+                if admission is not None:
+                    timeout = admission()
+                    _positive_timeout(timeout)
+                    deadline.reschedule(asyncio.get_running_loop().time() + timeout)
+
+            admit_stage()
             await volume.hydrate()
             volume_id = _object_id(volume.object_id, "vo")
+            admit_stage()
             async with app.run(detach=True, environment_name=binding.workspace.environment_name):
                 identity = AppIdentity(app_id=_object_id(app.app_id, "ap"), volume_id=volume_id)
                 _synchronous_callback(app_started, identity)
+                admit_stage()
                 call = await worker.spawn(envelope_json)
                 _synchronous_callback(call_submitted, _object_id(call.object_id, "fc"))
 
     @staticmethod
-    async def mounted_volume(volume: object) -> _MountedVolume:
+    async def mounted_volume(
+        volume: object, *, expected_volume_id: str | None = None
+    ) -> _MountedVolume:
         synchronizer = _SdkBoundary.synchronizer()
         mounted = synchronizer._translate_in(volume)
-        volume_id = _object_id(mounted.object_id, "vo")
+        try:
+            object_id = mounted.object_id
+        except AttributeError:
+            if expected_volume_id is None:
+                raise ValueError("Lazy mounted Volume requires an admitted expected ID") from None
+            # The caller's admitted timeout already covers SDK hydration and locking.
+            await mounted.hydrate()
+            object_id = mounted.object_id
+        volume_id = _object_id(object_id, "vo")
         lock = await mounted._get_lock()
         if not isinstance(lock, asyncio.Lock):
             raise TypeError("Modal mounted volume has no SDK operation lock")
@@ -222,7 +312,12 @@ async def _read_control(
 
 
 async def _observe_app(
-    client: object, app_id: str, environment_name: str, *, timeout: float
+    client: object,
+    app_id: str,
+    environment_name: str,
+    *,
+    timeout: float,
+    remaining: Callable[[], float] | None = None,
 ) -> AppEvidence:
     from modal.exception import NotFoundError
     from modal_proto import api_pb2
@@ -233,7 +328,7 @@ async def _observe_app(
             client,
             "AppGetLifecycle",
             api_pb2.AppGetLifecycleRequest(app_id=app_id),
-            timeout=timeout,
+            timeout=remaining() if remaining is not None else timeout,
         )
     except NotFoundError:
         return AppEvidence(app_id=app_id, present=False, lifecycle_state=None, task_count=0)
@@ -246,7 +341,7 @@ async def _observe_app(
         client,
         "TaskList",
         api_pb2.TaskListRequest(app_id=app_id, environment_name=environment_name),
-        timeout=timeout,
+        timeout=remaining() if remaining is not None else timeout,
     )
     if not isinstance(tasks, api_pb2.TaskListResponse):
         raise TypeError("Modal returned an invalid task inventory response")
@@ -314,48 +409,112 @@ async def _reload_volume(client: object, volume_id: str, *, timeout: float) -> N
         raise TypeError("Modal returned an invalid volume reload response")
 
 
-async def _commit_mounted(volume: object, *, timeout: float) -> None:
-    from modal_proto import api_pb2
-
+async def _commit_mounted(
+    volume: object,
+    *,
+    timeout: float,
+    expected_volume_id: str | None = None,
+    remaining: Callable[[], float] | None = None,
+) -> None:
     _positive_timeout(timeout)
     async with asyncio.timeout(timeout):
-        mounted = await _SdkBoundary.mounted_volume(volume)
+        mounted = await _SdkBoundary.mounted_volume(volume, expected_volume_id=expected_volume_id)
+        if expected_volume_id is not None and mounted.volume_id != expected_volume_id:
+            raise ValueError("Mounted Volume identity changed after admission")
         async with mounted.lock:
+            from modal_proto import api_pb2
+
             response = await _SdkBoundary.rpc(
                 mounted.client,
                 "VolumeCommit",
                 api_pb2.VolumeCommitRequest(volume_id=mounted.volume_id),
-                timeout=timeout,
+                timeout=remaining() if remaining is not None else timeout,
             )
             if not isinstance(response, api_pb2.VolumeCommitResponse):
                 raise TypeError("Modal returned an invalid volume commit response")
             if not response.skip_reload:
-                await _reload_volume(mounted.client, mounted.volume_id, timeout=timeout)
+                await _reload_volume(
+                    mounted.client,
+                    mounted.volume_id,
+                    timeout=remaining() if remaining is not None else timeout,
+                )
 
 
-async def _reload_mounted(volume: object, *, timeout: float) -> None:
+async def _reload_mounted(
+    volume: object,
+    *,
+    timeout: float,
+    expected_volume_id: str | None = None,
+    remaining: Callable[[], float] | None = None,
+) -> None:
     _positive_timeout(timeout)
     async with asyncio.timeout(timeout):
-        mounted = await _SdkBoundary.mounted_volume(volume)
+        mounted = await _SdkBoundary.mounted_volume(volume, expected_volume_id=expected_volume_id)
+        if expected_volume_id is not None and mounted.volume_id != expected_volume_id:
+            raise ValueError("Mounted Volume identity changed after admission")
         async with mounted.lock:
-            await _reload_volume(mounted.client, mounted.volume_id, timeout=timeout)
+            await _reload_volume(
+                mounted.client,
+                mounted.volume_id,
+                timeout=remaining() if remaining is not None else timeout,
+            )
 
 
 class ModalMountedVolumeIO:
-    """Gated VolumeIO adapter for an existing mounted SDK Volume handle."""
+    """Admit bounded explicit I/O on one fixed existing mounted Volume.
 
-    def __init__(self, volume: object, *, timeout: float) -> None:
+    A lazy ``Volume.from_id`` requires ``expected_volume_id``. Admission checks
+    that declared ID before SDK access; hydration shares the operation deadline,
+    and the resolved ID must match before any commit/reload request. Without an
+    expected ID, the supplied handle must already expose its hydrated identity.
+    SDK 1.5.5's normal mounts enable teardown commits with no public opt-out. An
+    application uncertainty latch cannot stop those implicit commits; unpublished
+    bytes must never become completion evidence solely because they are visible.
+    """
+
+    def __init__(
+        self,
+        volume: object,
+        *,
+        timeout: float,
+        expected_volume_id: str | None = None,
+        admit_network: ModalMountedVolumeAdmission | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         _positive_timeout(timeout)
         self._volume = volume
         self._timeout = timeout
+        self._expected_volume_id = (
+            _object_id(expected_volume_id, "vo") if expected_volume_id is not None else None
+        )
+        self._admit_network = admit_network
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     def commit(self) -> None:
-        _require_live_execution()
-        self._commit()
+        self._operate("commit")
 
     def reload(self) -> None:
-        _require_live_execution()
-        self._reload()
+        self._operate("reload")
+
+    def _operate(self, action: Literal["commit", "reload"]) -> None:
+        if self._admit_network is None:
+            _require_live_execution()
+        volume_id = self._expected_volume_id
+        if volume_id is None:
+            volume_id = _object_id(getattr(self._volume, "object_id", None), "vo")
+        access = MountedVolumeAccess(action=action, volume_id=volume_id)
+        deadline = _admitted_deadline(
+            self._admit_network, access, clock=self._clock, timeout=self._timeout
+        )
+        operation = _commit_mounted if action == "commit" else _reload_mounted
+        _SdkBoundary.run(
+            lambda: operation(
+                self._volume,
+                timeout=_remaining(deadline, self._clock),
+                expected_volume_id=volume_id,
+                remaining=lambda: _remaining(deadline, self._clock),
+            )
+        )
 
     def _commit(self) -> None:
         _SdkBoundary.run(lambda: _commit_mounted(self._volume, timeout=self._timeout))
@@ -365,10 +524,21 @@ class ModalMountedVolumeIO:
 
 
 class ModalSdkTransport:
-    """Compose one trusted worker locally; refuse every live operation."""
+    """Compose locally; require trusted admission for each network operation.
+
+    Admission owns exact request, handle, binding and journal checks. Its absolute
+    deadline grants one bounded operation, not permission to retry a submission.
+    Owned cleanup can be admitted independently of expired spending authority.
+    """
 
     def __init__(
-        self, binding: ModalBinding, *, image: object, entrypoint: Callable[[str], str]
+        self,
+        binding: ModalBinding,
+        *,
+        image: object,
+        entrypoint: Callable[[str], str],
+        admit_network: ModalNetworkAdmission | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         if (
             not inspect.isfunction(entrypoint)
@@ -384,6 +554,9 @@ class ModalSdkTransport:
         self._binding = binding
         self._image = image
         self._entrypoint = entrypoint
+        self._admit_network = admit_network
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._submission_claim = Lock()
 
     @property
     def binding(self) -> ModalBinding:
@@ -400,8 +573,42 @@ class ModalSdkTransport:
         app_started: Callable[[AppIdentity], None],
         call_submitted: Callable[[str], None],
     ) -> None:
-        _require_live_execution()
+        if self._admit_network is None:
+            _require_live_execution()
+        # Never release: an exception cannot establish that provider acceptance failed.
+        if not self._submission_claim.acquire(blocking=False):
+            raise ValueError("Modal transport submission was already claimed; reconcile ownership")
+        invocation_deadline = _invocation_deadline(
+            envelope_json, max_bytes=self.binding.limits.max_control_bytes
+        )
+        access = SubmitAccess(envelope_json=envelope_json)
+        deadline = min(
+            invocation_deadline,
+            _admitted_deadline(
+                self._admit_network,
+                access,
+                clock=self._clock,
+                timeout=self.binding.limits.rpc_timeout_seconds,
+            ),
+        )
+
+        def admission() -> float:
+            nonlocal deadline
+            deadline = min(
+                deadline,
+                _admitted_deadline(
+                    self._admit_network,
+                    access,
+                    clock=self._clock,
+                    timeout=self.binding.limits.rpc_timeout_seconds,
+                ),
+            )
+            _execution_window(self.binding, invocation_deadline, self._clock)
+            return _remaining(deadline, self._clock)
+
+        _execution_window(self.binding, invocation_deadline, self._clock)
         composition = self.compose()
+        admission()
         _SdkBoundary.run(
             lambda: _SdkBoundary.submit(
                 composition,
@@ -409,58 +616,66 @@ class ModalSdkTransport:
                 envelope_json,
                 app_started=app_started,
                 call_submitted=call_submitted,
+                admission=admission,
             )
         )
 
     def observe_app(self, app_id: str) -> AppEvidence:
-        _require_live_execution()
-        return _SdkBoundary.run(
-            lambda: _with_client(
-                lambda client: _observe_app(
-                    client,
-                    app_id,
-                    self.binding.workspace.environment_name,
-                    timeout=self.binding.limits.rpc_timeout_seconds,
-                ),
-                timeout=self.binding.limits.rpc_timeout_seconds,
-            )
+        if self._admit_network is None:
+            _require_live_execution()
+        return self._owned_operation(
+            AppAccess(action="observe", app_id=app_id),
+            lambda client, remaining: _observe_app(
+                client,
+                app_id,
+                self.binding.workspace.environment_name,
+                timeout=remaining(),
+                remaining=remaining,
+            ),
         )
 
     def cancel_call(self, call_id: str) -> None:
-        _require_live_execution()
-        _SdkBoundary.run(
-            lambda: _with_client(
-                lambda client: _cancel_call(
-                    client,
-                    call_id,
-                    timeout=self.binding.limits.rpc_timeout_seconds,
-                ),
-                timeout=self.binding.limits.rpc_timeout_seconds,
-            )
+        if self._admit_network is None:
+            _require_live_execution()
+        self._owned_operation(
+            CancelAccess(call_id=call_id),
+            lambda client, remaining: _cancel_call(client, call_id, timeout=remaining()),
         )
 
     def stop_app(self, app_id: str) -> None:
-        _require_live_execution()
-        _SdkBoundary.run(
-            lambda: _with_client(
-                lambda client: _stop_app(
-                    client, app_id, timeout=self.binding.limits.rpc_timeout_seconds
-                ),
-                timeout=self.binding.limits.rpc_timeout_seconds,
-            )
+        if self._admit_network is None:
+            _require_live_execution()
+        self._owned_operation(
+            AppAccess(action="stop", app_id=app_id),
+            lambda client, remaining: _stop_app(client, app_id, timeout=remaining()),
         )
 
     def read_control(self, volume_id: str, path: str, *, max_bytes: int) -> bytes | None:
-        _require_live_execution()
+        if self._admit_network is None:
+            _require_live_execution()
+        if max_bytes > self.binding.limits.max_control_bytes:
+            raise ValueError("Control read exceeds the binding byte limit")
+        return self._owned_operation(
+            ControlReadAccess(volume_id=volume_id, path=path, max_bytes=max_bytes),
+            lambda client, remaining: _read_control(
+                client, volume_id, path, max_bytes=max_bytes, timeout=remaining()
+            ),
+        )
+
+    def _owned_operation(
+        self,
+        access: ModalNetworkAction,
+        operation: Callable[[object, Callable[[], float]], Awaitable[_ResultT]],
+    ) -> _ResultT:
+        deadline = _admitted_deadline(
+            self._admit_network,
+            access,
+            clock=self._clock,
+            timeout=self.binding.limits.rpc_timeout_seconds,
+        )
         return _SdkBoundary.run(
             lambda: _with_client(
-                lambda client: _read_control(
-                    client,
-                    volume_id,
-                    path,
-                    max_bytes=max_bytes,
-                    timeout=self.binding.limits.rpc_timeout_seconds,
-                ),
-                timeout=self.binding.limits.rpc_timeout_seconds,
+                lambda client: operation(client, lambda: _remaining(deadline, self._clock)),
+                timeout=_remaining(deadline, self._clock),
             )
         )

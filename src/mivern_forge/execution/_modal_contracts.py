@@ -189,6 +189,78 @@ class AppIdentity(_StrictRecord):
     volume_id: str = Field(pattern=r"^vo-[A-Za-z0-9_-]+$")
 
 
+class ModalInvocationOwnership(_StrictRecord, Generic[RequestT]):
+    """Validated journal evidence, without permission to dispatch or perform I/O."""
+
+    envelope: WorkerEnvelope[RequestT]
+    launch_claimed: bool
+    app: AppIdentity | None
+    call_id: str | None = Field(pattern=r"^fc-[A-Za-z0-9_-]+$")
+
+    @model_validator(mode="after")
+    def ordered_evidence(self) -> Self:
+        if self.app is not None and not self.launch_claimed:
+            raise ValueError("App evidence requires a permanent launch claim")
+        if self.call_id is not None and self.app is None:
+            raise ValueError("Call evidence requires the owned app and Volume")
+        return self
+
+
+class SubmitAccess(_StrictRecord):
+    kind: Literal["submit"] = "submit"
+    envelope_json: str
+
+
+class AppAccess(_StrictRecord):
+    kind: Literal["app"] = "app"
+    action: Literal["observe", "stop"]
+    app_id: str = Field(pattern=r"^ap-[A-Za-z0-9_-]+$")
+
+
+class CancelAccess(_StrictRecord):
+    kind: Literal["cancel"] = "cancel"
+    call_id: str = Field(pattern=r"^fc-[A-Za-z0-9_-]+$")
+
+
+class ControlReadAccess(_StrictRecord):
+    kind: Literal["control_read"] = "control_read"
+    volume_id: str = Field(pattern=r"^vo-[A-Za-z0-9_-]+$")
+    path: str
+    max_bytes: int = Field(ge=0, le=MAX_CONTROL_BYTES)
+
+    @field_validator("path")
+    @classmethod
+    def relative_control_path(cls, value: str) -> str:
+        path = PurePosixPath(value)
+        if (
+            not value
+            or value == "."
+            or path.is_absolute()
+            or str(path) != value
+            or ".." in path.parts
+            or "\\" in value
+            or "\x00" in value
+        ):
+            raise ValueError("Control paths must be normalized relative POSIX paths")
+        return value
+
+
+ModalNetworkAction = Annotated[
+    SubmitAccess | AppAccess | CancelAccess | ControlReadAccess, Field(discriminator="kind")
+]
+# Admission callbacks are trusted application code, not authority inferred from a record.
+ModalNetworkAdmission = Callable[[ModalNetworkAction], datetime]
+
+
+class MountedVolumeAccess(_StrictRecord):
+    kind: Literal["mounted_volume"] = "mounted_volume"
+    action: Literal["commit", "reload"]
+    volume_id: str = Field(pattern=r"^vo-[A-Za-z0-9_-]+$")
+
+
+ModalMountedVolumeAdmission = Callable[[MountedVolumeAccess], datetime]
+
+
 class AppEvidence(_StrictRecord):
     app_id: str = Field(pattern=r"^ap-[A-Za-z0-9_-]+$")
     present: bool

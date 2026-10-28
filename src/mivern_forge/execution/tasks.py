@@ -14,9 +14,12 @@ from mivern_forge.execution.invocations import (
     InvocationRecord,
     specialize_model,
 )
+from mivern_forge.pipeline import checkpoint_publication as checkpoint_module
 from mivern_forge.pipeline import planning as planning_module
 from mivern_forge.pipeline import runner as runner_module
+from mivern_forge.pipeline import storage as storage_module
 from mivern_forge.pipeline import tasks as task_contracts
+from mivern_forge.pipeline import verification as verification_module
 from mivern_forge.pipeline.artifacts import SHA256, ArtifactRef, digest
 from mivern_forge.pipeline.operations import Operation, OperationRegistry, code_identity
 from mivern_forge.pipeline.planning import (
@@ -86,6 +89,7 @@ class OperationTaskAdapter(Generic[ParametersT]):
         self.runner = runner
         self._identity = OperationIdentity.from_operation(operation)
         self._policy = (operation.replay_safe, operation.default_cache)
+        self._checkpoint_limits = runner.checkpoint_limits
         self.request_model = specialize_model(TaskInvocation[ParametersT], parameters_model)
         self.worker_key = "forge.operation-task/v1:" + digest(
             {
@@ -94,11 +98,19 @@ class OperationTaskAdapter(Generic[ParametersT]):
                     Path(task_contracts.__file__),
                     Path(planning_module.__file__),
                     Path(runner_module.__file__),
+                    Path(checkpoint_module.__file__),
+                    Path(storage_module.__file__),
+                    Path(verification_module.__file__),
                 ),
                 "operation": self._identity.model_dump(mode="json"),
                 "parameters_schema": parameters_model.model_json_schema(),
                 "replay_safe": operation.replay_safe,
                 "default_cache": operation.default_cache,
+                "checkpoint_limits": (
+                    self._checkpoint_limits.model_dump(mode="json")
+                    if self._checkpoint_limits is not None
+                    else None
+                ),
             }
         )
 
@@ -114,6 +126,8 @@ class OperationTaskAdapter(Generic[ParametersT]):
             raise ValueError("Registered operation identity changed")
         if (operation.replay_safe, operation.default_cache) != self._policy:
             raise ValueError("Registered operation execution policy changed")
+        if self.runner.checkpoint_limits != self._checkpoint_limits:
+            raise ValueError("Task runner checkpoint allocation changed")
         return operation
 
     def _pipeline_spec(

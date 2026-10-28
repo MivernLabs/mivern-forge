@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from mivern_forge.pipeline.artifacts import ArtifactRef
+from mivern_forge.pipeline.checkpoint_publication import (
+    AttemptCheckpointPublisher,
+    CheckpointLimits,
+)
 from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
 from mivern_forge.pipeline.planning import (
     CompiledPlan,
@@ -20,6 +24,7 @@ from mivern_forge.pipeline.planning import (
 from mivern_forge.pipeline.state import StateStore, controller_lock
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
+from mivern_forge.pipeline.verification import StepCompletion, verify_task_outputs
 
 
 class PipelineCancelled(ValueError):
@@ -32,12 +37,19 @@ class LocalRunner:
         workspace: str | Path,
         registry: OperationRegistry,
         store: FileArtifactStore | None = None,
+        *,
+        checkpoint_limits: CheckpointLimits | None = None,
     ) -> None:
         self.workspace = Path(workspace).resolve()
         self.registry = registry
         self.store = store or FileArtifactStore(self.workspace / "artifacts", registry.contracts)
         self.store.validate_control_workspace(self.workspace)
         self.state = StateStore(self.workspace)
+        self._checkpoint_limits = checkpoint_limits
+
+    @property
+    def checkpoint_limits(self) -> CheckpointLimits | None:
+        return self._checkpoint_limits
 
     def plan(self, config: str | Path) -> CompiledPlan:
         return compile_pipeline(config, self.registry, self.store)
@@ -57,20 +69,7 @@ class LocalRunner:
         task_key: str,
         inputs: dict[str, ArtifactRef],
     ) -> dict[str, ArtifactRef]:
-        if set(values) != set(step.operation.outputs):
-            raise ValueError("Incomplete operation output set")
-        refs = {name: ArtifactRef.model_validate(value) for name, value in values.items()}
-        lineage = tuple(ref.identity() for _, ref in sorted(inputs.items()))
-        for name, ref in refs.items():
-            port = step.operation.outputs[name]
-            _, manifest = self.store.read(ref)
-            if (
-                (ref.kind, ref.contract) != (port.kind, port.contract)
-                or manifest.producer != step.operation.producer(task_key)
-                or manifest.lineage != lineage
-            ):
-                raise ValueError("Output producer, contract or lineage does not match the task")
-        return refs
+        return verify_task_outputs(self.store, step.operation, task_key, inputs, values)
 
     def verified_step_outputs(
         self,
@@ -178,6 +177,17 @@ class LocalRunner:
                 semantic_parameters=step.parameters.semantic,
                 log=log_message,
                 check_cancelled=lambda: self._check_cancelled(run_id, check_cancelled),
+                checkpoints=(
+                    AttemptCheckpointPublisher(
+                        store=self.store,
+                        producer=step.operation.producer(task_key),
+                        attempt_id=attempt,
+                        limits=self.checkpoint_limits,
+                        check_cancelled=lambda: self._check_cancelled(run_id, check_cancelled),
+                    )
+                    if self.checkpoint_limits is not None
+                    else None
+                ),
             )
             context.check_cancelled()
             drafts = step.operation.execute(context, step.parameters.value)
@@ -221,12 +231,15 @@ class LocalRunner:
         expected_plan_key: str | None = None,
         check_cancelled: Callable[[], None] | None = None,
         log: Callable[[str], None] | None = None,
+        on_step_completed: Callable[[StepCompletion], None] | None = None,
     ) -> dict[str, Any]:
         """Run the current plan, optionally requiring an accepted semantic plan key.
 
         Cancellation checks include local state and the per-run callback. The callback
         must raise PipelineCancelled to request cancellation; other exceptions fail the run.
         Operation log messages are recorded locally before being forwarded to ``log``.
+        Completion observers run after each verified task finish and before downstream
+        execution. Observer failures fail the run while retaining the completed task.
         """
         plan = self.plan(config)  # Structural/domain failures create no control state.
         return self._run_plan(
@@ -236,6 +249,7 @@ class LocalRunner:
             expected_plan_key=expected_plan_key,
             check_cancelled=check_cancelled,
             log=log,
+            on_step_completed=on_step_completed,
         )
 
     def run_spec(
@@ -248,10 +262,12 @@ class LocalRunner:
         expected_plan_key: str | None = None,
         check_cancelled: Callable[[], None] | None = None,
         log: Callable[[str], None] | None = None,
+        on_step_completed: Callable[[StepCompletion], None] | None = None,
     ) -> dict[str, Any]:
         """Compile and run an in-memory spec with the same guards and callbacks as run.
 
         Relative operation parameter paths are resolved against ``base_dir``.
+        Completion observers have the same ordering and failure semantics as ``run``.
         """
         plan = compile_pipeline_spec(spec, base_dir, self.registry, self.store)
         return self._run_plan(
@@ -261,6 +277,7 @@ class LocalRunner:
             expected_plan_key=expected_plan_key,
             check_cancelled=check_cancelled,
             log=log,
+            on_step_completed=on_step_completed,
         )
 
     def _run_plan(
@@ -272,6 +289,7 @@ class LocalRunner:
         expected_plan_key: str | None,
         check_cancelled: Callable[[], None] | None,
         log: Callable[[str], None] | None,
+        on_step_completed: Callable[[StepCompletion], None] | None,
     ) -> dict[str, Any]:
         if expected_plan_key is not None and plan.key != expected_plan_key:
             raise ValueError("Pipeline plan does not match the expected plan key")
@@ -303,6 +321,19 @@ class LocalRunner:
                     outputs[step.name] = self._step(
                         run_id, step, inputs, check_cancelled=check_cancelled, log=log
                     )
+                    if on_step_completed is not None:
+                        completed = self.verified_step_outputs(run_id, step, inputs)
+                        on_step_completed(
+                            StepCompletion(
+                                step=step.name,
+                                task_key=semantic_task_key(
+                                    OperationIdentity.from_operation(step.operation),
+                                    step.parameters.semantic,
+                                    inputs,
+                                ),
+                                outputs=completed,
+                            )
+                        )
                 self._check_cancelled(run_id, check_cancelled)
             except PipelineCancelled:
                 self.state.set_run_status(run_id, "cancelled")

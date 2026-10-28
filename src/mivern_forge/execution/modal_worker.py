@@ -1,4 +1,4 @@
-"""Run one injected operation against an explicitly mounted Volume v1 workspace.
+"""Host injected operations or pipelines on a mounted Volume v1 workspace.
 
 This module imports no provider SDK. Volume persistence and the application registry
 are injected; container-local SQLite is discarded only after result verification.
@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Generic
 
 from mivern_forge.execution._modal_contracts import (
     ModalBinding,
@@ -30,7 +32,15 @@ from mivern_forge.execution.invocations import (
     InvocationContext,
     LogEntry,
     RequestT,
+    ResultT,
     specialize_model,
+)
+from mivern_forge.execution.pipelines import (
+    MAX_PIPELINE_BINDING_BYTES,
+    MAX_PIPELINE_BYTES,
+    PipelineInvocation,
+    PipelineResult,
+    PipelineTaskAdapter,
 )
 from mivern_forge.execution.tasks import (
     OperationTaskAdapter,
@@ -39,8 +49,10 @@ from mivern_forge.execution.tasks import (
     TaskResult,
 )
 from mivern_forge.pipeline.artifacts import ArtifactDraft, ArtifactIdentity, ArtifactRef, Producer
+from mivern_forge.pipeline.checkpoint_publication import CheckpointLimits
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.storage import PublicationLimits
 from mivern_forge.storage.modal_volume import ModalVolumeArtifactStore, VolumeIO
 
 
@@ -113,10 +125,14 @@ class _GuardedArtifactStore(ModalVolumeArtifactStore):
         lineage: tuple[ArtifactIdentity, ...],
         attempt_id: str,
         output: str,
+        *,
+        limits: PublicationLimits | None = None,
     ) -> ArtifactRef:
         self.guarded.ensure_writable()
         try:
-            return super().publish(draft, source, producer, lineage, attempt_id, output)
+            return super().publish(
+                draft, source, producer, lineage, attempt_id, output, limits=limits
+            )
         except BaseException:
             # Publication includes direct mounted writes before its first Volume commit.
             self.guarded.uncertain = True
@@ -163,34 +179,37 @@ class _MountedRecords:
             raise
 
 
-def run_mounted_task(
+@dataclass(frozen=True)
+class _MountedWorker(Generic[RequestT, ResultT]):
+    worker_key: str
+    worker: Callable[[RequestT, InvocationContext], ResultT]
+    verify_result: Callable[[RequestT, ResultT], object]
+
+
+def _run_mounted_invocation(
     envelope_json: str,
     *,
     binding: ModalBinding,
     registry: OperationRegistry,
-    operation_name: str,
-    parameters_model: type[ParametersT],
+    request_model: type[RequestT],
+    result_model: type[ResultT],
+    base_dir: Callable[[RequestT], str],
+    make_worker: Callable[[LocalRunner], _MountedWorker[RequestT, ResultT]],
     volume: VolumeIO,
-    admit_request: Callable[[TaskInvocation[ParametersT]], None],
-    clock: Callable[[], datetime] | None = None,
+    admit_request: Callable[[RequestT], None],
+    checkpoint_limits: CheckpointLimits | None,
+    clock: Callable[[], datetime] | None,
 ) -> str:
-    """Execute an admitted operation and return its small terminal-receipt SHA.
-
-    The caller must admit paths embedded in application parameters; Forge cannot
-    identify arbitrary strings as paths. No parameters or references are rewritten.
-    Resources and input artifacts must already be present in the mounted namespace.
-    This single-owner claim is conservative reentry protection, not distributed fencing.
-    """
     binding = ModalBinding.model_validate_json(binding.model_dump_json())
     if len(envelope_json.encode("utf-8")) > binding.limits.max_control_bytes:
         raise ValueError("Worker envelope exceeds its byte bound")
-    request_model = specialize_model(TaskInvocation[ParametersT], parameters_model)
-    receipt_model = WorkerReceipt[TaskResult]
+    receipt_model = specialize_model(WorkerReceipt[ResultT], result_model)
+    success_model = specialize_model(WorkerSucceeded[ResultT], result_model)
     envelope = _parse_envelope(envelope_json, request_model)
     if envelope.binding != binding:
         raise ValueError("Worker binding does not match the fixed application binding")
     request = envelope.intent.request
-    base = Path(request.base_dir)
+    base = Path(base_dir(request))
     if not base.is_relative_to(Path(binding.workspace.resource_root)):
         raise ValueError("Task base directory is outside the mounted resource namespace")
     now = clock or (lambda: datetime.now(UTC))
@@ -241,13 +260,8 @@ def run_mounted_task(
         if local.is_relative_to(Path(binding.workspace.mount_path)):
             raise ValueError("Worker control SQLite must be outside the mounted Volume")
         store = _GuardedArtifactStore(binding, registry, guarded)
-        runner = LocalRunner(local, registry, store)
-        adapter = OperationTaskAdapter(
-            operation_name=operation_name,
-            parameters_model=parameters_model,
-            registry=registry,
-            runner=runner,
-        )
+        runner = LocalRunner(local, registry, store, checkpoint_limits=checkpoint_limits)
+        adapter = make_worker(runner)
         if adapter.worker_key != envelope.intent.worker_key:
             raise ValueError("Application operation worker key does not match accepted intent")
         records.publish(started_path, envelope.model_dump_json().encode())
@@ -268,7 +282,7 @@ def run_mounted_task(
                 intent_sha256=intent_digest(envelope.intent),
                 binding_sha256=binding.key,
                 worker_key=envelope.intent.worker_key,
-                outcome=WorkerSucceeded[TaskResult](result=result),
+                outcome=success_model(result=result),
                 ended_at=ended_at,
             )
             validate_receipt(receipt, envelope)
@@ -300,3 +314,91 @@ def run_mounted_task(
                     primary.add_note(f"Worker terminal reporting also failed: {reporting_error}")
                     raise primary from reporting_error
             raise
+
+
+def run_mounted_task(
+    envelope_json: str,
+    *,
+    binding: ModalBinding,
+    registry: OperationRegistry,
+    operation_name: str,
+    parameters_model: type[ParametersT],
+    volume: VolumeIO,
+    admit_request: Callable[[TaskInvocation[ParametersT]], None],
+    checkpoint_limits: CheckpointLimits | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> str:
+    """Execute one admitted operation with the shared mounted ownership lifecycle.
+
+    Application admission must cover parameter paths. Resources and inputs must
+    already exist in the mounted namespace; no paths or references are rewritten.
+    """
+
+    def make_worker(runner: LocalRunner) -> _MountedWorker[TaskInvocation[ParametersT], TaskResult]:
+        adapter = OperationTaskAdapter(
+            operation_name=operation_name,
+            parameters_model=parameters_model,
+            registry=registry,
+            runner=runner,
+        )
+        return _MountedWorker(adapter.worker_key, adapter.worker, adapter.verify_result)
+
+    return _run_mounted_invocation(
+        envelope_json,
+        binding=binding,
+        registry=registry,
+        request_model=specialize_model(TaskInvocation[ParametersT], parameters_model),
+        result_model=TaskResult,
+        base_dir=lambda request: request.base_dir,
+        make_worker=make_worker,
+        volume=volume,
+        admit_request=admit_request,
+        checkpoint_limits=checkpoint_limits,
+        clock=clock,
+    )
+
+
+def run_mounted_pipeline(
+    envelope_json: str,
+    *,
+    binding: ModalBinding,
+    registry: OperationRegistry,
+    operation_names: Sequence[str],
+    profile_key: str,
+    volume: VolumeIO,
+    admit_request: Callable[[PipelineInvocation], None],
+    checkpoint_limits: CheckpointLimits | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> str:
+    """Plan, execute or verify one complete pipeline against mounted artifact bodies.
+
+    SQLite stays temporary and local. Durable claims prohibit automatic replay;
+    terminal worker evidence does not establish provider application quiescence.
+    """
+    if binding.limits.max_control_bytes != MAX_PIPELINE_BYTES:
+        raise ValueError("Mounted pipeline host requires the full 1 MiB control-record allocation")
+    if len(binding.model_dump_json(warnings="error").encode("utf-8")) > MAX_PIPELINE_BINDING_BYTES:
+        raise ValueError("Mounted pipeline binding exceeds its 32 KiB metadata allocation")
+
+    def make_worker(runner: LocalRunner) -> _MountedWorker[PipelineInvocation, PipelineResult]:
+        adapter = PipelineTaskAdapter(
+            registry=registry,
+            operation_names=operation_names,
+            runner=runner,
+            profile_key=profile_key,
+        )
+        return _MountedWorker(adapter.worker_key, adapter.worker, adapter.validate_receipt)
+
+    return _run_mounted_invocation(
+        envelope_json,
+        binding=binding,
+        registry=registry,
+        request_model=PipelineInvocation,
+        result_model=PipelineResult,
+        base_dir=lambda request: request.action.document.base_dir,
+        make_worker=make_worker,
+        volume=volume,
+        admit_request=admit_request,
+        checkpoint_limits=checkpoint_limits,
+        clock=clock,
+    )

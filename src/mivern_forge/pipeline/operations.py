@@ -22,6 +22,7 @@ from mivern_forge.pipeline.artifacts import (
     Record,
     digest,
 )
+from mivern_forge.pipeline.checkpoint_publication import CheckpointPublisher
 
 
 class Port(Record):
@@ -44,6 +45,7 @@ class TaskContext:
     semantic_parameters: dict[str, Any]
     log: Callable[[str], None]
     check_cancelled: Callable[[], None]
+    checkpoints: CheckpointPublisher | None = None
 
 
 @dataclass(frozen=True)

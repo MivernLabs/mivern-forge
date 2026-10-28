@@ -14,8 +14,9 @@ It requires Python 3.11+, Pydantic and PyYAML. It does not require a model, retr
 schema, ML library or provider SDK.
 
 An optional Modal adapter adds journal-backed ownership, mounted operation workers
-and bounded receipt collection. It is validated offline; all public live transport
-methods are disabled. See `docs/forge-modal.md` in the repository. The
+and bounded receipt collection, with a whole-pipeline mounted host. It is validated
+offline; public live transport methods deny access unless a trusted application
+admits the exact action. See `docs/forge-modal.md` in the repository. The
 `mivern-forge[modal]` extra pins the separately installed SDK boundary.
 
 Independent model, training-recipe and evaluation-protocol bindings now connect
@@ -37,7 +38,7 @@ has bounded real CPU optimization, inference and explicit recovery evidence;
 it is not production training or model-quality evidence.
 
 Separation is complete for this implemented boundary. Live provider validation,
-remote checkpoint persistence, additional storage/providers and generic publishing
+live mounted-checkpoint validation, additional storage/providers and generic publishing
 require separate scope; the earlier framework proposals are not closure requirements.
 See `docs/mivern-forge.md` for current ownership and the Python import migration.
 
