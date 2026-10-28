@@ -1,7 +1,8 @@
 # Mivern Forge
 
-Forge is the reusable framework for dataset building, model training, evaluation,
-publishing and compute/storage execution. The current package contains independent
+Forge is the reusable framework package for dataset building, model training,
+evaluation and artifact/task execution. Its initial package separation from Embed
+is complete. The current package contains independent
 dataset resources and bounded local input resolution, immutable artifact
 manifests, registered typed operations, static pipeline planning, and a serial local
 runner with verified reuse and SQLite state. Typed invocation controllers and an
@@ -27,11 +28,16 @@ python packages/mivern-forge/examples/learning_pipeline.py /tmp/forge-learning-e
 ```
 
 See `docs/forge-learning.md` for resource pins, training lineage and benchmark-only
-use. Authorized remote execution, real trainer/evaluator integration, checkpoint
-compatibility and publishing remain subsequent work. Existing
-embedding trainers and Harmonics source/admission logic remain application
-adapters. See the repository's `docs/mivern-forge.md` for the scope and migration
-map; the pipeline extraction does not complete the framework.
+use. Embed adapters connect prepared artifacts to its existing trainers and retrieval
+evaluator, including explicit scratch checkpoint import and resume. State decoding,
+embedding algorithms and Harmonics source/admission logic remain in Embed. See
+`docs/forge-embed-learning.md` for the supported boundary and its offline fixture
+validation; this is not production training or model-quality evidence.
+
+Separation is complete for this implemented boundary. Live provider validation,
+remote checkpoint persistence, additional storage/providers and generic publishing
+require separate scope; the earlier framework proposals are not closure requirements.
+See `docs/mivern-forge.md` for current ownership and the Python import migration.
 
 Install the local package with `pip install ./packages/mivern-forge`, or install its
 wheel. The root Mivern Embed project consumes it as a local workspace dependency.
@@ -86,10 +92,22 @@ identity, resource binding and verification contract.
 The mounted Modal Volume v1 adapter accepts an injected `commit()`/`reload()`
 object; it does not create resources or import the Modal SDK. Controllers use local
 POSIX storage and locking on Linux or macOS. Shared controllers, cross-machine
-fencing, funded scheduling and trainer checkpoint restoration are outside this
-package's current capabilities.
+fencing and funded scheduling are outside this package's current capabilities.
+Forge binds explicit checkpoint resume operations; application adapters own native
+trainer-state validation and restoration.
 
-Existing `mivern.artifact/v1` and `mivern.pipeline/v1` formats, SQLite schema version
-1 and workspace paths remain unchanged. Embed's former import paths re-export the
-same objects. Extraction does not migrate unfinished runs whose operation source
-fingerprints changed: strict plan and producer identity checks still apply.
+The old Embed Python shims have been removed. This is a breaking Python import
+change; maintained consumers import Forge directly:
+
+| Removed import | Canonical import |
+| --- | --- |
+| `mivern_embed.pipeline.*` | `mivern_forge.pipeline.*` |
+| `mivern_embed.resources.dataset` | `mivern_forge.resources.dataset` |
+| `mivern_embed.storage.modal_volume` | `mivern_forge.storage.modal_volume` |
+| `mivern_embed.execution.job_records.InvocationRecord` | `mivern_forge.execution.invocations.InvocationRecord` |
+
+Existing `mivern.artifact/v1`, `mivern.pipeline/v1` and `mivern.resources/v1`
+formats, canonical manifest bytes, SQLite schema version 1 and workspace paths are
+preserved. Code changes can change plan/task keys: a changed plan cannot reuse an
+old run ID. No historical or unfinished-run migration is supplied. Resume an old
+plan with its original pinned implementation, or start a new run for changed code.
