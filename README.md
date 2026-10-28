@@ -4,7 +4,7 @@ Forge is the reusable framework package for dataset building, model training,
 evaluation and artifact/task execution. Its initial package separation from Embed
 is complete. The current package contains independent
 dataset resources and bounded local input resolution, immutable artifact
-manifests, registered typed operations, static pipeline planning, and a serial local
+manifests, registered typed operations, static pipeline planning, and a local DAG
 runner with verified reuse and SQLite state. Typed invocation controllers and an
 explicitly driven local provider add durable submission ownership, reconciliation,
 bounded logs and cooperative cancellation.
@@ -12,6 +12,14 @@ Typed operation tasks connect registered parameter schemas, resource bindings an
 artifact references to that invocation layer through the existing local runner.
 It requires Python 3.11+, Pydantic and PyYAML. It does not require a model, retrieval
 schema, ML library or provider SDK.
+
+The public Python API is `from mivern_forge import Pipeline, Step`: steps take
+ordinary functions or reusable adapter methods directly. The standalone
+`forge run pipeline.yaml` CLI resolves explicitly declared adapters and Python
+references into the same engine. Dataset, training and execution adapters retain
+distinct interfaces. Local execution defaults to serial and supports bounded
+parallel branches. See [Writing Forge pipelines](../../docs/forge-pipelines.md)
+for complete Python and YAML usage, dependencies and compatibility boundaries.
 
 An optional Modal adapter adds journal-backed ownership, mounted operation workers
 and bounded receipt collection, with a whole-pipeline mounted host. It is validated
@@ -52,8 +60,9 @@ python packages/mivern-forge/examples/number_pipeline.py /tmp/forge-number-examp
 
 Repeat the command to reuse the verified output. The example writes the integer 7
 as JSON; it registers its contract and operation explicitly. Applications own their
-operation registry and domain validation. Forge never imports operations named by
-arbitrary YAML.
+operation registry and domain validation. The low-level registered-operation
+format remains registry-bound; the new authoring YAML imports only explicitly
+declared Python references and adapter factories.
 
 The dataset example resolves a pinned local recipe, validates three authored rows,
 multiplies their values by two and publishes a verified dataset artifact:

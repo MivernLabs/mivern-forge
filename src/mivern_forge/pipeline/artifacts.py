@@ -154,6 +154,18 @@ class ContractRegistry:
             raise ValueError(f"Duplicate contract registration: {contract}")
         self._validators[contract] = validator
 
+    def copy(self) -> ContractRegistry:
+        result = ContractRegistry()
+        result._validators = self._validators.copy()
+        return result
+
+    def ensure(self, contract: str, validator: Callable[[Path, ArtifactManifest], None]) -> None:
+        """Register a shared contract once, rejecting a different validator under its name."""
+        if contract not in self._validators:
+            self.register(contract, validator)
+        elif self._validators[contract] is not validator:
+            raise ValueError(f"Conflicting contract registration: {contract}")
+
     def require(self, contract: str) -> None:
         if contract not in self._validators:
             raise ValueError(f"Unsupported artifact contract: {contract}")

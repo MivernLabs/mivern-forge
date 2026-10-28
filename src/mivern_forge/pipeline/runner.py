@@ -4,7 +4,9 @@ import json
 import re
 import uuid
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
+from threading import Event, Lock
 from typing import Any
 
 from mivern_forge.pipeline.artifacts import ArtifactRef
@@ -39,13 +41,25 @@ class LocalRunner:
         store: FileArtifactStore | None = None,
         *,
         checkpoint_limits: CheckpointLimits | None = None,
+        concurrency: int = 1,
     ) -> None:
+        if (
+            isinstance(concurrency, bool)
+            or not isinstance(concurrency, int)
+            or not 1 <= concurrency <= 64
+        ):
+            raise ValueError("Pipeline concurrency must be an integer between 1 and 64")
         self.workspace = Path(workspace).resolve()
         self.registry = registry
         self.store = store or FileArtifactStore(self.workspace / "artifacts", registry.contracts)
         self.store.validate_control_workspace(self.workspace)
         self.state = StateStore(self.workspace)
         self._checkpoint_limits = checkpoint_limits
+        self._concurrency = concurrency
+
+    @property
+    def concurrency(self) -> int:
+        return self._concurrency
 
     @property
     def checkpoint_limits(self) -> CheckpointLimits | None:
@@ -309,7 +323,17 @@ class LocalRunner:
             self.state.set_run_status(run_id, "running", clear_cancel=resume)
             outputs: dict[str, dict[str, ArtifactRef]] = {}
             try:
-                for step in plan.steps:
+                serial_steps = plan.steps
+                if self.concurrency > 1:
+                    self._run_parallel(
+                        plan,
+                        run_id,
+                        check_cancelled=check_cancelled,
+                        log=log,
+                        on_step_completed=on_step_completed,
+                    )
+                    serial_steps = ()
+                for step in serial_steps:
                     self._check_cancelled(run_id, check_cancelled)
                     inputs = {}
                     for name, value in step.spec.inputs.items():
@@ -346,3 +370,108 @@ class LocalRunner:
                 self.state.set_run_status(run_id, "succeeded")
                 self.state.event(run_id, None, "succeeded")
             return self.state.status(run_id)
+
+    def _run_parallel(
+        self,
+        plan: CompiledPlan,
+        run_id: str,
+        *,
+        check_cancelled: Callable[[], None] | None,
+        log: Callable[[str], None] | None,
+        on_step_completed: Callable[[StepCompletion], None] | None,
+    ) -> None:
+        stop = Event()
+        failure_lock, cancellation_lock, log_lock = Lock(), Lock(), Lock()
+        failure: BaseException | None = None
+        outputs: dict[str, dict[str, ArtifactRef]] = {}
+        pending = list(plan.steps)
+        active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
+
+        def check_worker_cancelled() -> None:
+            if stop.is_set():
+                raise PipelineCancelled("Another pipeline task stopped the run")
+            if check_cancelled is not None:
+                with cancellation_lock:
+                    check_cancelled()
+
+        def log_message(message: str) -> None:
+            if log is not None:
+                with log_lock:
+                    log(message)
+
+        def inputs_for(step: PlannedStep) -> dict[str, ArtifactRef]:
+            inputs: dict[str, ArtifactRef] = {}
+            for name, value in step.spec.inputs.items():
+                if isinstance(value, str):
+                    producer, output = step_reference(value)
+                    inputs[name] = outputs[producer][output]
+                else:
+                    inputs[name] = value
+            return inputs
+
+        def execute(step: PlannedStep, inputs: dict[str, ArtifactRef]) -> dict[str, ArtifactRef]:
+            nonlocal failure
+            try:
+                self._check_cancelled(run_id, check_worker_cancelled)
+                return self._step(
+                    run_id,
+                    step,
+                    inputs,
+                    check_cancelled=check_worker_cancelled,
+                    log=log_message,
+                )
+            except BaseException as error:
+                # Record the cause before signalling peers so cooperative cancellation
+                # cannot replace the operation failure that stopped the run.
+                with failure_lock:
+                    if failure is None:
+                        failure = error
+                    stop.set()
+                raise
+
+        with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
+            try:
+                while pending or active:
+                    self._check_cancelled(run_id, check_worker_cancelled)
+                    for step in tuple(pending):
+                        if len(active) >= self.concurrency or stop.is_set():
+                            break
+                        if not all(name in outputs for name in step.dependencies):
+                            continue
+                        self._check_cancelled(run_id, check_worker_cancelled)
+                        active[executor.submit(execute, step, inputs_for(step))] = step
+                        pending.remove(step)
+
+                    completed, _ = wait(active, return_when=FIRST_COMPLETED)
+                    with failure_lock:
+                        if failure is not None:
+                            raise failure
+                    for future in completed:
+                        step = active.pop(future)
+                        future.result()
+                        inputs = inputs_for(step)
+                        verified = self.verified_step_outputs(run_id, step, inputs)
+                        if on_step_completed is not None:
+                            on_step_completed(
+                                StepCompletion(
+                                    step=step.name,
+                                    task_key=semantic_task_key(
+                                        OperationIdentity.from_operation(step.operation),
+                                        step.parameters.semantic,
+                                        inputs,
+                                    ),
+                                    outputs=dict(verified),
+                                )
+                            )
+                        outputs[step.name] = verified
+            except BaseException as error:
+                stop.set()
+                for future in active:
+                    future.cancel()
+                # Executor shutdown joins all workers before _run_plan records a
+                # terminal status or releases the workspace controller lock.
+                if isinstance(error, PipelineCancelled):
+                    with failure_lock:
+                        if failure is not None:
+                            raise failure from None
+                raise

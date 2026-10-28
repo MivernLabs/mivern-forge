@@ -1,0 +1,94 @@
+"""Shared binding metadata; adapter families retain their own operational interfaces."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from pydantic import JsonValue
+
+from mivern_forge.pipeline.operations import TaskContext
+
+
+@dataclass(frozen=True)
+class CallBinding:
+    arguments: dict[str, JsonValue]
+    semantic: dict[str, JsonValue]
+    placement: dict[str, JsonValue] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ModelExport:
+    """Closed inference files beneath the current task's private work directory."""
+
+    path: Path
+
+
+class Adapter(ABC):
+    """Identity/binding metadata shared by integrations, separate from their operations."""
+
+    cache: Literal["reuse", "never"] = "never"
+    replay_safe: bool = False
+    packages: tuple[str, ...] = ()
+
+    @abstractmethod
+    def configuration(self) -> dict[str, JsonValue]:
+        """Return JSON configuration that affects this adapter's behavior."""
+
+    def bind(self, method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding:
+        """Resolve external inputs before execution; semantic fields exclude placement."""
+        return CallBinding(dict(arguments), dict(arguments))
+
+
+class DatasetAdapter(Adapter, ABC):
+    """A dataset integration declares its value representation and reusable methods."""
+
+    @property
+    @abstractmethod
+    def dataset_type(self) -> type[object]:
+        """Python representation used by this dataset provider."""
+
+
+class TrainingAdapter(Adapter, ABC):
+    """Training integrations declare model capability and export inference files."""
+
+    @property
+    @abstractmethod
+    def model_capability(self) -> str:
+        """Capability of the models produced by this trainer."""
+
+
+_CONTEXT: ContextVar[TaskContext | None] = ContextVar("forge_task_context", default=None)
+_BINDING: ContextVar[CallBinding | None] = ContextVar("forge_call_binding", default=None)
+
+
+def current_task_context() -> TaskContext:
+    """Access runner-owned scratch, logging and cancellation from an adapter method."""
+    context = _CONTEXT.get()
+    if context is None:
+        raise ValueError("This adapter operation must run inside a Forge task")
+    return context
+
+
+def current_call_binding() -> CallBinding:
+    """Resolved placement is private to one call and excluded from semantic identity."""
+    binding = _BINDING.get()
+    if binding is None:
+        raise ValueError("No bound adapter call is executing")
+    return binding
+
+
+@contextmanager
+def task_context(context: TaskContext, binding: CallBinding | None = None) -> Iterator[None]:
+    token = _CONTEXT.set(context)
+    bound_token = _BINDING.set(binding)
+    try:
+        yield
+    finally:
+        _BINDING.reset(bound_token)
+        _CONTEXT.reset(token)

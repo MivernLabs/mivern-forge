@@ -97,6 +97,11 @@ class OperationRegistry:
             self.contracts.require(port.contract)
         self._operations[operation.name] = operation
 
+    def copy(self) -> OperationRegistry:
+        result = OperationRegistry(self.contracts.copy())
+        result._operations = self._operations.copy()
+        return result
+
     def require(self, name: str) -> Operation:
         if name not in self._operations:
             raise ValueError(f"Unsupported pipeline operation: {name}")
