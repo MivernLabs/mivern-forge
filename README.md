@@ -31,8 +31,10 @@ See `docs/forge-learning.md` for resource pins, training lineage and benchmark-o
 use. Embed adapters connect prepared artifacts to its existing trainers and retrieval
 evaluator, including explicit scratch checkpoint import and resume. State decoding,
 embedding algorithms and Harmonics source/admission logic remain in Embed. See
-`docs/forge-embed-learning.md` for the supported boundary and its offline fixture
-validation; this is not production training or model-quality evidence.
+`docs/forge-embed-learning.md` for the supported boundary and
+`docs/forge-local-workflow.md` for its config-driven local workflow. That workflow
+has bounded real CPU optimization, inference and explicit recovery evidence;
+it is not production training or model-quality evidence.
 
 Separation is complete for this implemented boundary. Live provider validation,
 remote checkpoint persistence, additional storage/providers and generic publishing
