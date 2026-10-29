@@ -30,6 +30,12 @@ storage, with no user-written controller factory. `--allow-modal` authorizes its
 exact launch configuration; YAML itself grants no spending authority. See
 [Modal configuration](../../docs/forge-modal-configuration.md).
 
+For a small pretrained-model exercise, the standalone
+[MiniLM smoke pipeline](../../examples/learning/minilm-smoke/README.md) reads 16
+authored paraphrase pairs and fine-tunes a separately pinned public MiniLM for two
+CPU steps. It uses the built-in adapters, has an optional Modal placement template,
+and does not use Embed's developing model or datasets.
+
 An optional Modal adapter adds journal-backed ownership, mounted operation workers
 and bounded receipt collection, with a whole-pipeline mounted host. It is validated
 offline; public live transport methods deny access unless a trusted application
