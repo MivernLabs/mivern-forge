@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 
+from pandas import DataFrame
 from pydantic import JsonValue
 
 from mivern_forge.adapters.base import (
@@ -20,7 +21,6 @@ from mivern_forge.adapters.base import (
     current_call_binding,
     current_task_context,
 )
-from mivern_forge.adapters.datasets import DataFrame
 
 MAX_MODEL_FILES = 64
 MAX_MODEL_BYTES = 256 * 1024 * 1024
