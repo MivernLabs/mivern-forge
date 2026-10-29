@@ -15,7 +15,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -38,6 +38,33 @@ from mivern_forge.execution._modal_contracts import (
 
 _ResultT = TypeVar("_ResultT")
 _AccessT = TypeVar("_AccessT")
+_MAX_FUNCTION_ENVIRONMENT_BYTES = 128 * 1024
+
+
+def _function_environment(values: Mapping[str, str] | None) -> dict[str, str] | None:
+    """Copy bounded nonsecret function metadata without importing the SDK."""
+    if values is None:
+        return None
+    if not isinstance(values, Mapping):
+        raise TypeError("Function environment must be a string mapping")
+    copied: dict[str, str] = {}
+    encoded_bytes = 2
+    for key, value in values.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ValueError("Function environment requires string keys and values")
+        if len(key) + len(value) > _MAX_FUNCTION_ENVIRONMENT_BYTES:
+            raise ValueError("Function environment exceeds its 128 KiB metadata bound")
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) is None:
+            raise ValueError("Function environment requires valid environment variable names")
+        if "\x00" in value:
+            raise ValueError("Function environment requires NUL-free string values")
+        encoded_bytes += len(json.dumps(key, ensure_ascii=False).encode("utf-8"))
+        encoded_bytes += len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        encoded_bytes += 2 if copied else 1
+        if encoded_bytes > _MAX_FUNCTION_ENVIRONMENT_BYTES:
+            raise ValueError("Function environment exceeds its 128 KiB metadata bound")
+        copied[key] = value
+    return copied
 
 
 class ModalLiveExecutionDisabled(RuntimeError):
@@ -161,7 +188,11 @@ class _SdkBoundary:
 
     @staticmethod
     def compose(
-        binding: ModalBinding, image: object, entrypoint: Callable[[str], str]
+        binding: ModalBinding,
+        image: object,
+        entrypoint: Callable[[str], str],
+        *,
+        function_environment: Mapping[str, str] | None = None,
     ) -> _Composition:
         modal = importlib.import_module("modal")
         if not isinstance(image, modal.Image):
@@ -174,6 +205,9 @@ class _SdkBoundary:
             environment_name=workspace.environment_name,
         )
         app = modal.App(f"forge-{binding.key[:16]}", include_source=False)
+        environment_options = (
+            {"env": dict(function_environment)} if function_environment is not None else {}
+        )
         worker = app.function(
             image=image,
             volumes={workspace.mount_path: volume},
@@ -186,6 +220,7 @@ class _SdkBoundary:
             max_containers=1,
             min_containers=0,
             buffer_containers=0,
+            **environment_options,
         )(entrypoint)
         return _Composition(app=app, volume=volume, worker=worker)
 
@@ -198,6 +233,7 @@ class _SdkBoundary:
         app_started: Callable[[AppIdentity], None],
         call_submitted: Callable[[str], None],
         admission: Callable[[], float] | None = None,
+        expected_volume_id: str | None = None,
     ) -> None:
         synchronizer = _SdkBoundary.synchronizer()
         volume = synchronizer._translate_in(composition.volume)
@@ -214,6 +250,8 @@ class _SdkBoundary:
             admit_stage()
             await volume.hydrate()
             volume_id = _object_id(volume.object_id, "vo")
+            if expected_volume_id is not None and volume_id != expected_volume_id:
+                raise ValueError("Named Volume identity differs from the admitted existing Volume")
             admit_stage()
             async with app.run(detach=True, environment_name=binding.workspace.environment_name):
                 identity = AppIdentity(app_id=_object_id(app.app_id, "ap"), volume_id=volume_id)
@@ -529,17 +567,27 @@ class ModalSdkTransport:
     Admission owns exact request, handle, binding and journal checks. Its absolute
     deadline grants one bounded operation, not permission to retry a submission.
     Owned cleanup can be admitted independently of expired spending authority.
+    An image factory defers optional SDK composition until ``compose()``; owned
+    cleanup never invokes it. Function environment values are copied nonsecret
+    metadata with an aggregate 128 KiB canonical JSON limit.
     """
 
     def __init__(
         self,
         binding: ModalBinding,
         *,
-        image: object,
+        image: object | None = None,
+        image_factory: Callable[[], object] | None = None,
         entrypoint: Callable[[str], str],
+        function_environment: Mapping[str, str] | None = None,
+        expected_volume_id: str | None = None,
         admit_network: ModalNetworkAdmission | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
+        if (image is None) == (image_factory is None):
+            raise ValueError("Modal transport requires exactly one image or image factory")
+        if image_factory is not None and not callable(image_factory):
+            raise TypeError("Modal image factory must be callable")
         if (
             not inspect.isfunction(entrypoint)
             or entrypoint.__qualname__ != entrypoint.__name__
@@ -553,6 +601,11 @@ class ModalSdkTransport:
             raise ValueError("Modal worker entrypoint must be a synchronous function")
         self._binding = binding
         self._image = image
+        self._image_factory = image_factory
+        self._function_environment = _function_environment(function_environment)
+        self._expected_volume_id = (
+            _object_id(expected_volume_id, "vo") if expected_volume_id is not None else None
+        )
         self._entrypoint = entrypoint
         self._admit_network = admit_network
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -564,7 +617,15 @@ class ModalSdkTransport:
 
     def compose(self) -> _Composition:
         _SdkBoundary.require_sdk()
-        return _SdkBoundary.compose(self.binding, self._image, self._entrypoint)
+        image = self._image_factory() if self._image_factory is not None else self._image
+        if self._function_environment is None:
+            return _SdkBoundary.compose(self.binding, image, self._entrypoint)
+        return _SdkBoundary.compose(
+            self.binding,
+            image,
+            self._entrypoint,
+            function_environment=self._function_environment.copy(),
+        )
 
     def submit(
         self,
@@ -609,6 +670,18 @@ class ModalSdkTransport:
         _execution_window(self.binding, invocation_deadline, self._clock)
         composition = self.compose()
         admission()
+        if self._expected_volume_id is None:
+            _SdkBoundary.run(
+                lambda: _SdkBoundary.submit(
+                    composition,
+                    self.binding,
+                    envelope_json,
+                    app_started=app_started,
+                    call_submitted=call_submitted,
+                    admission=admission,
+                )
+            )
+            return
         _SdkBoundary.run(
             lambda: _SdkBoundary.submit(
                 composition,
@@ -617,6 +690,7 @@ class ModalSdkTransport:
                 app_started=app_started,
                 call_submitted=call_submitted,
                 admission=admission,
+                expected_volume_id=self._expected_volume_id,
             )
         )
 

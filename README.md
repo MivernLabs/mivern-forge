@@ -25,8 +25,10 @@ Dataset bindings add field/split requirements, runtime metadata resolvers and in
 preparation through ordinary runner steps. Sharded Parquet inputs retain bounded
 batch access, while training requests vary the recipe without rewriting adapters.
 See [Dataset bindings](../../docs/forge-dataset-bindings.md). Modal execution of
-authored documents uses an explicit trusted application factory and executor-owned
-mounted storage; a YAML declaration itself grants no spending authority.
+authored documents supports a built-in YAML profile and executor-owned mounted
+storage, with no user-written controller factory. `--allow-modal` authorizes its
+exact launch configuration; YAML itself grants no spending authority. See
+[Modal configuration](../../docs/forge-modal-configuration.md).
 
 An optional Modal adapter adds journal-backed ownership, mounted operation workers
 and bounded receipt collection, with a whole-pipeline mounted host. It is validated

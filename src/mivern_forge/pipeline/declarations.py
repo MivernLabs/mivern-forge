@@ -343,6 +343,10 @@ class _Exporter:
         if self.registry_reference is not None:
             result["registry"] = self.registry_reference
         executor = self.pipeline.executor
+        from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
+
+        if isinstance(executor, ConfiguredModalExecutor):
+            result["executor"] = executor.declaration()
         if (
             executor is not None
             and type(executor).__module__ == "mivern_forge.adapters.execution.local"

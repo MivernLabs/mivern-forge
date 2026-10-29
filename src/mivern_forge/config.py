@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Literal
@@ -28,6 +29,7 @@ from mivern_forge.adapters.base import TrainingAdapter
 from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
 from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.datasets.contracts import DatasetRequirement
+from mivern_forge.execution.modal_profile import ModalProfile
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef
 from mivern_forge.pipeline.authoring import Pipeline, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
@@ -196,17 +198,55 @@ class _ExecutorSpec(_StrictSpec):
     concurrency: int = Field(default=1, ge=1)
     python: str | None = Field(default=None, min_length=1)
     config: dict[str, JsonValue] = Field(default_factory=dict)
+    profile: ModalProfile | None = None
+    deadline: datetime | None = None
+
+    @field_validator("profile", mode="before")
+    @classmethod
+    def profile_from_json(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return ModalProfile.model_validate_json(json.dumps(value, allow_nan=False))
+        return value
+
+    @field_validator("deadline", mode="before")
+    @classmethod
+    def aware_deadline(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if value is not None and (not isinstance(value, datetime) or value.utcoffset() is None):
+            raise ValueError("Modal deadline requires an absolute timezone-aware timestamp")
+        return value
 
     @model_validator(mode="after")
     def backend_configuration(self) -> _ExecutorSpec:
         if self.type == "local":
-            if {"python", "config"} & self.model_fields_set:
+            if {"python", "config", "profile", "deadline"} & self.model_fields_set:
                 raise ValueError("Local executor configuration supports only concurrency")
-        elif self.python is None or "concurrency" in self.model_fields_set:
+        elif "concurrency" in self.model_fields_set:
+            raise ValueError("Modal executor does not accept local concurrency")
+        elif self.profile is not None:
+            if self.deadline is None or {"python", "config"} & self.model_fields_set:
+                raise ValueError(
+                    "Built-in Modal requires profile and deadline, without factory fields"
+                )
+        elif self.python is None or self.deadline is not None or "profile" in self.model_fields_set:
             raise ValueError(
-                "Modal executor requires an explicit python factory and no local concurrency"
+                "Modal executor requires a profile and deadline or an explicit python factory"
             )
         return self
+
+    def declaration(self) -> dict[str, JsonValue]:
+        if self.type == "local":
+            return {"type": "local", "concurrency": self.concurrency}
+        if self.profile is None:
+            return {"type": "modal", "python": self.python, "config": self.config}
+        if self.deadline is None:
+            raise ValueError("Built-in Modal requires an absolute deadline")
+        return {
+            "type": "modal",
+            "profile": self.profile.model_dump(mode="json"),
+            "deadline": self.deadline.isoformat(),
+        }
 
 
 class _CallSpec(_StrictSpec):
@@ -285,12 +325,25 @@ class _PipelineSpec(_StrictSpec):
 
 
 class _PythonReferences:
-    def __init__(self, base_dir: Path, dependencies: Sequence[Path]) -> None:
+    def __init__(
+        self,
+        base_dir: Path,
+        dependencies: Sequence[Path],
+        *,
+        admit_python: Callable[[str], None] | None = None,
+        admit_dependency: Callable[[Path], None] | None = None,
+    ) -> None:
         self.base_dir = base_dir
         self.dependencies = dependencies
         self.modules: dict[Path, ModuleType] = {}
+        self.admit_python = admit_python
+        if admit_dependency is not None:
+            for dependency in dependencies:
+                admit_dependency(dependency)
 
     def load(self, reference: str) -> object:
+        if self.admit_python is not None:
+            self.admit_python(reference)
         target, separator, attribute = reference.rpartition(":")
         if not separator or not target or not attribute:
             raise ValueError(f"Expected an explicit Python module:attribute reference: {reference}")
@@ -344,6 +397,12 @@ def _load_adapters(
 def _load_executor(spec: _ExecutorSpec, references: _PythonReferences) -> ExecutionAdapter:
     if spec.type == "local":
         return LocalExecutor(concurrency=spec.concurrency)
+    if spec.profile is not None:
+        from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
+
+        if spec.deadline is None:
+            raise ValueError("Built-in Modal requires an absolute deadline")
+        return ConfiguredModalExecutor(spec.profile, deadline=spec.deadline)
     from mivern_forge.adapters.execution.modal import ModalExecutor
 
     factory = _require_callable(references.load(spec.python or ""), "Modal executor factory")
@@ -524,7 +583,12 @@ def load_pipeline(path: str | Path) -> Pipeline:
 
 
 def load_pipeline_document(
-    raw: object, *, base_dir: str | Path, execution_override: ExecutionAdapter | None = None
+    raw: object,
+    *,
+    base_dir: str | Path,
+    execution_override: ExecutionAdapter | None = None,
+    admit_python: Callable[[str], None] | None = None,
+    admit_dependency: Callable[[Path], None] | None = None,
 ) -> Pipeline:
     """Construct the same pipeline as YAML from an already parsed document.
 
@@ -536,11 +600,7 @@ def load_pipeline_document(
     base_dir = Path(base_dir).resolve()
     document = {
         **spec.model_dump(mode="json"),
-        "executor": (
-            {"type": "local", "concurrency": spec.executor.concurrency}
-            if spec.executor.type == "local"
-            else {"type": "modal", "python": spec.executor.python, "config": spec.executor.config}
-        ),
+        "executor": spec.executor.declaration(),
     }
     if spec.executor.type == "modal" and execution_override is None:
         # Only the local submission/admission factory is imported here. Operation
@@ -569,7 +629,9 @@ def load_pipeline_document(
             )
         )
     )
-    references = _PythonReferences(base_dir, dependencies)
+    references = _PythonReferences(
+        base_dir, dependencies, admit_python=admit_python, admit_dependency=admit_dependency
+    )
     adapters = _load_adapters(spec.adapters, references)
     registry: OperationRegistry | None = None
     if spec.registry is not None:
