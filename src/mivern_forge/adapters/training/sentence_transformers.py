@@ -7,12 +7,14 @@ import json
 import math
 import os
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
+from typing import Literal
+from uuid import uuid4
 
 from pandas import DataFrame
-from pydantic import JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from mivern_forge.adapters.base import (
     CallBinding,
@@ -21,6 +23,70 @@ from mivern_forge.adapters.base import (
     current_call_binding,
     current_task_context,
 )
+from mivern_forge.adapters.training.request import TrainingRequest
+from mivern_forge.datasets.contracts import DatasetRequirement, RoleRequirement
+from mivern_forge.datasets.table import DatasetInput
+
+
+class SentenceTransformersTrainConfig(BaseModel):
+    """Supported objectives and explicit optimizer settings for resolved training.
+
+    Hard-negative and triplet objectives consume one nonempty text negative per
+    example. List-valued negatives require a separate explicit preparation step;
+    this adapter never chooses or drops candidates implicitly.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
+
+    objective: Literal["mnrl", "mnrl_hard_negatives", "triplet"] = "mnrl"
+    epochs: float = Field(default=1.0, gt=0)
+    batch_size: int = Field(default=16, ge=2)
+    max_steps: int = -1
+    learning_rate: float = Field(default=5e-5, gt=0)
+    warmup_ratio: float = Field(default=0.0, ge=0, le=1)
+    seed: int = Field(default=42, ge=0)
+
+    @model_validator(mode="after")
+    def _valid_steps(self) -> SentenceTransformersTrainConfig:
+        if self.max_steps != -1 and self.max_steps <= 0:
+            raise ValueError("max_steps must be -1 or a positive integer")
+        return self
+
+
+def _train_config(recipe: Mapping[str, JsonValue] | BaseModel) -> SentenceTransformersTrainConfig:
+    raw = (
+        recipe.model_dump(mode="python", warnings="error")
+        if isinstance(recipe, BaseModel)
+        else dict(recipe)
+    )
+    return SentenceTransformersTrainConfig.model_validate(raw, strict=True)
+
+
+def _train_roles(config: SentenceTransformersTrainConfig) -> tuple[str, ...]:
+    if config.objective == "mnrl":
+        return ("query", "positive")
+    return ("query", "positive", "negative")
+
+
+def _training_rows(
+    dataset: DatasetInput, config: SentenceTransformersTrainConfig
+) -> Iterator[dict[str, str]]:
+    context = current_task_context()
+    roles = _train_roles(config)
+    for batch in dataset.scan(columns=roles, batch_size=1024):
+        context.check_cancelled()
+        for raw in batch.to_pylist():
+            row: object = raw
+            if not isinstance(row, dict):
+                raise ValueError("Training requires named dataset fields")
+            values: dict[str, str] = {}
+            for role in roles:
+                value = row.get(role)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"Training role {role!r} requires nonempty text")
+                values["anchor" if role == "query" else role] = value
+            yield values
+
 
 MAX_MODEL_FILES = 64
 MAX_MODEL_BYTES = 256 * 1024 * 1024
@@ -315,9 +381,17 @@ class SentenceTransformersAdapter(TrainingAdapter):
         return {"revision": self.revision, "device": self.device}
 
     def bind(self, method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding:
-        if method != "fine_tune":
+        if method == "train":
+            if set(arguments) - {"recipe"}:
+                raise ValueError("Unsupported train argument")
+            recipe = arguments.get("recipe", {})
+            if not isinstance(recipe, dict):
+                raise ValueError("Training recipe must be an object")
+            values: dict[str, JsonValue] = {"recipe": _train_config(recipe).model_dump(mode="json")}
+        elif method == "fine_tune":
+            values = _training_arguments(arguments)
+        else:
             raise ValueError(f"Unsupported SentenceTransformersAdapter operation: {method}")
-        values = _training_arguments(arguments)
         model = Path(self.model)
         if not model.is_absolute():
             model = base_dir / model
@@ -327,6 +401,114 @@ class SentenceTransformersAdapter(TrainingAdapter):
             {"model": _model_inventory(model), "training": values},
             {"model": str(model)},
         )
+
+    def requirements(
+        self, method: str, arguments: Mapping[str, JsonValue]
+    ) -> dict[str, DatasetRequirement]:
+        """Derive semantic roles from the selected objective, independent of physical columns."""
+        if method != "train":
+            return {}
+        recipe = arguments.get("recipe", {})
+        if not isinstance(recipe, dict):
+            raise ValueError("Training recipe must be an object")
+        config = _train_config(recipe)
+        return {
+            "dataset": DatasetRequirement(
+                roles={role: RoleRequirement(kind="text") for role in _train_roles(config)}
+            )
+        }
+
+    def train(self, request: TrainingRequest) -> ModelExport:
+        """Train resolved semantic roles without modifying the source dataset.
+
+        Data is validated and streamed into task-private Arrow shards before model
+        loading. Cancellation is cooperative at scan batches and around training;
+        an active native optimization call is not forcibly interrupted.
+        """
+        if not isinstance(request, TrainingRequest) or not isinstance(
+            request.dataset, DatasetInput
+        ):
+            raise ValueError("train requires a TrainingRequest with a resolved DatasetInput")
+        dataset = request.dataset
+        config = _train_config(request.recipe)
+        context = current_task_context()
+        binding = current_call_binding()
+        context.check_cancelled()
+        rows = sum(1 for _ in _training_rows(dataset, config))
+        minimum = 1 if config.objective == "triplet" else 2
+        if rows < minimum:
+            raise ValueError(
+                f"Training objective {config.objective!r} requires at least {minimum} rows"
+            )
+        placement = binding.placement.get("model")
+        if not isinstance(placement, str):
+            raise ValueError("Training model placement is missing")
+        model_input = context.workdir / "model-input"
+        model_input.mkdir(parents=True, exist_ok=False)
+        values: dict[str, JsonValue] = {"recipe": config.model_dump(mode="json")}
+        semantic: dict[str, JsonValue] = {
+            "model": _model_inventory(Path(placement), model_input),
+            "training": values,
+        }
+        if semantic != context.semantic_parameters.get("binding"):
+            raise ValueError("Training model or recipe differ from their bound pins")
+        context.check_cancelled()
+        try:
+            from datasets import Dataset
+            from sentence_transformers import (
+                SentenceTransformer,
+                SentenceTransformerTrainer,
+                SentenceTransformerTrainingArguments,
+                losses,
+            )
+        except ModuleNotFoundError as error:
+            raise ImportError(
+                "SentenceTransformersAdapter requires the optional training dependencies "
+                "(sentence-transformers, datasets, transformers, torch, accelerate)"
+            ) from error
+
+        def generate() -> Iterator[dict[str, str]]:
+            yield from _training_rows(dataset, config)
+
+        training_data = Dataset.from_generator(
+            generate,
+            cache_dir=str(context.workdir / "dataset-cache"),
+            keep_in_memory=False,
+            fingerprint=uuid4().hex,
+        )
+        if len(training_data) != rows:
+            raise ValueError("Training dataset row count changed while staging examples")
+        context.check_cancelled()
+        context.log(f"Training {rows} local examples with {config.objective} on {self.device}")
+        model = SentenceTransformer(
+            str(model_input), device=self.device, local_files_only=True, trust_remote_code=False
+        )
+        training_arguments = SentenceTransformerTrainingArguments(
+            output_dir=str(context.workdir / "trainer"),
+            num_train_epochs=config.epochs,
+            per_device_train_batch_size=config.batch_size,
+            max_steps=config.max_steps,
+            learning_rate=config.learning_rate,
+            warmup_ratio=config.warmup_ratio,
+            seed=config.seed,
+            save_strategy="no",
+            report_to=[],
+            push_to_hub=False,
+            use_cpu=self.device == "cpu",
+        )
+        loss = (
+            losses.TripletLoss(model)
+            if config.objective == "triplet"
+            else losses.MultipleNegativesRankingLoss(model)
+        )
+        trainer = SentenceTransformerTrainer(
+            model=model, args=training_arguments, train_dataset=training_data, loss=loss
+        )
+        trainer.train(resume_from_checkpoint=False)
+        context.check_cancelled()
+        export = context.workdir / "model-export"
+        model.save_pretrained(str(export), safe_serialization=True)
+        return ModelExport(export)
 
     def fine_tune(
         self,

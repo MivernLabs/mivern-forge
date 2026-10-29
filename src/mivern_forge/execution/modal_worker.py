@@ -15,6 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Generic
 
+from pydantic import JsonValue
+
 from mivern_forge.execution._modal_contracts import (
     ModalBinding,
     WorkerEnvelope,
@@ -27,6 +29,12 @@ from mivern_forge.execution._modal_contracts import (
     validate_receipt,
 )
 from mivern_forge.execution._persistence import PersistenceUncertain
+from mivern_forge.execution.authored import (
+    AuthoredDocument,
+    AuthoredInvocation,
+    AuthoredPipelineAdapter,
+    AuthoredResult,
+)
 from mivern_forge.execution.invocations import (
     InvocationCancelled,
     InvocationContext,
@@ -48,7 +56,14 @@ from mivern_forge.execution.tasks import (
     TaskInvocation,
     TaskResult,
 )
-from mivern_forge.pipeline.artifacts import ArtifactDraft, ArtifactIdentity, ArtifactRef, Producer
+from mivern_forge.pipeline.artifacts import (
+    ArtifactDraft,
+    ArtifactIdentity,
+    ArtifactRef,
+    ContractRegistry,
+    Producer,
+)
+from mivern_forge.pipeline.authoring import Pipeline
 from mivern_forge.pipeline.checkpoint_publication import CheckpointLimits
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.runner import LocalRunner
@@ -395,6 +410,60 @@ def run_mounted_pipeline(
         registry=registry,
         request_model=PipelineInvocation,
         result_model=PipelineResult,
+        base_dir=lambda request: request.action.document.base_dir,
+        make_worker=make_worker,
+        volume=volume,
+        admit_request=admit_request,
+        checkpoint_limits=checkpoint_limits,
+        clock=clock,
+    )
+
+
+def run_mounted_authored_pipeline(
+    envelope_json: str,
+    *,
+    binding: ModalBinding,
+    profile_key: str,
+    code_sha256: str,
+    load_pipeline: Callable[[dict[str, JsonValue], Path], Pipeline],
+    admit_document: Callable[[AuthoredDocument], None],
+    volume: VolumeIO,
+    checkpoint_limits: CheckpointLimits | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> str:
+    """Compile an admitted frontend document within the shared mounted claim/receipt lifecycle.
+
+    The trusted application must admit every code reference and resource parameter
+    before importing or resolving it. No source transfer, remote import discovery,
+    laptop resource binding or independent storage lifecycle is introduced.
+    """
+    if binding.limits.max_control_bytes != MAX_PIPELINE_BYTES:
+        raise ValueError("Mounted pipeline host requires the full 1 MiB control-record allocation")
+    if len(binding.model_dump_json(warnings="error").encode("utf-8")) > MAX_PIPELINE_BINDING_BYTES:
+        raise ValueError("Mounted pipeline binding exceeds its 32 KiB metadata allocation")
+
+    def make_worker(runner: LocalRunner) -> _MountedWorker[AuthoredInvocation, AuthoredResult]:
+        adapter = AuthoredPipelineAdapter(
+            runner=runner,
+            profile_key=profile_key,
+            code_sha256=code_sha256,
+            load_pipeline=load_pipeline,
+            admit_document=admit_document,
+        )
+        return _MountedWorker(adapter.worker_key, adapter.worker, adapter.verify_result)
+
+    def admit_request(request: AuthoredInvocation) -> None:
+        document = AuthoredDocument.model_validate_json(request.action.document.model_dump_json())
+        admit_document(document)
+        if document != request.action.document:
+            raise ValueError("Application admission mutated the authored document")
+
+    return _run_mounted_invocation(
+        envelope_json,
+        binding=binding,
+        registry=OperationRegistry(ContractRegistry()),
+        request_model=AuthoredInvocation,
+        result_model=AuthoredResult,
         base_dir=lambda request: request.action.document.base_dir,
         make_worker=make_worker,
         volume=volume,

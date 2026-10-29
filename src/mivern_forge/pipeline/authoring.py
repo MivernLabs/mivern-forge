@@ -14,6 +14,9 @@ from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
 from mivern_forge.adapters import base as adapter_code
 from mivern_forge.adapters.base import Adapter, CallBinding, task_context
+from mivern_forge.datasets import contracts as dataset_contracts
+from mivern_forge.datasets import table as dataset_table
+from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline import callables as callable_code
 from mivern_forge.pipeline import values
 from mivern_forge.pipeline.artifacts import (
@@ -21,6 +24,7 @@ from mivern_forge.pipeline.artifacts import (
     ArtifactRef,
     ContractRegistry,
     Record,
+    canonical_bytes,
     digest,
 )
 from mivern_forge.pipeline.callables import code_fingerprint, verify_loaded_sources
@@ -69,6 +73,7 @@ class Step:
     replay_safe: bool = False
     _loaded_paths: tuple[Path, ...] = field(init=False, repr=False, default=())
     _loaded_identity: str = field(init=False, repr=False, default="")
+    _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.operation, Operation):
@@ -105,6 +110,12 @@ def _source_paths(
         Path(values.__file__),
         Path(adapter_code.__file__),
         Path(callable_code.__file__),
+        Path(dataset_contracts.__file__),
+        Path(dataset_table.__file__),
+        Path(__file__).with_name("bindings.py"),
+        Path(__file__).with_name("lowering.py"),
+        Path(__file__).with_name("dataset_operations.py"),
+        Path(adapter_code.__file__).parent / "training" / "request.py",
         Path(source),
     ]
     owner = getattr(function, "__self__", None)
@@ -118,6 +129,13 @@ def _source_paths(
         if owner_source is None:
             raise ValueError("Adapter classes must have an inspectable Python source file")
         paths.append(Path(owner_source))
+        for parent in type(owner).__mro__[1:]:
+            try:
+                parent_source = inspect.getsourcefile(parent)
+            except TypeError:
+                continue
+            if parent_source is not None:
+                paths.append(Path(parent_source))
     paths.extend(dependencies)
     return tuple(dict.fromkeys(path.resolve() for path in paths))
 
@@ -165,6 +183,10 @@ def _call_state(function: Callable[..., object]) -> dict[str, JsonValue]:
 
 
 def _typed_argument(value: object, annotation: object) -> object:
+    if annotation is DatasetInput and not isinstance(value, DatasetInput):
+        return _dataset_input(value)
+    if isinstance(value, DatasetInput) and value_kind(annotation) == "dataframe":
+        return value.to_pandas()
     if annotation in (inspect.Signature.empty, Any, object):
         return value
     if value_kind(annotation) != "json":
@@ -172,6 +194,16 @@ def _typed_argument(value: object, annotation: object) -> object:
             raise ValueError("An artifact value does not match its function annotation")
         return value
     return TypeAdapter(annotation).validate_python(value)
+
+
+def _dataset_input(value: object) -> DatasetInput:
+    if isinstance(value, DatasetInput):
+        return value
+    import pandas as pd
+
+    if not isinstance(value, pd.DataFrame):
+        raise ValueError("Dataset bindings require a table or DataFrame artifact")
+    return DatasetInput.from_dataframe(value)
 
 
 def _json_argument(value: object, annotation: object) -> JsonValue:
@@ -197,7 +229,8 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         raise ValueError("Step functions require explicit keyword-compatible parameters")
     hints = get_type_hints(function)
     output_kind = value_kind(hints.get("return", inspect.Signature.empty))
-    signature.bind(**dict(step.inputs))
+    auxiliary = set(step._dataset_checks.values())
+    signature.bind(**{name: value for name, value in step.inputs.items() if name not in auxiliary})
     paths = _source_paths(function, step.code_dependencies)
     if paths != step._loaded_paths or code_identity(*paths) != step._loaded_identity:
         raise ValueError("Python source changed since constructing the step; reload it")
@@ -213,6 +246,8 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
     packages = (*step.packages, *(adapter.packages if adapter is not None else ()))
     if output_kind == "dataframe" or "dataframe" in input_kinds.values():
         packages = (*packages, "pandas", "pyarrow")
+    if output_kind == "table" or "table" in input_kinds.values():
+        packages = (*packages, "pyarrow")
     environment = environment_identity("mivern-forge", "pydantic", *packages)
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
@@ -258,10 +293,26 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
             name: _typed_argument(value, hints.get(name, object))
             for name, value in binding.arguments.items()
         }
+        evidence: dict[str, JsonValue] = {}
         for port, kind in input_kinds.items():
-            kwargs[port] = _typed_argument(
-                load_value(context.inputs[port], kind), hints.get(port, object)
-            )
+            if port in auxiliary:
+                continue
+            loaded = load_value(context.inputs[port], kind)
+            if port in step._dataset_checks:
+                report = load_value(context.inputs[step._dataset_checks[port]], "json")
+                if not isinstance(report, dict) or not isinstance(report.get("fields"), dict):
+                    raise ValueError("Dataset validation evidence is malformed")
+                fields = report["fields"]
+                if any(not isinstance(value, str) for value in fields.values()):
+                    raise ValueError("Dataset validation mapping is malformed")
+                dataset = _dataset_input(loaded)
+                loaded = dataset.select({name: str(value) for name, value in fields.items()})
+                evidence[port] = report
+            annotation = hints.get(port, object)
+            if kind == "json" and annotation not in (object, Any, inspect.Signature.empty):
+                kwargs[port] = TypeAdapter(annotation).validate_json(canonical_bytes(loaded))
+            else:
+                kwargs[port] = _typed_argument(loaded, annotation)
         with task_context(context, binding):
             returned = function(**kwargs)
         annotation = hints.get("return", object)
@@ -270,9 +321,14 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
             if output_kind == "json"
             else _typed_argument(returned, annotation)
         )
-        return {
-            "result": dump_value(returned, output_kind, context.workdir / "result", context.workdir)
-        }
+        draft = dump_value(returned, output_kind, context.workdir / "result", context.workdir)
+        if evidence:
+            draft = draft.model_copy(
+                update={
+                    "provenance": {**draft.provenance, "mivern.forge.input_checks/v1": evidence}
+                }
+            )
+        return {"result": draft}
 
     return Operation(
         name=name,
@@ -306,10 +362,25 @@ class ArtifactValue:
 
 
 @dataclass(frozen=True)
-class StepResult:
-    outputs: Mapping[str, ArtifactValue]
+class RemoteArtifactValue:
+    """Remote verification yields a reference, never a laptop view of a mounted path."""
 
-    def _only(self) -> ArtifactValue:
+    ref: ArtifactRef
+
+    @property
+    def path(self) -> Path:
+        raise ValueError("Remote artifacts require executor-side access or an explicit transfer")
+
+    @property
+    def value(self) -> object:
+        raise ValueError("Remote artifacts require executor-side access or an explicit transfer")
+
+
+@dataclass(frozen=True)
+class StepResult:
+    outputs: Mapping[str, ArtifactValue | RemoteArtifactValue]
+
+    def _only(self) -> ArtifactValue | RemoteArtifactValue:
         if len(self.outputs) != 1:
             raise ValueError("Select a named result for a multi-output operation")
         return next(iter(self.outputs.values()))
@@ -366,19 +437,31 @@ class Pipeline:
         base_dir: str | Path | None = None,
         executor: ExecutionAdapter | None = None,
         registry: OperationRegistry | None = None,
+        document: Mapping[str, JsonValue] | None = None,
     ) -> None:
         self.name = name
         self.steps = tuple(steps)
         self.base_dir = Path(base_dir or Path.cwd()).resolve()
         self.executor = executor
         self.registry = registry
+        self.document = copy.deepcopy(dict(document)) if document is not None else None
+        self._execution_overridden = False
+
+    def to_document(self) -> dict[str, JsonValue]:
+        """Export explicit code references/configuration without compiling or reading data."""
+        from mivern_forge.pipeline.declarations import export_pipeline
+
+        return export_pipeline(self)
 
     def _compile(self) -> tuple[PipelineSpec, OperationRegistry]:
-        if not self.steps or len({step.name for step in self.steps}) != len(self.steps):
+        from mivern_forge.pipeline.lowering import lower_steps
+
+        steps = lower_steps(self.steps)
+        if not steps or len({step.name for step in steps}) != len(steps):
             raise ValueError("A pipeline requires uniquely named steps")
-        if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", step.name) for step in self.steps):
+        if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", step.name) for step in steps):
             raise ValueError("Invalid pipeline step name")
-        members = set(self.steps)
+        members = set(steps)
         registry = (
             self.registry.copy()
             if self.registry is not None
@@ -386,7 +469,7 @@ class Pipeline:
         )
         values.register_value_contracts(registry.contracts)
         operations: dict[Step, Operation] = {}
-        pending = list(self.steps)
+        pending = list(steps)
         while pending:
             progressed = False
             for step in tuple(pending):
@@ -434,16 +517,17 @@ class Pipeline:
             if not progressed:
                 raise ValueError("Pipeline has a dependency cycle")
         specifications: dict[str, StepSpec] = {}
-        for step in self.steps:
+        for step in steps:
             references: dict[str, str | ArtifactRef] = {}
             literal: dict[str, JsonValue] = {}
+            hints = {} if isinstance(step.operation, Operation) else get_type_hints(step.operation)
             for name, value in step.inputs.items():
                 if isinstance(value, StepOutput):
                     references[name] = f"step://{value.step.name}/{value.port}"
                 elif isinstance(value, ArtifactRef):
                     references[name] = value
                 else:
-                    literal[name] = json_value(value)
+                    literal[name] = _json_argument(value, hints.get(name, object))
             if isinstance(step.operation, Operation):
                 if literal:
                     raise ValueError("Registered operations take literal values through params")
@@ -462,6 +546,11 @@ class Pipeline:
         ), registry
 
     def plan(self, workspace: str | Path = ".forge") -> CompiledPlan:
+        if self.executor is not None:
+            return self.executor.plan(self, workspace=workspace)
+        return self._plan_local(workspace)
+
+    def _plan_local(self, workspace: str | Path = ".forge") -> CompiledPlan:
         spec, registry = self._compile()
         runner = LocalRunner(workspace, registry)
         from mivern_forge.pipeline.planning import compile_pipeline_spec

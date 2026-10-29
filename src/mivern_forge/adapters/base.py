@@ -8,11 +8,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import JsonValue
 
 from mivern_forge.pipeline.operations import TaskContext
+
+if TYPE_CHECKING:
+    from mivern_forge.adapters.training.request import TrainingRequest
+    from mivern_forge.datasets.contracts import DatasetRequirement
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,16 @@ class Adapter(ABC):
         """Resolve external inputs before execution; semantic fields exclude placement."""
         return CallBinding(dict(arguments), dict(arguments))
 
+    def requirements(
+        self, method: str, arguments: Mapping[str, JsonValue]
+    ) -> dict[str, DatasetRequirement]:
+        """Declare dataset requirements for this configured call, without reading data."""
+        return {}
+
+    def declaration(self) -> dict[str, JsonValue]:
+        """Provide an explicit factory/config for transporting a custom integration."""
+        raise ValueError("Custom remote adapters must declare their public factory and config")
+
 
 class DatasetAdapter(Adapter, ABC):
     """A dataset integration declares its value representation and reusable methods."""
@@ -61,6 +75,10 @@ class TrainingAdapter(Adapter, ABC):
     @abstractmethod
     def model_capability(self) -> str:
         """Capability of the models produced by this trainer."""
+
+    def train(self, request: TrainingRequest) -> ModelExport:
+        """Execute a resolved request; family integrations opt into this workflow."""
+        raise NotImplementedError("This training integration does not implement train requests")
 
 
 _CONTEXT: ContextVar[TaskContext | None] = ContextVar("forge_task_context", default=None)

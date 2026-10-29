@@ -11,6 +11,7 @@ import importlib
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import json
 import re
 import sys
 import threading
@@ -23,9 +24,13 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 from yaml.nodes import MappingNode
 
-from mivern_forge.adapters.execution import LocalExecutor
-from mivern_forge.pipeline.artifacts import NAME
+from mivern_forge.adapters.base import TrainingAdapter
+from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
+from mivern_forge.adapters.training.request import TrainingRequest
+from mivern_forge.datasets.contracts import DatasetRequirement
+from mivern_forge.pipeline.artifacts import NAME, ArtifactRef
 from mivern_forge.pipeline.authoring import Pipeline, Step
+from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import step_reference
 
@@ -175,7 +180,7 @@ class _PythonSpec(_StrictSpec):
 
 
 class _AdapterSpec(_StrictSpec):
-    type: Literal["pandas", "sentence_transformers"] | None = None
+    type: Literal["pandas", "parquet", "sentence_transformers"] | None = None
     python: str | None = Field(default=None, min_length=1)
     config: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -187,8 +192,68 @@ class _AdapterSpec(_StrictSpec):
 
 
 class _ExecutorSpec(_StrictSpec):
-    type: Literal["local"] = "local"
+    type: Literal["local", "modal"] = "local"
     concurrency: int = Field(default=1, ge=1)
+    python: str | None = Field(default=None, min_length=1)
+    config: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def backend_configuration(self) -> _ExecutorSpec:
+        if self.type == "local":
+            if {"python", "config"} & self.model_fields_set:
+                raise ValueError("Local executor configuration supports only concurrency")
+        elif self.python is None or "concurrency" in self.model_fields_set:
+            raise ValueError(
+                "Modal executor requires an explicit python factory and no local concurrency"
+            )
+        return self
+
+
+class _CallSpec(_StrictSpec):
+    operation: str | _PythonSpec
+    inputs: dict[str, JsonValue] = Field(default_factory=dict)
+    input_name: str = Field(default="dataset", min_length=1)
+    cache: Literal["reuse", "never"] | None = None
+    replay_safe: bool = False
+    code_dependencies: list[str] = Field(default_factory=list)
+    packages: list[str] = Field(default_factory=list)
+
+
+class _ResolverSpec(_StrictSpec):
+    python: str | None = Field(default=None, min_length=1)
+    operation: str | _PythonSpec | None = None
+    inputs: dict[str, JsonValue] = Field(default_factory=dict)
+    input_name: str = Field(default="info", min_length=1)
+    cache: Literal["reuse", "never"] | None = None
+    replay_safe: bool = False
+    code_dependencies: list[str] = Field(default_factory=list)
+    packages: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def one_implementation(self) -> _ResolverSpec:
+        if (self.python is None) == (self.operation is None):
+            raise ValueError("A field resolver requires exactly one of python or operation")
+        return self
+
+
+class _FieldsSpec(_StrictSpec):
+    resolve: _ResolverSpec
+
+
+class _DatasetSpec(_StrictSpec):
+    source: JsonValue = Field(alias="from")
+    fields: dict[str, str] | str | _FieldsSpec | None = None
+    prepare: list[_CallSpec] = Field(default_factory=list)
+    requirement: dict[str, JsonValue] | None = None
+
+
+class _MetadataSpec(_StrictSpec):
+    metadata_of: JsonValue
+
+
+class _TrainingRequestSpec(_StrictSpec):
+    dataset: JsonValue
+    recipe: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class _StepSpec(_StrictSpec):
@@ -196,6 +261,7 @@ class _StepSpec(_StrictSpec):
     inputs: dict[str, JsonValue] = Field(default_factory=dict)
     needs: list[str] = Field(default_factory=list)
     params: dict[str, JsonValue] | None = None
+    replay_safe: bool = False
     cache: Literal["reuse", "never"] | None = None
     code_dependencies: list[str] = Field(default_factory=list)
     packages: list[str] = Field(default_factory=list)
@@ -261,6 +327,7 @@ def _load_adapters(
 ) -> dict[str, object]:
     builtin_references = {
         "pandas": "mivern_forge.adapters.datasets:PandasAdapter",
+        "parquet": "mivern_forge.adapters.datasets.parquet:ParquetAdapter",
         "sentence_transformers": "mivern_forge.adapters.training:SentenceTransformersAdapter",
     }
     adapters: dict[str, object] = {}
@@ -272,6 +339,18 @@ def _load_adapters(
         except TypeError as error:
             raise ValueError(f"Invalid configuration for adapter {name}: {error}") from error
     return adapters
+
+
+def _load_executor(spec: _ExecutorSpec, references: _PythonReferences) -> ExecutionAdapter:
+    if spec.type == "local":
+        return LocalExecutor(concurrency=spec.concurrency)
+    from mivern_forge.adapters.execution.modal import ModalExecutor
+
+    factory = _require_callable(references.load(spec.python or ""), "Modal executor factory")
+    executor = factory(**spec.config)
+    if not isinstance(executor, ModalExecutor):
+        raise ValueError("A Modal executor factory must return a ModalExecutor")
+    return executor
 
 
 def _resolve_operation(
@@ -298,7 +377,7 @@ def _resolve_operation(
     )
 
 
-def _resolve_input(value: JsonValue, steps: Mapping[str, Step]) -> object:
+def _step_input(value: JsonValue, steps: Mapping[str, Step]) -> object:
     if not isinstance(value, str) or not value.startswith("step:"):
         return value
     name, output = step_reference(value)
@@ -308,6 +387,123 @@ def _resolve_input(value: JsonValue, steps: Mapping[str, Step]) -> object:
         return steps[name].outputs[output]
     except KeyError as error:
         raise ValueError(f"Unknown step output: {value}") from error
+
+
+class _InputReferences:
+    """Interpret explicit input declarations, leaving ordinary JSON objects alone."""
+
+    def __init__(
+        self,
+        steps: Mapping[str, Step],
+        adapters: Mapping[str, object],
+        registry: OperationRegistry | None,
+        references: _PythonReferences,
+    ) -> None:
+        self.steps = steps
+        self.adapters = adapters
+        self.registry = registry
+        self.references = references
+
+    def resolve(self, value: JsonValue, *, dataset: bool = False) -> object:
+        if isinstance(value, dict):
+            if set(value) == {"artifact"}:
+                return ArtifactRef.model_validate(value["artifact"])
+            if set(value) == {"metadata_of"}:
+                spec = _MetadataSpec.model_validate(value)
+                return DatasetMetadata(self.resolve(spec.metadata_of, dataset=True))
+            is_binding = "from" in value and (
+                dataset or bool({"fields", "prepare", "requirement"} & value.keys())
+            )
+            if is_binding:
+                return self.dataset(_DatasetSpec.model_validate(value))
+            if (
+                dataset
+                and {"artifact_id", "manifest_sha256", "kind", "contract", "path"} <= value.keys()
+            ):
+                return ArtifactRef.model_validate(value)
+        return _step_input(value, self.steps)
+
+    def _callable(self, spec: str | _PythonSpec) -> Callable[..., object]:
+        operation = _resolve_operation(spec, self.adapters, self.registry, self.references)
+        if isinstance(operation, Operation):
+            raise ValueError("Dataset preparation and resolvers require callable operations")
+        return operation
+
+    def _inputs(self, inputs: Mapping[str, JsonValue]) -> dict[str, object]:
+        return {name: self.resolve(value) for name, value in inputs.items()}
+
+    def _paths(self, paths: Sequence[str]) -> tuple[Path, ...]:
+        return tuple((self.references.base_dir / item).resolve() for item in paths)
+
+    def dataset(self, spec: _DatasetSpec) -> DatasetBinding:
+        fields: object = spec.fields
+        if isinstance(spec.fields, _FieldsSpec):
+            resolver = spec.fields.resolve
+            operation = resolver.operation or _PythonSpec(python=resolver.python or "")
+            fields = Resolve(
+                self._callable(operation),
+                inputs=self._inputs(resolver.inputs),
+                input_name=resolver.input_name,
+                code_dependencies=self._paths(resolver.code_dependencies),
+                packages=tuple(resolver.packages),
+                cache=resolver.cache,
+                replay_safe=resolver.replay_safe,
+            )
+        elif isinstance(spec.fields, str):
+            if not spec.fields.startswith("step:"):
+                raise ValueError("Dataset fields must be a mapping, resolver or step reference")
+            fields = _step_input(spec.fields, self.steps)
+        requirement = (
+            DatasetRequirement.model_validate_json(json.dumps(spec.requirement), strict=True)
+            if spec.requirement is not None
+            else None
+        )
+        preparation = tuple(
+            Preparation(
+                self._callable(item.operation),
+                inputs=self._inputs(item.inputs),
+                input_name=item.input_name,
+                code_dependencies=self._paths(item.code_dependencies),
+                packages=tuple(item.packages),
+                cache=item.cache,
+                replay_safe=item.replay_safe,
+            )
+            for item in spec.prepare
+        )
+        return DatasetBinding(
+            source=self.resolve(spec.source, dataset=True),
+            fields=fields,
+            prepare=preparation,
+            requirement=requirement,
+        )
+
+    def training(self, value: JsonValue) -> TrainingRequest:
+        spec = _TrainingRequestSpec.model_validate(value)
+        return TrainingRequest(dataset=self.resolve(spec.dataset, dataset=True), recipe=spec.recipe)
+
+
+def _nested_code_dependencies(value: JsonValue, *, training_request: bool = False) -> list[str]:
+    """Find dependencies only in reserved dataset-binding declarations."""
+    if not isinstance(value, dict):
+        return []
+    if set(value) == {"metadata_of"}:
+        return _nested_code_dependencies(value["metadata_of"])
+    if training_request and "dataset" in value and set(value) <= {"dataset", "recipe"}:
+        return _nested_code_dependencies(value["dataset"])
+    if "from" not in value or not ({"fields", "prepare", "requirement"} & value.keys()):
+        return []
+    spec = _DatasetSpec.model_validate(value)
+    dependencies: list[str] = []
+    for preparation in spec.prepare:
+        dependencies.extend(preparation.code_dependencies)
+        for nested in preparation.inputs.values():
+            dependencies.extend(_nested_code_dependencies(nested))
+    if isinstance(spec.fields, _FieldsSpec):
+        resolver = spec.fields.resolve
+        dependencies.extend(resolver.code_dependencies)
+        for nested in resolver.inputs.values():
+            dependencies.extend(_nested_code_dependencies(nested))
+    return dependencies
 
 
 def load_pipeline(path: str | Path) -> Pipeline:
@@ -324,13 +520,53 @@ def load_pipeline(path: str | Path) -> Pipeline:
         raw: object = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
     except yaml.YAMLError as error:
         raise ValueError(f"Invalid Forge pipeline YAML: {error}") from error
+    return load_pipeline_document(raw, base_dir=path.parent)
+
+
+def load_pipeline_document(
+    raw: object, *, base_dir: str | Path, execution_override: ExecutionAdapter | None = None
+) -> Pipeline:
+    """Construct the same pipeline as YAML from an already parsed document.
+
+    Local Python references and declared dependencies resolve against ``base_dir``.
+    This does not read a YAML file or execute operations. Explicit references still
+    import trusted application code and may construct declared adapters.
+    """
     spec = _PipelineSpec.model_validate(raw)
-    base_dir = path.parent
+    base_dir = Path(base_dir).resolve()
+    document = {
+        **spec.model_dump(mode="json"),
+        "executor": (
+            {"type": "local", "concurrency": spec.executor.concurrency}
+            if spec.executor.type == "local"
+            else {"type": "modal", "python": spec.executor.python, "config": spec.executor.config}
+        ),
+    }
+    if spec.executor.type == "modal" and execution_override is None:
+        # Only the local submission/admission factory is imported here. Operation
+        # code, helpers and data may exist exclusively in the reviewed worker image.
+        executor = _load_executor(spec.executor, _PythonReferences(base_dir, ()))
+        return Pipeline(spec.name, (), base_dir=base_dir, executor=executor, document=document)
     dependencies = tuple(
         dict.fromkeys(
             (base_dir / item).resolve()
             for step in spec.steps.values()
-            for item in step.code_dependencies
+            for item in (
+                *step.code_dependencies,
+                *(
+                    dependency
+                    for port, value in step.inputs.items()
+                    for dependency in _nested_code_dependencies(
+                        value,
+                        training_request=(
+                            port == "request"
+                            and isinstance(step.operation, str)
+                            and step.operation.rpartition(".")[0] in spec.adapters
+                            and step.operation.rpartition(".")[2] == "train"
+                        ),
+                    )
+                ),
+            )
         )
     )
     references = _PythonReferences(base_dir, dependencies)
@@ -352,21 +588,34 @@ def load_pipeline(path: str | Path) -> Pipeline:
             operation,
             params=step.params or {},
             cache=step.cache,
+            replay_safe=step.replay_safe,
             code_dependencies=tuple((base_dir / item).resolve() for item in step.code_dependencies),
             packages=tuple(step.packages),
         )
+    inputs = _InputReferences(steps, adapters, registry, references)
     for name, step in spec.steps.items():
         unknown = set(step.needs) - steps.keys()
         if unknown:
             raise ValueError(f"Unknown ordering dependencies for {name}: {sorted(unknown)}")
+        operation = steps[name].operation
+        owner = getattr(operation, "__self__", None)
+        is_training = (
+            isinstance(owner, TrainingAdapter) and getattr(operation, "__name__", None) == "train"
+        )
         steps[name].inputs = {
-            port: _resolve_input(value, steps) for port, value in step.inputs.items()
+            port: inputs.training(value)
+            if is_training and port == "request"
+            else inputs.resolve(value)
+            for port, value in step.inputs.items()
         }
         steps[name].needs = tuple(steps[dependency] for dependency in step.needs)
-    return Pipeline(
+    pipeline = Pipeline(
         spec.name,
         tuple(steps.values()),
         base_dir=base_dir,
-        executor=LocalExecutor(concurrency=spec.executor.concurrency),
+        executor=execution_override or _load_executor(spec.executor, references),
         registry=registry,
+        document=document,
     )
+    pipeline._execution_overridden = execution_override is not None
+    return pipeline

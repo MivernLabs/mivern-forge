@@ -311,6 +311,82 @@ def _check_native_outputs(completion: StepCompletion) -> None:
         raise ValueError("Pipeline step outputs must share one native publication attempt")
 
 
+def validate_prepared_pipeline(document: PipelineDocument, prepared: PreparedPipeline) -> None:
+    """Check preparation structure without resource reads or a local operation registry.
+
+    This establishes consistency with the declared graph, not authority for its
+    implementation pins. A trusted worker still compiles the exact document and
+    compares the entire preparation before executing or verifying bodies.
+    """
+    _check_followup_capacity(document, prepared)
+    if prepared.document_sha256 != document.key:
+        raise ValueError("Prepared pipeline does not match its document")
+    if set(document.spec.steps) != {step.step for step in prepared.steps}:
+        raise ValueError("Prepared pipeline does not contain the exact document step set")
+    seen: dict[str, PipelineStepSnapshot] = {}
+    for step in prepared.steps:
+        _check_step_evidence_capacity(step.step, step.operation.outputs)
+        declaration = document.spec.steps[step.step]
+        if (
+            declaration.operation != step.operation.operation
+            or declaration.executor != "local"
+            or step.funded
+            or set(declaration.inputs) != set(step.operation.inputs)
+        ):
+            raise ValueError("Prepared pipeline has unexpected operation or input declarations")
+        dependencies = set(declaration.needs)
+        for name, value in declaration.inputs.items():
+            if isinstance(value, str):
+                producer, output = step_reference(value)
+                dependencies.add(producer)
+                if producer not in seen or output not in seen[producer].operation.outputs:
+                    raise ValueError("Prepared pipeline has an invalid artifact dependency")
+                source = seen[producer].operation.outputs[output]
+                actual = (source.kind, source.contract)
+            else:
+                actual = (value.kind, value.contract)
+            port = step.operation.inputs[name]
+            if actual != (port.kind, port.contract):
+                raise ValueError("Prepared pipeline has an incompatible input contract")
+        if (
+            step.inputs != declaration.inputs
+            or step.dependencies != tuple(sorted(dependencies))
+            or not dependencies <= seen.keys()
+            or (declaration.cache is not None and step.cache != declaration.cache)
+        ):
+            raise ValueError("Prepared pipeline step does not match its declaration")
+        seen[step.step] = step
+
+
+def validate_pipeline_execution(
+    document: PipelineDocument, prepared: PreparedPipeline, executed: ExecutedPipeline
+) -> None:
+    """Check exact completion identities, output ports and lineage-derived task keys without I/O."""
+    if (
+        executed.admission_sha256 != prepared.admission_sha256
+        or executed.plan_key != prepared.plan_key
+        or executed.run_id != document.run_id
+        or set(executed.steps) != {step.step for step in prepared.steps}
+    ):
+        raise ValueError("Pipeline execution does not match the accepted plan or step set")
+    completed: dict[str, StepCompletion] = {}
+    for step in prepared.steps:
+        item = executed.steps[step.step]
+        inputs = _inputs(step, completed)
+        if (
+            item.step != step.step
+            or item.task_key != semantic_task_key(step.operation, step.semantic_parameters, inputs)
+            or set(item.outputs) != set(step.operation.outputs)
+        ):
+            raise ValueError("Pipeline completion has an unexpected task key or output set")
+        _check_native_outputs(item)
+        for name, ref in item.outputs.items():
+            port = step.operation.outputs[name]
+            if (ref.kind, ref.contract) != (port.kind, port.contract):
+                raise ValueError("Pipeline completion has an unexpected output contract")
+        completed[step.step] = item
+
+
 class PipelineTaskAdapter:
     """Inject one fixed registry and runner into generic invocation delivery.
 
@@ -435,7 +511,7 @@ class PipelineTaskAdapter:
         return plan, prepared
 
     def _accepted(self, document: PipelineDocument, prepared: PreparedPipeline) -> None:
-        _check_followup_capacity(document, prepared)
+        validate_prepared_pipeline(document, prepared)
         if (
             prepared.document_sha256 != document.key
             or prepared.profile_key != self.profile_key
@@ -480,30 +556,7 @@ class PipelineTaskAdapter:
     def _execution(
         self, document: PipelineDocument, prepared: PreparedPipeline, executed: ExecutedPipeline
     ) -> None:
-        if (
-            executed.admission_sha256 != prepared.admission_sha256
-            or executed.plan_key != prepared.plan_key
-            or executed.run_id != document.run_id
-            or set(executed.steps) != {step.step for step in prepared.steps}
-        ):
-            raise ValueError("Pipeline execution does not match the accepted plan or step set")
-        completed: dict[str, StepCompletion] = {}
-        for step in prepared.steps:
-            item = executed.steps[step.step]
-            inputs = _inputs(step, completed)
-            if (
-                item.step != step.step
-                or item.task_key
-                != semantic_task_key(step.operation, step.semantic_parameters, inputs)
-                or set(item.outputs) != set(step.operation.outputs)
-            ):
-                raise ValueError("Pipeline completion has an unexpected task key or output set")
-            _check_native_outputs(item)
-            for name, ref in item.outputs.items():
-                port = step.operation.outputs[name]
-                if (ref.kind, ref.contract) != (port.kind, port.contract):
-                    raise ValueError("Pipeline completion has an unexpected output contract")
-            completed[step.step] = item
+        validate_pipeline_execution(document, prepared, executed)
 
     def _verify_execution(
         self,

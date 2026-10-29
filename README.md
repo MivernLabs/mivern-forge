@@ -21,6 +21,13 @@ distinct interfaces. Local execution defaults to serial and supports bounded
 parallel branches. See [Writing Forge pipelines](../../docs/forge-pipelines.md)
 for complete Python and YAML usage, dependencies and compatibility boundaries.
 
+Dataset bindings add field/split requirements, runtime metadata resolvers and inline
+preparation through ordinary runner steps. Sharded Parquet inputs retain bounded
+batch access, while training requests vary the recipe without rewriting adapters.
+See [Dataset bindings](../../docs/forge-dataset-bindings.md). Modal execution of
+authored documents uses an explicit trusted application factory and executor-owned
+mounted storage; a YAML declaration itself grants no spending authority.
+
 An optional Modal adapter adds journal-backed ownership, mounted operation workers
 and bounded receipt collection, with a whole-pipeline mounted host. It is validated
 offline; public live transport methods deny access unless a trusted application

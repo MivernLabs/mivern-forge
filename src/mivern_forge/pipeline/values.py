@@ -12,6 +12,14 @@ from typing import Literal
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from mivern_forge.adapters.base import ModelExport
+from mivern_forge.datasets.table import (
+    TABLE_CONTRACT,
+    DatasetInput,
+    TableExport,
+    dump_table,
+    open_table,
+    validate_table,
+)
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactManifest,
@@ -20,17 +28,20 @@ from mivern_forge.pipeline.artifacts import (
 )
 from mivern_forge.pipeline.operations import Port
 
-ValueKind = Literal["json", "dataframe", "model"]
+ValueKind = Literal["json", "dataframe", "model", "table"]
 MAX_VALUE_BYTES = 1024 * 1024
 JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 PORTS: dict[ValueKind, Port] = {
     "json": Port(kind="value", contract="mivern.forge.json/v1"),
     "dataframe": Port(kind="dataset", contract="mivern.forge.dataframe/v1"),
     "model": Port(kind="model", contract="mivern.forge.model/v1"),
+    "table": Port(kind="dataset", contract=TABLE_CONTRACT),
 }
 
 
 def value_kind(annotation: object) -> ValueKind:
+    if annotation in (DatasetInput, TableExport):
+        return "table"
     if annotation is ModelExport:
         return "model"
     module = getattr(annotation, "__module__", "")
@@ -78,6 +89,10 @@ def model_inventory(root: Path) -> dict[str, str]:
 
 
 def dump_value(value: object, kind: ValueKind, destination: Path, workdir: Path) -> ArtifactDraft:
+    if kind == "table":
+        if not isinstance(value, TableExport):
+            raise ValueError("A table-producing function must return a closed TableExport")
+        return dump_table(value, destination, workdir)
     if kind == "model":
         if not isinstance(value, ModelExport):
             raise ValueError("Model step must return ModelExport")
@@ -115,6 +130,8 @@ def dump_value(value: object, kind: ValueKind, destination: Path, workdir: Path)
 
 
 def load_value(root: Path, kind: ValueKind) -> object:
+    if kind == "table":
+        return open_table(root)
     if kind == "dataframe":
         import pandas as pd
 
@@ -150,6 +167,7 @@ def register_value_contracts(registry: ContractRegistry) -> None:
         ("json", _validate_json),
         ("dataframe", _validate_dataframe),
         ("model", _validate_model),
+        ("table", validate_table),
     )
     for kind, validator in validators:
         registry.ensure(PORTS[kind].contract, validator)
