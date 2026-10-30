@@ -50,6 +50,13 @@ def _image(profile: ModalProfile) -> object:
     # SDK import/composition happens only after exact submission admission.
     from modal import Image
 
+    if profile.registry_secret is not None:
+        from modal import Secret
+
+        secret = Secret.from_name(
+            profile.registry_secret, environment_name=profile.volume.environment
+        )
+        return Image.from_registry(profile.image, secret=secret)
     return Image.from_registry(profile.image)
 
 

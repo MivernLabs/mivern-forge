@@ -104,12 +104,21 @@ class ModalPaths(_ProfileRecord):
 
 class ModalProfile(_ProfileRecord):
     image: str = Field(pattern=r"^\S+@sha256:[0-9a-f]{64}$", max_length=512)
+    registry_secret: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     volume: ExistingModalVolume
     paths: ModalPaths
     resources: ModalLimits
     checkpoints: CheckpointLimits | None = None
     python_references: tuple[str, ...] = Field(default=(), max_length=256)
     code_dependencies: tuple[str, ...] = Field(default=(), max_length=256)
+
+    @field_validator("registry_secret")
+    @classmethod
+    def named_registry_secret(cls, value: str | None) -> str | None:
+        if value is not None and value.startswith("ap-") and len(value) == 25:
+            if value[3:].isalnum():
+                raise ValueError("Registry secret names cannot conflict with Modal App IDs")
+        return value
 
     @model_validator(mode="after")
     def valid_profile(self) -> Self:

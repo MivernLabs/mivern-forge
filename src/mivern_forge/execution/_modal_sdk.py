@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from typing import Any, Literal, Never, TypeVar, cast
+from uuid import uuid4
 
 from mivern_forge.execution._modal_contracts import (
     MAX_CONTROL_BYTES,
@@ -302,7 +303,15 @@ class _SdkBoundary:
         call = getattr(stub, method, None)
         if not callable(call):
             raise TypeError(f"Modal client lacks {method}")
-        response: object = await call(request, retry=None, timeout=timeout)
+        # Disabling the SDK retry wrapper also removes its first-attempt headers.
+        # Mutating Volume RPCs still require them; this remains one bounded call.
+        metadata = [
+            ("x-idempotency-key", str(uuid4())),
+            ("x-retry-attempt", "0"),
+            ("x-throttle-retry-attempt", "0"),
+            ("x-modal-timestamp", str(datetime.now(UTC).timestamp())),
+        ]
+        response: object = await call(request, retry=None, timeout=timeout, metadata=metadata)
         return response
 
 
