@@ -22,6 +22,7 @@ from mivern_forge.execution._modal_contracts import (
     MountedWorkspace,
 )
 from mivern_forge.execution.authored import AuthoredDocument, authored_worker_key
+from mivern_forge.execution.mounted_paths import MountedNamespace, modal_volume_root
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes, digest
 from mivern_forge.pipeline.authoring import Pipeline
 from mivern_forge.pipeline.checkpoint_publication import CheckpointLimits
@@ -171,6 +172,7 @@ class ModalProfile(_ProfileRecord):
                     package / "execution/_modal_sdk.py",
                     package / "execution/_modal_contracts.py",
                     package / "execution/modal.py",
+                    package / "execution/mounted_paths.py",
                     package / "cli.py",
                 ),
             }
@@ -199,7 +201,11 @@ class ModalProfile(_ProfileRecord):
             self._image_file(Path(target))
 
     def _image_file(self, path: Path) -> None:
-        if path.resolve() != path or path.is_relative_to(self.volume.mount_path):
+        if (
+            path.resolve() != path
+            or path.is_relative_to(self.volume.mount_path)
+            or path.is_relative_to(modal_volume_root(self.volume.id))
+        ):
             raise ValueError("Python source must be unredirected image code outside the mount")
         metadata = path.lstat()
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_IMAGE_CODE_BYTES:
@@ -220,7 +226,7 @@ class ModalProfile(_ProfileRecord):
             raise ValueError("Builtin Modal paths must not depend on a worker home directory")
         candidate = Path(value).expanduser() if expanduser else Path(value)
         selected = (base / candidate).resolve()
-        if not selected.is_relative_to(self.paths.resources):
+        if not selected.is_relative_to(Path(self.paths.resources).resolve()):
             raise ValueError("Builtin input escapes the mounted resource namespace")
         return selected
 
@@ -324,7 +330,9 @@ class ModalProfile(_ProfileRecord):
             raise ValueError("Builtin Modal pipelines require an aware absolute deadline")
         return deadline
 
-    def admit_document(self, document: AuthoredDocument) -> None:
+    def admit_document(
+        self, document: AuthoredDocument, *, namespace: MountedNamespace | None = None
+    ) -> None:
         """Admit known resource placement and declared code before loading the graph.
 
         These checks do not infer the meaning of arbitrary custom function parameters.
@@ -337,7 +345,10 @@ class ModalProfile(_ProfileRecord):
             raise ValueError("Authored pipeline base_dir differs from the fixed Modal profile")
         base = Path(document.base_dir)
         roots = (self.paths.resources, self.paths.artifacts, self.paths.receipts)
-        if base.resolve() != base or any(Path(root).resolve() != Path(root) for root in roots):
+        if namespace is not None:
+            namespace.validate_workspace(self.workspace)
+            base = namespace.resolve(base)
+        elif base.resolve() != base or any(Path(root).resolve() != Path(root) for root in roots):
             raise ValueError("Mounted resource and output paths must not redirect through symlinks")
         spec = _PipelineSpec.model_validate_json(canonical_bytes(document.data))
         adapters: dict[str, str | None] = {}

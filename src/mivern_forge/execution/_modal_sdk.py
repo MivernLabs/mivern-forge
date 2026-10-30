@@ -240,26 +240,49 @@ class _SdkBoundary:
         volume = synchronizer._translate_in(composition.volume)
         app = synchronizer._translate_in(composition.app)
         worker = synchronizer._translate_in(composition.worker)
-        async with asyncio.timeout(binding.limits.rpc_timeout_seconds) as deadline:
+        volume_id: str | None = None
+        startup_entered = False
+        app_callback_attempted = False
+        try:
+            async with asyncio.timeout(binding.limits.rpc_timeout_seconds) as deadline:
 
-            def admit_stage() -> None:
-                if admission is not None:
-                    timeout = admission()
-                    _positive_timeout(timeout)
-                    deadline.reschedule(asyncio.get_running_loop().time() + timeout)
+                def admit_stage() -> None:
+                    if admission is not None:
+                        timeout = admission()
+                        _positive_timeout(timeout)
+                        deadline.reschedule(asyncio.get_running_loop().time() + timeout)
 
-            admit_stage()
-            await volume.hydrate()
-            volume_id = _object_id(volume.object_id, "vo")
-            if expected_volume_id is not None and volume_id != expected_volume_id:
-                raise ValueError("Named Volume identity differs from the admitted existing Volume")
-            admit_stage()
-            async with app.run(detach=True, environment_name=binding.workspace.environment_name):
-                identity = AppIdentity(app_id=_object_id(app.app_id, "ap"), volume_id=volume_id)
-                _synchronous_callback(app_started, identity)
                 admit_stage()
-                call = await worker.spawn(envelope_json)
-                _synchronous_callback(call_submitted, _object_id(call.object_id, "fc"))
+                await volume.hydrate()
+                volume_id = _object_id(volume.object_id, "vo")
+                if expected_volume_id is not None and volume_id != expected_volume_id:
+                    raise ValueError(
+                        "Named Volume identity differs from the admitted existing Volume"
+                    )
+                admit_stage()
+                startup_entered = True
+                async with app.run(
+                    detach=True, environment_name=binding.workspace.environment_name
+                ):
+                    app_callback_attempted = True
+                    identity = AppIdentity(app_id=_object_id(app.app_id, "ap"), volume_id=volume_id)
+                    _synchronous_callback(app_started, identity)
+                    admit_stage()
+                    call = await worker.spawn(envelope_json)
+                    _synchronous_callback(call_submitted, _object_id(call.object_id, "fc"))
+        except BaseException as primary:
+            if startup_entered and not app_callback_attempted and volume_id is not None:
+                try:
+                    # SDK 1.5.5 retains its public app_id after failed setup.
+                    # Record this exact ownership evidence, without retrying setup.
+                    app_id = app.app_id
+                    if app_id is not None:
+                        identity = AppIdentity(app_id=_object_id(app_id, "ap"), volume_id=volume_id)
+                        _synchronous_callback(app_started, identity)
+                except BaseException as reporting_error:
+                    primary.add_note(f"App ownership reporting also failed: {reporting_error}")
+                    raise primary from reporting_error
+            raise
 
     @staticmethod
     async def mounted_volume(

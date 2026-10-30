@@ -43,6 +43,7 @@ from mivern_forge.execution.invocations import (
     ResultT,
     specialize_model,
 )
+from mivern_forge.execution.mounted_paths import MountedNamespace
 from mivern_forge.execution.pipelines import (
     MAX_PIPELINE_BINDING_BYTES,
     MAX_PIPELINE_BYTES,
@@ -76,17 +77,8 @@ def _parse_envelope(payload: str, request_model: type[RequestT]) -> WorkerEnvelo
     return model.model_validate_json(payload)
 
 
-def _validate_workspace(binding: ModalBinding) -> None:
-    workspace = binding.workspace
-    for value in (
-        workspace.mount_path,
-        workspace.resource_root,
-        workspace.artifact_root,
-        workspace.receipt_root,
-    ):
-        path = Path(value)
-        if path.resolve() != path:
-            raise ValueError("Mounted workspace paths may not redirect through symlinks")
+def _validate_workspace(binding: ModalBinding, namespace: MountedNamespace) -> None:
+    namespace.validate_workspace(binding.workspace)
 
 
 class GuardedVolumeIO:
@@ -155,16 +147,17 @@ class _GuardedArtifactStore(ModalVolumeArtifactStore):
 
 
 class _MountedRecords:
-    def __init__(self, binding: ModalBinding, volume: GuardedVolumeIO) -> None:
+    def __init__(
+        self, binding: ModalBinding, volume: GuardedVolumeIO, namespace: MountedNamespace
+    ) -> None:
         self.binding = binding
         self.volume = volume
+        self.namespace = namespace
 
     def path(self, relative: str) -> Path:
         mount = Path(self.binding.workspace.mount_path)
         path = mount / relative
-        if not path.is_relative_to(mount) or path.resolve() != path:
-            raise ValueError("Mounted control path escapes its canonical namespace")
-        return path
+        return self.namespace.resolve(path)
 
     def read(self, relative: str) -> bytes | None:
         path = self.path(relative)
@@ -214,6 +207,7 @@ def _run_mounted_invocation(
     admit_request: Callable[[RequestT], None],
     checkpoint_limits: CheckpointLimits | None,
     clock: Callable[[], datetime] | None,
+    namespace: MountedNamespace | None,
 ) -> str:
     binding = ModalBinding.model_validate_json(binding.model_dump_json())
     if len(envelope_json.encode("utf-8")) > binding.limits.max_control_bytes:
@@ -228,8 +222,9 @@ def _run_mounted_invocation(
     if not base.is_relative_to(Path(binding.workspace.resource_root)):
         raise ValueError("Task base directory is outside the mounted resource namespace")
     now = clock or (lambda: datetime.now(UTC))
-    guarded = GuardedVolumeIO(volume, after_reload=lambda: _validate_workspace(binding))
-    records = _MountedRecords(binding, guarded)
+    namespace = namespace or MountedNamespace(binding.workspace.mount_path)
+    guarded = GuardedVolumeIO(volume, after_reload=lambda: _validate_workspace(binding, namespace))
+    records = _MountedRecords(binding, guarded, namespace)
     started_path = control_relative_path(binding.workspace, envelope.handle, "started.json")
     terminal_path = control_relative_path(binding.workspace, envelope.handle, "terminal.json")
     guarded.reload()
@@ -272,7 +267,7 @@ def _run_mounted_invocation(
 
     with TemporaryDirectory(prefix="forge-modal-control-") as directory:
         local = Path(directory).resolve()
-        if local.is_relative_to(Path(binding.workspace.mount_path)):
+        if local.is_relative_to(namespace.root):
             raise ValueError("Worker control SQLite must be outside the mounted Volume")
         store = _GuardedArtifactStore(binding, registry, guarded)
         runner = LocalRunner(local, registry, store, checkpoint_limits=checkpoint_limits)
@@ -370,6 +365,7 @@ def run_mounted_task(
         admit_request=admit_request,
         checkpoint_limits=checkpoint_limits,
         clock=clock,
+        namespace=None,
     )
 
 
@@ -384,6 +380,7 @@ def run_mounted_pipeline(
     admit_request: Callable[[PipelineInvocation], None],
     checkpoint_limits: CheckpointLimits | None = None,
     clock: Callable[[], datetime] | None = None,
+    namespace: MountedNamespace | None = None,
 ) -> str:
     """Plan, execute or verify one complete pipeline against mounted artifact bodies.
 
@@ -401,6 +398,7 @@ def run_mounted_pipeline(
             operation_names=operation_names,
             runner=runner,
             profile_key=profile_key,
+            resolve_base_dir=namespace.resolve if namespace is not None else None,
         )
         return _MountedWorker(adapter.worker_key, adapter.worker, adapter.validate_receipt)
 
@@ -416,6 +414,7 @@ def run_mounted_pipeline(
         admit_request=admit_request,
         checkpoint_limits=checkpoint_limits,
         clock=clock,
+        namespace=namespace,
     )
 
 
@@ -430,6 +429,7 @@ def run_mounted_authored_pipeline(
     volume: VolumeIO,
     checkpoint_limits: CheckpointLimits | None = None,
     clock: Callable[[], datetime] | None = None,
+    namespace: MountedNamespace | None = None,
 ) -> str:
     """Compile an admitted frontend document within the shared mounted claim/receipt lifecycle.
 
@@ -449,6 +449,7 @@ def run_mounted_authored_pipeline(
             code_sha256=code_sha256,
             load_pipeline=load_pipeline,
             admit_document=admit_document,
+            resolve_base_dir=namespace.resolve if namespace is not None else None,
         )
         return _MountedWorker(adapter.worker_key, adapter.worker, adapter.verify_result)
 
@@ -470,4 +471,5 @@ def run_mounted_authored_pipeline(
         admit_request=admit_request,
         checkpoint_limits=checkpoint_limits,
         clock=clock,
+        namespace=namespace,
     )

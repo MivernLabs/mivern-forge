@@ -163,6 +163,7 @@ def authored_worker_key(
         "execution/authored.py",
         "execution/pipelines.py",
         "execution/modal_worker.py",
+        "execution/mounted_paths.py",
         "execution/invocations.py",
         "execution/_persistence.py",
         "config.py",
@@ -362,11 +363,13 @@ class AuthoredPipelineAdapter:
         load_pipeline: Callable[[dict[str, JsonValue], Path], Pipeline],
         admit_document: Callable[[AuthoredDocument], None],
         code_sha256: str,
+        resolve_base_dir: Callable[[Path], Path] | None = None,
     ) -> None:
         self.runner = runner
         self.profile_key = profile_key
         self.load_pipeline = load_pipeline
         self.admit_document = admit_document
+        self.resolve_base_dir = resolve_base_dir
         self.worker_key = authored_worker_key(
             profile_key=profile_key,
             code_sha256=code_sha256,
@@ -394,12 +397,14 @@ class AuthoredPipelineAdapter:
         self.admit_document(document)
         if document != action.document:
             raise ValueError("Application admission mutated the authored document")
-        if Path(document.base_dir).resolve() != Path(document.base_dir):
+        base = Path(document.base_dir)
+        if self.resolve_base_dir is None and base.resolve() != base:
             raise ValueError("Authored base directory may not redirect through symlinks")
-        pipeline = self.load_pipeline(document.data, Path(document.base_dir))
+        resolved_base = self.resolve_base_dir(base) if self.resolve_base_dir else base
+        pipeline = self.load_pipeline(document.data, resolved_base)
         if document != action.document:
             raise ValueError("Application loader mutated the authored document")
-        if not isinstance(pipeline, Pipeline) or pipeline.base_dir != Path(document.base_dir):
+        if not isinstance(pipeline, Pipeline) or pipeline.base_dir != resolved_base:
             raise ValueError(
                 "Application loader returned a pipeline with a different base directory"
             )
@@ -421,6 +426,7 @@ class AuthoredPipelineAdapter:
             operation_names=tuple(dict.fromkeys(step.operation for step in spec.steps.values())),
             runner=self.runner,
             profile_key=self.profile_key,
+            resolve_base_dir=self.resolve_base_dir,
         )
         if isinstance(action, PlanAuthoredPipeline):
             inner_action: PlanPipeline | ExecutePipeline | VerifyPipeline = PlanPipeline(

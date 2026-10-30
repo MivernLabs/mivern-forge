@@ -33,13 +33,18 @@ exact launch configuration; YAML itself grants no spending authority. See
 For a small pretrained-model exercise, the standalone
 [MiniLM smoke pipeline](../../examples/learning/minilm-smoke/README.md) reads 16
 authored paraphrase pairs and fine-tunes a separately pinned public MiniLM for two
-CPU steps. It uses the built-in adapters, has an optional Modal placement template,
-and does not use Embed's developing model or datasets.
+CPU steps. Its public YAML/CLI path has also completed a bounded live Modal CPU
+smoke on Volume v1, including model publication and two finite, unit-normalized
+384-dimensional embeddings. A separate fresh-mounted worker verified output body
+hashes, contracts, producer identities and lineage. See the
+[completion evidence](../../docs/forge-minilm-modal-completion.md). It uses the
+built-in adapters and does not use Embed's developing model or datasets.
 
 An optional Modal adapter adds journal-backed ownership, mounted operation workers
-and bounded receipt collection, with a whole-pipeline mounted host. It is validated
-offline; public live transport methods deny access unless a trusted application
-admits the exact action. See `docs/forge-modal.md` in the repository. The
+and bounded receipt collection, with a whole-pipeline mounted host. The public
+YAML/CLI CPU path has bounded live evidence; the low-level operation paths retain
+offline fixtures. Public live transport methods deny access unless a trusted
+application admits the exact action. See `docs/forge-modal.md` in the repository. The
 `mivern-forge[modal]` extra pins the separately installed SDK boundary.
 
 Independent model, training-recipe and evaluation-protocol bindings now connect
@@ -60,9 +65,10 @@ embedding algorithms and Harmonics source/admission logic remain in Embed. See
 has bounded real CPU optimization, inference and explicit recovery evidence;
 it is not production training or model-quality evidence.
 
-Separation is complete for this implemented boundary. Live provider validation,
-live mounted-checkpoint validation, additional storage/providers and generic publishing
-require separate scope; the earlier framework proposals are not closure requirements.
+Separation is complete for this implemented boundary. Broader provider validation,
+live mounted-checkpoint/recovery validation, GPU or mixed placement, additional
+storage/providers and generic publishing require separate scope; the earlier framework
+proposals are not closure requirements.
 See `docs/mivern-forge.md` for current ownership and the Python import migration.
 
 Install the local package with `pip install ./packages/mivern-forge`, or install its

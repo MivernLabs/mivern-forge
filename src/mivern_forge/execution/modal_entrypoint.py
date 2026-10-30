@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from mivern_forge.execution._modal_contracts import MountedVolumeAccess, WorkerEnvelope
 from mivern_forge.execution._modal_sdk import ModalMountedVolumeIO
 from mivern_forge.execution.authored import AuthoredInvocation
 from mivern_forge.execution.modal_profile import MAX_PROFILE_BYTES, ModalProfile
 from mivern_forge.execution.modal_worker import run_mounted_authored_pipeline
+from mivern_forge.execution.mounted_paths import MountedNamespace, modal_volume_root
 from mivern_forge.pipeline.artifacts import canonical_bytes
 
 MODAL_PROFILE_ENV = "MIVERN_FORGE_MODAL_PROFILE"
@@ -62,13 +64,21 @@ def run_profiled_pipeline(envelope_json: str) -> str:
         expected_volume_id=profile.volume.id,
         admit_network=admit_mounted,
     )
+    mount = Path(profile.volume.mount_path)
+    # SDK 1.5.5 exposes a named mount as an alias to this exact Volume's
+    # physical root. The worker checks the mapping again after every reload.
+    namespace = MountedNamespace(
+        str(mount),
+        canonical_root=modal_volume_root(profile.volume.id) if mount.is_symlink() else None,
+    )
     return run_mounted_authored_pipeline(
         envelope_json,
         binding=binding,
         profile_key=profile.key,
         code_sha256=profile.code_sha256,
         load_pipeline=profile.load_pipeline,
-        admit_document=profile.admit_document,
+        admit_document=lambda document: profile.admit_document(document, namespace=namespace),
         volume=io,
         checkpoint_limits=profile.checkpoints,
+        namespace=namespace,
     )

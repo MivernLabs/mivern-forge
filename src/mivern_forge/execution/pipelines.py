@@ -16,7 +16,7 @@ and require the full ceiling; smaller transport allocations are not supported.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, Self
 
@@ -405,6 +405,7 @@ class PipelineTaskAdapter:
         operation_names: Sequence[str],
         runner: LocalRunner,
         profile_key: str,
+        resolve_base_dir: Callable[[Path], Path] | None = None,
     ) -> None:
         if runner.registry is not registry:
             raise ValueError("Pipeline adapter and runner must share the exact registry")
@@ -416,6 +417,7 @@ class PipelineTaskAdapter:
         self.runner = runner
         self.operation_names = tuple(sorted(operation_names))
         self.profile_key = profile_key
+        self.resolve_base_dir = resolve_base_dir
         self._checkpoint_limits = runner.checkpoint_limits
         self.registry_key = self._registry_key()
         self.worker_key = "forge.pipeline-task/v1:" + digest(
@@ -474,8 +476,10 @@ class PipelineTaskAdapter:
 
     def _prepared(self, document: PipelineDocument) -> tuple[CompiledPlan, PreparedPipeline]:
         base = Path(document.base_dir)
-        if base.resolve() != base:
+        if self.resolve_base_dir is None and base.resolve() != base:
             raise ValueError("Pipeline base directory may not redirect through symlinks")
+        if self.resolve_base_dir is not None:
+            base = self.resolve_base_dir(base)
         plan = compile_pipeline_spec(document.spec, base, self.registry, self.runner.store)
         steps = tuple(
             PipelineStepSnapshot(
