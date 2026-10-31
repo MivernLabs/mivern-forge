@@ -13,6 +13,24 @@ artifact references to that invocation layer through the existing local runner.
 It requires Python 3.11+, Pydantic and PyYAML. It does not require a model, retrieval
 schema, ML library or provider SDK.
 
+Start with the [standalone installation and complete Python/YAML examples](https://github.com/MivernLabs/mivern-embed/blob/main/docs/forge-standalone.md).
+Build a distribution from this repository, then install its actual wheel into your
+own environment; publication to PyPI is not assumed:
+
+```bash
+uv build --no-sources --package mivern-forge --out-dir /absolute/dist
+cd /absolute/your-work-directory
+uv venv .venv
+uv pip install --python .venv/bin/python /absolute/dist/mivern_forge-0.1.0-py3-none-any.whl
+.venv/bin/forge --help
+```
+
+Add `[pandas]`, `[sentence-transformers]` or `[modal]` to the quoted wheel path for
+the corresponding optional integration. The training extra includes Pandas/Arrow
+and the native training dependencies; model acquisition remains explicit. The
+guide includes a complete base-only file and matching YAML, plus the installed-user
+learning fixture and remote-placement requirements.
+
 The public Python API is `from mivern_forge import Pipeline, Step`: steps take
 ordinary functions or reusable adapter methods directly. The standalone
 `forge run pipeline.yaml` CLI resolves explicitly declared adapters and Python
@@ -71,8 +89,8 @@ storage/providers and generic publishing require separate scope; the earlier fra
 proposals are not closure requirements.
 See `docs/mivern-forge.md` for current ownership and the Python import migration.
 
-Install the local package with `pip install ./packages/mivern-forge`, or install its
-wheel. The root Mivern Embed project consumes it as a local workspace dependency.
+The root Mivern Embed project consumes Forge as a local workspace dependency;
+standalone installations use the distribution described above.
 Run the authored numeric example from the repository root:
 
 ```bash
