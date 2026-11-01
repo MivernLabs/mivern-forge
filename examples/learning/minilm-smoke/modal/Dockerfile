@@ -12,7 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY examples/learning/minilm-smoke/modal/requirements.lock /opt/forge-smoke/requirements.lock
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /opt/forge-smoke/requirements.lock
 
-COPY pyproject.toml README.md /opt/forge-source/
+COPY pyproject.toml README.md LICENSE /opt/forge-source/
 COPY src /opt/forge-source/src
 RUN pip install --no-cache-dir --no-deps --no-build-isolation /opt/forge-source \
     && pip check \

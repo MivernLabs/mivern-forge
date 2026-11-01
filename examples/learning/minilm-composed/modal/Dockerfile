@@ -13,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY examples/learning/minilm-smoke/modal/requirements.lock /opt/forge-composed/requirements.lock
 RUN cmp /opt/forge-smoke/requirements.lock /opt/forge-composed/requirements.lock
 
-COPY pyproject.toml README.md /opt/forge-source/
+COPY pyproject.toml README.md LICENSE /opt/forge-source/
 COPY src /opt/forge-source/src
 RUN pip install --no-index --no-cache-dir --no-deps --no-build-isolation /opt/forge-source \
     && pip check \

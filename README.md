@@ -156,3 +156,9 @@ capacity, exactly-once execution, numerical checkpoint equivalence or model qual
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for package-local development, testing and
 installed-wheel acceptance checks.
+
+## License
+
+Mivern Forge is licensed under the [Apache License 2.0](LICENSE). Third-party
+dependencies and separately supplied datasets and model weights retain their own
+licenses.

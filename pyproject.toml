@@ -3,6 +3,8 @@ name = "mivern-forge"
 version = "0.1.0"
 description = "Python and YAML pipelines with typed artifacts, reusable adapters and explicit execution"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.13.4",
@@ -38,6 +40,7 @@ packages = ["src/mivern_forge"]
 include = [
     "/pyproject.toml",
     "/README.md",
+    "/LICENSE",
     "/CONTRIBUTING.md",
     "/.gitignore",
     "/src",
