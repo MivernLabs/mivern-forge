@@ -1,0 +1,582 @@
+{
+  "format_version": 1,
+  "recorded_date": "2026-10-31",
+  "status": "locally_validated_remote_pending",
+  "scope": "Isolated framework sample. No Harmonics training data, Resonance model or experiment changes.",
+  "inputs": {
+    "format_version": 1,
+    "status": "prepared_not_uploaded",
+    "model_lock": "../minilm-smoke/model.lock.json",
+    "files": [
+      {
+        "path": "data/benchmark.csv",
+        "size_bytes": 751,
+        "sha256": "c9aec2b74c1be9c050d627d873523c0e4502742d360ca8f8a1aaad09c95ac5d4"
+      },
+      {
+        "path": "data/first.csv",
+        "size_bytes": 774,
+        "sha256": "bcf97a1925c1b1d2653279695ea3065969c976a1dccbda882768526d1c8fbf73"
+      },
+      {
+        "path": "data/second.csv",
+        "size_bytes": 796,
+        "sha256": "be9cad88b0187eb517de51d1816e9684e1e09331c1ada6963564f9a5f8a22533"
+      },
+      {
+        "path": "model/1_Pooling/config.json",
+        "size_bytes": 190,
+        "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23"
+      },
+      {
+        "path": "model/README.md",
+        "size_bytes": 10502,
+        "sha256": "dcd602d2fd35c203a247304a06fec6654a12f7941b739f9221a064fe8dc3b7f0"
+      },
+      {
+        "path": "model/config.json",
+        "size_bytes": 612,
+        "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
+      },
+      {
+        "path": "model/config_sentence_transformers.json",
+        "size_bytes": 116,
+        "sha256": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3"
+      },
+      {
+        "path": "model/model.safetensors",
+        "size_bytes": 90868376,
+        "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+      },
+      {
+        "path": "model/modules.json",
+        "size_bytes": 349,
+        "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+      },
+      {
+        "path": "model/sentence_bert_config.json",
+        "size_bytes": 53,
+        "sha256": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7"
+      },
+      {
+        "path": "model/special_tokens_map.json",
+        "size_bytes": 112,
+        "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+      },
+      {
+        "path": "model/tokenizer.json",
+        "size_bytes": 466247,
+        "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+      },
+      {
+        "path": "model/tokenizer_config.json",
+        "size_bytes": 350,
+        "sha256": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b"
+      },
+      {
+        "path": "model/vocab.txt",
+        "size_bytes": 231508,
+        "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+      }
+    ],
+    "file_count": 14,
+    "total_bytes": 91580736,
+    "qualification": "Exact payload inventory only. It grants no network, publication, upload or compute authority; verify destination identity and namespace absence before staging."
+  },
+  "image": {
+    "local_tag": "mivern-forge-minilm-composed:prepared",
+    "local_image_id": "sha256:d9ac2409c8c103b8c874ae35959a749ead3dcc2171f94c16512909c2b20272cb",
+    "platform": "linux/amd64",
+    "size_bytes": 1636427057,
+    "parent": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:e39180920d59fd2d7971b1c01ce641c8d4a2942a0f5f965ad29edb53dc02e6e8",
+    "additional_image_bytes_over_local_parent": 2043050,
+    "dockerfile_sha256": "0d3598350fd2c042906f4250d48cce1ebca38b1fccb44908e93088d1e80347ca",
+    "dependency_lock_sha256": "6fe9b2b452322ada7ebb643b705f983b2f292a6468fad5ff09f47ccaba6b2cea",
+    "forge_source_files": {
+      "__init__.py": "f2487d39883edb5563746391440fe09ca07cfe34bb80cae9eb344216c217c13d",
+      "__main__.py": "98a6758a2a0c7a73f12c434815bc77531db794d144e4285d73755ae3bacec009",
+      "adapters/__init__.py": "ded130ecd91d1d3cfdaef86837e85664ee9e88699f5e0b8710ff1d0ea3c6263b",
+      "adapters/base.py": "f4206302947fdce3b90a5ded2d7b952a6663250fcd7f5caf90abedf48b71a43e",
+      "adapters/datasets/__init__.py": "5ff8e648bac2f29010f1c0bca2f246f7fe0b949bed4c7c21e83fb11d7a6a0e0f",
+      "adapters/datasets/pandas.py": "b899b2942c6fabecfcca9e337cb1bd5c281fbc7b55f76727cace4efd02431b7c",
+      "adapters/datasets/parquet.py": "e72d6666392eb5413b30917df78d30f2335837c9999b215fd4b999673276a75d",
+      "adapters/execution/__init__.py": "fc54948c1c5cb97261aa6df0e283b6e23cfe714529816d47e8ac6b024530bc30",
+      "adapters/execution/base.py": "ea39355941defdd9175e0107c26d031da199ddb3472155177ac31c3c2652ed56",
+      "adapters/execution/configured_modal.py": "271e631dc5fea5dfe97db3a22ffe705372e6af6c001d328a0c46f6228bb9e96c",
+      "adapters/execution/local.py": "e6e4c3168eb5bac83f71a512b703657d89f3d32322b38b44323b9c1fa7799aab",
+      "adapters/execution/modal.py": "d460fff9a67316e60224a7aa0c15c2eb2a128b9237629ecfd89b9c8f47c3714b",
+      "adapters/training/__init__.py": "076a4427794c3ad728f8cc7abe8392a5338cfa1804f4becef10a5dcec69a3d22",
+      "adapters/training/request.py": "24d3cbe6114655de4254ff9db959e6211dbe8b307afe414869b512480ed1d381",
+      "adapters/training/sentence_transformers.py": "a02214a13e88ee34d6f1864e185fbed47b1cd277783c3ab8a2e33b099f3167be",
+      "cli.py": "53b99a0803696472a943cbdbbe871f6e22870ade2d82b1d2ce459e93e7640e59",
+      "config.py": "9d2a131c65b94c2eb595a7f0b5f7cac842de0dfab199f977cafbf2a9342f40de",
+      "datasets/__init__.py": "9f5ed2c81a7b77f7df8ead42b8fa9f2becf65f785f614913670ed29f01e89f07",
+      "datasets/contracts.py": "7d8ad34191c1921f016de2c135d71329fcb9b9144cb1d93703d98ecbc2c58303",
+      "datasets/table.py": "a102be94285875ae39e804159b377de51de36cacc2d5b9184904d6a5255d9978",
+      "execution/__init__.py": "a7ac5c03d466f7a449c268368f35f2ea13f75e9bf5af253a0a31fda68411ee27",
+      "execution/_modal_contracts.py": "48d264cf89caa70b4738e083400f5213f0e5566d20c68f4fb068306cc2afd1f6",
+      "execution/_modal_sdk.py": "2fd75021e9cdac5bcf88c5376c257e103f8357b99c349b6725726cf713cfd681",
+      "execution/_persistence.py": "29b5a4922c578261784e51f9a465d9f24b27ede607c5e955613288444e8a683f",
+      "execution/authored.py": "54bdf6d029e76c61b8f2e5e34324d4b85048334fbec776b4320b763583cb111f",
+      "execution/invocations.py": "f0529c8a5c6908270d09d45b06d7b4690cfe281ac8c2418a6deaeeea1fc9b902",
+      "execution/local.py": "74971acb7b25c74a1d93f1d072b4d32310825e4dcfe8959d607a74b92342ae20",
+      "execution/modal.py": "d871ef364071870ff3cabc44908815faf7629b9101c875961274ed1dbd8d4611",
+      "execution/modal_application.py": "4ede557ed528951e551685f087571486c3b3beedae2cd01ab376d662d8df9979",
+      "execution/modal_entrypoint.py": "18030cc44f5e2935561de9d62132b23a589ea3bc1ad27e22ea913918ebc81eef",
+      "execution/modal_profile.py": "3f0deab0e4a7cba8434be63952f5ed602b4c8665ea4ef583fb7fe15061ccd321",
+      "execution/modal_worker.py": "9c8cd389fe5269bfadacc8de7236ab262fef97aaefc97a8e00b8abee0c252062",
+      "execution/mounted_paths.py": "819e38f68b338d69390f48426637669a09b43126f7b8d8cbb14aee085f73cd37",
+      "execution/pipelines.py": "4fa77dc0e6cb1e8ef730c34bc4bdd40d5d8e8130c441b51f1670afd6b6c7b2b6",
+      "execution/tasks.py": "d7ab9b37e8c9910a22a1d2896674af24cbc4755168354a9a95ceb17a83d92d83",
+      "pipeline/__init__.py": "1a9ae8cadca5d7f56649ead4731aa2bbda89c540d71f673b0a7fb40a80485b62",
+      "pipeline/artifacts.py": "2018114b92ef98c360beddb1eba2ecc3cc4289061c64ef37d75d84630e209ef8",
+      "pipeline/authoring.py": "131c6fd5dc9c17153f49edbf304630769361e489f69e1a25668cf59f6bf711c6",
+      "pipeline/bindings.py": "c59f14cc706f1f31aacbe65e6d8cf2d66854511c07340c55239d9640dfd6567e",
+      "pipeline/callables.py": "cc4ba135ab08f7d2f837f7c64d0c2f50ec42398d5e361e1cf89b89df8562973e",
+      "pipeline/checkpoint_publication.py": "cecfb344f6e381f111315f1525eb0b4bd0c7056c2b3280369b6ab11fe7699767",
+      "pipeline/checkpoints.py": "e3ced2614a7b4dbd477e2fbe42587fbbe600b99abb5ea6708f97fe8977cd637c",
+      "pipeline/dataset_operations.py": "66341ca3eec259268c2114f5f1a41375bd091666b0fbb42062adf63df438b889",
+      "pipeline/declarations.py": "c700d98d785062258332107d064dcd5c4399e0db1cd221417fd3ac23e13098eb",
+      "pipeline/learning.py": "0d862a940536f74fa073c974dcaa8da3e9f43786271fec2241361f0c0b1a5ac0",
+      "pipeline/lowering.py": "86b85466478768a8dc01be14ebd67f2004b94273ea8c2baffabc06267b725d48",
+      "pipeline/operations.py": "a6be315c775006e3bf8410c29a159a91cd5cb764aa40ddd70c90e39e1acfa580",
+      "pipeline/planning.py": "3118df371281dabf2fd8833c9b3c8237635f475bc5bc5bfb39901067078a08a2",
+      "pipeline/runner.py": "4a0fcd286b240ab6858e1af0989da2f5d7dd80c270d416396253cef9613a71e1",
+      "pipeline/state.py": "632cda5392fe37cb7cfbb47bf238733f968e54053304bfb291b2f6da6d32d572",
+      "pipeline/storage.py": "d062faf0dd68f0b29a611ae92b7fbe0b2f49ee4757e897e3fc88ab6196cbda1e",
+      "pipeline/tasks.py": "826986156d97121aeaa3c11b8289d8189fb5f59a525d7c8dce7f5fc173283ba2",
+      "pipeline/values.py": "298d00ed36f3c0e86cc83cdfb1350207b1595d37e30ff69312bb210ab19bb29b",
+      "pipeline/verification.py": "7d9496e823e896af3899b350d288983a281b5fd6e927620c4f7df04b5e2b40c1",
+      "resources/__init__.py": "1072f608fda649352175133e9255a02f786b6ce25c4646b963f8ee3940054fcf",
+      "resources/dataset.py": "c2b285e34ac86be28fb18d72693c7f9244771f40b1eb4a9c334df2ed49f88ec8",
+      "resources/learning.py": "7c64217047e511134b17527907b52585161a464f56a0836b4a083099344ba64c",
+      "storage/__init__.py": "dbc739b1f7392ee501cf91de52c1141ec01bf2aca06b281518d5a1e1b7cb8b05",
+      "storage/modal_volume.py": "b64fc4306f32a368c6166733bfae78d0dc892db179eb2bfdf12c7175bbf0fcec"
+    },
+    "evaluator_sha256": "d3e5006418e441f9e54e24b523f6aa908c280c543db17d601233f4c6ff1f14f6",
+    "published": false,
+    "source_match_verified": true
+  },
+  "regression": {
+    "passed": 139,
+    "skipped": 3,
+    "qualification": "New sample native opt-in separately enabled. No new full repository suite claim."
+  },
+  "checks": {
+    "regression": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_forge_minilm_composed.py",
+        "tests/test_forge_composed_evaluation.py",
+        "tests/test_forge_training_request.py",
+        "tests/test_forge_dataset_bindings.py",
+        "tests/test_forge_minilm_smoke.py",
+        "tests/test_forge_minilm_remote_inference.py",
+        "tests/test_forge_public_adapters.py",
+        "tests/test_forge_authored_modal.py",
+        "tests/test_forge_modal_profile_config.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 11.193484124960378,
+      "peak_tree_rss_bytes": 214859776,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null
+    },
+    "strict_mypy": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "mypy",
+        "--config-file=/tmp/forge-composed-evaluator-mypy.ini",
+        "--cache-dir=/dev/null",
+        "examples/learning/minilm-composed/evaluate.py",
+        "tests/test_forge_composed_evaluation.py",
+        "tests/test_forge_minilm_composed.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 4.228516374947503,
+      "peak_tree_rss_bytes": 398671872,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null
+    },
+    "native_cpu": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "-s",
+        "-p",
+        "no:cacheprovider",
+        "--basetemp=/tmp/forge-composed-validation/native-test",
+        "tests/test_forge_minilm_composed.py::test_opt_in_real_connected_training_and_benchmark"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 8.552133374963887,
+      "peak_tree_rss_bytes": 1247870976,
+      "memory_limit_bytes": 2147483648,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null,
+      "disk_free_change_bytes": 290680832
+    },
+    "offline_image_build": {
+      "command": [
+        "docker",
+        "build",
+        "--network",
+        "none",
+        "--pull=false",
+        "--progress=plain",
+        "--platform",
+        "linux/amd64",
+        "-f",
+        "examples/learning/minilm-composed/modal/Dockerfile",
+        "-t",
+        "mivern-forge-minilm-composed:prepared",
+        "."
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 5.248825374990702,
+      "peak_tree_rss_bytes": 101908480,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null,
+      "disk_free_change_bytes": 16179200
+    },
+    "linux_cpu_container": {
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--platform",
+        "linux/amd64",
+        "--network",
+        "none",
+        "--cpus",
+        "2",
+        "--memory",
+        "2g",
+        "--pids-limit",
+        "256",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,size=536870912",
+        "--mount",
+        "type=bind,src=/Users/frederic2ec/Development/Mivern/mivern-embed/examples/learning/minilm-composed,dst=/sample,readonly",
+        "--mount",
+        "type=bind,src=/tmp/forge-minilm-smoke-validation/model,dst=/initialization,readonly",
+        "--mount",
+        "type=bind,src=/tmp/forge-composed-validation/container_check.py,dst=/check.py,readonly",
+        "--mount",
+        "type=bind,src=/tmp/forge-composed-validation/linux-work,dst=/work",
+        "mivern-forge-minilm-composed:prepared",
+        "python",
+        "-B",
+        "/check.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 16.26928670797497,
+      "peak_tree_rss_bytes": 47726592,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null,
+      "disk_free_change_bytes": 301481984
+    },
+    "fresh_container_verification": {
+      "command": [
+        "docker",
+        "run",
+        "--rm",
+        "--platform",
+        "linux/amd64",
+        "--network",
+        "none",
+        "--cpus",
+        "1",
+        "--memory",
+        "1g",
+        "--pids-limit",
+        "128",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,size=67108864",
+        "--mount",
+        "type=bind,src=/tmp/forge-composed-validation/fresh_reader.py,dst=/check.py,readonly",
+        "--mount",
+        "type=bind,src=/tmp/forge-composed-validation/linux-work,dst=/work,readonly",
+        "mivern-forge-minilm-composed:prepared",
+        "python",
+        "-B",
+        "/check.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.8512924580136314,
+      "peak_tree_rss_bytes": 47366144,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null
+    }
+  },
+  "native_cpu_report": {
+    "counts": {
+      "benchmark_rows": 8,
+      "evaluated_queries": 8,
+      "positive_edges": 8,
+      "training_rows": 16,
+      "unique_documents": 8,
+      "unique_queries": 8
+    },
+    "metric_definitions": {
+      "aggregation": "macro average over unique benchmark queries",
+      "hit_rate_at_1": "Fraction of unique queries whose first positive has rank one",
+      "mean_reciprocal_rank": "Mean reciprocal rank of the first explicit positive",
+      "score": "cosine dot product of validated unit-normalized embeddings"
+    },
+    "metrics": {
+      "hit_rate_at_1": 1.0,
+      "mean_reciprocal_rank": 1.0
+    },
+    "overlap_policy": "strip/casefold exact text comparison across both roles",
+    "protocol": "composed-minilm-retrieval/v1",
+    "quality_gate": null,
+    "rank_policy": "1 + count(nonpositive documents with score >= best positive score)",
+    "training_benchmark_disjoint": true
+  },
+  "linux_cpu": {
+    "report": {
+      "counts": {
+        "benchmark_rows": 8,
+        "evaluated_queries": 8,
+        "positive_edges": 8,
+        "training_rows": 16,
+        "unique_documents": 8,
+        "unique_queries": 8
+      },
+      "metric_definitions": {
+        "aggregation": "macro average over unique benchmark queries",
+        "hit_rate_at_1": "Fraction of unique queries whose first positive has rank one",
+        "mean_reciprocal_rank": "Mean reciprocal rank of the first explicit positive",
+        "score": "cosine dot product of validated unit-normalized embeddings"
+      },
+      "metrics": {
+        "hit_rate_at_1": 1.0,
+        "mean_reciprocal_rank": 1.0
+      },
+      "overlap_policy": "strip/casefold exact text comparison across both roles",
+      "protocol": "composed-minilm-retrieval/v1",
+      "quality_gate": null,
+      "rank_policy": "1 + count(nonpositive documents with score >= best positive score)",
+      "training_benchmark_disjoint": true
+    },
+    "dependencies": {
+      "mivern-forge": "0.1.0",
+      "numpy": "2.5.0",
+      "pandas": "3.0.3",
+      "pyarrow": "24.0.0",
+      "sentence-transformers": "5.6.0",
+      "torch": "2.7.1+cpu",
+      "transformers": "5.22.1"
+    },
+    "public_result": {
+      "outputs": {
+        "benchmark": {
+          "result": {
+            "artifact_id": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+            "contract": "mivern.forge.dataframe/v1",
+            "kind": "dataset",
+            "manifest_sha256": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+            "path": "attempts/bdd3c17486c248a2bc9275e8a4c80827/result"
+          }
+        },
+        "evaluation": {
+          "result": {
+            "artifact_id": "336496e155675eeeb1651eb5149a964781113e80a1d52e403874c6dd407ef679",
+            "contract": "mivern.forge.json/v1",
+            "kind": "value",
+            "manifest_sha256": "336496e155675eeeb1651eb5149a964781113e80a1d52e403874c6dd407ef679",
+            "path": "attempts/da213f25266147518d7e0dc3712bc571/result"
+          }
+        },
+        "evaluation.benchmark.validate": {
+          "result": {
+            "artifact_id": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+            "contract": "mivern.forge.json/v1",
+            "kind": "value",
+            "manifest_sha256": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+            "path": "attempts/13d60b82275b48328bd269c9720abe9c/result"
+          }
+        },
+        "evaluation.training.validate": {
+          "result": {
+            "artifact_id": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+            "contract": "mivern.forge.json/v1",
+            "kind": "value",
+            "manifest_sha256": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+            "path": "attempts/f284fb5967524a4281549d841c847342/result"
+          }
+        },
+        "first": {
+          "result": {
+            "artifact_id": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+            "contract": "mivern.forge.dataframe/v1",
+            "kind": "dataset",
+            "manifest_sha256": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+            "path": "attempts/dfda57e91fc2402ab6dc6d59ca7836e9/result"
+          }
+        },
+        "merged": {
+          "result": {
+            "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+            "contract": "mivern.forge.dataframe/v1",
+            "kind": "dataset",
+            "manifest_sha256": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+            "path": "attempts/03939d3860f64c96b7fb9413e7efca84/result"
+          }
+        },
+        "merged.left.validate": {
+          "result": {
+            "artifact_id": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+            "contract": "mivern.forge.json/v1",
+            "kind": "value",
+            "manifest_sha256": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+            "path": "attempts/a0d09b0b226e46d98d3e71068b32720e/result"
+          }
+        },
+        "merged.right.validate": {
+          "result": {
+            "artifact_id": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+            "contract": "mivern.forge.json/v1",
+            "kind": "value",
+            "manifest_sha256": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+            "path": "attempts/97c1cfc4be3147a6b9784df57aa4e1cb/result"
+          }
+        },
+        "second": {
+          "result": {
+            "artifact_id": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+            "contract": "mivern.forge.dataframe/v1",
+            "kind": "dataset",
+            "manifest_sha256": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+            "path": "attempts/d2b2fb53e67142f8907afbbfe658828c/result"
+          }
+        },
+        "training": {
+          "result": {
+            "artifact_id": "9551b22f3108c06d84cfb03b0c1f932ee8b37f342d600c622c2e082bf40fcb04",
+            "contract": "mivern.forge.model/v1",
+            "kind": "model",
+            "manifest_sha256": "9551b22f3108c06d84cfb03b0c1f932ee8b37f342d600c622c2e082bf40fcb04",
+            "path": "attempts/771c244c738b45609f82216d05bf870e/result"
+          }
+        },
+        "training.dataset.validate": {
+          "result": {
+            "artifact_id": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+            "contract": "mivern.forge.json/v1",
+            "kind": "value",
+            "manifest_sha256": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+            "path": "attempts/7830dba388a2436293a6a73f08e455a8/result"
+          }
+        }
+      },
+      "plan_key": "da9dac5b681e1cf7918c0c4143bfc235a4e75bc62c45b04e44bf90d2a83072e6",
+      "run_id": "linux-composed",
+      "status": "succeeded"
+    },
+    "manifest_sha256": {
+      "benchmark": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+      "evaluation": "336496e155675eeeb1651eb5149a964781113e80a1d52e403874c6dd407ef679",
+      "evaluation.benchmark.validate": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+      "evaluation.training.validate": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+      "first": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+      "merged": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+      "merged.left.validate": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+      "merged.right.validate": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+      "second": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+      "training": "9551b22f3108c06d84cfb03b0c1f932ee8b37f342d600c622c2e082bf40fcb04",
+      "training.dataset.validate": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8"
+    },
+    "initialization_unchanged": true,
+    "same_run_reattachment": true,
+    "forge_source_file_count": 59,
+    "embed_imports": "blocked",
+    "network": "none",
+    "memory_limit_bytes": 2147483648,
+    "cpus": 2,
+    "peak_container_memory_measured": false
+  },
+  "fresh_reader": {
+    "verified_artifacts": 11,
+    "lineage_closed": true,
+    "operations_executed": 0,
+    "network": "none",
+    "storage": "read-only bind mount on local Docker, not Modal Volume"
+  },
+  "review": {
+    "result": "No remaining P1/P2/P3 findings",
+    "qualification": "Independent static source review, no independent runtime/provider verification. Exact initialization pin gap corrected before native execution."
+  },
+  "preparation_failures": {
+    "uncached_dependency_build": "A network-disabled build could not fetch Torch. Replaced with pinned already-local runtime and exact lock comparison; no dependency downloads.",
+    "fresh_reader_script": "Initial temporary verifier addressed artifact_id on manifest instead of reference. Corrected the temporary script; final fresh-reader passed. No framework code change.",
+    "git_text_normalization": "Final pin check caught authored CRLF CSV bytes differing from Git-normalized checkout. Canonicalized LF, refreshed exact pins, added regression, reran native CPU, Linux container, fresh reader, focused regression and strict typing. No plan identity bypass."
+  },
+  "limits": [
+    "Tiny authored benchmark does not establish model quality or improvement.",
+    "Overlap check is exact strip/casefold text, not semantic leakage.",
+    "Native CPU and Linux Docker do not establish live Modal behavior for this graph.",
+    "Process guard measures Docker client memory only; container memory separately limited, not measured peak.",
+    "Local image ID is not a published registry digest or remote attestation.",
+    "Previous task allocations closed; no new paid allocation."
+  ],
+  "proposed_remote": {
+    "allocation_usd": 1,
+    "approval_status": "not_authorized",
+    "maximum_cpu_phase_apps": 3,
+    "actions": [
+      "private image publication",
+      "exact fourteen-file staging",
+      "planning",
+      "execution including scoring",
+      "fresh artifact verification",
+      "owned cleanup"
+    ],
+    "cpu_per_phase": 2,
+    "memory_mb_per_phase": 4096,
+    "function_timeout_seconds": 300,
+    "startup_timeout_seconds": 120,
+    "setup_rpc_timeout_seconds": 600,
+    "qualification": "Fresh existing Volume identity, absent task namespaces, published immutable image and fixed absolute deadline required before launch. Manual allocation is not a provider dollar cap."
+  },
+  "temporary_output_cleanup": {
+    "removed": [
+      {
+        "path": "/tmp/forge-composed-validation/native-test",
+        "files": 75,
+        "content_bytes": 274916301
+      },
+      {
+        "path": "/tmp/forge-composed-validation/linux-work",
+        "files": 68,
+        "content_bytes": 274921386
+      }
+    ],
+    "kept": [
+      "bounded JSON receipts",
+      "already-existing pinned initialization",
+      "prepared local shared-layer image"
+    ],
+    "qualification": "Output refs historical after intentional local temporary cleanup. Other task files/environments/Docker objects untouched.",
+    "prior_rehearsal_content_bytes_removed": 549837484
+  }
+}

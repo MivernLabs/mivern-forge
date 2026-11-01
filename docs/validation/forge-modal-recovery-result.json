@@ -1,0 +1,85 @@
+{
+  "status": "offline_passed_live_not_run",
+  "baseline_commit": "b689e2fd0806f6c20ebba3104758c4080ed69b3a",
+  "focused_tests_passed": 95,
+  "checks": {
+    "pytest": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_forge_modal_application.py",
+        "tests/test_forge_modal_executor.py",
+        "tests/test_forge_authored_modal.py",
+        "tests/test_forge_modal_provider.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 14.471052458975464,
+      "peak_tree_rss_bytes": 219987968,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null
+    },
+    "mypy": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "mypy",
+        "--config-file=/tmp/forge-composed-evaluator-mypy.ini",
+        "--cache-dir=/dev/null",
+        "tests/test_forge_modal_application.py",
+        "examples/execution/modal-recovery/functions.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 5.911569874966517,
+      "peak_tree_rss_bytes": 395624448,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null
+    }
+  },
+  "source_sha256": {
+    "tests/test_forge_modal_application.py": "bee082e212c602764f2db5b5122174f89693766f73962e75cd7bbbd871289e6b",
+    "examples/execution/modal-recovery/functions.py": "b6d05863f5ca79d82c9ff9890cb63ddbc5f09c0ef5b20edd104abf16657d2da8",
+    "examples/execution/modal-recovery/Dockerfile": "e5ce9eb4c060dc1fd88bf478a624d5683ffaa30966b8f2809ee10f8e0008b6c0",
+    "examples/execution/modal-recovery/Dockerfile.dockerignore": "dddad30cf713f0a9995aa4b5007bc8a61a72563bede340e5088641ea47417695",
+    "examples/execution/modal-recovery/pipeline.modal.yaml.example": "8312a0c82ddeca3925048c0380e9c34e000648979594bdc121210fb4eccfbd06"
+  },
+  "behavior": {
+    "actual_local_worker_process_killed_and_reaped": true,
+    "upstream_result_and_entry_log_committed_before_kill": true,
+    "terminal_receipt_absent_after_kill": true,
+    "fresh_controller_no_launch_authority_no_redispatch": true,
+    "quiet_without_terminal_remains_unknown_until_explicit_cancel": true,
+    "permanent_started_claim_refuses_worker_reentry_without_durable_mutation": true,
+    "new_recovery_run_returns_8_from_selected_7_with_exact_lineage": true,
+    "corrupt_selected_payload_blocks_recovery_function": true,
+    "original_invocation_remains_cancelled": true,
+    "quiescence_gate": "explicit_coordinator_sequence_not_inferred_from_arbitrary_artifact_ref"
+  },
+  "live": {
+    "executed": false,
+    "allocation_approved": false,
+    "proposed_manual_allocation_usd": 1,
+    "max_apps": 5,
+    "cpu_per_app": 1,
+    "memory_mb_per_app": 512,
+    "function_seconds": 180,
+    "max_collected_bytes": 4194304,
+    "max_task_volume_bytes": 16777216,
+    "max_image_pull_received_bytes": 2147483648,
+    "max_image_local_disk_growth_bytes": 8589934592,
+    "model_or_dataset_acquisition": false
+  },
+  "limits": [
+    "Authored Volume and provider lifecycle evidence are not live Modal durability evidence.",
+    "Live cancellation may unwind cooperatively; missing terminal receipt cannot be assumed.",
+    "No optimizer state is restored and no numerical training equivalence is claimed.",
+    "No image build, pull, publication or provider call occurred during this preparation."
+  ]
+}

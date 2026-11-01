@@ -1,0 +1,5 @@
+/model/
+/.forge/
+/.forge-modal/
+/result.json
+/pipeline.modal.yaml

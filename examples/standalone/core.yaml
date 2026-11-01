@@ -1,0 +1,14 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: standalone-core
+steps:
+  sum:
+    operation: {python: ./core.py:add}
+    inputs: {left: 2, right: 3}
+    cache: reuse
+    replay_safe: true
+  doubled:
+    operation: {python: ./core.py:double}
+    inputs: {value: step://sum/result}
+    cache: reuse
+    replay_safe: true

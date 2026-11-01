@@ -1,0 +1,470 @@
+{
+  "recorded_at_utc": "2026-10-31T15:06:19.062800+00:00",
+  "status": "standalone_installed_distribution_verified",
+  "scope": "Fresh noneditable venvs outside the monorepo, installed from a wheel rebuilt from sdist. Base Python/YAML, native CPU MiniLM Python/YAML and offline Modal selection. No paid provider calls or publication.",
+  "distribution": {
+    "wheel": {
+      "sha256": "83b86cad670c1ecf8b5d3e1fcfd7c07ccbe25f77d36a7a16620060cd4533eed5",
+      "bytes": 155951,
+      "members": 64
+    },
+    "sdist": {
+      "sha256": "4d235de1a506c872bdbfee0504bf947ee27a2e3eb3b505f6f8db9c25d74305fd",
+      "bytes": 123565
+    },
+    "source_files": 60,
+    "requirements": [
+      "pydantic>=2.13.4",
+      "pyyaml>=6.0.3",
+      "modal==1.5.5; extra == 'modal'",
+      "pandas<4,>=3; extra == 'pandas'",
+      "pyarrow<25,>=24; extra == 'pandas'",
+      "accelerate<2,>=1.14; extra == 'sentence-transformers'",
+      "datasets<6,>=5; extra == 'sentence-transformers'",
+      "pandas<4,>=3; extra == 'sentence-transformers'",
+      "pyarrow<25,>=24; extra == 'sentence-transformers'",
+      "sentence-transformers<6,>=5.6; extra == 'sentence-transformers'"
+    ],
+    "console_entrypoint": "forge = mivern_forge.cli:main",
+    "no_embed_or_editable_paths": true
+  },
+  "runtime_source_inventory_sha256": "13c0279e29f4ed4cd3032199921e9f40f99ea3aacc3feaa166ba214f6bbaa474",
+  "runtime_source_files_match_checkout": true,
+  "environments": {
+    "core": {
+      "python": "3.12.13 (main, Jun 23 2026, 15:44:24) [Clang 22.1.3 ]",
+      "prefix": "/tmp/forge-standalone-acceptance/core-env",
+      "forge_origin": "/tmp/forge-standalone-acceptance/core-env/lib/python3.12/site-packages/mivern_forge/__init__.py",
+      "sys_path": [
+        "/Users/frederic2ec/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python312.zip",
+        "/Users/frederic2ec/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12",
+        "/Users/frederic2ec/.local/share/uv/python/cpython-3.12-macos-aarch64-none/lib/python3.12/lib-dynload",
+        "/tmp/forge-standalone-acceptance/core-env/lib/python3.12/site-packages"
+      ],
+      "direct_url": {
+        "url": "file:///tmp/forge-standalone-acceptance/final-dist/mivern_forge-0.1.0-py3-none-any.whl",
+        "archive_info": {}
+      },
+      "packages": {
+        "mivern-forge": "0.1.0",
+        "pydantic_core": "2.46.4",
+        "PyYAML": "6.0.3",
+        "pydantic": "2.13.4",
+        "typing_extensions": "4.16.0",
+        "typing-inspection": "0.4.2",
+        "annotated-types": "0.7.0"
+      },
+      "dependency_check": "Using Python 3.12.13 environment at: /tmp/forge-standalone-acceptance/core-env\nChecked 7 packages in 11ms\nAll installed packages are compatible\n"
+    },
+    "learning": {
+      "python": "3.12.13 (main, Jun 23 2026, 15:44:24) [Clang 22.1.3 ]",
+      "prefix": "/tmp/forge-standalone-acceptance/learning-env",
+      "forge_origin": "/tmp/forge-standalone-acceptance/learning-env/lib/python3.12/site-packages/mivern_forge/__init__.py",
+      "sys_path": [
+        "/Users/frederic2ec/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python312.zip",
+        "/Users/frederic2ec/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12",
+        "/Users/frederic2ec/.local/share/uv/python/cpython-3.12-macos-aarch64-none/lib/python3.12/lib-dynload",
+        "/tmp/forge-standalone-acceptance/learning-env/lib/python3.12/site-packages"
+      ],
+      "direct_url": {
+        "url": "file:///tmp/forge-standalone-acceptance/final-dist/mivern_forge-0.1.0-py3-none-any.whl",
+        "archive_info": {}
+      },
+      "packages": {
+        "shellingham": "1.5.4",
+        "fsspec": "2026.4.0",
+        "hf-xet": "1.5.1",
+        "aiohappyeyeballs": "2.6.2",
+        "mivern-forge": "0.1.0",
+        "threadpoolctl": "3.6.0",
+        "transformers": "5.12.1",
+        "huggingface_hub": "1.21.0",
+        "multidict": "6.7.1",
+        "pydantic_core": "2.46.4",
+        "xxhash": "3.8.0",
+        "setuptools": "82.0.1",
+        "toml": "0.10.2",
+        "pandas": "3.0.3",
+        "click": "8.4.2",
+        "requests": "2.34.2",
+        "narwhals": "2.22.1",
+        "yarl": "1.24.2",
+        "rich": "15.0.0",
+        "networkx": "3.6.1",
+        "scikit-learn": "1.9.0",
+        "anyio": "4.14.1",
+        "propcache": "0.5.2",
+        "synchronicity": "0.12.5",
+        "packaging": "26.2",
+        "torch": "2.7.1",
+        "h2": "4.4.1",
+        "filelock": "3.29.4",
+        "aiohttp": "3.14.1",
+        "httpcore": "1.0.9",
+        "regex": "2026.6.28",
+        "sympy": "1.14.0",
+        "grpclib": "0.4.9",
+        "types-toml": "0.10.8.20260518",
+        "safetensors": "0.8.0",
+        "modal": "1.5.5",
+        "certifi": "2026.6.17",
+        "tqdm": "4.68.3",
+        "h11": "0.16.0",
+        "protobuf": "6.33.6",
+        "Pygments": "2.20.0",
+        "mdurl": "0.1.2",
+        "python-dateutil": "2.9.0.post0",
+        "mpmath": "1.3.0",
+        "PyYAML": "6.0.3",
+        "frozenlist": "1.8.0",
+        "accelerate": "1.14.0",
+        "hpack": "4.2.0",
+        "typing_extensions": "4.15.0",
+        "aiosignal": "1.4.0",
+        "types-certifi": "2021.10.8.3",
+        "joblib": "1.5.3",
+        "watchfiles": "1.2.0",
+        "scipy": "1.18.0",
+        "Jinja2": "3.1.6",
+        "charset-normalizer": "3.4.7",
+        "markdown-it-py": "4.2.0",
+        "MarkupSafe": "3.0.3",
+        "attrs": "26.1.0",
+        "pydantic": "2.13.4",
+        "numpy": "2.5.0",
+        "urllib3": "2.7.0",
+        "httpx": "0.28.1",
+        "sentence-transformers": "5.6.0",
+        "tokenizers": "0.22.2",
+        "psutil": "7.2.2",
+        "datasets": "5.0.0",
+        "typer": "0.25.1",
+        "multiprocess": "0.70.19",
+        "idna": "3.18",
+        "typing-inspection": "0.4.2",
+        "annotated-types": "0.7.0",
+        "pyarrow": "24.0.0",
+        "six": "1.17.0",
+        "cbor2": "6.1.4",
+        "hyperframe": "6.1.0",
+        "dill": "0.4.1",
+        "annotated-doc": "0.0.4"
+      },
+      "dependency_check": "Using Python 3.12.13 environment at: /tmp/forge-standalone-acceptance/learning-env\nChecked 78 packages in 1ms\nAll installed packages are compatible\n"
+    }
+  },
+  "isolation": {
+    "outside_checkout": true,
+    "system_site_packages": false,
+    "editable_install": false,
+    "repository_sys_path_entries": false,
+    "embed_distribution_present": false,
+    "embed_imports": "explicitly rejected by meta-path guard",
+    "execution_network": "Python socket connect/connect_ex/create_connection rejected; HF offline flags enabled",
+    "dependency_installation": "Native packages constrained to existing environment versions, except isolated Pandas3.0.3 (also used in the prior Linux smoke). No developer-environment upgrade.",
+    "dependency_checks": "uv pip check passed for both isolated environments"
+  },
+  "acceptance": {
+    "passed": 4,
+    "result": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_forge_distribution.py",
+        "--basetemp",
+        "/tmp/forge-standalone-acceptance/final-test"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 30.79006470798049,
+      "peak_tree_rss_bytes": 1236287488,
+      "memory_limit_bytes": 2147483648,
+      "time_limit_seconds": 120,
+      "guard_failure": null,
+      "disk_free_change_bytes": 543592448
+    },
+    "base": {
+      "packages": 7,
+      "python_answer": 10,
+      "yaml_answer": 10,
+      "console_and_module_entrypoints": true,
+      "planning_creates_no_workspace": true,
+      "same_run_reattachment": true,
+      "corrupt_value_refused": true,
+      "optional_runtime_absent": true
+    },
+    "learning": {
+      "packages": 78,
+      "authored_pairs": 16,
+      "optimizer_steps_per_interface": 2,
+      "batch_size": 4,
+      "device": "cpu",
+      "physical_columns": [
+        "question",
+        "paraphrase"
+      ],
+      "consumer_fields": {
+        "query": "question",
+        "positive": "paraphrase"
+      },
+      "objective": "mnrl",
+      "inference": {
+        "examples": 2,
+        "dimensions": 384,
+        "all_finite": true,
+        "normalized": true
+      },
+      "native_tensor_change_verified": true,
+      "tensor_comparison": "YAML result versus exact initial safetensors; regenerated embeddings.position_ids buffer excluded. At least one learned tensor differs.",
+      "python_and_yaml_same_training_request": true,
+      "same_run_reattachment_without_new_workdirs": true,
+      "corrupt_model_refused_without_replay": true,
+      "initialization_bytes_unchanged": true,
+      "model_files": 11,
+      "initialization_bytes": 91578415,
+      "model_downloaded_this_task": false,
+      "qualification": "Bounded integration and real optimization; no quality, capacity or numerical equivalence claim."
+    },
+    "modal_selection": {
+      "same_graph_behavior_and_field_mapping": true,
+      "application_data_code_and_sdk_not_imported_on_client": true,
+      "unapproved_launch_denied_before_workspace_creation": true,
+      "live_submission": false,
+      "qualification": "The executor profile and code placement need explicit remote configuration. This test does not validate a new live deployment."
+    }
+  },
+  "regressions": {
+    "passed": 1065,
+    "skipped": 5,
+    "skip_qualification": "Three new external-environment checks are opt-in in this ordinary run and passed separately above; two existing native tests remain skipped here.",
+    "selected_test_files": [
+      "tests/test_forge_authored_modal.py",
+      "tests/test_forge_authoring.py",
+      "tests/test_forge_boundary.py",
+      "tests/test_forge_checkpoint_publication.py",
+      "tests/test_forge_config_cli.py",
+      "tests/test_forge_consumer_identity.py",
+      "tests/test_forge_dataset_bindings.py",
+      "tests/test_forge_dataset_config.py",
+      "tests/test_forge_dataset_contracts.py",
+      "tests/test_forge_dataset_pipeline.py",
+      "tests/test_forge_dataset_resources.py",
+      "tests/test_forge_distribution.py",
+      "tests/test_forge_execution_images.py",
+      "tests/test_forge_inmemory_planning.py",
+      "tests/test_forge_invocation_integration.py",
+      "tests/test_forge_invocations.py",
+      "tests/test_forge_learning_integration.py",
+      "tests/test_forge_learning_operations.py",
+      "tests/test_forge_learning_resources.py",
+      "tests/test_forge_local_provider.py",
+      "tests/test_forge_minilm_preparation.py",
+      "tests/test_forge_minilm_remote_inference.py",
+      "tests/test_forge_minilm_smoke.py",
+      "tests/test_forge_modal_admission.py",
+      "tests/test_forge_modal_application.py",
+      "tests/test_forge_modal_entrypoint.py",
+      "tests/test_forge_modal_executor.py",
+      "tests/test_forge_modal_pipeline.py",
+      "tests/test_forge_modal_profile.py",
+      "tests/test_forge_modal_profile_config.py",
+      "tests/test_forge_modal_provider.py",
+      "tests/test_forge_modal_registry_secret.py",
+      "tests/test_forge_modal_sdk.py",
+      "tests/test_forge_modal_sdk_profile.py",
+      "tests/test_forge_modal_worker.py",
+      "tests/test_forge_mounted_paths.py",
+      "tests/test_forge_operation_tasks.py",
+      "tests/test_forge_parallel_runner.py",
+      "tests/test_forge_parquet_adapter.py",
+      "tests/test_forge_pipeline_declarations.py",
+      "tests/test_forge_pipeline_invocations.py",
+      "tests/test_forge_pipeline_observer.py",
+      "tests/test_forge_public_adapters.py",
+      "tests/test_forge_runner_bindings.py",
+      "tests/test_forge_table_dataset.py",
+      "tests/test_forge_training_checkpoints.py",
+      "tests/test_forge_training_request.py",
+      "tests/test_pipeline_artifacts.py",
+      "tests/test_pipeline_runner.py",
+      "tests/test_pipeline_cli.py"
+    ],
+    "guard": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-standalone-acceptance/run-regressions.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 28.047242791042663,
+      "peak_tree_rss_bytes": 258031616,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120,
+      "guard_failure": null
+    }
+  },
+  "typing": {
+    "source_files": 3,
+    "guard": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "-m",
+        "mypy",
+        "--config-file",
+        "/tmp/forge-standalone-acceptance/mypy.ini",
+        "--cache-dir=/dev/null",
+        "tests/test_forge_distribution.py",
+        "tests/fixtures/forge/standalone/core.py",
+        "tests/fixtures/forge/standalone/learning.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 4.301464541000314,
+      "peak_tree_rss_bytes": 394035200,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120,
+      "guard_failure": null
+    },
+    "configuration": "[mypy]\npython_version = 3.12\nstrict = true\nignore_missing_imports = true\n\n[mypy-pandas.*,pyarrow.*,torch.*,sentence_transformers.*,transformers.*,datasets.*,numpy.*,accelerate.*,safetensors.*,scipy.*,sklearn.*,modal.*]\nfollow_imports = skip\n"
+  },
+  "builds": {
+    "sdist": {
+      "command": [
+        "uv",
+        "build",
+        "--offline",
+        "--no-sources",
+        "--no-build-isolation",
+        "--python",
+        ".venv/bin/python",
+        "--package",
+        "mivern-forge",
+        "--sdist",
+        "--out-dir",
+        "/tmp/forge-standalone-acceptance/final-dist"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.31658429210074246,
+      "peak_tree_rss_bytes": 55148544,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120,
+      "guard_failure": null,
+      "disk_free_change_bytes": 1228800
+    },
+    "wheel_from_sdist": {
+      "command": [
+        "uv",
+        "build",
+        "--offline",
+        "--no-sources",
+        "--no-build-isolation",
+        "--python",
+        ".venv/bin/python",
+        "/tmp/forge-standalone-acceptance/final-dist/mivern_forge-0.1.0.tar.gz",
+        "--wheel",
+        "--out-dir",
+        "/tmp/forge-standalone-acceptance/final-dist"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.12946491595357656,
+      "peak_tree_rss_bytes": 53575680,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120,
+      "guard_failure": null,
+      "disk_free_change_bytes": 307200
+    }
+  },
+  "installation": {
+    "base_offline": {
+      "command": [
+        "uv",
+        "pip",
+        "install",
+        "--offline",
+        "--no-config",
+        "--python",
+        "/tmp/forge-standalone-acceptance/core-env/bin/python",
+        "/tmp/forge-standalone-acceptance/dist/mivern_forge-0.1.0-py3-none-any.whl"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.1832080000312999,
+      "peak_tree_rss_bytes": 26984448,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120,
+      "guard_failure": null,
+      "disk_free_change_bytes": 1433600
+    },
+    "learning_initial_offline": "Pinned Pandas3.0.4 unavailable in cache; failed without changing the environment.",
+    "learning_resolved": {
+      "command": [
+        "uv",
+        "pip",
+        "install",
+        "--no-config",
+        "--no-sources",
+        "--only-binary",
+        ":all:",
+        "--python",
+        "/tmp/forge-standalone-acceptance/learning-env/bin/python",
+        "--constraint",
+        "/tmp/forge-standalone-acceptance/constraints.txt",
+        "/tmp/forge-standalone-acceptance/dist/mivern_forge-0.1.0-py3-none-any.whl[sentence-transformers,modal]"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 2.134043207974173,
+      "peak_tree_rss_bytes": 218021888,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120,
+      "guard_failure": null,
+      "host_received_bytes": 17041408,
+      "disk_free_change_bytes": 61710336
+    },
+    "final_wheel": "Reinstalled only the final documentation-refreshed wheel offline into both environments; required dependency metadata and runtime source bytes unchanged; uv pip check passed.",
+    "network_budget_bytes": 268435456,
+    "host_received_bytes_qualification": "Guard reading covers host-wide traffic during installation, not a package-attributable transfer bill."
+  },
+  "fixture_sha256": {
+    "tests/test_forge_distribution.py": "737d2d2f0e06b71a6ae8baf26fbea5a26d0dd0c8e0a82df503b06b091bb7d69f",
+    "tests/fixtures/forge/standalone/core.py": "2194614c3de8d7b1d8695a98c211f70d7b63aa7a107b6f5f85100c3085aa3a88",
+    "tests/fixtures/forge/standalone/core.yaml": "0084ca39122575ba6279fafbd9a7673668d4a7cd6305ee55c215bb9f646a176c",
+    "tests/fixtures/forge/standalone/learning.py": "050055de584b3a3071a21cb3e305448c8daf1384130dd2a04441b0be0b5faaf7",
+    "tests/fixtures/forge/standalone/learning.yaml": "6a37f988af4086849cbeeb35bff4b4e0843f9350354256ba7a915016b04c5fa1"
+  },
+  "independent_review": "No actionable P1/P2/P3 findings in read-only review; final native tensor assertion independently executed afterward.",
+  "cleanup": {
+    "generated_test_workspaces": [
+      {
+        "directory": "core-test",
+        "file_bytes": 94172,
+        "removed": true
+      },
+      {
+        "directory": "modal-test",
+        "file_bytes": 1689,
+        "removed": true
+      },
+      {
+        "directory": "learning-test",
+        "file_bytes": 366411050,
+        "removed": true
+      },
+      {
+        "directory": "learning-test-02",
+        "file_bytes": 550373871,
+        "removed": true
+      },
+      {
+        "directory": "final-test",
+        "file_bytes": 550469732,
+        "removed": true
+      }
+    ],
+    "total_file_bytes": 1467350514,
+    "retained": "Small distribution/receipts and the two isolated installed environments remain under /tmp for repeatability. Pre-existing pinned initialization and user work were untouched.",
+    "artifact_refs": "Tests deliberately corrupt selected outputs and all generated test workspaces were then removed. No historical output reference is claimed readable."
+  }
+}

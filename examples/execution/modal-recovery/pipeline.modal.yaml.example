@@ -1,0 +1,47 @@
+# Freeze placeholders only after a new task allocation and immutable image review.
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: modal-interruption-validation
+executor:
+  type: modal
+  deadline: REPLACE_WITH_FUTURE_UTC_DEADLINE
+  profile:
+    image: ghcr.io/your-org/forge-recovery@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    python_references:
+    - /opt/forge-recovery/functions.py:emit
+    - /opt/forge-recovery/functions.py:wait
+    - /opt/forge-recovery/functions.py:finish
+    volume:
+      name: your-existing-volume
+      id: vo-your-existing-volume-id
+      environment: main
+      version: 1
+      mount_path: /workspace
+    paths:
+      resources: /workspace/resources/REPLACE_WITH_UNIQUE_TASK
+      artifacts: /workspace/artifacts/REPLACE_WITH_UNIQUE_TASK
+      receipts: /workspace/receipts/REPLACE_WITH_UNIQUE_TASK
+      base_dir: /workspace/resources/REPLACE_WITH_UNIQUE_TASK
+    resources:
+      cpu: 1.0
+      memory_mb: 512
+      timeout_seconds: 180
+      startup_timeout_seconds: 120
+      rpc_timeout_seconds: 300.0
+      max_log_entries: 32
+steps:
+  source:
+    operation:
+      python: /opt/forge-recovery/functions.py:emit
+    inputs:
+      value: 7
+    cache: never
+    replay_safe: false
+  waiting:
+    operation:
+      python: /opt/forge-recovery/functions.py:wait
+    inputs:
+      value: step://source/result
+      seconds: 90
+    cache: never
+    replay_safe: false

@@ -1,0 +1,38 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: minilm-smoke
+executor:
+  type: local
+  concurrency: 1
+adapters:
+  tables:
+    type: pandas
+    config:
+      max_source_bytes: 16384
+  trainer:
+    type: sentence_transformers
+    config:
+      model: model
+      device: cpu
+steps:
+  pairs:
+    operation: tables.read_csv
+    inputs:
+      path: data/train.csv
+  training:
+    operation: trainer.train
+    inputs:
+      request:
+        dataset:
+          from: step://pairs/result
+          fields:
+            query: question
+            positive: paraphrase
+        recipe:
+          objective: mnrl
+          epochs: 1.0
+          batch_size: 4
+          max_steps: 2
+          learning_rate: 0.00002
+          warmup_ratio: 0.0
+          seed: 42

@@ -1,0 +1,12 @@
+# Separate CPU image lock; never export the repository's CUDA Linux environment.
+torch @ https://download.pytorch.org/whl/cpu/torch-2.7.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=8f8b3cfc53010a4b4a3c7ecb88c212e9decc4f5eeb6af75c3c803937d2d60947
+pydantic==2.13.4
+pyyaml==6.0.3
+modal==1.5.5
+sentence-transformers==5.6.0
+datasets==5.0.0
+accelerate==1.14.0
+pandas==3.0.3
+pyarrow==24.0.0
+numpy==2.5.0
+hatchling==1.30.1

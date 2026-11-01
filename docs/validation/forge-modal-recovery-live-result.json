@@ -1,0 +1,2099 @@
+{
+  "status": "completed_live_cancellation_and_explicit_artifact_recovery",
+  "recorded_at_utc": "2026-11-01T04:02:29.366068+00:00",
+  "baseline_commit": "43f7e41448ad399e1b3a1faf686e8b68b26635de",
+  "authorization": {
+    "recorded_at_utc": "2026-11-01T03:45:37.523000+00:00",
+    "task": "forge-modal-recovery-20261101-01",
+    "owner_approved_limit_usd": "1.00",
+    "user_authorization": "go ahead after explicit new USD1 request for at mostfive smallCPU jobs/imagepublication/cleanup",
+    "previous_allocations_reused": false,
+    "baseline_commit": "43f7e41448ad399e1b3a1faf686e8b68b26635de",
+    "max_apps": 5,
+    "no_model_or_dataset_download": true,
+    "registry_tag": "ghcr.io/mivernlabs/forge-minilm-smoke:recovery-20261101-01",
+    "secret_name": "forge-recovery-20261101-pull",
+    "volume_name": "mivern-harmonics-cpu-probe",
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "max_collected_bytes": 4194304,
+    "max_task_volume_bytes": 16777216,
+    "max_image_pull_received_bytes": 2147483648,
+    "max_image_disk_growth_bytes": 8589934592,
+    "functions_sha256": "b6d05863f5ca79d82c9ff9890cb63ddbc5f09c0ef5b20edd104abf16657d2da8",
+    "allocation_closed_after_cleanup": true
+  },
+  "image": {
+    "created_at_utc": "2026-11-01T03:49:48.069608+00:00",
+    "registry_tag": "ghcr.io/mivernlabs/forge-minilm-smoke:recovery-20261101-01",
+    "local_tag": "mivern-forge-recovery:20261101-01",
+    "required_visibility": "private",
+    "parent": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+    "functions_sha256": "b6d05863f5ca79d82c9ff9890cb63ddbc5f09c0ef5b20edd104abf16657d2da8",
+    "forge_source_files": {
+      "__init__.py": "f2487d39883edb5563746391440fe09ca07cfe34bb80cae9eb344216c217c13d",
+      "__main__.py": "98a6758a2a0c7a73f12c434815bc77531db794d144e4285d73755ae3bacec009",
+      "adapters/__init__.py": "ded130ecd91d1d3cfdaef86837e85664ee9e88699f5e0b8710ff1d0ea3c6263b",
+      "adapters/base.py": "f4206302947fdce3b90a5ded2d7b952a6663250fcd7f5caf90abedf48b71a43e",
+      "adapters/datasets/__init__.py": "5ff8e648bac2f29010f1c0bca2f246f7fe0b949bed4c7c21e83fb11d7a6a0e0f",
+      "adapters/datasets/pandas.py": "b899b2942c6fabecfcca9e337cb1bd5c281fbc7b55f76727cace4efd02431b7c",
+      "adapters/datasets/parquet.py": "e72d6666392eb5413b30917df78d30f2335837c9999b215fd4b999673276a75d",
+      "adapters/execution/__init__.py": "fc54948c1c5cb97261aa6df0e283b6e23cfe714529816d47e8ac6b024530bc30",
+      "adapters/execution/base.py": "ea39355941defdd9175e0107c26d031da199ddb3472155177ac31c3c2652ed56",
+      "adapters/execution/configured_modal.py": "271e631dc5fea5dfe97db3a22ffe705372e6af6c001d328a0c46f6228bb9e96c",
+      "adapters/execution/local.py": "e6e4c3168eb5bac83f71a512b703657d89f3d32322b38b44323b9c1fa7799aab",
+      "adapters/execution/modal.py": "d460fff9a67316e60224a7aa0c15c2eb2a128b9237629ecfd89b9c8f47c3714b",
+      "adapters/training/__init__.py": "076a4427794c3ad728f8cc7abe8392a5338cfa1804f4becef10a5dcec69a3d22",
+      "adapters/training/request.py": "24d3cbe6114655de4254ff9db959e6211dbe8b307afe414869b512480ed1d381",
+      "adapters/training/sentence_transformers.py": "a02214a13e88ee34d6f1864e185fbed47b1cd277783c3ab8a2e33b099f3167be",
+      "cli.py": "53b99a0803696472a943cbdbbe871f6e22870ade2d82b1d2ce459e93e7640e59",
+      "config.py": "9d2a131c65b94c2eb595a7f0b5f7cac842de0dfab199f977cafbf2a9342f40de",
+      "datasets/__init__.py": "9f5ed2c81a7b77f7df8ead42b8fa9f2becf65f785f614913670ed29f01e89f07",
+      "datasets/contracts.py": "7d8ad34191c1921f016de2c135d71329fcb9b9144cb1d93703d98ecbc2c58303",
+      "datasets/table.py": "a102be94285875ae39e804159b377de51de36cacc2d5b9184904d6a5255d9978",
+      "execution/__init__.py": "a7ac5c03d466f7a449c268368f35f2ea13f75e9bf5af253a0a31fda68411ee27",
+      "execution/_modal_contracts.py": "48d264cf89caa70b4738e083400f5213f0e5566d20c68f4fb068306cc2afd1f6",
+      "execution/_modal_sdk.py": "2fd75021e9cdac5bcf88c5376c257e103f8357b99c349b6725726cf713cfd681",
+      "execution/_persistence.py": "29b5a4922c578261784e51f9a465d9f24b27ede607c5e955613288444e8a683f",
+      "execution/authored.py": "54bdf6d029e76c61b8f2e5e34324d4b85048334fbec776b4320b763583cb111f",
+      "execution/invocations.py": "f0529c8a5c6908270d09d45b06d7b4690cfe281ac8c2418a6deaeeea1fc9b902",
+      "execution/local.py": "74971acb7b25c74a1d93f1d072b4d32310825e4dcfe8959d607a74b92342ae20",
+      "execution/modal.py": "d871ef364071870ff3cabc44908815faf7629b9101c875961274ed1dbd8d4611",
+      "execution/modal_application.py": "4ede557ed528951e551685f087571486c3b3beedae2cd01ab376d662d8df9979",
+      "execution/modal_entrypoint.py": "18030cc44f5e2935561de9d62132b23a589ea3bc1ad27e22ea913918ebc81eef",
+      "execution/modal_profile.py": "3f0deab0e4a7cba8434be63952f5ed602b4c8665ea4ef583fb7fe15061ccd321",
+      "execution/modal_worker.py": "9c8cd389fe5269bfadacc8de7236ab262fef97aaefc97a8e00b8abee0c252062",
+      "execution/mounted_paths.py": "819e38f68b338d69390f48426637669a09b43126f7b8d8cbb14aee085f73cd37",
+      "execution/pipelines.py": "4fa77dc0e6cb1e8ef730c34bc4bdd40d5d8e8130c441b51f1670afd6b6c7b2b6",
+      "execution/tasks.py": "d7ab9b37e8c9910a22a1d2896674af24cbc4755168354a9a95ceb17a83d92d83",
+      "pipeline/__init__.py": "1a9ae8cadca5d7f56649ead4731aa2bbda89c540d71f673b0a7fb40a80485b62",
+      "pipeline/artifacts.py": "2018114b92ef98c360beddb1eba2ecc3cc4289061c64ef37d75d84630e209ef8",
+      "pipeline/authoring.py": "131c6fd5dc9c17153f49edbf304630769361e489f69e1a25668cf59f6bf711c6",
+      "pipeline/bindings.py": "c59f14cc706f1f31aacbe65e6d8cf2d66854511c07340c55239d9640dfd6567e",
+      "pipeline/callables.py": "cc4ba135ab08f7d2f837f7c64d0c2f50ec42398d5e361e1cf89b89df8562973e",
+      "pipeline/checkpoint_publication.py": "cecfb344f6e381f111315f1525eb0b4bd0c7056c2b3280369b6ab11fe7699767",
+      "pipeline/checkpoints.py": "e3ced2614a7b4dbd477e2fbe42587fbbe600b99abb5ea6708f97fe8977cd637c",
+      "pipeline/dataset_operations.py": "66341ca3eec259268c2114f5f1a41375bd091666b0fbb42062adf63df438b889",
+      "pipeline/declarations.py": "c700d98d785062258332107d064dcd5c4399e0db1cd221417fd3ac23e13098eb",
+      "pipeline/learning.py": "0d862a940536f74fa073c974dcaa8da3e9f43786271fec2241361f0c0b1a5ac0",
+      "pipeline/lowering.py": "86b85466478768a8dc01be14ebd67f2004b94273ea8c2baffabc06267b725d48",
+      "pipeline/operations.py": "a6be315c775006e3bf8410c29a159a91cd5cb764aa40ddd70c90e39e1acfa580",
+      "pipeline/planning.py": "3118df371281dabf2fd8833c9b3c8237635f475bc5bc5bfb39901067078a08a2",
+      "pipeline/runner.py": "4a0fcd286b240ab6858e1af0989da2f5d7dd80c270d416396253cef9613a71e1",
+      "pipeline/state.py": "632cda5392fe37cb7cfbb47bf238733f968e54053304bfb291b2f6da6d32d572",
+      "pipeline/storage.py": "d062faf0dd68f0b29a611ae92b7fbe0b2f49ee4757e897e3fc88ab6196cbda1e",
+      "pipeline/tasks.py": "826986156d97121aeaa3c11b8289d8189fb5f59a525d7c8dce7f5fc173283ba2",
+      "pipeline/values.py": "298d00ed36f3c0e86cc83cdfb1350207b1595d37e30ff69312bb210ab19bb29b",
+      "pipeline/verification.py": "7d9496e823e896af3899b350d288983a281b5fd6e927620c4f7df04b5e2b40c1",
+      "resources/__init__.py": "1072f608fda649352175133e9255a02f786b6ce25c4646b963f8ee3940054fcf",
+      "resources/dataset.py": "c2b285e34ac86be28fb18d72693c7f9244771f40b1eb4a9c334df2ed49f88ec8",
+      "resources/learning.py": "7c64217047e511134b17527907b52585161a464f56a0836b4a083099344ba64c",
+      "storage/__init__.py": "dbc739b1f7392ee501cf91de52c1141ec01bf2aca06b281518d5a1e1b7cb8b05",
+      "storage/modal_volume.py": "b64fc4306f32a368c6166733bfae78d0dc892db179eb2bfdf12c7175bbf0fcec"
+    },
+    "published_at_utc": "2026-11-01T03:49:51.998870+00:00",
+    "local_image_id": "sha256:bf8036f5858ebff817ab29dad44b1570f3694a9e6e2b32bcbe4314d1a895148f",
+    "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:99a3003382e2692dd510651e75abfa046d2ef4a72f2b1b6eaa540ffc1ca9abbf",
+    "source_files_verified_inside_network_disabled_container": true,
+    "visibility": "private",
+    "visibility_verified": true,
+    "local_image_removed_after_validation": true,
+    "host_received_bytes_across_image_preparation_guards": 14182400,
+    "network_counter_qualification": "Host-wide received-byte delta across bounded image-preparation processes, not exact registry-attributable transfer."
+  },
+  "launch": {
+    "recorded_at_utc": "2026-11-01T03:50:24.803531+00:00",
+    "yaml_sha256": "c9a08d32241e0148d4996be3faff459ead575ca350e0754d6cedfca755b6e220",
+    "deadline": "2026-11-01T04:35:24.788871+00:00",
+    "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:99a3003382e2692dd510651e75abfa046d2ef4a72f2b1b6eaa540ffc1ca9abbf",
+    "profile_key": "b76664d0b2335c8fbdf9a1efe05ca870bf03e4b09a8ad3afe89011876414dc9b",
+    "binding_key": "e128a9d0de51f71894779d88e11afbfdd07af5491e6cd77a54f8c3f97b916d36",
+    "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+    "controller_workspace": "/tmp/forge-modal-recovery-live/controller",
+    "original_run_id": "recovery-original-20261101-01",
+    "recovery_run_id": "recovery-selected-20261101-01",
+    "max_apps": 5,
+    "approved_usd": "1.00",
+    "upload": {
+      "remote_path": "/resources/forge-modal-recovery-20261101-01/fixture.txt",
+      "size_bytes": 22,
+      "sha256": "f4d306722500ac46d9d083ab3f31860078e0324f56bd318f7af920be0c25388d",
+      "force": false,
+      "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+    }
+  },
+  "original_document": {
+    "apiVersion": "mivern.forge/v1",
+    "kind": "Pipeline",
+    "name": "modal-interruption-validation",
+    "executor": {
+      "type": "modal",
+      "deadline": "2026-11-01T04:35:24.788871+00:00",
+      "profile": {
+        "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:99a3003382e2692dd510651e75abfa046d2ef4a72f2b1b6eaa540ffc1ca9abbf",
+        "python_references": [
+          "/opt/forge-recovery/functions.py:emit",
+          "/opt/forge-recovery/functions.py:wait",
+          "/opt/forge-recovery/functions.py:finish"
+        ],
+        "volume": {
+          "name": "mivern-harmonics-cpu-probe",
+          "id": "vo-TqNYpopjmzjYd4jOidm4f9",
+          "environment": "main",
+          "version": 1,
+          "mount_path": "/workspace"
+        },
+        "paths": {
+          "resources": "/workspace/resources/forge-modal-recovery-20261101-01",
+          "artifacts": "/workspace/artifacts/forge-modal-recovery-20261101-01",
+          "receipts": "/workspace/receipts/forge-modal-recovery-20261101-01",
+          "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01"
+        },
+        "resources": {
+          "cpu": 1.0,
+          "memory_mb": 512,
+          "timeout_seconds": 180,
+          "startup_timeout_seconds": 120,
+          "rpc_timeout_seconds": 300.0,
+          "max_log_entries": 32
+        },
+        "registry_secret": "forge-recovery-20261101-pull"
+      }
+    },
+    "steps": {
+      "source": {
+        "operation": {
+          "python": "/opt/forge-recovery/functions.py:emit"
+        },
+        "inputs": {
+          "value": 7
+        },
+        "cache": "never",
+        "replay_safe": false
+      },
+      "waiting": {
+        "operation": {
+          "python": "/opt/forge-recovery/functions.py:wait"
+        },
+        "inputs": {
+          "value": "step://source/result",
+          "seconds": 90
+        },
+        "cache": "never",
+        "replay_safe": false
+      }
+    }
+  },
+  "recovery_document": {
+    "apiVersion": "mivern.forge/v1",
+    "kind": "Pipeline",
+    "name": "modal-explicit-recovery-validation",
+    "executor": {
+      "type": "modal",
+      "deadline": "2026-11-01T04:35:24.788871+00:00",
+      "profile": {
+        "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:99a3003382e2692dd510651e75abfa046d2ef4a72f2b1b6eaa540ffc1ca9abbf",
+        "python_references": [
+          "/opt/forge-recovery/functions.py:emit",
+          "/opt/forge-recovery/functions.py:wait",
+          "/opt/forge-recovery/functions.py:finish"
+        ],
+        "volume": {
+          "name": "mivern-harmonics-cpu-probe",
+          "id": "vo-TqNYpopjmzjYd4jOidm4f9",
+          "environment": "main",
+          "version": 1,
+          "mount_path": "/workspace"
+        },
+        "paths": {
+          "resources": "/workspace/resources/forge-modal-recovery-20261101-01",
+          "artifacts": "/workspace/artifacts/forge-modal-recovery-20261101-01",
+          "receipts": "/workspace/receipts/forge-modal-recovery-20261101-01",
+          "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01"
+        },
+        "resources": {
+          "cpu": 1.0,
+          "memory_mb": 512,
+          "timeout_seconds": 180,
+          "startup_timeout_seconds": 120,
+          "rpc_timeout_seconds": 300.0,
+          "max_log_entries": 32
+        },
+        "registry_secret": "forge-recovery-20261101-pull"
+      }
+    },
+    "steps": {
+      "recovered": {
+        "operation": {
+          "python": "/opt/forge-recovery/functions.py:finish"
+        },
+        "inputs": {
+          "value": {
+            "artifact": {
+              "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1",
+              "manifest_sha256": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+              "path": "attempts/4e45286ab7994da4b412e9807a95745e/result"
+            }
+          }
+        },
+        "cache": "never",
+        "replay_safe": false
+      }
+    }
+  },
+  "original_preparation": {
+    "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+    "invocation_id": "d321c4ddc927f7fdca851e82f4049962",
+    "outcome": {
+      "kind": "prepared",
+      "authored_sha256": "c210805a062d2026803f32eab9ca3486e6e1cfe8feeb515d8005988ea2da81b1",
+      "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+      "document": {
+        "spec": {
+          "apiVersion": "mivern.pipeline/v1",
+          "kind": "Pipeline",
+          "name": "modal-interruption-validation",
+          "steps": {
+            "source": {
+              "operation": "python.073171f7f5e1438ae632cb25@1",
+              "params": {
+                "arguments": {
+                  "value": 7
+                }
+              },
+              "inputs": {},
+              "needs": [],
+              "cache": "never",
+              "executor": "local"
+            },
+            "waiting": {
+              "operation": "python.71ce8ff4c179188015b1c36f@1",
+              "params": {
+                "arguments": {
+                  "seconds": 90
+                }
+              },
+              "inputs": {
+                "value": "step://source/result"
+              },
+              "needs": [],
+              "cache": "never",
+              "executor": "local"
+            }
+          }
+        },
+        "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01",
+        "run_id": "recovery-original-20261101-01"
+      },
+      "preparation": {
+        "kind": "prepared",
+        "document_sha256": "bbc11cd33ccf99d7245b60a3a9e2e6fe4091fefa06845820802702b38b3f2291",
+        "plan_key": "47047e26f761be438e0f1ca37c8b9c9c71f23cc472ce3e237576978cdb322e1f",
+        "snapshot": {
+          "apiVersion": "mivern.pipeline/v1",
+          "steps": {
+            "source": {
+              "operation": {
+                "operation": "python.073171f7f5e1438ae632cb25@1",
+                "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                "inputs": {},
+                "outputs": {
+                  "result": {
+                    "kind": "value",
+                    "contract": "mivern.forge.json/v1"
+                  }
+                }
+              },
+              "params": {
+                "binding": {
+                  "value": 7
+                },
+                "callable": {
+                  "function": "emit",
+                  "implementation": "888151949ed720e112e4aa53f57d23e522801f28e7ec07a1ef8faa94fe5afdf3",
+                  "defaults": {},
+                  "closure": {},
+                  "configuration": {}
+                },
+                "policy": {
+                  "replay_safe": false
+                }
+              },
+              "inputs": {},
+              "needs": [],
+              "cache": "never"
+            },
+            "waiting": {
+              "operation": {
+                "operation": "python.71ce8ff4c179188015b1c36f@1",
+                "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                "inputs": {
+                  "value": {
+                    "kind": "value",
+                    "contract": "mivern.forge.json/v1"
+                  }
+                },
+                "outputs": {
+                  "result": {
+                    "kind": "value",
+                    "contract": "mivern.forge.json/v1"
+                  }
+                }
+              },
+              "params": {
+                "binding": {
+                  "seconds": 90
+                },
+                "callable": {
+                  "function": "wait",
+                  "implementation": "ec9c1024a0f3e5c276ee94b8ca3fb196fc50f45a5cad45ad9c6c65d5cc475006",
+                  "defaults": {
+                    "seconds": {
+                      "value": 90,
+                      "type": "builtins.int"
+                    }
+                  },
+                  "closure": {},
+                  "configuration": {}
+                },
+                "policy": {
+                  "replay_safe": false
+                }
+              },
+              "inputs": {
+                "value": "step://source/result"
+              },
+              "needs": [
+                "source"
+              ],
+              "cache": "never"
+            }
+          }
+        },
+        "steps": [
+          {
+            "step": "source",
+            "operation": {
+              "operation": "python.073171f7f5e1438ae632cb25@1",
+              "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+              "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+              "inputs": {},
+              "outputs": {
+                "result": {
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1"
+                }
+              }
+            },
+            "semantic_parameters": {
+              "binding": {
+                "value": 7
+              },
+              "callable": {
+                "function": "emit",
+                "implementation": "888151949ed720e112e4aa53f57d23e522801f28e7ec07a1ef8faa94fe5afdf3",
+                "defaults": {},
+                "closure": {},
+                "configuration": {}
+              },
+              "policy": {
+                "replay_safe": false
+              }
+            },
+            "inputs": {},
+            "dependencies": [],
+            "cache": "never",
+            "replay_safe": false,
+            "funded": false
+          },
+          {
+            "step": "waiting",
+            "operation": {
+              "operation": "python.71ce8ff4c179188015b1c36f@1",
+              "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+              "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+              "inputs": {
+                "value": {
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1"
+                }
+              },
+              "outputs": {
+                "result": {
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1"
+                }
+              }
+            },
+            "semantic_parameters": {
+              "binding": {
+                "seconds": 90
+              },
+              "callable": {
+                "function": "wait",
+                "implementation": "ec9c1024a0f3e5c276ee94b8ca3fb196fc50f45a5cad45ad9c6c65d5cc475006",
+                "defaults": {
+                  "seconds": {
+                    "value": 90,
+                    "type": "builtins.int"
+                  }
+                },
+                "closure": {},
+                "configuration": {}
+              },
+              "policy": {
+                "replay_safe": false
+              }
+            },
+            "inputs": {
+              "value": "step://source/result"
+            },
+            "dependencies": [
+              "source"
+            ],
+            "cache": "never",
+            "replay_safe": false,
+            "funded": false
+          }
+        ],
+        "profile_key": "b76664d0b2335c8fbdf9a1efe05ca870bf03e4b09a8ad3afe89011876414dc9b",
+        "registry_key": "f570d0ac6d1aa7d05b2f15109f3ab65b06e5116963582ac5650e41797e66995f",
+        "worker_key": "forge.pipeline-task/v1:6770e373064079cb4f5cd7b8bb7a0793838ea875d78f33f90e8eccc614bf86e4",
+        "admission_sha256": "9fb7de852097018f21370782055f075de2335736e67cfc99a3db99c530938971"
+      }
+    }
+  },
+  "recovery_preparation": {
+    "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+    "invocation_id": "e7375a0b66cbcc36d22f8cd000a1caaa",
+    "outcome": {
+      "kind": "prepared",
+      "authored_sha256": "8c5f4c10e883031114d4cae67b0b1a6fcd3231aaa30c767479bd919096b24aad",
+      "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+      "document": {
+        "spec": {
+          "apiVersion": "mivern.pipeline/v1",
+          "kind": "Pipeline",
+          "name": "modal-explicit-recovery-validation",
+          "steps": {
+            "recovered": {
+              "operation": "python.e0e8cf3e3d052f7ba8e92e53@1",
+              "params": {
+                "arguments": {}
+              },
+              "inputs": {
+                "value": {
+                  "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1",
+                  "manifest_sha256": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+                  "path": "attempts/4e45286ab7994da4b412e9807a95745e/result"
+                }
+              },
+              "needs": [],
+              "cache": "never",
+              "executor": "local"
+            }
+          }
+        },
+        "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01",
+        "run_id": "recovery-selected-20261101-01"
+      },
+      "preparation": {
+        "kind": "prepared",
+        "document_sha256": "ce142f13b0125de37f9001725f6a346616b7aa2de12852c058c03c6680d55219",
+        "plan_key": "95df8df11ded2916bbfc6bb194ad461b1ae8a8231d1267905108a3569ef301b9",
+        "snapshot": {
+          "apiVersion": "mivern.pipeline/v1",
+          "steps": {
+            "recovered": {
+              "operation": {
+                "operation": "python.e0e8cf3e3d052f7ba8e92e53@1",
+                "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                "inputs": {
+                  "value": {
+                    "kind": "value",
+                    "contract": "mivern.forge.json/v1"
+                  }
+                },
+                "outputs": {
+                  "result": {
+                    "kind": "value",
+                    "contract": "mivern.forge.json/v1"
+                  }
+                }
+              },
+              "params": {
+                "binding": {},
+                "callable": {
+                  "function": "finish",
+                  "implementation": "b3fbb02c38c1a25b4b7f8643ded0a70ecd8b5b3180e7f275c3af0869ec77a422",
+                  "defaults": {},
+                  "closure": {},
+                  "configuration": {}
+                },
+                "policy": {
+                  "replay_safe": false
+                }
+              },
+              "inputs": {
+                "value": {
+                  "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1"
+                }
+              },
+              "needs": [],
+              "cache": "never"
+            }
+          }
+        },
+        "steps": [
+          {
+            "step": "recovered",
+            "operation": {
+              "operation": "python.e0e8cf3e3d052f7ba8e92e53@1",
+              "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+              "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+              "inputs": {
+                "value": {
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1"
+                }
+              },
+              "outputs": {
+                "result": {
+                  "kind": "value",
+                  "contract": "mivern.forge.json/v1"
+                }
+              }
+            },
+            "semantic_parameters": {
+              "binding": {},
+              "callable": {
+                "function": "finish",
+                "implementation": "b3fbb02c38c1a25b4b7f8643ded0a70ecd8b5b3180e7f275c3af0869ec77a422",
+                "defaults": {},
+                "closure": {},
+                "configuration": {}
+              },
+              "policy": {
+                "replay_safe": false
+              }
+            },
+            "inputs": {
+              "value": {
+                "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+                "kind": "value",
+                "contract": "mivern.forge.json/v1",
+                "manifest_sha256": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+                "path": "attempts/4e45286ab7994da4b412e9807a95745e/result"
+              }
+            },
+            "dependencies": [],
+            "cache": "never",
+            "replay_safe": false,
+            "funded": false
+          }
+        ],
+        "profile_key": "b76664d0b2335c8fbdf9a1efe05ca870bf03e4b09a8ad3afe89011876414dc9b",
+        "registry_key": "ac377e28967c8c7405cf69511818ef8becd73ddb7efeef4b66bb23b9ff873f09",
+        "worker_key": "forge.pipeline-task/v1:7fb28b2036486ba35b7f0f585c8ee50a4ba5403eb9b7888f823e5165ce9aee82",
+        "admission_sha256": "d3f8ec3a05c69b3ba60fa6de4707d43e9bad37b6f631b1dd2c9d8b168e8bfaf1"
+      }
+    }
+  },
+  "recovery_execution": {
+    "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+    "invocation_id": "3fd936d4e1e246b235617fd01b30198a",
+    "outcome": {
+      "kind": "executed",
+      "authored_sha256": "8c5f4c10e883031114d4cae67b0b1a6fcd3231aaa30c767479bd919096b24aad",
+      "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+      "prepared_sha256": "bf842fe764f42969d67fb891755641f738a379d74b0b937113ff82f714975f2d",
+      "execution": {
+        "kind": "executed",
+        "admission_sha256": "d3f8ec3a05c69b3ba60fa6de4707d43e9bad37b6f631b1dd2c9d8b168e8bfaf1",
+        "plan_key": "95df8df11ded2916bbfc6bb194ad461b1ae8a8231d1267905108a3569ef301b9",
+        "run_id": "recovery-selected-20261101-01",
+        "steps": {
+          "recovered": {
+            "step": "recovered",
+            "task_key": "c31c33869c7446f82fe7fece040a81395850563dadb29ed364b596318b0ad087",
+            "outputs": {
+              "result": {
+                "artifact_id": "b65f1809a26ea6fb1cd7baea37bbda3b37750b056ed77509bcebec7b550121d1",
+                "kind": "value",
+                "contract": "mivern.forge.json/v1",
+                "manifest_sha256": "b65f1809a26ea6fb1cd7baea37bbda3b37750b056ed77509bcebec7b550121d1",
+                "path": "attempts/56b404abf3c7493390d23f17ae7f5adb/result"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "recovery_verification": {
+    "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+    "invocation_id": "200e5ac7281a82f844617f733cf05948",
+    "outcome": {
+      "kind": "verified",
+      "authored_sha256": "8c5f4c10e883031114d4cae67b0b1a6fcd3231aaa30c767479bd919096b24aad",
+      "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+      "prepared_sha256": "bf842fe764f42969d67fb891755641f738a379d74b0b937113ff82f714975f2d",
+      "verification": {
+        "kind": "verified",
+        "admission_sha256": "d3f8ec3a05c69b3ba60fa6de4707d43e9bad37b6f631b1dd2c9d8b168e8bfaf1",
+        "plan_key": "95df8df11ded2916bbfc6bb194ad461b1ae8a8231d1267905108a3569ef301b9",
+        "run_id": "recovery-selected-20261101-01",
+        "execution_sha256": "a3fcb8b10da71616bd6181244fa34338f8a0aaef7534c4f056af2e028c5a3948"
+      }
+    }
+  },
+  "interruption": {
+    "status": {
+      "intent": {
+        "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+        "invocation_id": "229e3d70e3b7ddd1a66f3e3e342cb753",
+        "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+        "request": {
+          "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+          "invocation_id": "229e3d70e3b7ddd1a66f3e3e342cb753",
+          "action": {
+            "action": "execute",
+            "document": {
+              "data": {
+                "apiVersion": "mivern.forge/v1",
+                "kind": "Pipeline",
+                "name": "modal-interruption-validation",
+                "executor": {
+                  "type": "modal",
+                  "deadline": "2026-11-01T04:35:24.788871+00:00",
+                  "profile": {
+                    "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:99a3003382e2692dd510651e75abfa046d2ef4a72f2b1b6eaa540ffc1ca9abbf",
+                    "python_references": [
+                      "/opt/forge-recovery/functions.py:emit",
+                      "/opt/forge-recovery/functions.py:wait",
+                      "/opt/forge-recovery/functions.py:finish"
+                    ],
+                    "volume": {
+                      "name": "mivern-harmonics-cpu-probe",
+                      "id": "vo-TqNYpopjmzjYd4jOidm4f9",
+                      "environment": "main",
+                      "version": 1,
+                      "mount_path": "/workspace"
+                    },
+                    "paths": {
+                      "resources": "/workspace/resources/forge-modal-recovery-20261101-01",
+                      "artifacts": "/workspace/artifacts/forge-modal-recovery-20261101-01",
+                      "receipts": "/workspace/receipts/forge-modal-recovery-20261101-01",
+                      "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01"
+                    },
+                    "resources": {
+                      "cpu": 1.0,
+                      "memory_mb": 512,
+                      "timeout_seconds": 180,
+                      "startup_timeout_seconds": 120,
+                      "rpc_timeout_seconds": 300.0,
+                      "max_log_entries": 32
+                    },
+                    "registry_secret": "forge-recovery-20261101-pull"
+                  }
+                },
+                "steps": {
+                  "source": {
+                    "operation": {
+                      "python": "/opt/forge-recovery/functions.py:emit"
+                    },
+                    "inputs": {
+                      "value": 7
+                    },
+                    "cache": "never",
+                    "replay_safe": false
+                  },
+                  "waiting": {
+                    "operation": {
+                      "python": "/opt/forge-recovery/functions.py:wait"
+                    },
+                    "inputs": {
+                      "value": "step://source/result",
+                      "seconds": 90
+                    },
+                    "cache": "never",
+                    "replay_safe": false
+                  }
+                }
+              },
+              "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01",
+              "run_id": "recovery-original-20261101-01"
+            },
+            "expected": {
+              "kind": "prepared",
+              "authored_sha256": "c210805a062d2026803f32eab9ca3486e6e1cfe8feeb515d8005988ea2da81b1",
+              "worker_key": "forge.authored-pipeline/v1:72b4459ce4cf3cdcf6c97e11cbbc16cb8d0068b7bfa8e34c4a2a980c875be7c1",
+              "document": {
+                "spec": {
+                  "apiVersion": "mivern.pipeline/v1",
+                  "kind": "Pipeline",
+                  "name": "modal-interruption-validation",
+                  "steps": {
+                    "source": {
+                      "operation": "python.073171f7f5e1438ae632cb25@1",
+                      "params": {
+                        "arguments": {
+                          "value": 7
+                        }
+                      },
+                      "inputs": {},
+                      "needs": [],
+                      "cache": "never",
+                      "executor": "local"
+                    },
+                    "waiting": {
+                      "operation": "python.71ce8ff4c179188015b1c36f@1",
+                      "params": {
+                        "arguments": {
+                          "seconds": 90
+                        }
+                      },
+                      "inputs": {
+                        "value": "step://source/result"
+                      },
+                      "needs": [],
+                      "cache": "never",
+                      "executor": "local"
+                    }
+                  }
+                },
+                "base_dir": "/workspace/resources/forge-modal-recovery-20261101-01",
+                "run_id": "recovery-original-20261101-01"
+              },
+              "preparation": {
+                "kind": "prepared",
+                "document_sha256": "bbc11cd33ccf99d7245b60a3a9e2e6fe4091fefa06845820802702b38b3f2291",
+                "plan_key": "47047e26f761be438e0f1ca37c8b9c9c71f23cc472ce3e237576978cdb322e1f",
+                "snapshot": {
+                  "apiVersion": "mivern.pipeline/v1",
+                  "steps": {
+                    "source": {
+                      "operation": {
+                        "operation": "python.073171f7f5e1438ae632cb25@1",
+                        "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                        "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                        "inputs": {},
+                        "outputs": {
+                          "result": {
+                            "kind": "value",
+                            "contract": "mivern.forge.json/v1"
+                          }
+                        }
+                      },
+                      "params": {
+                        "binding": {
+                          "value": 7
+                        },
+                        "callable": {
+                          "function": "emit",
+                          "implementation": "888151949ed720e112e4aa53f57d23e522801f28e7ec07a1ef8faa94fe5afdf3",
+                          "defaults": {},
+                          "closure": {},
+                          "configuration": {}
+                        },
+                        "policy": {
+                          "replay_safe": false
+                        }
+                      },
+                      "inputs": {},
+                      "needs": [],
+                      "cache": "never"
+                    },
+                    "waiting": {
+                      "operation": {
+                        "operation": "python.71ce8ff4c179188015b1c36f@1",
+                        "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                        "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                        "inputs": {
+                          "value": {
+                            "kind": "value",
+                            "contract": "mivern.forge.json/v1"
+                          }
+                        },
+                        "outputs": {
+                          "result": {
+                            "kind": "value",
+                            "contract": "mivern.forge.json/v1"
+                          }
+                        }
+                      },
+                      "params": {
+                        "binding": {
+                          "seconds": 90
+                        },
+                        "callable": {
+                          "function": "wait",
+                          "implementation": "ec9c1024a0f3e5c276ee94b8ca3fb196fc50f45a5cad45ad9c6c65d5cc475006",
+                          "defaults": {
+                            "seconds": {
+                              "value": 90,
+                              "type": "builtins.int"
+                            }
+                          },
+                          "closure": {},
+                          "configuration": {}
+                        },
+                        "policy": {
+                          "replay_safe": false
+                        }
+                      },
+                      "inputs": {
+                        "value": "step://source/result"
+                      },
+                      "needs": [
+                        "source"
+                      ],
+                      "cache": "never"
+                    }
+                  }
+                },
+                "steps": [
+                  {
+                    "step": "source",
+                    "operation": {
+                      "operation": "python.073171f7f5e1438ae632cb25@1",
+                      "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                      "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                      "inputs": {},
+                      "outputs": {
+                        "result": {
+                          "kind": "value",
+                          "contract": "mivern.forge.json/v1"
+                        }
+                      }
+                    },
+                    "semantic_parameters": {
+                      "binding": {
+                        "value": 7
+                      },
+                      "callable": {
+                        "function": "emit",
+                        "implementation": "888151949ed720e112e4aa53f57d23e522801f28e7ec07a1ef8faa94fe5afdf3",
+                        "defaults": {},
+                        "closure": {},
+                        "configuration": {}
+                      },
+                      "policy": {
+                        "replay_safe": false
+                      }
+                    },
+                    "inputs": {},
+                    "dependencies": [],
+                    "cache": "never",
+                    "replay_safe": false,
+                    "funded": false
+                  },
+                  {
+                    "step": "waiting",
+                    "operation": {
+                      "operation": "python.71ce8ff4c179188015b1c36f@1",
+                      "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+                      "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+                      "inputs": {
+                        "value": {
+                          "kind": "value",
+                          "contract": "mivern.forge.json/v1"
+                        }
+                      },
+                      "outputs": {
+                        "result": {
+                          "kind": "value",
+                          "contract": "mivern.forge.json/v1"
+                        }
+                      }
+                    },
+                    "semantic_parameters": {
+                      "binding": {
+                        "seconds": 90
+                      },
+                      "callable": {
+                        "function": "wait",
+                        "implementation": "ec9c1024a0f3e5c276ee94b8ca3fb196fc50f45a5cad45ad9c6c65d5cc475006",
+                        "defaults": {
+                          "seconds": {
+                            "value": 90,
+                            "type": "builtins.int"
+                          }
+                        },
+                        "closure": {},
+                        "configuration": {}
+                      },
+                      "policy": {
+                        "replay_safe": false
+                      }
+                    },
+                    "inputs": {
+                      "value": "step://source/result"
+                    },
+                    "dependencies": [
+                      "source"
+                    ],
+                    "cache": "never",
+                    "replay_safe": false,
+                    "funded": false
+                  }
+                ],
+                "profile_key": "b76664d0b2335c8fbdf9a1efe05ca870bf03e4b09a8ad3afe89011876414dc9b",
+                "registry_key": "f570d0ac6d1aa7d05b2f15109f3ab65b06e5116963582ac5650e41797e66995f",
+                "worker_key": "forge.pipeline-task/v1:6770e373064079cb4f5cd7b8bb7a0793838ea875d78f33f90e8eccc614bf86e4",
+                "admission_sha256": "9fb7de852097018f21370782055f075de2335736e67cfc99a3db99c530938971"
+              }
+            }
+          }
+        },
+        "request_sha256": "38c59f034753eb9a71d16086ecc09b1fae551f248d13e3cd9c0cbf017803af5c",
+        "created_at": "2026-11-01T03:51:36.052252Z",
+        "deadline": "2026-11-01T04:35:24.788871Z"
+      },
+      "handle": {
+        "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+        "invocation_id": "229e3d70e3b7ddd1a66f3e3e342cb753",
+        "provider_id": "modal:82788f2ad805cd02afe0500faba7c70ce93630593005db6145230fae9febde7d",
+        "token": "5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b"
+      },
+      "outcome": {
+        "state": "cancelled",
+        "detail": "Explicit cancellation; owned app stopped with zero tasks",
+        "ended_at": "2026-11-01T03:51:47.301627Z",
+        "quiescent": true
+      },
+      "cancel_requested": true
+    },
+    "selected_source": {
+      "step": "source",
+      "task_key": "9e2db889e29dfcd57857c659e97b9fb024069fa5f202ea057453e7735acf4e75",
+      "outputs": {
+        "result": {
+          "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+          "path": "attempts/4e45286ab7994da4b412e9807a95745e/result"
+        }
+      }
+    },
+    "logs": [
+      {
+        "sequence": 1,
+        "message": "pipeline_step_completed {\"step\":\"source\",\"task_key\":\"9e2db889e29dfcd57857c659e97b9fb024069fa5f202ea057453e7735acf4e75\",\"outputs\":{\"result\":{\"artifact_id\":\"3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d\",\"path\":\"attempts/4e45286ab7994da4b412e9807a95745e/result\"}}}"
+      },
+      {
+        "sequence": 2,
+        "message": "recovery_wait_entered 7"
+      }
+    ],
+    "terminal_worker_receipt_present": false,
+    "qualification": "Explicit owned-call/container cancellation and app stop, not an uncontrolled remote host crash."
+  },
+  "reattachment": {
+    "journal_hashes": {
+      "controller/modal/dfd93f9d7c9a4c1caa5ce0185db07edf/phases/229e3d70e3b7ddd1a66f3e3e342cb753/provider/dfd93f9d7c9a4c1caa5ce0185db07edf-229e3d70e3b7ddd1a66f3e3e342cb753/journal.json": "ab69bee91723f901ba4abc4c30f6b34fd47150c7e74af36912acc2d11235c10c",
+      "controller/modal/dfd93f9d7c9a4c1caa5ce0185db07edf/phases/d321c4ddc927f7fdca851e82f4049962/provider/dfd93f9d7c9a4c1caa5ce0185db07edf-d321c4ddc927f7fdca851e82f4049962/journal.json": "7e9438ba74442a4fa23102fc0f489670642b6414ca659946ded7a0313b5d5bf0"
+    },
+    "phase_journals_byte_unchanged": true,
+    "launch_authority": false,
+    "original_state": "cancelled",
+    "quiet": {
+      "app_id": "ap-d4N5tSDln7QO9folnqeQDi",
+      "present": true,
+      "lifecycle_state": 5,
+      "task_count": 0
+    }
+  },
+  "recovery_admission": {
+    "producer_quiet": {
+      "app_id": "ap-d4N5tSDln7QO9folnqeQDi",
+      "present": true,
+      "lifecycle_state": 5,
+      "task_count": 0
+    },
+    "selected": {
+      "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+      "kind": "value",
+      "contract": "mivern.forge.json/v1",
+      "manifest_sha256": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+      "path": "attempts/4e45286ab7994da4b412e9807a95745e/result"
+    },
+    "document_sha256": "51b21ea898296719346ee198da1a18546945b834e005fb5001241adf31433437"
+  },
+  "collection": {
+    "controls": [
+      {
+        "label": "original-plan",
+        "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+        "invocation_id": "d321c4ddc927f7fdca851e82f4049962",
+        "app": {
+          "app_id": "ap-eMAN1uCZyrCKyXuN5sCw4z",
+          "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+        },
+        "call_id": "fc-01M6AKQ98ANQMJAC3MK4EMD8YC",
+        "handle": {
+          "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+          "invocation_id": "d321c4ddc927f7fdca851e82f4049962",
+          "provider_id": "modal:45ccb10c20a20a60c537eec2f01790110da14927212ef840480881d9f0cee64c",
+          "token": "ff864a2c228502119e92502a4c3ffd69594e6947fae03150588d08bbbc5c70f0"
+        },
+        "quiet": {
+          "app_id": "ap-eMAN1uCZyrCKyXuN5sCw4z",
+          "present": true,
+          "lifecycle_state": 5,
+          "task_count": 0
+        },
+        "controller_state": "succeeded",
+        "terminal_receipt_state": "succeeded",
+        "terminal_sha256": "d1ae9bbba8203e0bfac680487a1dea082b335de278f9bba53803f7d53af8567b",
+        "log_entries": 0
+      },
+      {
+        "label": "interrupted-execute",
+        "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+        "invocation_id": "229e3d70e3b7ddd1a66f3e3e342cb753",
+        "app": {
+          "app_id": "ap-d4N5tSDln7QO9folnqeQDi",
+          "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+        },
+        "call_id": "fc-01M6AKQX7Y7QAXXEM5HD1XVTF6",
+        "handle": {
+          "job_id": "dfd93f9d7c9a4c1caa5ce0185db07edf",
+          "invocation_id": "229e3d70e3b7ddd1a66f3e3e342cb753",
+          "provider_id": "modal:82788f2ad805cd02afe0500faba7c70ce93630593005db6145230fae9febde7d",
+          "token": "5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b"
+        },
+        "quiet": {
+          "app_id": "ap-d4N5tSDln7QO9folnqeQDi",
+          "present": true,
+          "lifecycle_state": 5,
+          "task_count": 0
+        },
+        "controller_state": "cancelled",
+        "terminal_receipt_state": null,
+        "terminal_sha256": null,
+        "log_entries": 2
+      },
+      {
+        "label": "recovery-plan",
+        "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+        "invocation_id": "e7375a0b66cbcc36d22f8cd000a1caaa",
+        "app": {
+          "app_id": "ap-kNH4EhAakenY0ZbWRplz6i",
+          "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+        },
+        "call_id": "fc-01M6AKS6Y4W6H80ATHEM2TCDMV",
+        "handle": {
+          "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+          "invocation_id": "e7375a0b66cbcc36d22f8cd000a1caaa",
+          "provider_id": "modal:1fdc8f6bd856c30fd7692bca5ac8d7756bfbadad05f742b3a52a40e53698f5b6",
+          "token": "600f21f351a562595853cd93b5978f4b76877385ca948003dea5b5a44cf312be"
+        },
+        "quiet": {
+          "app_id": "ap-kNH4EhAakenY0ZbWRplz6i",
+          "present": true,
+          "lifecycle_state": 5,
+          "task_count": 0
+        },
+        "controller_state": "succeeded",
+        "terminal_receipt_state": "succeeded",
+        "terminal_sha256": "cdd5fc7141213ce4f6b918c980382f93d6062f221e81218bd76d8c21f9f88dac",
+        "log_entries": 0
+      },
+      {
+        "label": "recovery-execute",
+        "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+        "invocation_id": "3fd936d4e1e246b235617fd01b30198a",
+        "app": {
+          "app_id": "ap-2e6wcdYChPm0Bui9d8JrLi",
+          "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+        },
+        "call_id": "fc-01M6AKSDZ83QP6HKMBBNN0J7K5",
+        "handle": {
+          "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+          "invocation_id": "3fd936d4e1e246b235617fd01b30198a",
+          "provider_id": "modal:755adb87171bec8e7d34cf2de91e9a95bfb80a9c02c474061815b0707e8e47d0",
+          "token": "9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea"
+        },
+        "quiet": {
+          "app_id": "ap-2e6wcdYChPm0Bui9d8JrLi",
+          "present": true,
+          "lifecycle_state": 5,
+          "task_count": 0
+        },
+        "controller_state": "succeeded",
+        "terminal_receipt_state": "succeeded",
+        "terminal_sha256": "4e51d1c050fc8280e59ca8c1fe437a5d00c50e9f333d453e893c610fd2a0a33b",
+        "log_entries": 2
+      },
+      {
+        "label": "recovery-verify",
+        "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+        "invocation_id": "200e5ac7281a82f844617f733cf05948",
+        "app": {
+          "app_id": "ap-HE7t8zi0Qqi27GyjkmJfsr",
+          "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+        },
+        "call_id": "fc-01M6AKTJ1Y3FYRC6MX31HE7H6W",
+        "handle": {
+          "job_id": "86276f1e6b3cbd012aa97364bfd9c0b4",
+          "invocation_id": "200e5ac7281a82f844617f733cf05948",
+          "provider_id": "modal:f8ffbedb810bdb568eff56568de3cff5a4e6e39748cab7ed01f416043ddd0990",
+          "token": "f046aa41c3d582f27a90e1dee0b26f28ec3d5f0d76a04fc4ff2535872043c91a"
+        },
+        "quiet": {
+          "app_id": "ap-HE7t8zi0Qqi27GyjkmJfsr",
+          "present": true,
+          "lifecycle_state": 5,
+          "task_count": 0
+        },
+        "controller_state": "succeeded",
+        "terminal_receipt_state": "succeeded",
+        "terminal_sha256": "a752ebc0142f4bfadaf6f4a13ce02ae36bd472389635cc09cfceb6ed47ccf591",
+        "log_entries": 0
+      }
+    ],
+    "artifacts": {
+      "source": {
+        "ref": {
+          "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+          "path": "attempts/4e45286ab7994da4b412e9807a95745e/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.073171f7f5e1438ae632cb25@1",
+            "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+            "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+            "task_key": "9e2db889e29dfcd57857c659e97b9fb024069fa5f202ea057453e7735acf4e75"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451",
+              "size_bytes": 1,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        },
+        "value": 7
+      },
+      "recovered": {
+        "ref": {
+          "artifact_id": "b65f1809a26ea6fb1cd7baea37bbda3b37750b056ed77509bcebec7b550121d1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "b65f1809a26ea6fb1cd7baea37bbda3b37750b056ed77509bcebec7b550121d1",
+          "path": "attempts/56b404abf3c7493390d23f17ae7f5adb/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.e0e8cf3e3d052f7ba8e92e53@1",
+            "code_sha256": "32195124371a019116be3c0fc08307ba82cc8f60168b40e5db25b014be3d6435",
+            "environment_sha256": "09b0366b744f3d3c4b54259cf6afecc622de7bc2254d2a02f2b45df4e5232e0a",
+            "task_key": "c31c33869c7446f82fe7fece040a81395850563dadb29ed364b596318b0ad087"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3",
+              "size_bytes": 1,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "3611271a46ba36154306f484fe6f175e5faba7afddc97a5f2652500432bae57d",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        },
+        "value": 8
+      }
+    },
+    "verification_digest": "a3fcb8b10da71616bd6181244fa34338f8a0aaef7534c4f056af2e028c5a3948",
+    "collected_bytes": 14732,
+    "maximum_collected_bytes": 4194304,
+    "original_completed_steps": [
+      "source"
+    ],
+    "recovery_completed_steps": [
+      "recovered"
+    ],
+    "qualification": "Live explicit cancellation and selected upstream artifact recovery; not an abrupt remote crash or optimizer-state restoration.",
+    "byte_counter_qualification": "Explicit bounded collector payload bytes; excludes total SDK/control-polling/network transport.",
+    "retained_operational_json_bytes_before_public_record": 251202
+  },
+  "cleanup": {
+    "created_at_utc": "2026-11-01T04:00:02.382472+00:00",
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "quiet_apps": [
+      {
+        "app_id": "ap-eMAN1uCZyrCKyXuN5sCw4z",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-d4N5tSDln7QO9folnqeQDi",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-kNH4EhAakenY0ZbWRplz6i",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-2e6wcdYChPm0Bui9d8JrLi",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-HE7t8zi0Qqi27GyjkmJfsr",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      }
+    ],
+    "inventory_before_cleanup": {
+      "/resources/forge-modal-recovery-20261101-01": [
+        {
+          "path": "resources/forge-modal-recovery-20261101-01/fixture.txt",
+          "size": 22,
+          "type": 1
+        }
+      ],
+      "/artifacts/forge-modal-recovery-20261101-01": [
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/4e45286ab7994da4b412e9807a95745e/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/4e45286ab7994da4b412e9807a95745e",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/4e45286ab7994da4b412e9807a95745e/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/56b404abf3c7493390d23f17ae7f5adb/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/56b404abf3c7493390d23f17ae7f5adb",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/56b404abf3c7493390d23f17ae7f5adb/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/56b404abf3c7493390d23f17ae7f5adb/result/artifact.json",
+          "size": 751,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/56b404abf3c7493390d23f17ae7f5adb/result/payload/value.json",
+          "size": 1,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/4e45286ab7994da4b412e9807a95745e/result/artifact.json",
+          "size": 620,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-modal-recovery-20261101-01/attempts/4e45286ab7994da4b412e9807a95745e/result/payload/value.json",
+          "size": 1,
+          "type": 1
+        }
+      ],
+      "/receipts/forge-modal-recovery-20261101-01": [
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/d321c4ddc927f7fdca851e82f4049962",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/d321c4ddc927f7fdca851e82f4049962/ff864a2c228502119e92502a4c3ffd69594e6947fae03150588d08bbbc5c70f0",
+          "size": 25,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf",
+          "size": 11,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/229e3d70e3b7ddd1a66f3e3e342cb753",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/229e3d70e3b7ddd1a66f3e3e342cb753/5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b",
+          "size": 16,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/229e3d70e3b7ddd1a66f3e3e342cb753/5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b/logs",
+          "size": 18,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/e7375a0b66cbcc36d22f8cd000a1caaa",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/e7375a0b66cbcc36d22f8cd000a1caaa/600f21f351a562595853cd93b5978f4b76877385ca948003dea5b5a44cf312be",
+          "size": 25,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a/9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea/logs",
+          "size": 18,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a/9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea",
+          "size": 29,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4",
+          "size": 11,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations",
+          "size": 96,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/200e5ac7281a82f844617f733cf05948",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/200e5ac7281a82f844617f733cf05948/f046aa41c3d582f27a90e1dee0b26f28ec3d5f0d76a04fc4ff2535872043c91a",
+          "size": 25,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/200e5ac7281a82f844617f733cf05948/f046aa41c3d582f27a90e1dee0b26f28ec3d5f0d76a04fc4ff2535872043c91a/terminal.json",
+          "size": 1450,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/200e5ac7281a82f844617f733cf05948/f046aa41c3d582f27a90e1dee0b26f28ec3d5f0d76a04fc4ff2535872043c91a/started.json",
+          "size": 7429,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a/9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea/terminal.json",
+          "size": 1778,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a/9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea/logs/0002.json",
+          "size": 477,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a/9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea/logs/0001.json",
+          "size": 44,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/3fd936d4e1e246b235617fd01b30198a/9194d72121bcba8b7a5f2e65197ac7b4fbcc7e93240c8f5f961c109c4c6cb0ea/started.json",
+          "size": 6467,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/e7375a0b66cbcc36d22f8cd000a1caaa/600f21f351a562595853cd93b5978f4b76877385ca948003dea5b5a44cf312be/terminal.json",
+          "size": 4090,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/86276f1e6b3cbd012aa97364bfd9c0b4/invocations/e7375a0b66cbcc36d22f8cd000a1caaa/600f21f351a562595853cd93b5978f4b76877385ca948003dea5b5a44cf312be/started.json",
+          "size": 3190,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/229e3d70e3b7ddd1a66f3e3e342cb753/5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b/logs/0002.json",
+          "size": 50,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/229e3d70e3b7ddd1a66f3e3e342cb753/5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b/logs/0001.json",
+          "size": 474,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/229e3d70e3b7ddd1a66f3e3e342cb753/5d10157b40c364b8a184a2cdaaa360a001d3c71e19b803c60914a3d5684fb74b/started.json",
+          "size": 7243,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/d321c4ddc927f7fdca851e82f4049962/ff864a2c228502119e92502a4c3ffd69594e6947fae03150588d08bbbc5c70f0/terminal.json",
+          "size": 4996,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-modal-recovery-20261101-01/jobs/dfd93f9d7c9a4c1caa5ce0185db07edf/invocations/d321c4ddc927f7fdca851e82f4049962/ff864a2c228502119e92502a4c3ffd69594e6947fae03150588d08bbbc5c70f0/started.json",
+          "size": 3060,
+          "type": 1
+        }
+      ]
+    },
+    "total_file_bytes": 42143,
+    "max_task_volume_bytes": 16777216,
+    "paths": [
+      {
+        "path": "/resources/forge-modal-recovery-20261101-01",
+        "absent_after_cleanup": true,
+        "files_removed": 1,
+        "bytes_removed": 22
+      },
+      {
+        "path": "/artifacts/forge-modal-recovery-20261101-01",
+        "absent_after_cleanup": true,
+        "files_removed": 4,
+        "bytes_removed": 1373
+      },
+      {
+        "path": "/receipts/forge-modal-recovery-20261101-01",
+        "absent_after_cleanup": true,
+        "files_removed": 13,
+        "bytes_removed": 40748
+      }
+    ],
+    "registry_secret_deleted": true,
+    "completed_at_utc": "2026-11-01T04:00:05.040463+00:00",
+    "artifact_reference_qualification": "Historical verified references; task payloads intentionally removed after fresh verification and exact producer quiescence."
+  },
+  "docker_cleanup": {
+    "created_at_utc": "2026-11-01T04:00:40.698212+00:00",
+    "image_id": "sha256:bf8036f5858ebff817ab29dad44b1570f3694a9e6e2b32bcbe4314d1a895148f",
+    "image_tags": [
+      "mivern-forge-recovery:20261101-01",
+      "ghcr.io/mivernlabs/forge-minilm-smoke:recovery-20261101-01"
+    ],
+    "image_virtual_size_bytes": 1636428553,
+    "selected_cache": [
+      {
+        "CreatedAt": "2026-11-01 03:48:57.664518983 +0000 UTC",
+        "Description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "ID": "5s1ga8maa05qr2e65tzhaaep2",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "e76nf0zywhahcaallx1i39oum"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.639398106 +0000 UTC",
+        "Description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "ID": "e76nf0zywhahcaallx1i39oum",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "syv5jd4eedxodh3edybegagmk"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.580622057 +0000 UTC",
+        "Description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "ID": "pj9uukb4awiknscm29ny4s94y",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "qwzfvudyhvv2ajwd62ks08x4u"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.560436122 +0000 UTC",
+        "Description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "ID": "qwzfvudyhvv2ajwd62ks08x4u",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "vb1myw44sdhyl2yz3waoizxjt"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.615354025 +0000 UTC",
+        "Description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "ID": "syv5jd4eedxodh3edybegagmk",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "pj9uukb4awiknscm29ny4s94y"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.538511635 +0000 UTC",
+        "Description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "ID": "vb1myw44sdhyl2yz3waoizxjt",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "lj7skwduo28v7qi08e8afcrit"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.872741499 +0000 UTC",
+        "Description": "[3/3] WORKDIR /opt/forge-recovery",
+        "ID": "xhfz4jhuj990mjgjejpx8u27h",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "is83z1pppzqn8kvdygwc0af1m"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "0B",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:56.039294396 +0000 UTC",
+        "Description": "local source for dockerfile",
+        "ID": "cdmwok2e1n1efzyidxbl3qntk",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": true,
+        "Parents": null,
+        "Reclaimable": true,
+        "Shared": false,
+        "Size": "456B",
+        "Type": "source.local",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:57.814077368 +0000 UTC",
+        "Description": "[2/3] COPY examples/execution/modal-recovery/functions.py /opt/forge-recovery/functions.py",
+        "ID": "is83z1pppzqn8kvdygwc0af1m",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": false,
+        "Parents": [
+          "5s1ga8maa05qr2e65tzhaaep2"
+        ],
+        "Reclaimable": true,
+        "Shared": true,
+        "Size": "1.496kB",
+        "Type": "regular",
+        "UsageCount": 1
+      },
+      {
+        "CreatedAt": "2026-11-01 03:48:56.712543857 +0000 UTC",
+        "Description": "local source for context",
+        "ID": "j04wxm3deulnqb9l6ptpwb7xr",
+        "LastUsedAt": "3 minutes ago",
+        "Mutable": true,
+        "Parents": null,
+        "Reclaimable": true,
+        "Shared": false,
+        "Size": "1.496kB",
+        "Type": "source.local",
+        "UsageCount": 1
+      }
+    ],
+    "protected_container_ids": [
+      "11fbdcb057adccb1eb07482b430f2a5734f0fa4a6994bc9695146b2ae195981f",
+      "537dfc21c6e386a727a8f01d148a7f9977a28423c23ae0793c7af2f77aa443d5",
+      "8410c4c035761ba57792a150d2dd770c41b6b75e9d46e2be27bde3395b70904b",
+      "a07dd73364e5bd4852cc6f5ea6968790e589f1e67fef7b55f1d120e2cd5bc06c",
+      "f67c0c87abc0b54415c5728886e070eeed52e0626f5a11f3737688bc91604481"
+    ],
+    "protected_volume_names": [
+      "barnacle_openclaw_runtime",
+      "barnacle_openclaw_state",
+      "barnacle_pgdata",
+      "d9e2e423bc6342faf06b65b4d1a67a9e44555523fec0d916ef9f6aa9505dfa7c",
+      "docdb-spring_control-data",
+      "docdb-spring_shard-0-data",
+      "docdb-spring_shard-1-data",
+      "docdb-spring_shard-2-data",
+      "hermes_postgres",
+      "mivern-fabric_fabric-postgres",
+      "paidla-webapp_postgres",
+      "paidla-webapp_redis",
+      "skyline_postgres",
+      "skyline_redis",
+      "wurffle-webapp_postgres",
+      "wurffle-webapp_redis"
+    ],
+    "actions": [
+      {
+        "operation": "remove_exact_task_image_tags",
+        "output": "Untagged: mivern-forge-recovery:20261101-01\nUntagged: ghcr.io/mivernlabs/forge-minilm-smoke:recovery-20261101-01\nUntagged: ghcr.io/mivernlabs/forge-minilm-smoke@sha256:99a3003382e2692dd510651e75abfa046d2ef4a72f2b1b6eaa540ffc1ca9abbf\nDeleted: sha256:bf8036f5858ebff817ab29dad44b1570f3694a9e6e2b32bcbe4314d1a895148f\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "xhfz4jhuj990mjgjejpx8u27h",
+        "description": "[3/3] WORKDIR /opt/forge-recovery",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\nxhfz4jhuj990mjgjejpx8u27h               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "is83z1pppzqn8kvdygwc0af1m",
+        "description": "[2/3] COPY examples/execution/modal-recovery/functions.py /opt/forge-recovery/functions.py",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\nis83z1pppzqn8kvdygwc0af1m               \ttrue \t\t1.496kB   \t11 minutes ago\nTotal:\t1.496kB\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "5s1ga8maa05qr2e65tzhaaep2",
+        "description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\n5s1ga8maa05qr2e65tzhaaep2               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "e76nf0zywhahcaallx1i39oum",
+        "description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\ne76nf0zywhahcaallx1i39oum               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "syv5jd4eedxodh3edybegagmk",
+        "description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\nsyv5jd4eedxodh3edybegagmk               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "pj9uukb4awiknscm29ny4s94y",
+        "description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\npj9uukb4awiknscm29ny4s94y               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "qwzfvudyhvv2ajwd62ks08x4u",
+        "description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\nqwzfvudyhvv2ajwd62ks08x4u               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "vb1myw44sdhyl2yz3waoizxjt",
+        "description": "pulled from ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\nvb1myw44sdhyl2yz3waoizxjt               \ttrue \t\t0B        \t11 minutes ago\nTotal:\t0B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "cdmwok2e1n1efzyidxbl3qntk",
+        "description": "local source for dockerfile",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\ncdmwok2e1n1efzyidxbl3qntk*              \ttrue \t\t456B      \t11 minutes ago\nTotal:\t456B\n"
+      },
+      {
+        "operation": "prune_exact_task_cache_id",
+        "id": "j04wxm3deulnqb9l6ptpwb7xr",
+        "description": "local source for context",
+        "output": "ID\t\t\t\t\t\tRECLAIMABLE\tSIZE\t\tLAST ACCESSED\nj04wxm3deulnqb9l6ptpwb7xr*              \ttrue \t\t1.496kB   \t11 minutes ago\nTotal:\t1.496kB\n"
+      }
+    ],
+    "registry_mutations": false,
+    "completed_at_utc": "2026-11-01T04:00:44.304564+00:00",
+    "removed_cache_records": [
+      "5s1ga8maa05qr2e65tzhaaep2",
+      "cdmwok2e1n1efzyidxbl3qntk",
+      "e76nf0zywhahcaallx1i39oum",
+      "is83z1pppzqn8kvdygwc0af1m",
+      "j04wxm3deulnqb9l6ptpwb7xr",
+      "pj9uukb4awiknscm29ny4s94y",
+      "qwzfvudyhvv2ajwd62ks08x4u",
+      "syv5jd4eedxodh3edybegagmk",
+      "vb1myw44sdhyl2yz3waoizxjt",
+      "xhfz4jhuj990mjgjejpx8u27h"
+    ],
+    "unrelated_cache_preserved": true,
+    "containers_unchanged": true,
+    "volumes_unchanged": true,
+    "task_image_removed": true
+  },
+  "billing": {
+    "recorded_at_utc": "2026-11-01T04:00:41.461838+00:00",
+    "before": {
+      "start": "2026-11-01 00:00:00+00:00",
+      "end": "2026-12-01 00:00:00+00:00",
+      "metered_cost": "0E-8",
+      "metered_cost_breakdown": {
+        "Network Egress": "0E-8",
+        "Volumes": "0E-8",
+        "LLM Tokens": "0E-8"
+      },
+      "adjustments": {
+        "Plan Cost": "0E-8",
+        "Free Storage": "-0E-8",
+        "Reservation Adjustment": "-0E-8",
+        "Network Egress Allowance": "0E-8",
+        "Credits": "-0E-8"
+      },
+      "billed_cost": "0E-8"
+    },
+    "after": {
+      "start": "2026-11-01 00:00:00+00:00",
+      "end": "2026-12-01 00:00:00+00:00",
+      "metered_cost": "0E-8",
+      "metered_cost_breakdown": {
+        "Ephemeral Apps": "0.00066278",
+        "Network Egress": "0E-8",
+        "LLM Tokens": "0E-8",
+        "Volumes": "0E-8"
+      },
+      "adjustments": {
+        "Plan Cost": "0E-8",
+        "Credits": "-0E-8",
+        "Free Storage": "-0E-8",
+        "Network Egress Allowance": "0E-8",
+        "Reservation Adjustment": "-0E-8"
+      },
+      "billed_cost": "0E-8"
+    },
+    "account_billed_delta_usd": "0E-8",
+    "account_metered_delta_usd": "0E-8",
+    "apps_after": {
+      "apps": [
+        {
+          "app_id": "ap-HE7t8zi0Qqi27GyjkmJfsr",
+          "description": "forge-e128a9d0de51f718",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793505183.274974,
+          "stopped_at": 1793505193.032808
+        },
+        {
+          "app_id": "ap-2e6wcdYChPm0Bui9d8JrLi",
+          "description": "forge-e128a9d0de51f718",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793505146.35178,
+          "stopped_at": 1793505181.851155
+        },
+        {
+          "app_id": "ap-kNH4EhAakenY0ZbWRplz6i",
+          "description": "forge-e128a9d0de51f718",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793505138.683944,
+          "stopped_at": 1793505146.016312
+        },
+        {
+          "app_id": "ap-d4N5tSDln7QO9folnqeQDi",
+          "description": "forge-e128a9d0de51f718",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793505096.439979,
+          "stopped_at": 1793505107.116846
+        },
+        {
+          "app_id": "ap-eMAN1uCZyrCKyXuN5sCw4z",
+          "description": "forge-e128a9d0de51f718",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793505047.722979,
+          "stopped_at": 1793505082.327545
+        }
+      ]
+    },
+    "owned_apps_stopped": [
+      "ap-2e6wcdYChPm0Bui9d8JrLi",
+      "ap-HE7t8zi0Qqi27GyjkmJfsr",
+      "ap-d4N5tSDln7QO9folnqeQDi",
+      "ap-eMAN1uCZyrCKyXuN5sCw4z",
+      "ap-kNH4EhAakenY0ZbWRplz6i"
+    ],
+    "owned_apps_absent_before": true,
+    "temporary_registry_secret_absent": true,
+    "approved_task_limit_usd": "1.00",
+    "qualification": "Delayed current-month account-wide totals; not a settled attributable task cost or provider-enforced dollar ceiling. No credit remainder assumed."
+  },
+  "relevant_rates": {
+    "cpu_hour_cost": "0.04730",
+    "mem_gib_hour_cost": "0.00800",
+    "volume_storage_gib_month_cost": "0.09000",
+    "egress_gib_cost": "0.04000"
+  },
+  "checks": {
+    "preflight": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/preflight.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 31.334226791048422,
+      "peak_tree_rss_bytes": 65634304,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 90.0,
+      "guard_failure": null
+    },
+    "image": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/image.py",
+        "[private credential delivery file; removed]",
+        "--existing"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 5.09878999995999,
+      "peak_tree_rss_bytes": 96944128,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 500.0,
+      "guard_failure": null,
+      "host_received_bytes": 6420480,
+      "disk_free_change_bytes": 21118976
+    },
+    "prepare": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/prepare_launch.py",
+        "[private credential delivery file; removed]"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 2.107016041991301,
+      "peak_tree_rss_bytes": 69025792,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 180.0,
+      "guard_failure": null
+    },
+    "plan": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/exercise.py",
+        "plan"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 35.40846904204227,
+      "peak_tree_rss_bytes": 72105984,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 600.0,
+      "guard_failure": null
+    },
+    "interruption": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/exercise.py",
+        "interrupt"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 11.858531291014515,
+      "peak_tree_rss_bytes": 72581120,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 900.0,
+      "guard_failure": null
+    },
+    "reattach": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/exercise.py",
+        "reattach"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.6857812920352444,
+      "peak_tree_rss_bytes": 71008256,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 90.0,
+      "guard_failure": null
+    },
+    "recovery": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/exercise.py",
+        "recover"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 55.376225457992405,
+      "peak_tree_rss_bytes": 74137600,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 1000.0,
+      "guard_failure": null
+    },
+    "collection": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/collect.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 4.585861166939139,
+      "peak_tree_rss_bytes": 72335360,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 240.0,
+      "guard_failure": null
+    },
+    "cleanup": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/cleanup.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 3.950041375006549,
+      "peak_tree_rss_bytes": 65847296,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 240.0,
+      "guard_failure": null
+    },
+    "final-check": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/final_check.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.0658713330049068,
+      "peak_tree_rss_bytes": 65699840,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 120.0,
+      "guard_failure": null
+    },
+    "docker-cleanup": {
+      "command": [
+        ".venv/bin/python",
+        "-B",
+        "/tmp/forge-modal-recovery-live/docker_cleanup.py"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 3.8979105829494074,
+      "peak_tree_rss_bytes": 120537088,
+      "memory_limit_bytes": 536870912,
+      "time_limit_seconds": 180.0,
+      "guard_failure": null
+    }
+  },
+  "local_preparation_issues": {
+    "worker_launches_before_correction": 0,
+    "issues": [
+      "Isolated Docker configuration lacked buildx plugin discovery; explicit existing plugin directory supplied.",
+      "Platform warning mixed with source-hash JSON; reran the source check on the existing image with explicit linux/amd64."
+    ],
+    "failed_guards": [
+      {
+        "command": [
+          ".venv/bin/python",
+          "-B",
+          "/tmp/forge-modal-recovery-live/image.py",
+          "[private credential delivery file; removed]"
+        ],
+        "exit_code": 1,
+        "elapsed_seconds": 1.3771557919681072,
+        "peak_tree_rss_bytes": 97746944,
+        "memory_limit_bytes": 536870912,
+        "time_limit_seconds": 1100.0,
+        "guard_failure": null,
+        "host_received_bytes": 1533952,
+        "disk_free_change_bytes": 2588672
+      },
+      {
+        "command": [
+          ".venv/bin/python",
+          "-B",
+          "/tmp/forge-modal-recovery-live/image.py",
+          "[private credential delivery file; removed]"
+        ],
+        "exit_code": 1,
+        "elapsed_seconds": 4.270445709000342,
+        "peak_tree_rss_bytes": 136691712,
+        "memory_limit_bytes": 536870912,
+        "time_limit_seconds": 1100.0,
+        "guard_failure": null,
+        "host_received_bytes": 6227968,
+        "disk_free_change_bytes": 26472448
+      }
+    ]
+  },
+  "qualifications": [
+    "All remote output references are now historical because task payloads were intentionally removed after verification.",
+    "No model, dataset or ML operation was loaded or executed; inherited runtime dependencies were not exercised.",
+    "The 95-test offline record remains separate evidence; no new full repository suite ran.",
+    "This establishes bounded explicit cancellation and upstream artifact recovery, not numerical optimizer-state restore, production capacity, GPU/mixed placement or distributed fencing.",
+    "Billing is delayed current-month account-wide evidence, not a settled attributable cost or hard provider dollar cap."
+  ]
+}

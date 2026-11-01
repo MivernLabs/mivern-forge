@@ -1,0 +1,87 @@
+{
+  "recorded_at_utc": "2026-10-30T21:37:47Z",
+  "status": "local_image_verified_registry_credential_pending",
+  "live_modal_jobs_started": 0,
+  "uploaded_volume_bytes": 0,
+  "local_image_id": "sha256:925a3e23d0c9193786531b0f254bc99a3d572c4e4d2c620329d73df69d55dda7",
+  "local_image_bytes": 1634360895,
+  "platform": "linux/amd64",
+  "registry_manifest_digest": null,
+  "framework_code_sha256": "e6714924797bd2b78ee5b085ef906724780069149fd258a173c0a18bbe267d8d",
+  "source_sha256": {
+    "examples/learning/minilm-smoke/modal/Dockerfile": "1fd3d0686dfa3e6a50aa0f4a10958eae36e09a3bd625a1230bd4519c9f7771a3",
+    "examples/learning/minilm-smoke/modal/Dockerfile.dockerignore": "58a9e0cd89dbdf2f1e7d746b5eee6d63c0090db1a6c00bd8aba37ace6a86e9f9",
+    "examples/learning/minilm-smoke/modal/requirements.in": "14cc9529f8162ccab1cf811935ddcb50a582d7f6d7911d848392db4dc3374a8c",
+    "examples/learning/minilm-smoke/modal/requirements.lock": "6fe9b2b452322ada7ebb643b705f983b2f292a6468fad5ff09f47ccaba6b2cea",
+    "examples/learning/minilm-smoke/modal/inference.py": "e79fafb54084888e1b5c20c88091011d48dc659a3df7024e8c55b247a49db939",
+    "packages/mivern-forge/src/mivern_forge/execution/modal_profile.py": "f4dbc7e89f1a21b5c50faff13c55f485341941ec5c45f91772677293446a0303",
+    "packages/mivern-forge/src/mivern_forge/execution/modal_application.py": "4ede557ed528951e551685f087571486c3b3beedae2cd01ab376d662d8df9979"
+  },
+  "image_test": {
+    "network": "none",
+    "read_only_root": true,
+    "read_only_initialization": true,
+    "memory_limit_bytes": 2147483648,
+    "cpus": 2,
+    "time_limit_seconds": 120,
+    "elapsed_seconds": 17.796968291979283,
+    "weights_changed": true,
+    "same_run_reattachment": true,
+    "inference": {
+      "all_finite": true,
+      "dependency_versions": {
+        "numpy": "2.5.0",
+        "sentence-transformers": "5.6.0",
+        "torch": "2.7.1+cpu"
+      },
+      "dimensions": 384,
+      "examples": 2,
+      "kind": "minilm-inference-smoke",
+      "norm_tolerance": 1e-05,
+      "normalized": true,
+      "norms": [
+        0.9999999765517941,
+        0.9999999752024766
+      ],
+      "qualification": "Inference integration check only; no model-quality claim."
+    },
+    "dependencies": {
+      "torch": "2.7.1+cpu",
+      "pandas": "3.0.3",
+      "numpy": "2.5.0",
+      "modal": "1.5.5",
+      "sentence-transformers": "5.6.0",
+      "transformers": "5.22.1"
+    }
+  },
+  "account_preflight": {
+    "metered_cost": "93.43679852",
+    "billed_cost": "58.53000000",
+    "adjustments": {
+      "network_egress_allowance": "-0.00682421",
+      "plan_cost": "0E-8",
+      "credits": "-30.00000000",
+      "free_storage": "-4.89997431",
+      "reservation_adjustment": "-0E-8"
+    },
+    "metered_cost_breakdown": {
+      "llm_tokens": "0E-8",
+      "ephemeral_apps": "87.95875624",
+      "network_egress": "0.00682421",
+      "deployed_apps": "0.57095996",
+      "volumes": "4.89997431"
+    }
+  },
+  "rates_usd": {
+    "cpu_hour_cost": "0.04730",
+    "egress_gib_cost": "0.04000",
+    "mem_gib_hour_cost": "0.00800",
+    "volume_storage_gib_month_cost": "0.09000"
+  },
+  "task_allocation_usd": "1.00",
+  "intended_phase_cpu_memory_estimate_usd": "0.04431",
+  "qualification": "Local image execution is not live Modal verification. No credit remainder is assumed; registry credential is required before private publication and launch.",
+  "forge_package_file_count": 59,
+  "forge_package_inventory_sha256": "390f0ffab4e2caca1dc61d20345cc42a3d142c4481cc87cc2b88eea66aa7ecac",
+  "record_scope": "Historical pre-publication local-image preflight at recorded_at_utc; see forge-minilm-modal-result.json for later live attempts and cleanup."
+}

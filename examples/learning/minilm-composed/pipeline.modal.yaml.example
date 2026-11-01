@@ -1,0 +1,124 @@
+# Replace placement placeholders only after allocation review.
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: minilm-composed
+executor:
+  type: modal
+  deadline: REPLACE_WITH_FUTURE_UTC_DEADLINE
+  profile:
+    image: ghcr.io/your-org/forge-minilm-composed@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    python_references:
+    - /opt/forge-composed/evaluate.py:evaluate
+    volume:
+      name: your-existing-volume
+      id: vo-your-existing-volume-id
+      environment: main
+      version: 1
+      mount_path: /workspace
+    paths:
+      resources: /workspace/resources
+      artifacts: /workspace/minilm-composed-artifacts
+      receipts: /workspace/minilm-composed-receipts
+      base_dir: /workspace/resources/minilm-composed
+    resources:
+      cpu: 2.0
+      memory_mb: 4096
+      timeout_seconds: 300
+      startup_timeout_seconds: 120
+      rpc_timeout_seconds: 600.0
+adapters:
+  tables:
+    type: pandas
+    config:
+      max_source_bytes: 16384
+  trainer:
+    type: sentence_transformers
+    config:
+      model: model
+      device: cpu
+steps:
+  first:
+    operation: tables.read_csv
+    inputs:
+      path: data/first.csv
+  second:
+    operation: tables.read_csv
+    inputs:
+      path: data/second.csv
+  merged:
+    operation: tables.concat
+    inputs:
+      left:
+        from: step://first/result
+        fields:
+          query: question
+          positive: paraphrase
+        requirement:
+          roles:
+            query:
+              kind: text
+            positive:
+              kind: text
+      right:
+        from: step://second/result
+        fields:
+          query: prompt
+          positive: answer
+        requirement:
+          roles:
+            query:
+              kind: text
+            positive:
+              kind: text
+  benchmark:
+    operation: tables.read_csv
+    inputs:
+      path: data/benchmark.csv
+  training:
+    operation: trainer.train
+    inputs:
+      request:
+        dataset:
+          from: step://merged/result
+        recipe:
+          objective: mnrl
+          epochs: 1.0
+          batch_size: 4
+          max_steps: 2
+          learning_rate: 2.0e-05
+          warmup_ratio: 0.0
+          seed: 42
+  evaluation:
+    operation:
+      python: /opt/forge-composed/evaluate.py:evaluate
+    inputs:
+      model: step://training/result
+      benchmark:
+        from: step://benchmark/result
+        fields:
+          query: search
+          positive: relevant
+        requirement:
+          roles:
+            query:
+              kind: text
+            positive:
+              kind: text
+      training:
+        from: step://merged/result
+        fields:
+          query: query
+          positive: positive
+        requirement:
+          roles:
+            query:
+              kind: text
+            positive:
+              kind: text
+      batch_size: 4
+    packages:
+    - sentence-transformers
+    - torch
+    - numpy
+    cache: reuse
+    replay_safe: true

@@ -1,0 +1,3084 @@
+{
+  "recorded_at_utc": "2026-10-31T18:20:10.762139+00:00",
+  "status": "completed_cleaned",
+  "scope": "Isolated authored framework dataset-to-MiniLM training/evaluation test; no Harmonics/Resonance changes.",
+  "authorization": {
+    "recorded_at_utc": "2026-10-31T18:08:23.921176+00:00",
+    "task": "forge-minilm-composed-20261031-01",
+    "owner_approved_limit_usd": "1.00",
+    "scope": [
+      "private image publication",
+      "exact14file91580736byteupload",
+      "at most3CPUphaseapps plan/execute+scoring/verify",
+      "cleanup"
+    ],
+    "user_authorization": "go ahead after explicit USD1 allocation request",
+    "previous_allocations_reused": false,
+    "local_preparation_commit": "40bf22bd7ff5b65c700d43cec70c59ae0a94b4c6",
+    "image_id": "sha256:d9ac2409c8c103b8c874ae35959a749ead3dcc2171f94c16512909c2b20272cb",
+    "registry_tag": "ghcr.io/mivernlabs/forge-minilm-smoke:composed-20261031-01",
+    "no_automatic_redispatch": true,
+    "registry_qualification": "Fresh tag in known existing private package, preserving confirmed visibility; no unrelated tags overwritten."
+  },
+  "local_preparation": {
+    "commit": "40bf22bd7ff5b65c700d43cec70c59ae0a94b4c6",
+    "record": "forge-composed-minilm-result.json",
+    "sha256": "05b1885f5f248b30ff6f55302d694cba863811449bde71b0e3d1e4003c451d56",
+    "qualification": "Historical139test/typing/nativeLinuxresults; not rerun during this documentation-only live continuation."
+  },
+  "publication": {
+    "created_at_utc": "2026-10-31T18:09:56.520469+00:00",
+    "local_image_id": "sha256:d9ac2409c8c103b8c874ae35959a749ead3dcc2171f94c16512909c2b20272cb",
+    "registry_tag": "ghcr.io/mivernlabs/forge-minilm-smoke:composed-20261031-01",
+    "required_visibility": "private",
+    "task_limit_usd": "1.00",
+    "credentials_recorded": false,
+    "published_at_utc": "2026-10-31T18:10:00.593111+00:00",
+    "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+    "visibility_verified": true,
+    "visibility": "private"
+  },
+  "publication_client_bounds": {
+    "exit_code": 0,
+    "elapsed_seconds": 5.447252291953191,
+    "peak_tree_rss_bytes": 96976896,
+    "memory_limit_bytes": 536870912,
+    "time_limit_seconds": 300.0,
+    "guard_failure": null
+  },
+  "launch": {
+    "created_at_utc": "2026-10-31T18:11:22.554095+00:00",
+    "deadline": "2026-10-31T19:11:22.533552+00:00",
+    "yaml_sha256": "ddbafbca38c938590496e2e1f0a31fbf64bfd7c160c3824b968ea41b1b248ea5",
+    "profile_key": "1f4bb2e45c3619a64b6de67952c9896ec2dc74eed9232a12c00065cddc66e22f",
+    "binding_key": "1a5a420091d385ddf303d2c589e2273a557db685adb7e1e7f84dbbdc52638a9d",
+    "worker_key": "forge.authored-pipeline/v1:5633bd955bb8426221c6c238c2733ad4b1c91c6490ff29150b207aa68e18b03a",
+    "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "steps": [
+      "first",
+      "second",
+      "merged",
+      "benchmark",
+      "training",
+      "evaluation"
+    ],
+    "allow_modal_authorization": "Owner-approved exactUSD1task; authority supplied only by CLI flag, not YAML",
+    "controller_workspace": "/tmp/forge-composed-modal-live/controller",
+    "graph_matches_local_except_image_owned_scorer_reference": true
+  },
+  "executed_document": {
+    "apiVersion": "mivern.forge/v1",
+    "kind": "Pipeline",
+    "name": "minilm-composed",
+    "executor": {
+      "type": "modal",
+      "deadline": "2026-10-31T19:11:22.533552+00:00",
+      "profile": {
+        "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:bf603e0b9689a0fe0c1377d268747209e9b840b29ebf60fa104b7c58a680aaa5",
+        "python_references": [
+          "/opt/forge-composed/evaluate.py:evaluate"
+        ],
+        "volume": {
+          "name": "mivern-harmonics-cpu-probe",
+          "id": "vo-TqNYpopjmzjYd4jOidm4f9",
+          "environment": "main",
+          "version": 1,
+          "mount_path": "/workspace"
+        },
+        "paths": {
+          "resources": "/workspace/resources",
+          "artifacts": "/workspace/artifacts/forge-minilm-composed-20261031-01",
+          "receipts": "/workspace/receipts/forge-minilm-composed-20261031-01",
+          "base_dir": "/workspace/resources/forge-minilm-composed-20261031-01"
+        },
+        "resources": {
+          "cpu": 2.0,
+          "memory_mb": 4096,
+          "timeout_seconds": 300,
+          "startup_timeout_seconds": 120,
+          "rpc_timeout_seconds": 600.0
+        },
+        "registry_secret": "forge-minilm-composed-pull"
+      }
+    },
+    "adapters": {
+      "tables": {
+        "type": "pandas",
+        "config": {
+          "max_source_bytes": 16384
+        }
+      },
+      "trainer": {
+        "type": "sentence_transformers",
+        "config": {
+          "model": "model",
+          "device": "cpu"
+        }
+      }
+    },
+    "steps": {
+      "first": {
+        "operation": "tables.read_csv",
+        "inputs": {
+          "path": "data/first.csv"
+        }
+      },
+      "second": {
+        "operation": "tables.read_csv",
+        "inputs": {
+          "path": "data/second.csv"
+        }
+      },
+      "merged": {
+        "operation": "tables.concat",
+        "inputs": {
+          "left": {
+            "from": "step://first/result",
+            "fields": {
+              "query": "question",
+              "positive": "paraphrase"
+            },
+            "requirement": {
+              "roles": {
+                "query": {
+                  "kind": "text"
+                },
+                "positive": {
+                  "kind": "text"
+                }
+              }
+            }
+          },
+          "right": {
+            "from": "step://second/result",
+            "fields": {
+              "query": "prompt",
+              "positive": "answer"
+            },
+            "requirement": {
+              "roles": {
+                "query": {
+                  "kind": "text"
+                },
+                "positive": {
+                  "kind": "text"
+                }
+              }
+            }
+          }
+        }
+      },
+      "benchmark": {
+        "operation": "tables.read_csv",
+        "inputs": {
+          "path": "data/benchmark.csv"
+        }
+      },
+      "training": {
+        "operation": "trainer.train",
+        "inputs": {
+          "request": {
+            "dataset": {
+              "from": "step://merged/result"
+            },
+            "recipe": {
+              "objective": "mnrl",
+              "epochs": 1.0,
+              "batch_size": 4,
+              "max_steps": 2,
+              "learning_rate": 2e-05,
+              "warmup_ratio": 0.0,
+              "seed": 42
+            }
+          }
+        }
+      },
+      "evaluation": {
+        "operation": {
+          "python": "/opt/forge-composed/evaluate.py:evaluate"
+        },
+        "inputs": {
+          "model": "step://training/result",
+          "benchmark": {
+            "from": "step://benchmark/result",
+            "fields": {
+              "query": "search",
+              "positive": "relevant"
+            },
+            "requirement": {
+              "roles": {
+                "query": {
+                  "kind": "text"
+                },
+                "positive": {
+                  "kind": "text"
+                }
+              }
+            }
+          },
+          "training": {
+            "from": "step://merged/result",
+            "fields": {
+              "query": "query",
+              "positive": "positive"
+            },
+            "requirement": {
+              "roles": {
+                "query": {
+                  "kind": "text"
+                },
+                "positive": {
+                  "kind": "text"
+                }
+              }
+            }
+          },
+          "batch_size": 4
+        },
+        "packages": [
+          "sentence-transformers",
+          "torch",
+          "numpy"
+        ],
+        "cache": "reuse",
+        "replay_safe": true
+      }
+    }
+  },
+  "preflight": {
+    "recorded_at_utc": "2026-10-31T18:09:12.488194+00:00",
+    "approved_task_limit_usd": "1.00",
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "volume_name": "mivern-harmonics-cpu-probe",
+    "absent_prefixes": [
+      "/resources/forge-minilm-composed-20261031-01",
+      "/artifacts/forge-minilm-composed-20261031-01",
+      "/receipts/forge-minilm-composed-20261031-01"
+    ],
+    "input_files_verified": 14,
+    "input_bytes": 91580736,
+    "credit_remainder_assumed": false
+  },
+  "provider_rates": {
+    "cpu_hour_cost": "0.04730",
+    "mem_gib_hour_cost": "0.00800",
+    "volume_storage_gib_month_cost": "0.09000",
+    "egress_gib_cost": "0.04000"
+  },
+  "upload": {
+    "created_at_utc": "2026-10-31T18:10:52.959192+00:00",
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "files": [
+      {
+        "source": "/Users/frederic2ec/Development/Mivern/mivern-embed/examples/learning/minilm-composed/data/benchmark.csv",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/data/benchmark.csv",
+        "size_bytes": 751,
+        "sha256": "c9aec2b74c1be9c050d627d873523c0e4502742d360ca8f8a1aaad09c95ac5d4"
+      },
+      {
+        "source": "/Users/frederic2ec/Development/Mivern/mivern-embed/examples/learning/minilm-composed/data/first.csv",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/data/first.csv",
+        "size_bytes": 774,
+        "sha256": "bcf97a1925c1b1d2653279695ea3065969c976a1dccbda882768526d1c8fbf73"
+      },
+      {
+        "source": "/Users/frederic2ec/Development/Mivern/mivern-embed/examples/learning/minilm-composed/data/second.csv",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/data/second.csv",
+        "size_bytes": 796,
+        "sha256": "be9cad88b0187eb517de51d1816e9684e1e09331c1ada6963564f9a5f8a22533"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/1_Pooling/config.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/1_Pooling/config.json",
+        "size_bytes": 190,
+        "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/README.md",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/README.md",
+        "size_bytes": 10502,
+        "sha256": "dcd602d2fd35c203a247304a06fec6654a12f7941b739f9221a064fe8dc3b7f0"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/config.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/config.json",
+        "size_bytes": 612,
+        "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/config_sentence_transformers.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/config_sentence_transformers.json",
+        "size_bytes": 116,
+        "sha256": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/model.safetensors",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/model.safetensors",
+        "size_bytes": 90868376,
+        "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/modules.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/modules.json",
+        "size_bytes": 349,
+        "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/sentence_bert_config.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/sentence_bert_config.json",
+        "size_bytes": 53,
+        "sha256": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/special_tokens_map.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/special_tokens_map.json",
+        "size_bytes": 112,
+        "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/tokenizer.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/tokenizer.json",
+        "size_bytes": 466247,
+        "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/tokenizer_config.json",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/tokenizer_config.json",
+        "size_bytes": 350,
+        "sha256": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b"
+      },
+      {
+        "source": "/private/tmp/forge-minilm-smoke-validation/model/vocab.txt",
+        "remote_path": "resources/forge-minilm-composed-20261031-01/model/vocab.txt",
+        "size_bytes": 231508,
+        "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+      }
+    ],
+    "total_bytes": 91580736,
+    "force": false,
+    "accepted_at_utc": "2026-10-31T18:10:54.514890+00:00"
+  },
+  "upload_client_bounds": {
+    "command": [
+      ".venv/bin/python",
+      "-B",
+      "/tmp/forge-composed-modal-live/stage.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 2.4452155410544947,
+    "peak_tree_rss_bytes": 148422656,
+    "memory_limit_bytes": 536870912,
+    "time_limit_seconds": 180.0,
+    "guard_failure": null
+  },
+  "phase_apps": [
+    {
+      "action": "verify",
+      "app": {
+        "app_id": "ap-xvjHEp0RefbwfON0RPS0Lj",
+        "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+      },
+      "call_id": "fc-01M69JTE340621Y32K2HRKEXJM",
+      "invocation_id": "12daad71a6dd20e613b50b57281f8e48",
+      "handle": {
+        "job_id": "8fe448da53db11db4e52205c4d024eab",
+        "invocation_id": "12daad71a6dd20e613b50b57281f8e48",
+        "provider_id": "modal:261b874167ecb309900d9f6929a0e8957a9d80f80334e1d24fb304cf91062869",
+        "token": "0db4a033aae7ae8d6ab6fd8a4bc02f7646de5c5f920645858210858172bfeda7"
+      },
+      "deadline": "2026-10-31T19:11:22.533552+00:00",
+      "terminal_sha256": "0e243841e7fd3da45a2c7df7ae73b78bc250e6d237b9716ab872a25f4a217f7e",
+      "quiet": {
+        "app_id": "ap-xvjHEp0RefbwfON0RPS0Lj",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      "log_entries": 0,
+      "result_kind": "verified"
+    },
+    {
+      "action": "execute",
+      "app": {
+        "app_id": "ap-d0vFqrVKDKDsU1GCQYfs97",
+        "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+      },
+      "call_id": "fc-01M69JPX4V0PPQ59ZAA0ZW44DR",
+      "invocation_id": "cdeafba3af1d529452b9bfa90aa0cc71",
+      "handle": {
+        "job_id": "8fe448da53db11db4e52205c4d024eab",
+        "invocation_id": "cdeafba3af1d529452b9bfa90aa0cc71",
+        "provider_id": "modal:640ecdf5fb7a7a087ca15bd742e0c2fd46a154e2eccd41f5b9040377fabf6c6e",
+        "token": "57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e"
+      },
+      "deadline": "2026-10-31T19:11:22.533552+00:00",
+      "terminal_sha256": "084403c9a3e1cd7e8df65b7259b6b5ad9083fef920159818b419454cfc5d96c9",
+      "quiet": {
+        "app_id": "ap-d0vFqrVKDKDsU1GCQYfs97",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      "log_entries": 19,
+      "result_kind": "executed"
+    },
+    {
+      "action": "plan",
+      "app": {
+        "app_id": "ap-CpwHnMUHJMdRgMs9oOOl9a",
+        "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9"
+      },
+      "call_id": "fc-01M69JN22EC9Y3XSXCA96QRM1T",
+      "invocation_id": "838d9e86790e13b4d75a9390a829ad46",
+      "handle": {
+        "job_id": "8fe448da53db11db4e52205c4d024eab",
+        "invocation_id": "838d9e86790e13b4d75a9390a829ad46",
+        "provider_id": "modal:dc740fdb68cfb49edcd9058151bb8f8dcbfd751a26600f6e321a2a82fdaf7d78",
+        "token": "1e8a3f76b5bf436bf19adc05d83df1f31502eb486111a03560b5ad2d18d3f0ac"
+      },
+      "deadline": "2026-10-31T19:11:22.533552+00:00",
+      "terminal_sha256": "0b0aed2e4c8a2d650b8f9996a91890d7db8993208097707cb1b1b474a2edec9c",
+      "quiet": {
+        "app_id": "ap-CpwHnMUHJMdRgMs9oOOl9a",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      "log_entries": 0,
+      "result_kind": "prepared"
+    }
+  ],
+  "phase_app_count": 3,
+  "application_redispatches": 0,
+  "accepted_plan": {
+    "apiVersion": "mivern.pipeline/v1",
+    "plan_key": "da9dac5b681e1cf7918c0c4143bfc235a4e75bc62c45b04e44bf90d2a83072e6",
+    "run_id": "run-bc07e19307532230d8091905",
+    "steps": {
+      "benchmark": {
+        "cache": "reuse",
+        "inputs": {},
+        "needs": [],
+        "operation": {
+          "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {},
+          "operation": "python.7f466e0ffd69778ab788a556@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "format": "csv",
+            "options": {},
+            "source": {
+              "sha256": "c9aec2b74c1be9c050d627d873523c0e4502742d360ca8f8a1aaad09c95ac5d4",
+              "size": 751
+            }
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {
+              "max_source_bytes": 16384
+            },
+            "defaults": {},
+            "function": "PandasAdapter.read_csv",
+            "implementation": "3b3383cb03795a768db51854bd4fe4e3d8d619a86a58da8dde27665584f1b853"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "evaluation": {
+        "cache": "reuse",
+        "inputs": {
+          "benchmark": "step://benchmark/result",
+          "forge_check_benchmark": "step://evaluation.benchmark.validate/result",
+          "forge_check_training": "step://evaluation.training.validate/result",
+          "model": "step://training/result",
+          "training": "step://merged/result"
+        },
+        "needs": [
+          "benchmark",
+          "evaluation.benchmark.validate",
+          "evaluation.training.validate",
+          "merged",
+          "training"
+        ],
+        "operation": {
+          "code_sha256": "07d33a7ddc4ceb50b94c14993aa942a9cd998115392871a89cf2044e91390197",
+          "environment_sha256": "9d9f4e1de88aac22e8d9020bc465209644b332c98a6c2fa1152f73679f0a6160",
+          "inputs": {
+            "benchmark": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            },
+            "forge_check_benchmark": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            },
+            "forge_check_training": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            },
+            "model": {
+              "contract": "mivern.forge.model/v1",
+              "kind": "model"
+            },
+            "training": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.825cff9607c815f556865135@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "batch_size": 4
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {},
+            "defaults": {
+              "batch_size": {
+                "type": "builtins.int",
+                "value": 4
+              }
+            },
+            "function": "evaluate",
+            "implementation": "69f4162171b898681b14dab2603273cd803a523182e01a72c42456a9ed2a62a7"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "evaluation.benchmark.validate": {
+        "cache": "reuse",
+        "inputs": {
+          "dataset": "step://benchmark/result"
+        },
+        "needs": [
+          "benchmark"
+        ],
+        "operation": {
+          "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {
+            "dataset": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.26788df6ba717ebb82a23c0e@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "arguments": {
+              "fields": {
+                "positive": "relevant",
+                "query": "search"
+              },
+              "requirements": [
+                {
+                  "disjoint_groups": false,
+                  "required_splits": [],
+                  "roles": {
+                    "positive": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    },
+                    "query": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "checks": "deferred_until_input_artifacts"
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {},
+            "defaults": {},
+            "function": "DatasetChecks.validate",
+            "implementation": "216b9285d2d41fbf1650ba1619a835ae96ee15d16a3b8abef715a512a2356bfe"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "evaluation.training.validate": {
+        "cache": "reuse",
+        "inputs": {
+          "dataset": "step://merged/result"
+        },
+        "needs": [
+          "merged"
+        ],
+        "operation": {
+          "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {
+            "dataset": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.d15fbdb3bf1427dc228a05c4@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "arguments": {
+              "fields": {
+                "positive": "positive",
+                "query": "query"
+              },
+              "requirements": [
+                {
+                  "disjoint_groups": false,
+                  "required_splits": [],
+                  "roles": {
+                    "positive": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    },
+                    "query": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "checks": "deferred_until_input_artifacts"
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {},
+            "defaults": {},
+            "function": "DatasetChecks.validate",
+            "implementation": "216b9285d2d41fbf1650ba1619a835ae96ee15d16a3b8abef715a512a2356bfe"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "first": {
+        "cache": "reuse",
+        "inputs": {},
+        "needs": [],
+        "operation": {
+          "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {},
+          "operation": "python.de5f2cbf4c10a0d146f2a671@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "format": "csv",
+            "options": {},
+            "source": {
+              "sha256": "bcf97a1925c1b1d2653279695ea3065969c976a1dccbda882768526d1c8fbf73",
+              "size": 774
+            }
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {
+              "max_source_bytes": 16384
+            },
+            "defaults": {},
+            "function": "PandasAdapter.read_csv",
+            "implementation": "3b3383cb03795a768db51854bd4fe4e3d8d619a86a58da8dde27665584f1b853"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "merged": {
+        "cache": "reuse",
+        "inputs": {
+          "forge_check_left": "step://merged.left.validate/result",
+          "forge_check_right": "step://merged.right.validate/result",
+          "left": "step://first/result",
+          "right": "step://second/result"
+        },
+        "needs": [
+          "first",
+          "merged.left.validate",
+          "merged.right.validate",
+          "second"
+        ],
+        "operation": {
+          "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {
+            "forge_check_left": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            },
+            "forge_check_right": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            },
+            "left": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            },
+            "right": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.b3ec183cdfd8505266b87d42@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          }
+        },
+        "params": {
+          "binding": {},
+          "callable": {
+            "closure": {},
+            "configuration": {
+              "max_source_bytes": 16384
+            },
+            "defaults": {},
+            "function": "PandasAdapter.concat",
+            "implementation": "1a1aa2c5ff6ed12240c04510b26d58447022f66f556e2a9a1b7469b0c52baeb9"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "merged.left.validate": {
+        "cache": "reuse",
+        "inputs": {
+          "dataset": "step://first/result"
+        },
+        "needs": [
+          "first"
+        ],
+        "operation": {
+          "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {
+            "dataset": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.852517faf45a86839ba0aeb4@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "arguments": {
+              "fields": {
+                "positive": "paraphrase",
+                "query": "question"
+              },
+              "requirements": [
+                {
+                  "disjoint_groups": false,
+                  "required_splits": [],
+                  "roles": {
+                    "positive": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    },
+                    "query": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "checks": "deferred_until_input_artifacts"
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {},
+            "defaults": {},
+            "function": "DatasetChecks.validate",
+            "implementation": "216b9285d2d41fbf1650ba1619a835ae96ee15d16a3b8abef715a512a2356bfe"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "merged.right.validate": {
+        "cache": "reuse",
+        "inputs": {
+          "dataset": "step://second/result"
+        },
+        "needs": [
+          "second"
+        ],
+        "operation": {
+          "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {
+            "dataset": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.ef6e70adbc86ad79be6fd046@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "arguments": {
+              "fields": {
+                "positive": "answer",
+                "query": "prompt"
+              },
+              "requirements": [
+                {
+                  "disjoint_groups": false,
+                  "required_splits": [],
+                  "roles": {
+                    "positive": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    },
+                    "query": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "checks": "deferred_until_input_artifacts"
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {},
+            "defaults": {},
+            "function": "DatasetChecks.validate",
+            "implementation": "216b9285d2d41fbf1650ba1619a835ae96ee15d16a3b8abef715a512a2356bfe"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "second": {
+        "cache": "reuse",
+        "inputs": {},
+        "needs": [],
+        "operation": {
+          "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {},
+          "operation": "python.38e452b56a63d9b5f397354c@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "format": "csv",
+            "options": {},
+            "source": {
+              "sha256": "be9cad88b0187eb517de51d1816e9684e1e09331c1ada6963564f9a5f8a22533",
+              "size": 796
+            }
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {
+              "max_source_bytes": 16384
+            },
+            "defaults": {},
+            "function": "PandasAdapter.read_csv",
+            "implementation": "3b3383cb03795a768db51854bd4fe4e3d8d619a86a58da8dde27665584f1b853"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      },
+      "training": {
+        "cache": "never",
+        "inputs": {
+          "dataset": "step://merged/result",
+          "forge_check_dataset": "step://training.dataset.validate/result"
+        },
+        "needs": [
+          "merged",
+          "training.dataset.validate"
+        ],
+        "operation": {
+          "code_sha256": "b1dc181b9c2e6aff8a181552a5dafab15837ba62ba9240c8781142ce10482811",
+          "environment_sha256": "ca8d3f70ab847769a2a0dacc47d5a2d92aa3d8cfc7a6de6d70ea5c1499899593",
+          "inputs": {
+            "dataset": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            },
+            "forge_check_dataset": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          },
+          "operation": "python.32df171b27ef9f252263c5bc@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.model/v1",
+              "kind": "model"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "model": [
+              {
+                "path": "1_Pooling/config.json",
+                "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23",
+                "size": 190
+              },
+              {
+                "path": "README.md",
+                "sha256": "dcd602d2fd35c203a247304a06fec6654a12f7941b739f9221a064fe8dc3b7f0",
+                "size": 10502
+              },
+              {
+                "path": "config.json",
+                "sha256": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41",
+                "size": 612
+              },
+              {
+                "path": "config_sentence_transformers.json",
+                "sha256": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3",
+                "size": 116
+              },
+              {
+                "path": "model.safetensors",
+                "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+                "size": 90868376
+              },
+              {
+                "path": "modules.json",
+                "sha256": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf",
+                "size": 349
+              },
+              {
+                "path": "sentence_bert_config.json",
+                "sha256": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7",
+                "size": 53
+              },
+              {
+                "path": "special_tokens_map.json",
+                "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+                "size": 112
+              },
+              {
+                "path": "tokenizer.json",
+                "sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+                "size": 466247
+              },
+              {
+                "path": "tokenizer_config.json",
+                "sha256": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b",
+                "size": 350
+              },
+              {
+                "path": "vocab.txt",
+                "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+                "size": 231508
+              }
+            ],
+            "training": {
+              "recipe": {
+                "batch_size": 4,
+                "epochs": 1.0,
+                "learning_rate": 2e-05,
+                "max_steps": 2,
+                "objective": "mnrl",
+                "seed": 42,
+                "warmup_ratio": 0.0
+              }
+            }
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {
+              "adapter": "mivern_forge.adapters.training.sentence_transformers.SentenceTransformersAdapter",
+              "configuration": {
+                "device": "cpu",
+                "revision": null
+              },
+              "train": {
+                "closure": {},
+                "configuration": {
+                  "device": "cpu",
+                  "revision": null
+                },
+                "defaults": {},
+                "function": "SentenceTransformersAdapter.train",
+                "implementation": "5dde6f395c222a3602789115b53382a398c685b55bbc92fb61706fa0a597b012"
+              }
+            },
+            "defaults": {},
+            "function": "TrainingCall.invoke",
+            "implementation": "0365eb0b94a1c440afb9b2bc120f88894ae01810d2419560fe5c31a7edac3a6a"
+          },
+          "policy": {
+            "replay_safe": false
+          }
+        }
+      },
+      "training.dataset.validate": {
+        "cache": "reuse",
+        "inputs": {
+          "dataset": "step://merged/result"
+        },
+        "needs": [
+          "merged"
+        ],
+        "operation": {
+          "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+          "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+          "inputs": {
+            "dataset": {
+              "contract": "mivern.forge.dataframe/v1",
+              "kind": "dataset"
+            }
+          },
+          "operation": "python.a69068ebc9f57a5ad725d16d@1",
+          "outputs": {
+            "result": {
+              "contract": "mivern.forge.json/v1",
+              "kind": "value"
+            }
+          }
+        },
+        "params": {
+          "binding": {
+            "arguments": {
+              "fields": null,
+              "requirements": [
+                {
+                  "disjoint_groups": false,
+                  "required_splits": [],
+                  "roles": {
+                    "positive": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    },
+                    "query": {
+                      "kind": "text",
+                      "max_items": null,
+                      "min_items": 1
+                    }
+                  }
+                }
+              ]
+            },
+            "checks": "deferred_until_input_artifacts"
+          },
+          "callable": {
+            "closure": {},
+            "configuration": {},
+            "defaults": {},
+            "function": "DatasetChecks.validate",
+            "implementation": "216b9285d2d41fbf1650ba1619a835ae96ee15d16a3b8abef715a512a2356bfe"
+          },
+          "policy": {
+            "replay_safe": true
+          }
+        }
+      }
+    }
+  },
+  "accepted_pin_checks": {
+    "run_id": "run-bc07e19307532230d8091905",
+    "plan_key": "da9dac5b681e1cf7918c0c4143bfc235a4e75bc62c45b04e44bf90d2a83072e6",
+    "source_csv_pins_verified": 3,
+    "model_files_verified": 11,
+    "lowered_steps": 11,
+    "training_cache": "never",
+    "training_replay_safe": false,
+    "accepted_step_names": [
+      "benchmark",
+      "evaluation",
+      "evaluation.benchmark.validate",
+      "evaluation.training.validate",
+      "first",
+      "merged",
+      "merged.left.validate",
+      "merged.right.validate",
+      "second",
+      "training",
+      "training.dataset.validate"
+    ]
+  },
+  "public_result": {
+    "outputs": {
+      "benchmark": {
+        "result": {
+          "artifact_id": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+          "contract": "mivern.forge.dataframe/v1",
+          "kind": "dataset",
+          "manifest_sha256": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+          "path": "attempts/3e8ff06fe01349f8b391e75b074a42c9/result"
+        }
+      },
+      "evaluation": {
+        "result": {
+          "artifact_id": "6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14",
+          "contract": "mivern.forge.json/v1",
+          "kind": "value",
+          "manifest_sha256": "6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14",
+          "path": "attempts/e6f929f1295047938c563333b0cd2356/result"
+        }
+      },
+      "evaluation.benchmark.validate": {
+        "result": {
+          "artifact_id": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+          "contract": "mivern.forge.json/v1",
+          "kind": "value",
+          "manifest_sha256": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+          "path": "attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result"
+        }
+      },
+      "evaluation.training.validate": {
+        "result": {
+          "artifact_id": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+          "contract": "mivern.forge.json/v1",
+          "kind": "value",
+          "manifest_sha256": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+          "path": "attempts/47f19c3236bf4741b9af236cdd8bc30a/result"
+        }
+      },
+      "first": {
+        "result": {
+          "artifact_id": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+          "contract": "mivern.forge.dataframe/v1",
+          "kind": "dataset",
+          "manifest_sha256": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+          "path": "attempts/db260e3d368246b7b420bf2678f18f5f/result"
+        }
+      },
+      "merged": {
+        "result": {
+          "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+          "contract": "mivern.forge.dataframe/v1",
+          "kind": "dataset",
+          "manifest_sha256": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+          "path": "attempts/41ad0099294d4c1d8bc1cdda4534044f/result"
+        }
+      },
+      "merged.left.validate": {
+        "result": {
+          "artifact_id": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+          "contract": "mivern.forge.json/v1",
+          "kind": "value",
+          "manifest_sha256": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+          "path": "attempts/3537dabaf6db499082259b0845de4034/result"
+        }
+      },
+      "merged.right.validate": {
+        "result": {
+          "artifact_id": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+          "contract": "mivern.forge.json/v1",
+          "kind": "value",
+          "manifest_sha256": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+          "path": "attempts/4ef60b042c7848339cc9ae2259be077a/result"
+        }
+      },
+      "second": {
+        "result": {
+          "artifact_id": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+          "contract": "mivern.forge.dataframe/v1",
+          "kind": "dataset",
+          "manifest_sha256": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+          "path": "attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result"
+        }
+      },
+      "training": {
+        "result": {
+          "artifact_id": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+          "contract": "mivern.forge.model/v1",
+          "kind": "model",
+          "manifest_sha256": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+          "path": "attempts/b34016897c974859a93bbe8c92037b13/result"
+        }
+      },
+      "training.dataset.validate": {
+        "result": {
+          "artifact_id": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+          "contract": "mivern.forge.json/v1",
+          "kind": "value",
+          "manifest_sha256": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+          "path": "attempts/1fc624eaab5a430fb3955439901ea166/result"
+        }
+      }
+    },
+    "plan_key": "da9dac5b681e1cf7918c0c4143bfc235a4e75bc62c45b04e44bf90d2a83072e6",
+    "run_id": "run-bc07e19307532230d8091905",
+    "status": "succeeded"
+  },
+  "durable_step_evidence": {
+    "complete_steps": {
+      "benchmark": {
+        "step": "benchmark",
+        "task_key": "0290aba5e735d660e85178d87d7d70def3f6571f6d67db24e72289f1f1b845c0",
+        "outputs": {
+          "result": {
+            "artifact_id": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+            "kind": "dataset",
+            "contract": "mivern.forge.dataframe/v1",
+            "manifest_sha256": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+            "path": "attempts/3e8ff06fe01349f8b391e75b074a42c9/result"
+          }
+        }
+      },
+      "first": {
+        "step": "first",
+        "task_key": "651827553439c8ce004ca2429b135e6d9ccbc3cca3bcf076c9cb0dec84adc300",
+        "outputs": {
+          "result": {
+            "artifact_id": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+            "kind": "dataset",
+            "contract": "mivern.forge.dataframe/v1",
+            "manifest_sha256": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+            "path": "attempts/db260e3d368246b7b420bf2678f18f5f/result"
+          }
+        }
+      },
+      "second": {
+        "step": "second",
+        "task_key": "4e7cbec16a0a68c5ddba48f5b9966328970e69afeaab41ed7d3fa82cc445a042",
+        "outputs": {
+          "result": {
+            "artifact_id": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+            "kind": "dataset",
+            "contract": "mivern.forge.dataframe/v1",
+            "manifest_sha256": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+            "path": "attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result"
+          }
+        }
+      },
+      "evaluation.benchmark.validate": {
+        "step": "evaluation.benchmark.validate",
+        "task_key": "5c2a764704f57aed6ef0068ca600b4a12bf5d14579a48cb9a10351ee41b4afa6",
+        "outputs": {
+          "result": {
+            "artifact_id": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+            "kind": "value",
+            "contract": "mivern.forge.json/v1",
+            "manifest_sha256": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+            "path": "attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result"
+          }
+        }
+      },
+      "merged.left.validate": {
+        "step": "merged.left.validate",
+        "task_key": "b0a111b941679603223ea8b5bb8b0421b5ec43f345afe098efa088881c82eba0",
+        "outputs": {
+          "result": {
+            "artifact_id": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+            "kind": "value",
+            "contract": "mivern.forge.json/v1",
+            "manifest_sha256": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+            "path": "attempts/3537dabaf6db499082259b0845de4034/result"
+          }
+        }
+      },
+      "merged.right.validate": {
+        "step": "merged.right.validate",
+        "task_key": "3f0fd6daf68f3ba1f5edacb01b25db3222f7fdfa8c9abc5d7ea70307157c0e9d",
+        "outputs": {
+          "result": {
+            "artifact_id": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+            "kind": "value",
+            "contract": "mivern.forge.json/v1",
+            "manifest_sha256": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+            "path": "attempts/4ef60b042c7848339cc9ae2259be077a/result"
+          }
+        }
+      },
+      "merged": {
+        "step": "merged",
+        "task_key": "800f70f7137b35220eff78ea2e35219cf26b745dade8935311d1740bfbadbcf3",
+        "outputs": {
+          "result": {
+            "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+            "kind": "dataset",
+            "contract": "mivern.forge.dataframe/v1",
+            "manifest_sha256": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+            "path": "attempts/41ad0099294d4c1d8bc1cdda4534044f/result"
+          }
+        }
+      },
+      "evaluation.training.validate": {
+        "step": "evaluation.training.validate",
+        "task_key": "44e5b4485f92b989bd25857c6859bee87a495b2fc78991c8a02ea231316ff85c",
+        "outputs": {
+          "result": {
+            "artifact_id": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+            "kind": "value",
+            "contract": "mivern.forge.json/v1",
+            "manifest_sha256": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+            "path": "attempts/47f19c3236bf4741b9af236cdd8bc30a/result"
+          }
+        }
+      },
+      "training.dataset.validate": {
+        "step": "training.dataset.validate",
+        "task_key": "8bf3ba16c59ac52fa968fd733b3230551fa6fa7edc540907b370a4fb7054b9cc",
+        "outputs": {
+          "result": {
+            "artifact_id": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+            "kind": "value",
+            "contract": "mivern.forge.json/v1",
+            "manifest_sha256": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+            "path": "attempts/1fc624eaab5a430fb3955439901ea166/result"
+          }
+        }
+      },
+      "training": {
+        "step": "training",
+        "task_key": "92a52618d1f53a6b65b415ff7d3a4b83bf555019ad605678c78c0f310ae7ba19",
+        "outputs": {
+          "result": {
+            "artifact_id": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+            "kind": "model",
+            "contract": "mivern.forge.model/v1",
+            "manifest_sha256": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+            "path": "attempts/b34016897c974859a93bbe8c92037b13/result"
+          }
+        }
+      },
+      "evaluation": {
+        "step": "evaluation",
+        "task_key": "a6df2cc3a3d784250a0cfbdb9b159baa9b3bb813f0c027b60d2f82e803ac1629",
+        "outputs": {
+          "result": {
+            "artifact_id": "6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14",
+            "kind": "value",
+            "contract": "mivern.forge.json/v1",
+            "manifest_sha256": "6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14",
+            "path": "attempts/e6f929f1295047938c563333b0cd2356/result"
+          }
+        }
+      }
+    },
+    "accepted_plan_producer_and_lineage_checks": true,
+    "canonical_manifest_hashes_match": true,
+    "exported_weight_sha256": "d80111bde3eeaf838e40122e40b2fa50ec3c91926c887e0b115503038bb740cd",
+    "initial_weight_sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+    "weight_file_digest_changed": true,
+    "qualification": "File digest change is not a tensor-by-tensor or model-quality claim."
+  },
+  "report": {
+    "counts": {
+      "benchmark_rows": 8,
+      "evaluated_queries": 8,
+      "positive_edges": 8,
+      "training_rows": 16,
+      "unique_documents": 8,
+      "unique_queries": 8
+    },
+    "metric_definitions": {
+      "aggregation": "macro average over unique benchmark queries",
+      "hit_rate_at_1": "Fraction of unique queries whose first positive has rank one",
+      "mean_reciprocal_rank": "Mean reciprocal rank of the first explicit positive",
+      "score": "cosine dot product of validated unit-normalized embeddings"
+    },
+    "metrics": {
+      "hit_rate_at_1": 1.0,
+      "mean_reciprocal_rank": 1.0
+    },
+    "overlap_policy": "strip/casefold exact text comparison across both roles",
+    "protocol": "composed-minilm-retrieval/v1",
+    "quality_gate": null,
+    "rank_policy": "1 + count(nonpositive documents with score >= best positive score)",
+    "training_benchmark_disjoint": true
+  },
+  "verification": {
+    "execution_sha256": "72dc18341426416b97b118963cffcf3c79305652e231f5b0438221302e43ed47",
+    "fresh_worker": true,
+    "terminal_sha256": "0e243841e7fd3da45a2c7df7ae73b78bc250e6d237b9716ab872a25f4a217f7e",
+    "root_metadata_checks": {
+      "original_yaml_unchanged": true,
+      "accepted_source_pins_unchanged": true,
+      "all_terminal_handles_validated": true,
+      "eleven_step_log_records_match_public_outputs": true,
+      "accepted_producer_and_lineage_checks": true,
+      "canonical_manifest_hashes_match": true,
+      "verification_digest_matches_exact_execution": true,
+      "three_exact_quiet_apps": true,
+      "reattachment_has_no_new_invocations_or_journal_changes": true,
+      "cleanup_totals_and_secret_absence_verified": true
+    },
+    "qualification": "Complete bodies, contracts, producers, output ports and lineage checked by separate mounted worker. Root independently reconciled bounded metadata, not local model bodies."
+  },
+  "collected_artifact_manifests": {
+    "benchmark": {
+      "result": {
+        "ref": {
+          "artifact_id": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "manifest_sha256": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+          "path": "attempts/3e8ff06fe01349f8b391e75b074a42c9/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "producer": {
+            "operation": "python.7f466e0ffd69778ab788a556@1",
+            "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "0290aba5e735d660e85178d87d7d70def3f6571f6d67db24e72289f1f1b845c0"
+          },
+          "payloads": [
+            {
+              "path": "data.parquet",
+              "sha256": "7633b6aebde0b16b0f03019f279bd4bddc027d21e139f7ea391aa245978dba27",
+              "size_bytes": 3076,
+              "media_type": "application/vnd.apache.parquet"
+            }
+          ],
+          "lineage": [],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "evaluation": {
+      "result": {
+        "ref": {
+          "artifact_id": "6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14",
+          "path": "attempts/e6f929f1295047938c563333b0cd2356/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.825cff9607c815f556865135@1",
+            "code_sha256": "07d33a7ddc4ceb50b94c14993aa942a9cd998115392871a89cf2044e91390197",
+            "environment_sha256": "9d9f4e1de88aac22e8d9020bc465209644b332c98a6c2fa1152f73679f0a6160",
+            "task_key": "a6df2cc3a3d784250a0cfbdb9b159baa9b3bb813f0c027b60d2f82e803ac1629"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "dae8687b6bb0acb6e2e1bbc316e47ac63a85c37d681df3c0c554597a30c8e0b5",
+              "size_bytes": 752,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            },
+            {
+              "artifact_id": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1"
+            },
+            {
+              "artifact_id": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1"
+            },
+            {
+              "artifact_id": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+              "kind": "model",
+              "contract": "mivern.forge.model/v1"
+            },
+            {
+              "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {
+            "mivern.forge.input_checks/v1": {
+              "benchmark": {
+                "fields": {
+                  "positive": "relevant",
+                  "query": "search"
+                },
+                "reports": [
+                  {
+                    "checked_rows": 8,
+                    "checks": {
+                      "disjoint_groups": false,
+                      "physical_schema": "verified",
+                      "required_splits": [],
+                      "required_values": "all_rows",
+                      "validated_roles": [
+                        "positive",
+                        "query"
+                      ]
+                    },
+                    "fields": {
+                      "positive": "relevant",
+                      "query": "search"
+                    },
+                    "unused_columns": []
+                  }
+                ],
+                "unused_columns": []
+              },
+              "training": {
+                "fields": {
+                  "positive": "positive",
+                  "query": "query"
+                },
+                "reports": [
+                  {
+                    "checked_rows": 16,
+                    "checks": {
+                      "disjoint_groups": false,
+                      "physical_schema": "verified",
+                      "required_splits": [],
+                      "required_values": "all_rows",
+                      "validated_roles": [
+                        "positive",
+                        "query"
+                      ]
+                    },
+                    "fields": {
+                      "positive": "positive",
+                      "query": "query"
+                    },
+                    "unused_columns": []
+                  }
+                ],
+                "unused_columns": []
+              }
+            }
+          },
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "evaluation.benchmark.validate": {
+      "result": {
+        "ref": {
+          "artifact_id": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4",
+          "path": "attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.26788df6ba717ebb82a23c0e@1",
+            "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "5c2a764704f57aed6ef0068ca600b4a12bf5d14579a48cb9a10351ee41b4afa6"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "a7c960fd7a0a8886e20b5d55ca4787002a97e155b1432db7daba0231cd650210",
+              "size_bytes": 325,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "evaluation.training.validate": {
+      "result": {
+        "ref": {
+          "artifact_id": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4",
+          "path": "attempts/47f19c3236bf4741b9af236cdd8bc30a/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.d15fbdb3bf1427dc228a05c4@1",
+            "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "44e5b4485f92b989bd25857c6859bee87a495b2fc78991c8a02ea231316ff85c"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "bbfa0bc62c12063721135133bd6d4517959bfbea3e1dde19387b846f3435e3f6",
+              "size_bytes": 324,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "first": {
+      "result": {
+        "ref": {
+          "artifact_id": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "manifest_sha256": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+          "path": "attempts/db260e3d368246b7b420bf2678f18f5f/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "producer": {
+            "operation": "python.de5f2cbf4c10a0d146f2a671@1",
+            "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "651827553439c8ce004ca2429b135e6d9ccbc3cca3bcf076c9cb0dec84adc300"
+          },
+          "payloads": [
+            {
+              "path": "data.parquet",
+              "sha256": "4562376c59bf05be06ed1baafa6c1b3935687ab65941b835e6a65abfd5643a69",
+              "size_bytes": 3127,
+              "media_type": "application/vnd.apache.parquet"
+            }
+          ],
+          "lineage": [],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "merged": {
+      "result": {
+        "ref": {
+          "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "manifest_sha256": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+          "path": "attempts/41ad0099294d4c1d8bc1cdda4534044f/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "producer": {
+            "operation": "python.b3ec183cdfd8505266b87d42@1",
+            "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "800f70f7137b35220eff78ea2e35219cf26b745dade8935311d1740bfbadbcf3"
+          },
+          "payloads": [
+            {
+              "path": "data.parquet",
+              "sha256": "386cf67a69915fb44ce567a135d5dc2ada1be890cd992867cd150bc826900e7c",
+              "size_bytes": 3776,
+              "media_type": "application/vnd.apache.parquet"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1"
+            },
+            {
+              "artifact_id": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1"
+            },
+            {
+              "artifact_id": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            },
+            {
+              "artifact_id": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {
+            "mivern.forge.input_checks/v1": {
+              "left": {
+                "fields": {
+                  "positive": "paraphrase",
+                  "query": "question"
+                },
+                "reports": [
+                  {
+                    "checked_rows": 8,
+                    "checks": {
+                      "disjoint_groups": false,
+                      "physical_schema": "verified",
+                      "required_splits": [],
+                      "required_values": "all_rows",
+                      "validated_roles": [
+                        "positive",
+                        "query"
+                      ]
+                    },
+                    "fields": {
+                      "positive": "paraphrase",
+                      "query": "question"
+                    },
+                    "unused_columns": []
+                  }
+                ],
+                "unused_columns": []
+              },
+              "right": {
+                "fields": {
+                  "positive": "answer",
+                  "query": "prompt"
+                },
+                "reports": [
+                  {
+                    "checked_rows": 8,
+                    "checks": {
+                      "disjoint_groups": false,
+                      "physical_schema": "verified",
+                      "required_splits": [],
+                      "required_values": "all_rows",
+                      "validated_roles": [
+                        "positive",
+                        "query"
+                      ]
+                    },
+                    "fields": {
+                      "positive": "answer",
+                      "query": "prompt"
+                    },
+                    "unused_columns": []
+                  }
+                ],
+                "unused_columns": []
+              }
+            }
+          },
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "merged.left.validate": {
+      "result": {
+        "ref": {
+          "artifact_id": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af",
+          "path": "attempts/3537dabaf6db499082259b0845de4034/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.852517faf45a86839ba0aeb4@1",
+            "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "b0a111b941679603223ea8b5bb8b0421b5ec43f345afe098efa088881c82eba0"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "df39cc4e5b5daf5cfa937f7265e7625dbd1079c943ae4c55c3d51c89231e3104",
+              "size_bytes": 333,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "merged.right.validate": {
+      "result": {
+        "ref": {
+          "artifact_id": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88",
+          "path": "attempts/4ef60b042c7848339cc9ae2259be077a/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.ef6e70adbc86ad79be6fd046@1",
+            "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "3f0fd6daf68f3ba1f5edacb01b25db3222f7fdfa8c9abc5d7ea70307157c0e9d"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "de31e9cf2ce062ac67fe9d7d2e263bd04da121dc1d5af8a700de2dd942e8f0c4",
+              "size_bytes": 321,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "second": {
+      "result": {
+        "ref": {
+          "artifact_id": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "manifest_sha256": "be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688",
+          "path": "attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "dataset",
+          "contract": "mivern.forge.dataframe/v1",
+          "producer": {
+            "operation": "python.38e452b56a63d9b5f397354c@1",
+            "code_sha256": "37ba88bfd4d5cd4db712c3ee344b17fa7b0f88ea883e52c22f231f1fdbc67cf9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "4e7cbec16a0a68c5ddba48f5b9966328970e69afeaab41ed7d3fa82cc445a042"
+          },
+          "payloads": [
+            {
+              "path": "data.parquet",
+              "sha256": "2681ff75865270c7f38b6607dd7157c13ec627af94eb8596eceb5facc21023d9",
+              "size_bytes": 3121,
+              "media_type": "application/vnd.apache.parquet"
+            }
+          ],
+          "lineage": [],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "training": {
+      "result": {
+        "ref": {
+          "artifact_id": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+          "kind": "model",
+          "contract": "mivern.forge.model/v1",
+          "manifest_sha256": "e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a",
+          "path": "attempts/b34016897c974859a93bbe8c92037b13/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "model",
+          "contract": "mivern.forge.model/v1",
+          "producer": {
+            "operation": "python.32df171b27ef9f252263c5bc@1",
+            "code_sha256": "b1dc181b9c2e6aff8a181552a5dafab15837ba62ba9240c8781142ce10482811",
+            "environment_sha256": "ca8d3f70ab847769a2a0dacc47d5a2d92aa3d8cfc7a6de6d70ea5c1499899593",
+            "task_key": "92a52618d1f53a6b65b415ff7d3a4b83bf555019ad605678c78c0f310ae7ba19"
+          },
+          "payloads": [
+            {
+              "path": "1_Pooling/config.json",
+              "sha256": "4fef0a7e8c8ee36e74c0fad89bab60ade72324442d43f559ea219bb7c2580710",
+              "size_bytes": 90,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "README.md",
+              "sha256": "cb3461753cd3dcf9a7e412f249cc2c9b10989dcaefe8ec23df0767f9345b972e",
+              "size_bytes": 11579,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "config.json",
+              "sha256": "224b17151cb94ab614799c3e705b0a84909fdb85d7697bb4e2c01931f281c894",
+              "size_bytes": 746,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "sha256": "7b9bcda15313de987be7bc829d43ea5364e97d5fb188e66c08003a69b48cf89c",
+              "size_bytes": 281,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "model.safetensors",
+              "sha256": "d80111bde3eeaf838e40122e40b2fa50ec3c91926c887e0b115503038bb740cd",
+              "size_bytes": 90864192,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "modules.json",
+              "sha256": "fa7d796a215e1b2416773062891923b191fc5a4849bc44e322997433c90f459c",
+              "size_bytes": 429,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "sha256": "3084164002c0bca01b0259c5327123803fce32e660a57feb93184ffead186fc8",
+              "size_bytes": 241,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "tokenizer.json",
+              "sha256": "851ca67100d372ca3ae031a6abd168f53489eebfd7d89523f35c5c9b4d372c3c",
+              "size_bytes": 711649,
+              "media_type": "application/octet-stream"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "sha256": "0dc7daa3554987b91b499c1b9baa6c404cb7a4d082c1622611437916c70585f3",
+              "size_bytes": 592,
+              "media_type": "application/octet-stream"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            },
+            {
+              "artifact_id": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+              "kind": "value",
+              "contract": "mivern.forge.json/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {
+            "mivern.forge.input_checks/v1": {
+              "dataset": {
+                "fields": {
+                  "positive": "positive",
+                  "query": "query"
+                },
+                "reports": [
+                  {
+                    "checked_rows": 16,
+                    "checks": {
+                      "disjoint_groups": false,
+                      "physical_schema": "verified",
+                      "required_splits": [],
+                      "required_values": "all_rows",
+                      "validated_roles": [
+                        "positive",
+                        "query"
+                      ]
+                    },
+                    "fields": {
+                      "positive": "positive",
+                      "query": "query"
+                    },
+                    "unused_columns": []
+                  }
+                ],
+                "unused_columns": []
+              }
+            }
+          },
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    },
+    "training.dataset.validate": {
+      "result": {
+        "ref": {
+          "artifact_id": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "manifest_sha256": "732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8",
+          "path": "attempts/1fc624eaab5a430fb3955439901ea166/result"
+        },
+        "manifest": {
+          "api_version": "mivern.artifact/v1",
+          "kind": "value",
+          "contract": "mivern.forge.json/v1",
+          "producer": {
+            "operation": "python.a69068ebc9f57a5ad725d16d@1",
+            "code_sha256": "d248f3c3a8f3c90de1de20acbbeae7d121c500589f8a3c70f2c28c2ad6fd23c9",
+            "environment_sha256": "d3b3b70c54ce65733491f5786c0348a3237243be74f13fed91da4d2f0e95cf04",
+            "task_key": "8bf3ba16c59ac52fa968fd733b3230551fa6fa7edc540907b370a4fb7054b9cc"
+          },
+          "payloads": [
+            {
+              "path": "value.json",
+              "sha256": "bbfa0bc62c12063721135133bd6d4517959bfbea3e1dde19387b846f3435e3f6",
+              "size_bytes": 324,
+              "media_type": "application/json"
+            }
+          ],
+          "lineage": [
+            {
+              "artifact_id": "2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536",
+              "kind": "dataset",
+              "contract": "mivern.forge.dataframe/v1"
+            }
+          ],
+          "licences": [],
+          "provenance": {},
+          "splits": [],
+          "metadata": {}
+        }
+      }
+    }
+  },
+  "collection": {
+    "created_at_utc": "2026-10-31T18:16:50.520214+00:00",
+    "evidence_bytes": 57719,
+    "report_protocol_and_counts_equal_local": true,
+    "qualification": "Only pinned manifests/report and bounded controls/logs collected locally. Full body/producer/lineage verification ran inside the separate mounted verification phase; no dataset bodies downloaded."
+  },
+  "execution_log": [
+    {
+      "sequence": 1,
+      "message": "pipeline_step_completed {\"step\":\"benchmark\",\"task_key\":\"0290aba5e735d660e85178d87d7d70def3f6571f6d67db24e72289f1f1b845c0\",\"outputs\":{\"result\":{\"artifact_id\":\"7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c\",\"kind\":\"dataset\",\"contract\":\"mivern.forge.dataframe/v1\",\"manifest_sha256\":\"7e33d3cb2ffaecb32f1889961d7280961ee0a7d593bfbdab675e1984b48b592c\",\"path\":\"attempts/3e8ff06fe01349f8b391e75b074a42c9/result\"}}}"
+    },
+    {
+      "sequence": 2,
+      "message": "pipeline_step_completed {\"step\":\"first\",\"task_key\":\"651827553439c8ce004ca2429b135e6d9ccbc3cca3bcf076c9cb0dec84adc300\",\"outputs\":{\"result\":{\"artifact_id\":\"a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2\",\"kind\":\"dataset\",\"contract\":\"mivern.forge.dataframe/v1\",\"manifest_sha256\":\"a8559fe7490efe81a5d9051abb3c2d6d9cd97366de9da771d82bc494093e08b2\",\"path\":\"attempts/db260e3d368246b7b420bf2678f18f5f/result\"}}}"
+    },
+    {
+      "sequence": 3,
+      "message": "pipeline_step_completed {\"step\":\"second\",\"task_key\":\"4e7cbec16a0a68c5ddba48f5b9966328970e69afeaab41ed7d3fa82cc445a042\",\"outputs\":{\"result\":{\"artifact_id\":\"be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688\",\"kind\":\"dataset\",\"contract\":\"mivern.forge.dataframe/v1\",\"manifest_sha256\":\"be69d13f8d8a3ac01423c11680d7382cbbf54ae438c3c07a192f8d9d0e09f688\",\"path\":\"attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result\"}}}"
+    },
+    {
+      "sequence": 4,
+      "message": "Dataset binding fields={'query': 'search', 'positive': 'relevant'}; unused_columns=[]"
+    },
+    {
+      "sequence": 5,
+      "message": "pipeline_step_completed {\"step\":\"evaluation.benchmark.validate\",\"task_key\":\"5c2a764704f57aed6ef0068ca600b4a12bf5d14579a48cb9a10351ee41b4afa6\",\"outputs\":{\"result\":{\"artifact_id\":\"c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"c286415e597431bccadf344e4f30d2a07c3835b21a93e32f670ade0957f52ea4\",\"path\":\"attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result\"}}}"
+    },
+    {
+      "sequence": 6,
+      "message": "Dataset binding fields={'query': 'question', 'positive': 'paraphrase'}; unused_columns=[]"
+    },
+    {
+      "sequence": 7,
+      "message": "pipeline_step_completed {\"step\":\"merged.left.validate\",\"task_key\":\"b0a111b941679603223ea8b5bb8b0421b5ec43f345afe098efa088881c82eba0\",\"outputs\":{\"result\":{\"artifact_id\":\"40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"40fc090f7d148a7256a770cb9b864c016a53bf768c6a47b55920f67c4bc154af\",\"path\":\"attempts/3537dabaf6db499082259b0845de4034/result\"}}}"
+    },
+    {
+      "sequence": 8,
+      "message": "Dataset binding fields={'query': 'prompt', 'positive': 'answer'}; unused_columns=[]"
+    },
+    {
+      "sequence": 9,
+      "message": "pipeline_step_completed {\"step\":\"merged.right.validate\",\"task_key\":\"3f0fd6daf68f3ba1f5edacb01b25db3222f7fdfa8c9abc5d7ea70307157c0e9d\",\"outputs\":{\"result\":{\"artifact_id\":\"249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"249aa02a459ec5518c26a418f3c71614fbe559594d413ccbc281835e6be71e88\",\"path\":\"attempts/4ef60b042c7848339cc9ae2259be077a/result\"}}}"
+    },
+    {
+      "sequence": 10,
+      "message": "pipeline_step_completed {\"step\":\"merged\",\"task_key\":\"800f70f7137b35220eff78ea2e35219cf26b745dade8935311d1740bfbadbcf3\",\"outputs\":{\"result\":{\"artifact_id\":\"2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536\",\"kind\":\"dataset\",\"contract\":\"mivern.forge.dataframe/v1\",\"manifest_sha256\":\"2afa959df91de1f6865e700666e9e2feaa34327e3200e0c3e0383f6d41413536\",\"path\":\"attempts/41ad0099294d4c1d8bc1cdda4534044f/result\"}}}"
+    },
+    {
+      "sequence": 11,
+      "message": "Dataset binding fields={'query': 'query', 'positive': 'positive'}; unused_columns=[]"
+    },
+    {
+      "sequence": 12,
+      "message": "pipeline_step_completed {\"step\":\"evaluation.training.validate\",\"task_key\":\"44e5b4485f92b989bd25857c6859bee87a495b2fc78991c8a02ea231316ff85c\",\"outputs\":{\"result\":{\"artifact_id\":\"feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"feffa722a74135bbd7f1cc1192bb7bf83bf5fc99be17f58cfdc60a33c59f83e4\",\"path\":\"attempts/47f19c3236bf4741b9af236cdd8bc30a/result\"}}}"
+    },
+    {
+      "sequence": 13,
+      "message": "Dataset binding fields={'positive': 'positive', 'query': 'query'}; unused_columns=[]"
+    },
+    {
+      "sequence": 14,
+      "message": "pipeline_step_completed {\"step\":\"training.dataset.validate\",\"task_key\":\"8bf3ba16c59ac52fa968fd733b3230551fa6fa7edc540907b370a4fb7054b9cc\",\"outputs\":{\"result\":{\"artifact_id\":\"732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"732a5c46837be211b193799f623482595361782c21c9480404d516f9fa36cbe8\",\"path\":\"attempts/1fc624eaab5a430fb3955439901ea166/result\"}}}"
+    },
+    {
+      "sequence": 15,
+      "message": "Training 16 local examples with mnrl on cpu"
+    },
+    {
+      "sequence": 16,
+      "message": "pipeline_step_completed {\"step\":\"training\",\"task_key\":\"92a52618d1f53a6b65b415ff7d3a4b83bf555019ad605678c78c0f310ae7ba19\",\"outputs\":{\"result\":{\"artifact_id\":\"e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a\",\"kind\":\"model\",\"contract\":\"mivern.forge.model/v1\",\"manifest_sha256\":\"e41ec60200da57bdeb8b4189b7000c9505c70af4684d85fc72b2714e92c7523a\",\"path\":\"attempts/b34016897c974859a93bbe8c92037b13/result\"}}}"
+    },
+    {
+      "sequence": 17,
+      "message": "Benchmark admitted: bounded rows and no training text overlap"
+    },
+    {
+      "sequence": 18,
+      "message": "Completed full-corpus retrieval evaluation; no model-quality gate applied"
+    },
+    {
+      "sequence": 19,
+      "message": "pipeline_step_completed {\"step\":\"evaluation\",\"task_key\":\"a6df2cc3a3d784250a0cfbdb9b159baa9b3bb813f0c027b60d2f82e803ac1629\",\"outputs\":{\"result\":{\"artifact_id\":\"6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14\",\"kind\":\"value\",\"contract\":\"mivern.forge.json/v1\",\"manifest_sha256\":\"6be6d8861a0765bb99a53d935a3cca08458a8c8e11a1bba4bdc3b7e68df7ac14\",\"path\":\"attempts/e6f929f1295047938c563333b0cd2356/result\"}}}"
+    }
+  ],
+  "reattachment": {
+    "created_at_utc": "2026-10-31T18:17:00.048583+00:00",
+    "command": [
+      "uv",
+      "run",
+      "--offline",
+      "--no-sync",
+      "--no-default-groups",
+      "python",
+      "-B",
+      "-m",
+      "mivern_forge",
+      "run",
+      "/tmp/forge-composed-modal-live/pipeline.modal.yaml",
+      "--workspace",
+      "/tmp/forge-composed-modal-live/controller",
+      "--run-id",
+      "run-bc07e19307532230d8091905"
+    ],
+    "exit_code": 0,
+    "same_exact_artifact_references": true,
+    "phase_journals_byte_unchanged": true,
+    "phase_invocations_before": 3,
+    "phase_invocations_after": 3,
+    "launch_authority_supplied": false,
+    "qualification": "Recorded previously verified references returned; not a new mounted body verification"
+  },
+  "client_bounds": {
+    "plan": {
+      "phase": "plan",
+      "label": "plan",
+      "command": [
+        "uv",
+        "run",
+        "--offline",
+        "--no-sync",
+        "--no-default-groups",
+        "python",
+        "-B",
+        "-m",
+        "mivern_forge",
+        "plan",
+        "/tmp/forge-composed-modal-live/pipeline.modal.yaml",
+        "--workspace",
+        "/tmp/forge-composed-modal-live/controller",
+        "--allow-modal"
+      ],
+      "exit_code": 0,
+      "guard_failure": null,
+      "elapsed_seconds": 47.476817124988884,
+      "peak_tree_rss_bytes": 97239040,
+      "stderr_tail": ""
+    },
+    "execute_and_verify": {
+      "phase": "run",
+      "label": "run",
+      "command": [
+        "uv",
+        "run",
+        "--offline",
+        "--no-sync",
+        "--no-default-groups",
+        "python",
+        "-B",
+        "-m",
+        "mivern_forge",
+        "run",
+        "/tmp/forge-composed-modal-live/pipeline.modal.yaml",
+        "--workspace",
+        "/tmp/forge-composed-modal-live/controller",
+        "--allow-modal",
+        "--run-id",
+        "run-bc07e19307532230d8091905"
+      ],
+      "exit_code": 0,
+      "guard_failure": null,
+      "elapsed_seconds": 135.80953658395447,
+      "peak_tree_rss_bytes": 117374976,
+      "stderr_tail": ""
+    }
+  },
+  "cleanup": {
+    "created_at_utc": "2026-10-31T18:17:37.865420+00:00",
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "quiet_apps": [
+      {
+        "app_id": "ap-xvjHEp0RefbwfON0RPS0Lj",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-d0vFqrVKDKDsU1GCQYfs97",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-CpwHnMUHJMdRgMs9oOOl9a",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      }
+    ],
+    "intended_prefixes": [
+      "/resources/forge-minilm-composed-20261031-01",
+      "/artifacts/forge-minilm-composed-20261031-01",
+      "/receipts/forge-minilm-composed-20261031-01"
+    ],
+    "paths": [
+      {
+        "path": "/resources/forge-minilm-composed-20261031-01",
+        "status": "removed",
+        "files": 14,
+        "bytes": 91580736
+      },
+      {
+        "path": "/artifacts/forge-minilm-composed-20261031-01",
+        "status": "removed",
+        "files": 30,
+        "bytes": 91617498
+      },
+      {
+        "path": "/receipts/forge-minilm-composed-20261031-01",
+        "status": "removed",
+        "files": 25,
+        "bytes": 125041
+      }
+    ],
+    "removed_file_bytes": 183323275,
+    "registry_secret_deleted": true,
+    "inventory_before_cleanup": {
+      "/resources/forge-minilm-composed-20261031-01": [
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model",
+          "size": 4096,
+          "type": 2
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/1_Pooling",
+          "size": 4096,
+          "type": 2
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/data",
+          "size": 4096,
+          "type": 2
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/1_Pooling/config.json",
+          "size": 190,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/data/benchmark.csv",
+          "size": 751,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/data/first.csv",
+          "size": 774,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/data/second.csv",
+          "size": 796,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/README.md",
+          "size": 10502,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/config.json",
+          "size": 612,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/config_sentence_transformers.json",
+          "size": 116,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/model.safetensors",
+          "size": 90868376,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/modules.json",
+          "size": 349,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/sentence_bert_config.json",
+          "size": 53,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/special_tokens_map.json",
+          "size": 112,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/tokenizer.json",
+          "size": 466247,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/tokenizer_config.json",
+          "size": 350,
+          "type": 1
+        },
+        {
+          "path": "resources/forge-minilm-composed-20261031-01/model/vocab.txt",
+          "size": 231508,
+          "type": 1
+        }
+      ],
+      "/artifacts/forge-minilm-composed-20261031-01": [
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3e8ff06fe01349f8b391e75b074a42c9/result/payload",
+          "size": 12,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3e8ff06fe01349f8b391e75b074a42c9",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3e8ff06fe01349f8b391e75b074a42c9/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/db260e3d368246b7b420bf2678f18f5f/result/payload",
+          "size": 12,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/db260e3d368246b7b420bf2678f18f5f",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/db260e3d368246b7b420bf2678f18f5f/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result/payload",
+          "size": 12,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1c9d6ef59a1348e2ba8ba769586e4e63",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/36e92f5ed4c944fd8da9b4858cc77aaa",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3537dabaf6db499082259b0845de4034/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3537dabaf6db499082259b0845de4034",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3537dabaf6db499082259b0845de4034/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/4ef60b042c7848339cc9ae2259be077a/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/4ef60b042c7848339cc9ae2259be077a",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/4ef60b042c7848339cc9ae2259be077a/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/41ad0099294d4c1d8bc1cdda4534044f/result/payload",
+          "size": 12,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/41ad0099294d4c1d8bc1cdda4534044f",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/41ad0099294d4c1d8bc1cdda4534044f/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/47f19c3236bf4741b9af236cdd8bc30a/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/47f19c3236bf4741b9af236cdd8bc30a",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/47f19c3236bf4741b9af236cdd8bc30a/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1fc624eaab5a430fb3955439901ea166/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1fc624eaab5a430fb3955439901ea166",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1fc624eaab5a430fb3955439901ea166/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload",
+          "size": 151,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/1_Pooling",
+          "size": 11,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/e6f929f1295047938c563333b0cd2356/result/payload",
+          "size": 10,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts",
+          "size": 352,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/e6f929f1295047938c563333b0cd2356",
+          "size": 6,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/e6f929f1295047938c563333b0cd2356/result",
+          "size": 20,
+          "type": 2
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/e6f929f1295047938c563333b0cd2356/result/artifact.json",
+          "size": 2002,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/e6f929f1295047938c563333b0cd2356/result/payload/value.json",
+          "size": 752,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/artifact.json",
+          "size": 2590,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/tokenizer_config.json",
+          "size": 592,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/tokenizer.json",
+          "size": 711649,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/sentence_bert_config.json",
+          "size": 241,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/modules.json",
+          "size": 429,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/model.safetensors",
+          "size": 90864192,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/config_sentence_transformers.json",
+          "size": 281,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/config.json",
+          "size": 746,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/README.md",
+          "size": 11579,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/b34016897c974859a93bbe8c92037b13/result/payload/1_Pooling/config.json",
+          "size": 90,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1fc624eaab5a430fb3955439901ea166/result/artifact.json",
+          "size": 760,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1fc624eaab5a430fb3955439901ea166/result/payload/value.json",
+          "size": 324,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/47f19c3236bf4741b9af236cdd8bc30a/result/artifact.json",
+          "size": 760,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/47f19c3236bf4741b9af236cdd8bc30a/result/payload/value.json",
+          "size": 324,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/41ad0099294d4c1d8bc1cdda4534044f/result/artifact.json",
+          "size": 1890,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/41ad0099294d4c1d8bc1cdda4534044f/result/payload/data.parquet",
+          "size": 3776,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/4ef60b042c7848339cc9ae2259be077a/result/artifact.json",
+          "size": 760,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/4ef60b042c7848339cc9ae2259be077a/result/payload/value.json",
+          "size": 321,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3537dabaf6db499082259b0845de4034/result/artifact.json",
+          "size": 760,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3537dabaf6db499082259b0845de4034/result/payload/value.json",
+          "size": 333,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result/artifact.json",
+          "size": 760,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/36e92f5ed4c944fd8da9b4858cc77aaa/result/payload/value.json",
+          "size": 325,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result/artifact.json",
+          "size": 646,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/1c9d6ef59a1348e2ba8ba769586e4e63/result/payload/data.parquet",
+          "size": 3121,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/db260e3d368246b7b420bf2678f18f5f/result/artifact.json",
+          "size": 646,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/db260e3d368246b7b420bf2678f18f5f/result/payload/data.parquet",
+          "size": 3127,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3e8ff06fe01349f8b391e75b074a42c9/result/artifact.json",
+          "size": 646,
+          "type": 1
+        },
+        {
+          "path": "artifacts/forge-minilm-composed-20261031-01/attempts/3e8ff06fe01349f8b391e75b074a42c9/result/payload/data.parquet",
+          "size": 3076,
+          "type": 1
+        }
+      ],
+      "/receipts/forge-minilm-composed-20261031-01": [
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/838d9e86790e13b4d75a9390a829ad46",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/838d9e86790e13b4d75a9390a829ad46/1e8a3f76b5bf436bf19adc05d83df1f31502eb486111a03560b5ad2d18d3f0ac",
+          "size": 25,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs",
+          "size": 171,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e",
+          "size": 29,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs",
+          "size": 32,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab",
+          "size": 11,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations",
+          "size": 96,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/12daad71a6dd20e613b50b57281f8e48",
+          "size": 64,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/12daad71a6dd20e613b50b57281f8e48/0db4a033aae7ae8d6ab6fd8a4bc02f7646de5c5f920645858210858172bfeda7",
+          "size": 25,
+          "type": 2
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/12daad71a6dd20e613b50b57281f8e48/0db4a033aae7ae8d6ab6fd8a4bc02f7646de5c5f920645858210858172bfeda7/terminal.json",
+          "size": 1449,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/12daad71a6dd20e613b50b57281f8e48/0db4a033aae7ae8d6ab6fd8a4bc02f7646de5c5f920645858210858172bfeda7/started.json",
+          "size": 40329,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/terminal.json",
+          "size": 6012,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0019.json",
+          "size": 479,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0018.json",
+          "size": 101,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0017.json",
+          "size": 89,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0016.json",
+          "size": 478,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0015.json",
+          "size": 71,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0014.json",
+          "size": 494,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0013.json",
+          "size": 112,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0012.json",
+          "size": 497,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0011.json",
+          "size": 112,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0010.json",
+          "size": 482,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0009.json",
+          "size": 489,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0008.json",
+          "size": 110,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0007.json",
+          "size": 488,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0006.json",
+          "size": 116,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0005.json",
+          "size": 497,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0004.json",
+          "size": 112,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0003.json",
+          "size": 481,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0002.json",
+          "size": 480,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/logs/0001.json",
+          "size": 484,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/cdeafba3af1d529452b9bfa90aa0cc71/57259c13931e406366f907879d5657ce44c847a79eb8c38d2198b2b12369de4e/started.json",
+          "size": 35133,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/838d9e86790e13b4d75a9390a829ad46/1e8a3f76b5bf436bf19adc05d83df1f31502eb486111a03560b5ad2d18d3f0ac/terminal.json",
+          "size": 31114,
+          "type": 1
+        },
+        {
+          "path": "receipts/forge-minilm-composed-20261031-01/jobs/8fe448da53db11db4e52205c4d024eab/invocations/838d9e86790e13b4d75a9390a829ad46/1e8a3f76b5bf436bf19adc05d83df1f31502eb486111a03560b5ad2d18d3f0ac/started.json",
+          "size": 4832,
+          "type": 1
+        }
+      ]
+    },
+    "completed_at_utc": "2026-10-31T18:17:40.742727+00:00",
+    "artifact_reference_qualification": "Historical verified references; task payloads intentionally removed after successful fresh verification and quiescence."
+  },
+  "registry_secret_absence": {
+    "name": "forge-minilm-composed-pull",
+    "absent": true,
+    "checked_at_utc": "2026-10-31T18:18:15.545179+00:00"
+  },
+  "credential_cleanup": {
+    "temporary_private_delivery_file_removed": true,
+    "token_value_recorded": false,
+    "token_revoked": false
+  },
+  "billing": {
+    "recorded_at_utc": "2026-10-31T18:18:16.228502+00:00",
+    "before": {
+      "start": "2026-10-01 00:00:00+00:00",
+      "end": "2026-11-01 00:00:00+00:00",
+      "metered_cost": "93.44679852",
+      "metered_cost_breakdown": {
+        "LLM Tokens": "0E-8",
+        "Deployed Apps": "0.57095996",
+        "Ephemeral Apps": "87.96781809",
+        "Volumes": "4.89997431",
+        "Network Egress": "0.00682421"
+      },
+      "adjustments": {
+        "Credits": "-30.00000000",
+        "Free Storage": "-4.89997431",
+        "Plan Cost": "0E-8",
+        "Network Egress Allowance": "-0.00682421",
+        "Reservation Adjustment": "-0E-8"
+      },
+      "billed_cost": "58.54000000"
+    },
+    "after": {
+      "start": "2026-10-01 00:00:00+00:00",
+      "end": "2026-11-01 00:00:00+00:00",
+      "metered_cost": "93.44679852",
+      "metered_cost_breakdown": {
+        "Volumes": "4.89997431",
+        "Ephemeral Apps": "87.97248341",
+        "Network Egress": "0.00682421",
+        "Deployed Apps": "0.57095996",
+        "LLM Tokens": "0E-8"
+      },
+      "adjustments": {
+        "Reservation Adjustment": "-0E-8",
+        "Credits": "-30.00000000",
+        "Network Egress Allowance": "-0.00682421",
+        "Free Storage": "-4.89997431",
+        "Plan Cost": "0E-8"
+      },
+      "billed_cost": "58.54000000"
+    },
+    "account_billed_delta_usd": "0E-8",
+    "account_metered_delta_usd": "0E-8",
+    "apps_after": {
+      "apps": [
+        {
+          "app_id": "ap-xvjHEp0RefbwfON0RPS0Lj",
+          "description": "forge-1a5a420091d385dd",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793470575.941594,
+          "stopped_at": 1793470593.812675
+        },
+        {
+          "app_id": "ap-d0vFqrVKDKDsU1GCQYfs97",
+          "description": "forge-1a5a420091d385dd",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793470460.241439,
+          "stopped_at": 1793470574.03509
+        },
+        {
+          "app_id": "ap-CpwHnMUHJMdRgMs9oOOl9a",
+          "description": "forge-1a5a420091d385dd",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793470366.930464,
+          "stopped_at": 1793470412.19172
+        },
+        {
+          "app_id": "ap-fHe0fB2Ishhox3IEBlasDz",
+          "description": "forge-2c920328a06af3e6",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793465630.630974,
+          "stopped_at": 1793465644.816479
+        },
+        {
+          "app_id": "ap-EpQDafEDGP83Yfb00RiqFX",
+          "description": "forge-2c920328a06af3e6",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793465566.219672,
+          "stopped_at": 1793465621.850924
+        },
+        {
+          "app_id": "ap-0nrBBXRUPidJklbTA0eVP2",
+          "description": "forge-2c920328a06af3e6",
+          "state": "APP_STATE_STOPPED",
+          "created_at": 1793465480.348844,
+          "stopped_at": 1793465502.551465
+        }
+      ]
+    },
+    "owned_apps_stopped": [
+      "ap-CpwHnMUHJMdRgMs9oOOl9a",
+      "ap-d0vFqrVKDKDsU1GCQYfs97",
+      "ap-xvjHEp0RefbwfON0RPS0Lj"
+    ],
+    "owned_apps_not_present_before": true,
+    "approved_task_limit_usd": "1.00",
+    "qualification": "Delayed account-wide totals, not settled attributable task cost or provider-enforced dollar cap. No remaining credit entitlement assumed."
+  },
+  "limits": [
+    "Tiny authored benchmark has no model-quality or improvement implication.",
+    "Weight-file digest change is not tensor-by-tensor validation.",
+    "Reattachment returns recorded verification, not a new mounted body check.",
+    "Output refs historical after intentional task payload cleanup.",
+    "Exactly3ownedphaseapps; SDK transport retries are a separate boundary.",
+    "Account billing delayed and account-wide; unchanged numbers are not zero attributable cost.",
+    "No production capacity, GPU placement, distributed fencing, live failure recovery or checkpoint equivalence established."
+  ],
+  "review": {
+    "result": "No actionable P1/P2/P3 findings",
+    "scope": "Local metadata reconciliation of3phasecontrols,11completion/output records,canonical manifests,producer/task pins,lineage,verificationdigest,report,reattachment,cleanup andbilling",
+    "qualification": "Independent read-only review; no tests, SDK/ML imports, provider/network calls or Git edits."
+  }
+}

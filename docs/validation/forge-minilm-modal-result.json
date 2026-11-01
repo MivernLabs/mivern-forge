@@ -1,0 +1,337 @@
+{
+  "recorded_at_utc": "2026-10-30T22:08:57.984556+00:00",
+  "status": "live_validation_blocked_before_planning",
+  "live_modal_apps_started": 2,
+  "remote_training_performed": false,
+  "remote_artifact_verification_performed": false,
+  "attempts": [
+    {
+      "name": "first",
+      "job_id": "7b8a4ef1753a2acffacfebc97d36fea0",
+      "invocation_id": "86e73fc98c187559228a86eb4665994b",
+      "app_id": "ap-TQMe5qxDmFCKiiO9i8gbsF",
+      "call_id": "fc-01M67D0GK393XX4D9BKYBDKR7F",
+      "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:82acbb91462b35b5a1765c86b384de42155019577a435f00559b7e8ae758adfb",
+      "local_image_id": "sha256:61c9742178a9562999b7a1573ec6c66bd2f7913247c595c5d0e8fb1a47a9f8e5",
+      "worker_key": "forge.authored-pipeline/v1:100494358e8aa4f061f5db531a1586da10a1af2ef0fbf196dcc216b94e1f6d8e",
+      "deadline": "2026-10-30T22:24:39.437989Z",
+      "quiet_evidence": {
+        "app_id": "ap-TQMe5qxDmFCKiiO9i8gbsF",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      "final_outcome": {
+        "state": "cancelled",
+        "detail": "Explicit cancellation; owned app stopped with zero tasks",
+        "ended_at": "2026-10-30T21:57:56.325941Z",
+        "quiescent": true
+      },
+      "logs_sha256": "126ac6ba79309f12b3307d48538e880d92949272987460c9def4fa7dcb87f019",
+      "failure": "VolumeReload rejected missing x-idempotency-key before initial reload completed",
+      "operations_executed": 0,
+      "terminal_worker_receipt": false
+    },
+    {
+      "name": "rpc_fixed",
+      "job_id": "d8f4d992cfe36fe9e6f2d975b9ad4ca3",
+      "invocation_id": "7505c0c4015a4744d4eb3884212b3b93",
+      "app_id": "ap-Vxr0089cgqM6K4ESq2jVog",
+      "call_id": "fc-01M67DJP087H172QS4T40T4EPZ",
+      "image": "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:8ae9d164493bff66377db80cbda9bd54f52912bd05feb0b1e8af0a15df623ced",
+      "local_image_id": "sha256:d470a3244bf4b216e471439b4eec690cdacf8d1e2b1261f4ec9658bec7320c0f",
+      "worker_key": "forge.authored-pipeline/v1:039e793b798068ffd2277de172876ac82c880181e3d31037a25835a5443503a9",
+      "deadline": "2026-10-30T22:24:39.437989Z",
+      "quiet_evidence": {
+        "app_id": "ap-Vxr0089cgqM6K4ESq2jVog",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      "final_outcome": {
+        "state": "cancelled",
+        "detail": "Explicit cancellation; owned app stopped with zero tasks",
+        "ended_at": "2026-10-30T22:06:59.686428Z",
+        "quiescent": true
+      },
+      "logs_sha256": "57fd0d519884c490e315b63a03ee8ddd3e4b3fe2cc7595d67a8046a0ef1cdaf9",
+      "failure": "Initial reload completed, then canonical mounted workspace path guard rejected a redirect; offending path/target not reported",
+      "operations_executed": 0,
+      "terminal_worker_receipt": false
+    }
+  ],
+  "task_allocation_usd": "1.00",
+  "account_billing_before": {
+    "metered_cost": "93.43679852",
+    "billed_cost": "58.53000000",
+    "adjustments": {
+      "network_egress_allowance": "-0.00682421",
+      "plan_cost": "0E-8",
+      "credits": "-30.00000000",
+      "free_storage": "-4.89997431",
+      "reservation_adjustment": "-0E-8"
+    },
+    "metered_cost_breakdown": {
+      "llm_tokens": "0E-8",
+      "ephemeral_apps": "87.95875624",
+      "network_egress": "0.00682421",
+      "deployed_apps": "0.57095996",
+      "volumes": "4.89997431"
+    }
+  },
+  "account_billing_after": {
+    "metered_cost": "93.43679852",
+    "billed_cost": "58.53000000",
+    "adjustments": {
+      "plan_cost": "0E-8",
+      "credits": "-30.00000000",
+      "free_storage": "-4.89997431",
+      "network_egress_allowance": "-0.00682421",
+      "reservation_adjustment": "-0E-8"
+    },
+    "metered_cost_breakdown": {
+      "ephemeral_apps": "87.95990833",
+      "deployed_apps": "0.57095996",
+      "llm_tokens": "0E-8",
+      "network_egress": "0.00682421",
+      "volumes": "4.89997431"
+    }
+  },
+  "billing_qualification": "Account totals lag. No finalized per-task cost is established; unchanged billed total is not evidence of zero cost. No running task apps remain.",
+  "staging": {
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "files": 12,
+    "bytes": 91579971,
+    "prefix": "/resources/forge-minilm-smoke-20261030-01"
+  },
+  "cleanup": {
+    "checked_at": "2026-10-30T22:07:47.627495+00:00",
+    "apps": [
+      {
+        "app_id": "ap-TQMe5qxDmFCKiiO9i8gbsF",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      },
+      {
+        "app_id": "ap-Vxr0089cgqM6K4ESq2jVog",
+        "present": true,
+        "lifecycle_state": 5,
+        "task_count": 0
+      }
+    ],
+    "volume_id": "vo-TqNYpopjmzjYd4jOidm4f9",
+    "paths": [
+      {
+        "path": "/resources/forge-minilm-smoke-20261030-01",
+        "status": "removed",
+        "inventory": [
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model",
+            "size": 4096,
+            "type": 2
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/1_Pooling",
+            "size": 4096,
+            "type": 2
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/1_Pooling/config.json",
+            "size": 190,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/data",
+            "size": 4096,
+            "type": 2
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/data/train.csv",
+            "size": 1556,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/README.md",
+            "size": 10502,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/config.json",
+            "size": 612,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/config_sentence_transformers.json",
+            "size": 116,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/model.safetensors",
+            "size": 90868376,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/modules.json",
+            "size": 349,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/sentence_bert_config.json",
+            "size": 53,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/special_tokens_map.json",
+            "size": 112,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/tokenizer.json",
+            "size": 466247,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/tokenizer_config.json",
+            "size": 350,
+            "type": 1
+          },
+          {
+            "path": "resources/forge-minilm-smoke-20261030-01/model/vocab.txt",
+            "size": 231508,
+            "type": 1
+          }
+        ]
+      },
+      {
+        "path": "/artifacts/forge-minilm-smoke-20261030-01",
+        "status": "already_absent"
+      },
+      {
+        "path": "/artifacts/forge-minilm-smoke-20261030-02",
+        "status": "already_absent"
+      },
+      {
+        "path": "/receipts/forge-minilm-smoke-20261030-01",
+        "status": "already_absent"
+      },
+      {
+        "path": "/receipts/forge-minilm-smoke-20261030-02",
+        "status": "already_absent"
+      }
+    ],
+    "secret_deleted": true
+  },
+  "private_registry_images_retained": [
+    "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:82acbb91462b35b5a1765c86b384de42155019577a435f00559b7e8ae758adfb",
+    "ghcr.io/mivernlabs/forge-minilm-smoke@sha256:8ae9d164493bff66377db80cbda9bd54f52912bd05feb0b1e8af0a15df623ced"
+  ],
+  "corrected_image_package_inventory": {
+    "files": 59,
+    "sha256": "40c7c2e44e1e2ef909ffab5fff3f2b5e743f5d81bd02dae99cf56787a3660bcb",
+    "exact_client_match": true
+  },
+  "source_sha256": {
+    "packages/mivern-forge/src/mivern_forge/execution/_modal_sdk.py": "194f9bd9def24d36301e08dfd55b60bb8859375da7f4652c1be68b68fdf40ceb",
+    "packages/mivern-forge/src/mivern_forge/execution/modal_profile.py": "f4dbc7e89f1a21b5c50faff13c55f485341941ec5c45f91772677293446a0303",
+    "packages/mivern-forge/src/mivern_forge/execution/modal_application.py": "4ede557ed528951e551685f087571486c3b3beedae2cd01ab376d662d8df9979",
+    "examples/learning/minilm-smoke/modal/Dockerfile": "4ee071e343d790341f59cb50f6c32e26806682363e9fd3fc3e4753c851dc3899",
+    "examples/learning/minilm-smoke/modal/Dockerfile.dockerignore": "58a9e0cd89dbdf2f1e7d746b5eee6d63c0090db1a6c00bd8aba37ace6a86e9f9",
+    "examples/learning/minilm-smoke/modal/requirements.in": "14cc9529f8162ccab1cf811935ddcb50a582d7f6d7911d848392db4dc3374a8c",
+    "examples/learning/minilm-smoke/modal/requirements.lock": "6fe9b2b452322ada7ebb643b705f983b2f292a6468fad5ff09f47ccaba6b2cea",
+    "examples/learning/minilm-smoke/modal/inference.py": "e79fafb54084888e1b5c20c88091011d48dc659a3df7024e8c55b247a49db939"
+  },
+  "offline_regression": {
+    "passed": 1021,
+    "skipped": 2,
+    "command": [
+      ".venv/bin/python",
+      "-B",
+      "-m",
+      "pytest",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "tests/test_forge_authored_modal.py",
+      "tests/test_forge_authoring.py",
+      "tests/test_forge_boundary.py",
+      "tests/test_forge_checkpoint_publication.py",
+      "tests/test_forge_config_cli.py",
+      "tests/test_forge_consumer_identity.py",
+      "tests/test_forge_dataset_bindings.py",
+      "tests/test_forge_dataset_config.py",
+      "tests/test_forge_dataset_contracts.py",
+      "tests/test_forge_dataset_pipeline.py",
+      "tests/test_forge_dataset_resources.py",
+      "tests/test_forge_execution_images.py",
+      "tests/test_forge_inmemory_planning.py",
+      "tests/test_forge_invocation_integration.py",
+      "tests/test_forge_invocations.py",
+      "tests/test_forge_learning_integration.py",
+      "tests/test_forge_learning_operations.py",
+      "tests/test_forge_learning_resources.py",
+      "tests/test_forge_local_provider.py",
+      "tests/test_forge_minilm_preparation.py",
+      "tests/test_forge_minilm_remote_inference.py",
+      "tests/test_forge_minilm_smoke.py",
+      "tests/test_forge_modal_admission.py",
+      "tests/test_forge_modal_application.py",
+      "tests/test_forge_modal_entrypoint.py",
+      "tests/test_forge_modal_executor.py",
+      "tests/test_forge_modal_pipeline.py",
+      "tests/test_forge_modal_profile_config.py",
+      "tests/test_forge_modal_profile.py",
+      "tests/test_forge_modal_provider.py",
+      "tests/test_forge_modal_registry_secret.py",
+      "tests/test_forge_modal_sdk_profile.py",
+      "tests/test_forge_modal_sdk.py",
+      "tests/test_forge_modal_worker.py",
+      "tests/test_forge_operation_tasks.py",
+      "tests/test_forge_parallel_runner.py",
+      "tests/test_forge_parquet_adapter.py",
+      "tests/test_forge_pipeline_declarations.py",
+      "tests/test_forge_pipeline_invocations.py",
+      "tests/test_forge_pipeline_observer.py",
+      "tests/test_forge_public_adapters.py",
+      "tests/test_forge_runner_bindings.py",
+      "tests/test_forge_table_dataset.py",
+      "tests/test_forge_training_checkpoints.py",
+      "tests/test_forge_training_request.py",
+      "tests/test_pipeline_artifacts.py",
+      "tests/test_pipeline_runner.py",
+      "tests/test_pipeline_cli.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 33.19983595807571,
+    "peak_tree_rss_bytes": 251363328,
+    "memory_limit_bytes": 536870912,
+    "time_limit_seconds": 120.0,
+    "guard_failure": null
+  },
+  "qualification": "Local CPU image training/inference passed historically; neither live attempt reached planning or training. Exact stopped ownership permitted cancellation and cleanup. Workspace-path behavior needs diagnosis before any new launch.",
+  "scoped_strict_mypy": {
+    "files": 8,
+    "command": [
+      ".venv/bin/python",
+      "-B",
+      "-m",
+      "mypy",
+      "--config-file=/tmp/mivern-embed-bridge-mypy.ini",
+      "--cache-dir=/dev/null",
+      "packages/mivern-forge/src/mivern_forge/execution/modal_profile.py",
+      "packages/mivern-forge/src/mivern_forge/execution/modal_application.py",
+      "packages/mivern-forge/src/mivern_forge/execution/_modal_sdk.py",
+      "examples/learning/minilm-smoke/modal/inference.py",
+      "tests/test_forge_modal_registry_secret.py",
+      "tests/test_forge_minilm_remote_inference.py",
+      "tests/test_forge_minilm_smoke.py",
+      "tests/test_forge_modal_sdk.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 5.548807749990374,
+    "peak_tree_rss_bytes": 447299584,
+    "memory_limit_bytes": 536870912,
+    "time_limit_seconds": 120.0,
+    "guard_failure": null
+  }
+}
