@@ -6,8 +6,8 @@
   storage and execution contracts. Keep consuming applications and their models,
   retrieval policy and telemetry outside those contracts. The base install uses
   Pydantic and PyYAML.
-- Apply the portable-library pack through Forge's Python layout. The public
-  facade is `src/mivern_forge/__init__.py`. Group adapters by kind under
+- Forge's Python layout takes precedence over the portable-library pack's paths.
+  The public facade is `src/mivern_forge/__init__.py`. Group adapters by kind under
   `src/mivern_forge/adapters/`. Expose optional dataset, ML and provider
   integrations as extras in `pyproject.toml` and import them lazily.
 - Use `mivern_forge.Pipeline` and `Step` for callable authoring. Keep
