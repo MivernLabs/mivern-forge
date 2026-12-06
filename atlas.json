@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "packs": {
+    "core": "1.2.0",
+    "python": "1.1.0",
+    "agent-workflow": "1.0.0",
+    "git-hygiene": "1.0.0",
+    "portable-library": "1.1.0"
+  },
+  "disabled": {
+    "core": ["Spacing within functions", "Files and folders", "Copy and design work"],
+    "python": ["Project layout"],
+    "agent-workflow": ["Documents and references", "Delegation and review", "Handoff"],
+    "git-hygiene": ["Branches and releases"]
+  },
+  "scopes": {
+    "docs": {
+      "packs": { "docs-writing": "1.0.0" }
+    }
+  }
+}

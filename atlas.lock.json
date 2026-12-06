@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "packs": {
+    "agent-workflow": {
+      "version": "1.0.0",
+      "sha256": "c7a84ac7a8a7a6d1d6d212ced8276b9224b88090d993745093d6ec8cdc1549d2",
+      "source": "atlas"
+    },
+    "core": {
+      "version": "1.2.0",
+      "sha256": "fccc961e9005b4ee559c750916d415b0eb2a331ab6b91916d4eafe4d1e348b68",
+      "source": "atlas"
+    },
+    "git-hygiene": {
+      "version": "1.0.0",
+      "sha256": "d502c41b117e62690fafc50c61cf20a19035e5d2f8be118349dbea59e84b5eca",
+      "source": "atlas"
+    },
+    "portable-library": {
+      "version": "1.1.0",
+      "sha256": "bb62dcd5ed6525e66d595db25ca207955b0eeeb3b6b68f8e1249e4a6cdf821f9",
+      "source": "atlas"
+    },
+    "python": {
+      "version": "1.1.0",
+      "sha256": "bcbfb73a2285fa5d3e02f75251a3509a2aaedd607cffda03ecd7ba60e49a8ddb",
+      "source": "atlas"
+    }
+  },
+  "scopes": {
+    "docs": {
+      "packs": {
+        "docs-writing": {
+          "version": "1.0.0",
+          "sha256": "daf39cdbd6162918fbcdebb8f08061e8ad0543e082062104412c2e1de221d8e9",
+          "source": "atlas"
+        }
+      }
+    }
+  }
+}
