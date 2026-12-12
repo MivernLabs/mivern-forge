@@ -1,4 +1,4 @@
-# Using Forge outside the monorepo
+# Using Forge without Embed
 
 Forge can be installed as a Python package without Embed. Python pipelines use
 functions and adapter methods directly; YAML names the same behaviors and lets the
@@ -42,8 +42,8 @@ uv pip install --python .venv/bin/python \
 ```
 
 Dependency installation can download large runtime packages. Choose the appropriate
-CPU or GPU Torch distribution for your platform before training. The repository's
-workspace dependency settings do not configure a separately installed wheel.
+CPU or GPU Torch distribution for your platform before training. The
+workspace dependency settings in Embed do not configure a separately installed wheel.
 Network access during installation is separate from model acquisition and execution.
 
 ## One complete Python file

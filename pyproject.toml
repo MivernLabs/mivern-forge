@@ -25,9 +25,9 @@ sentence-transformers = [
 forge = "mivern_forge.cli:main"
 
 [project.urls]
-Source = "https://github.com/MivernLabs/mivern-embed/tree/main/packages/mivern-forge"
-Documentation = "https://github.com/MivernLabs/mivern-embed/tree/main/packages/mivern-forge/docs"
-Issues = "https://github.com/MivernLabs/mivern-embed/issues"
+Source = "https://github.com/MivernLabs/mivern-forge"
+Documentation = "https://github.com/MivernLabs/mivern-forge/tree/main/docs"
+Issues = "https://github.com/MivernLabs/mivern-forge/issues"
 
 [build-system]
 requires = ["hatchling"]
