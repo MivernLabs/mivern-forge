@@ -22,7 +22,10 @@ These install commands may access the package index. Install optional extras onl
 for the integrations you are working on. Do not acquire a model or launch a paid
 provider job as part of an ordinary test run. The package tests exercise a copied
 checkout's README pipeline, local documentation links and standalone declarations.
-Embed-specific integration tests remain in the application repository.
+Embed-specific integration tests remain in the application repository. Most
+Forge unit tests also still live in Embed as `tests/test_forge_*.py` and run
+there against this submodule. [Issue #1](https://github.com/MivernLabs/mivern-forge/issues/1)
+tracks moving them here.
 
 The typing command above checks the package-owned acceptance tests. Type-check
 changed runtime modules with strict mypy in the relevant integration environment;

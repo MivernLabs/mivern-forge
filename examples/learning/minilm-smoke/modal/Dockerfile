@@ -21,4 +21,4 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation /opt/forge-source 
 COPY examples/learning/minilm-smoke/modal/inference.py /opt/forge-smoke/inference.py
 WORKDIR /opt/forge-smoke
 ENV HF_HOME=/tmp/huggingface
-LABEL org.opencontainers.image.source="https://github.com/MivernLabs/mivern-embed"
+LABEL org.opencontainers.image.source="https://github.com/MivernLabs/mivern-forge"

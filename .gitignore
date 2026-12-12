@@ -15,3 +15,6 @@ yaml-learning-runs/
 .env
 .env.*
 .DS_Store
+core-yaml-runs/
+learning-yaml-runs/
+.python-version

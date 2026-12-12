@@ -9,4 +9,4 @@ RUN pip install --no-index --no-cache-dir --no-deps --no-build-isolation /opt/fo
 
 COPY examples/execution/modal-recovery/functions.py /opt/forge-recovery/functions.py
 WORKDIR /opt/forge-recovery
-LABEL org.opencontainers.image.source="https://github.com/MivernLabs/mivern-embed"
+LABEL org.opencontainers.image.source="https://github.com/MivernLabs/mivern-forge"
