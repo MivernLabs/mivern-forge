@@ -1,3 +1,10 @@
+*.md text
+*.py text
+*.yaml text
+*.json text
+*.jsonl text
+*.csv text
+
 /atlas.json -text
 /atlas.lock.json -text
 /atlas.skills.json -text

@@ -11,3 +11,7 @@ core-runs/
 yaml-runs/
 learning-runs/
 yaml-learning-runs/
+*.py[cod]
+.env
+.env.*
+.DS_Store
