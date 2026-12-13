@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import marshal
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -20,11 +19,69 @@ def _normalized(code: CodeType) -> CodeType:
     )
 
 
+def _field(tag: bytes, payload: bytes) -> bytes:
+    return tag + len(payload).to_bytes(8, "big") + payload
+
+
+def _encoded(value: object) -> bytes:
+    """Encode a code constant without marshal.
+
+    marshal records whether a string is interned, so interning a constant later
+    gave the same function a second fingerprint within one process.
+    """
+    if value is None:
+        return _field(b"N", b"")
+    if value is Ellipsis:
+        return _field(b"E", b"")
+    if isinstance(value, bool):
+        return _field(b"T" if value else b"F", b"")
+    if isinstance(value, int):
+        return _field(b"I", str(value).encode())
+    if isinstance(value, float):
+        return _field(b"D", value.hex().encode())
+    if isinstance(value, complex):
+        return _field(b"C", _encoded(value.real) + _encoded(value.imag))
+    if isinstance(value, str):
+        return _field(b"S", value.encode("utf-8", "surrogatepass"))
+    if isinstance(value, bytes):
+        return _field(b"B", value)
+    if isinstance(value, tuple):
+        return _field(b"(", b"".join(_encoded(item) for item in value))
+    if isinstance(value, frozenset):
+        return _field(b"{", b"".join(sorted(_encoded(item) for item in value)))
+    if isinstance(value, CodeType):
+        return _field(b"K", _encoded_code(value))
+    raise ValueError(f"Unsupported code constant type: {type(value).__name__}")
+
+
+def _encoded_code(code: CodeType) -> bytes:
+    """Encode the fields marshal wrote, except the file name."""
+    fields: tuple[object, ...] = (
+        code.co_argcount,
+        code.co_posonlyargcount,
+        code.co_kwonlyargcount,
+        code.co_stacksize,
+        code.co_flags,
+        code.co_code,
+        code.co_consts,
+        code.co_names,
+        code.co_varnames,
+        code.co_freevars,
+        code.co_cellvars,
+        code.co_name,
+        code.co_qualname,
+        code.co_firstlineno,
+        code.co_linetable,
+        code.co_exceptiontable,
+    )
+    return b"".join(_encoded(field) for field in fields)
+
+
 def code_fingerprint(function: Callable[..., object]) -> str:
     target = getattr(function, "__func__", function)
     if not isinstance(target, FunctionType):
         raise ValueError("Step callables must be Python functions or bound methods")
-    return hashlib.sha256(marshal.dumps(_normalized(target.__code__))).hexdigest()
+    return hashlib.sha256(_encoded_code(target.__code__)).hexdigest()
 
 
 def _definitions(code: CodeType) -> Iterator[CodeType]:

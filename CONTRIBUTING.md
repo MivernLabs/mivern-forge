@@ -6,11 +6,11 @@ preserve that boundary when adding behavior.
 
 ## Development environment
 
-Forge supports Python 3.11 and later. Use Python 3.12 and
-[uv](https://docs.astral.sh/uv/) for the standalone development checks.
+Forge supports Python 3.11 and later. Run the standalone development checks
+on Python 3.11 with [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv venv --python 3.12 .venv
+uv venv --python 3.11 .venv
 uv pip install --exclude-newer '7 days' --python .venv/bin/python \
   -e '.[modal,sentence-transformers]' pytest ruff mypy types-PyYAML pandas-stubs \
   types-protobuf
@@ -38,11 +38,6 @@ run. To check the copied README pipeline and local documentation links with
 only the base dependencies, install Forge without extras and run
 `python -m pytest -q tests/test_package_layout.py`. Embed-specific integration
 tests live in the Embed repository.
-
-On Python 3.11, a code fingerprint can change within one process, so the
-composed MiniLM reattachment test fails there.
-[Issue #2](https://github.com/MivernLabs/mivern-forge/issues/2) tracks the fix.
-Run the standalone checks on Python 3.12 until it lands.
 
 The typing command above checks the standalone tests. Type-check changed
 runtime modules with strict mypy in the relevant integration environment.
