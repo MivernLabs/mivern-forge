@@ -49,6 +49,20 @@ include = [
     "/tests",
 ]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+# Tests import the runnable examples by module name.
+mypy_path = "examples"
+# pyarrow ships without annotations for parquet.write_table.
+untyped_calls_exclude = ["pyarrow"]
+
+[[tool.mypy.overrides]]
+# Only the opt-in learning checks import these, and the ordinary install omits them.
+module = ["sentence_transformers.*", "transformers.*", "torch.*", "safetensors.*"]
+ignore_missing_imports = true
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

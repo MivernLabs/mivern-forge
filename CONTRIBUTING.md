@@ -12,7 +12,7 @@ Forge supports Python 3.11 and later. Use Python 3.12 and
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --exclude-newer '7 days' --python .venv/bin/python \
-  -e '.[modal,sentence-transformers]' pytest ruff mypy types-PyYAML
+  -e '.[modal,pandas]' pytest ruff mypy types-PyYAML pandas-stubs types-protobuf
 source .venv/bin/activate
 python -m pytest -q tests
 ruff check src tests examples
@@ -24,8 +24,11 @@ The install uses package releases that are at least seven days old. The
 `pandas` extra provides Pandas, PyArrow and NumPy for dataset adapters, table
 artifacts and the offline MiniLM examples. The `modal` extra provides the SDK
 for the admission, registry secret, SDK and SDK profile tests. Those tests use
-local fixtures and fake transports. The `sentence-transformers` extra includes
-`pandas` and supplies the real learning runtime for opt-in checks.
+local fixtures and fake transports. The stub packages let strict mypy check the
+Pandas and Modal test code.
+
+The ordinary checks skip the real learning runtime. Install the
+`sentence-transformers` extra only when you enable the opt-in learning checks.
 
 Leave the model and distribution opt-in variables unset for an ordinary test
 run. To check the copied README pipeline and local documentation links with

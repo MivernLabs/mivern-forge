@@ -367,7 +367,8 @@ def test_opt_in_actual_local_training_export_loads_for_inference(
 
     monkeypatch.setattr(socket.socket, "connect", deny_network)
     monkeypatch.setattr(socket, "create_connection", deny_network)
-    from sentence_transformers import SentenceTransformer, models
+    import sentence_transformers.models as models
+    from sentence_transformers import SentenceTransformer
     from transformers import BertConfig, BertModel, BertTokenizer
 
     transformer = tmp_path / "tiny-transformer"
