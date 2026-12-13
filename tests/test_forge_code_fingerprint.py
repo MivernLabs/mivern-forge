@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import struct
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -11,7 +12,7 @@ from typing import cast
 
 import pytest
 
-from mivern_forge.pipeline.callables import code_fingerprint
+from mivern_forge.pipeline.callables import _encoded, code_fingerprint
 
 SOURCE = """
 def step(path):
@@ -77,8 +78,10 @@ def _fingerprint_with(constant: object) -> str:
     [
         (0.0, -0.0),
         (math.nan, math.copysign(math.nan, -1.0)),
+        (math.nan, struct.unpack(">d", bytes.fromhex("7ff8000000000001"))[0]),
         (1, True),
         (0, False),
+        (5, -5),
         (1, 1.0),
         (1j, -1j),
         ("a", b"a"),
@@ -87,13 +90,17 @@ def _fingerprint_with(constant: object) -> str:
         (("ab",), ("a", "b")),
         (frozenset({"a"}), frozenset({"b"})),
         (slice(None, 2), slice(2, None)),
+        (slice(1, 2), slice(1, 2, 3)),
+        (slice(1, 2, None), (1, 2, None)),
         (10**5000, 10**5000 + 1),
     ],
     ids=[
         "signed-zero",
         "nan-sign",
+        "nan-payload",
         "bool-int",
         "false-zero",
+        "int-sign",
         "int-float",
         "complex",
         "str-bytes",
@@ -102,11 +109,28 @@ def _fingerprint_with(constant: object) -> str:
         "tuple-split",
         "frozenset",
         "slice",
+        "slice-step",
+        "slice-tuple",
         "long-int",
     ],
 )
 def test_fingerprint_separates_distinct_constants(first: object, second: object) -> None:
     assert _fingerprint_with(first) != _fingerprint_with(second)
+
+
+def _frame(tag: bytes, payload: bytes) -> bytes:
+    return tag + len(payload).to_bytes(8, "big") + payload
+
+
+def test_constant_encoding_is_pinned() -> None:
+    # Stored plan keys depend on these bytes, so a format change must be deliberate.
+    expected = _frame(
+        b"(",
+        _frame(b"D", bytes.fromhex("3ff8000000000000"))
+        + _frame(b"I", b"-5")
+        + _frame(b":", _frame(b"N", b"") + _frame(b"I", b"2") + _frame(b"N", b"")),
+    )
+    assert _encoded((1.5, -5, slice(None, 2))) == expected
 
 
 def test_fingerprint_rejects_unsupported_constants() -> None:
@@ -118,7 +142,7 @@ MEMBERSHIP = """
 import sys
 from typing import cast
 from types import FunctionType
-from mivern_forge.pipeline.callables import code_fingerprint
+from mivern_forge.pipeline.callables import _encoded, code_fingerprint
 
 namespace: dict[str, object] = {}
 exec("def step(value):\\n    return value in {'alpha', 'beta', 'gamma', 'delta'}\\n", namespace)
