@@ -263,6 +263,22 @@ steps:
     assert not (workspace / "control.sqlite").exists()
 
 
+def test_unchanged_source_with_a_nan_constant_is_accepted(tmp_path: Path) -> None:
+    from mivern_forge.config import load_pipeline
+
+    # The compiler folds this into a NaN constant, and NaN never equals itself.
+    (tmp_path / "functions.py").write_text("def answer() -> bool: return bool(1e999 - 1e999)\n")
+    config = tmp_path / "pipeline.yaml"
+    config.write_text("""apiVersion: mivern.forge/v1
+kind: Pipeline
+name: nan
+steps:
+  answer:
+    operation: {python: './functions.py:answer'}
+""")
+    assert load_pipeline(config).run(tmp_path / "workspace")["answer"].value is True
+
+
 def test_dataframe_codec_preserves_named_index_and_bound_methods(tmp_path: Path) -> None:
     pd = pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")

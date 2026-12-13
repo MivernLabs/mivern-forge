@@ -11,15 +11,6 @@ from pathlib import Path
 from types import CodeType, FunctionType, ModuleType
 
 
-def _normalized(code: CodeType) -> CodeType:
-    return code.replace(
-        co_filename="",
-        co_consts=tuple(
-            _normalized(item) if isinstance(item, CodeType) else item for item in code.co_consts
-        ),
-    )
-
-
 def _field(tag: bytes, payload: bytes) -> bytes:
     return tag + len(payload).to_bytes(8, "big") + payload
 
@@ -152,7 +143,8 @@ def verify_loaded_sources(function: Callable[..., object], paths: Sequence[Path]
             if code.co_qualname == candidate.__code__.co_qualname
             and code.co_firstlineno == candidate.__code__.co_firstlineno
         ]
-        if not any(_normalized(code) == _normalized(candidate.__code__) for code in matches):
+        loaded = _encoded_code(candidate.__code__)
+        if not any(_encoded_code(code) == loaded for code in matches):
             raise ValueError(
                 f"Loaded Python code has changed source; reload it before planning: {path}"
             )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import struct
 import subprocess
 import sys
@@ -142,7 +143,7 @@ MEMBERSHIP = """
 import sys
 from typing import cast
 from types import FunctionType
-from mivern_forge.pipeline.callables import _encoded, code_fingerprint
+from mivern_forge.pipeline.callables import code_fingerprint
 
 namespace: dict[str, object] = {}
 exec("def step(value):\\n    return value in {'alpha', 'beta', 'gamma', 'delta'}\\n", namespace)
@@ -156,7 +157,7 @@ def test_fingerprint_ignores_frozenset_iteration_order() -> None:
     fingerprints = {
         subprocess.run(
             [sys.executable, "-c", MEMBERSHIP],
-            env={"PYTHONHASHSEED": seed},
+            env={**os.environ, "PYTHONHASHSEED": seed},
             capture_output=True,
             text=True,
             check=True,
