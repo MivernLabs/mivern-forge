@@ -44,6 +44,12 @@ runtime modules with strict mypy in the relevant integration environment.
 Optional runtime annotations require the corresponding dependencies and stubs.
 Keep those integrations visible to the type checker.
 
+## Documentation site
+
+`website/` builds a local Docusaurus site from this package's Markdown. Run
+`npm ci` and `npm run build` there after changing docs. The build fails on a
+broken link. The [website folder](website/) has the details.
+
 ## Distribution acceptance
 
 Build from this directory, with outputs outside the checkout:
