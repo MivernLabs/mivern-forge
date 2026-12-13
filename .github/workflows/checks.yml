@@ -1,0 +1,44 @@
+name: Checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: boat-small
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      # Same install as CONTRIBUTING.md. The CPU backend keeps the CUDA builds of
+      # torch off the runner, since no test uses a GPU.
+      - name: Install Forge and check tools
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          uv venv --python "$PYTHON_VERSION" .venv
+          uv pip install --exclude-newer '7 days' --torch-backend cpu --python .venv/bin/python \
+            -e '.[modal,sentence-transformers]' pytest ruff mypy types-PyYAML pandas-stubs \
+            types-protobuf
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - run: ruff check src tests examples
+      - run: ruff format --check src tests examples
+      - run: mypy --strict tests
+      - run: python -m pytest -q tests
