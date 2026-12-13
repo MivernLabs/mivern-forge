@@ -1,0 +1,13 @@
+{
+  "apiVersion": "mivern.pipeline/v1",
+  "kind": "Pipeline",
+  "name": "pre-extraction-number",
+  "steps": {
+    "number": {
+      "operation": "example.number@1",
+      "params": {
+        "value": 7
+      }
+    }
+  }
+}

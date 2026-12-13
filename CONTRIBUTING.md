@@ -6,11 +6,13 @@ preserve that boundary when adding behavior.
 
 ## Development environment
 
-Use Python 3.11 or later and [uv](https://docs.astral.sh/uv/):
+Forge supports Python 3.11 and later. Use Python 3.12 and
+[uv](https://docs.astral.sh/uv/) for the standalone development checks.
 
 ```bash
-uv venv .venv
-uv pip install --python .venv/bin/python -e . pytest ruff mypy types-PyYAML
+uv venv --python 3.12 .venv
+uv pip install --exclude-newer '7 days' --python .venv/bin/python \
+  -e '.[modal,sentence-transformers]' pytest ruff mypy types-PyYAML
 source .venv/bin/activate
 python -m pytest -q tests
 ruff check src tests examples
@@ -18,21 +20,26 @@ ruff format --check src tests examples
 mypy --strict tests
 ```
 
-These install commands may access the package index. Install optional extras only
-for the integrations you are working on. Do not acquire a model or launch a paid
-provider job as part of an ordinary test run. The package tests exercise a copied
-checkout's README pipeline, local documentation links and standalone declarations.
-Embed-specific integration tests remain in the application repository. Most
-Forge unit tests also still live in Embed as `tests/test_forge_*.py` and run
-there against this submodule. [Issue #1](https://github.com/MivernLabs/mivern-forge/issues/1)
-tracks moving them here.
+The install uses package releases that are at least seven days old. The
+`pandas` extra provides Pandas, PyArrow and NumPy for dataset adapters, table
+artifacts and the offline MiniLM examples. The `modal` extra provides the SDK
+for the admission, registry secret, SDK and SDK profile tests. Those tests use
+local fixtures and fake transports. The `sentence-transformers` extra includes
+`pandas` and supplies the real learning runtime for opt-in checks.
 
-The typing command above checks the package-owned acceptance tests. Type-check
-changed runtime modules with strict mypy in the relevant integration environment;
-optional runtime annotations need their dependencies and available stubs. The base
-development install is not a complete typing environment for every ML/provider
-module. Do not suppress whole integrations merely to make an incomplete environment
-appear clean.
+Leave the model and distribution opt-in variables unset for an ordinary test
+run. To check the copied README pipeline and local documentation links with
+only the base dependencies, install Forge without extras and run
+`python -m pytest -q tests/test_package_layout.py`. Embed-specific integration
+tests live in the Embed repository.
+
+On Python 3.11, constructing paths can change the adapter's code fingerprint.
+The composed MiniLM reattachment test exposes this issue.
+
+The typing command above checks the standalone tests. Type-check changed
+runtime modules with strict mypy in the relevant integration environment.
+Optional runtime annotations require the corresponding dependencies and stubs.
+Keep those integrations visible to the type checker.
 
 ## Distribution acceptance
 

@@ -1,0 +1,42 @@
+{
+  "captured_from": "mivern_embed.resources.dataset before Forge resource extraction",
+  "semantic_snapshot": {
+    "apiVersion": "mivern.resources/v1",
+    "kind": "Dataset",
+    "adapter": "example.authored@1",
+    "source": {
+      "id": "authored/雪",
+      "revision": "0123456789abcdef0123456789abcdef01234567",
+      "subset": null
+    },
+    "inputs": {
+      "notes": "499beb0d4220bfd94ea8547bcf09324aecf1c7d3d1d64c20e84005e182657379",
+      "rows": "ad89bbc43323e529438decdafa7e945964c39851dded07e0dda5114384686e1e"
+    },
+    "config": {
+      "text": "naïve 雪 ☕",
+      "nested": {
+        "enabled": true,
+        "tags": [
+          "β",
+          "alpha"
+        ]
+      },
+      "limit": 2
+    }
+  },
+  "semantic_json": "{\"adapter\":\"example.authored@1\",\"apiVersion\":\"mivern.resources/v1\",\"config\":{\"limit\":2,\"nested\":{\"enabled\":true,\"tags\":[\"β\",\"alpha\"]},\"text\":\"naïve 雪 ☕\"},\"inputs\":{\"notes\":\"499beb0d4220bfd94ea8547bcf09324aecf1c7d3d1d64c20e84005e182657379\",\"rows\":\"ad89bbc43323e529438decdafa7e945964c39851dded07e0dda5114384686e1e\"},\"kind\":\"Dataset\",\"source\":{\"id\":\"authored/雪\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\",\"subset\":null}}",
+  "key": "dataset-244d906291d74e8f25808589b5efe290d90a5a0050d430009851e43ca5654a7a",
+  "model_json": "{\"apiVersion\":\"mivern.resources/v1\",\"kind\":\"Dataset\",\"name\":\"Authored café\",\"adapter\":\"example.authored@1\",\"source\":{\"id\":\"authored/雪\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\",\"subset\":null},\"inputs\":{\"rows\":{\"path\":\"rows.txt\",\"sha256\":\"ad89bbc43323e529438decdafa7e945964c39851dded07e0dda5114384686e1e\"},\"notes\":{\"path\":\"notes.txt\",\"sha256\":\"499beb0d4220bfd94ea8547bcf09324aecf1c7d3d1d64c20e84005e182657379\"}},\"config\":{\"text\":\"naïve 雪 ☕\",\"nested\":{\"enabled\":true,\"tags\":[\"β\",\"alpha\"]},\"limit\":2}}",
+  "input_names": [
+    "notes",
+    "rows"
+  ],
+  "input_sizes": {
+    "notes": 10,
+    "rows": 9
+  },
+  "relocated_model_json": "{\"apiVersion\":\"mivern.resources/v1\",\"kind\":\"Dataset\",\"name\":\"Moved 雪 label\",\"adapter\":\"example.authored@1\",\"source\":{\"id\":\"authored/雪\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\",\"subset\":null},\"inputs\":{\"notes\":{\"path\":\"relocated/notes.txt\",\"sha256\":\"499beb0d4220bfd94ea8547bcf09324aecf1c7d3d1d64c20e84005e182657379\"},\"rows\":{\"path\":\"relocated/rows.txt\",\"sha256\":\"ad89bbc43323e529438decdafa7e945964c39851dded07e0dda5114384686e1e\"}},\"config\":{\"text\":\"naïve 雪 ☕\",\"nested\":{\"enabled\":true,\"tags\":[\"β\",\"alpha\"]},\"limit\":2}}",
+  "relocated_semantic_json": "{\"adapter\":\"example.authored@1\",\"apiVersion\":\"mivern.resources/v1\",\"config\":{\"limit\":2,\"nested\":{\"enabled\":true,\"tags\":[\"β\",\"alpha\"]},\"text\":\"naïve 雪 ☕\"},\"inputs\":{\"notes\":\"499beb0d4220bfd94ea8547bcf09324aecf1c7d3d1d64c20e84005e182657379\",\"rows\":\"ad89bbc43323e529438decdafa7e945964c39851dded07e0dda5114384686e1e\"},\"kind\":\"Dataset\",\"source\":{\"id\":\"authored/雪\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\",\"subset\":null}}",
+  "nonfinite_json": "{\"inf\":Infinity,\"nan\":NaN,\"negative_inf\":-Infinity,\"word\":\"雪\"}"
+}

@@ -1,0 +1,413 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+import yaml
+
+from mivern_forge.config import load_pipeline
+
+
+def _write_pipeline(tmp_path: Path, **updates: object) -> Path:
+    spec: dict[str, object] = {
+        "apiVersion": "mivern.forge/v1",
+        "kind": "Pipeline",
+        "name": "yaml-example",
+        "steps": {
+            "source": {
+                "operation": {"python": "./operations.py:source"},
+                "inputs": {"value": 3},
+            }
+        },
+    }
+    spec.update(updates)
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _write_operations(tmp_path: Path) -> None:
+    (tmp_path / "helper.py").write_text("OFFSET = 4\n", encoding="utf-8")
+    (tmp_path / "operations.py").write_text(
+        textwrap.dedent(
+            """\
+            from helper import OFFSET
+
+            def source(value: int) -> int:
+                print("source operation log")
+                return value + OFFSET
+
+            def collect(value: int, destination: str) -> dict[str, int]:
+                import json
+                from pathlib import Path
+                Path(destination).write_text(json.dumps({"value": value}))
+                return {"value": value}
+
+            not_callable = 3
+            """
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_local_python_references_forward_edges_and_ordering(tmp_path: Path) -> None:
+    _write_operations(tmp_path)
+    destination = tmp_path / "observed.json"
+    path = _write_pipeline(
+        tmp_path,
+        steps={
+            "collect": {
+                "operation": {"python": "./operations.py:collect"},
+                "inputs": {"value": "step://source/result", "destination": str(destination)},
+                "needs": ["source"],
+            },
+            "source": {
+                "operation": {"python": "./operations.py:source"},
+                "inputs": {"value": 3},
+                "code_dependencies": ["./helper.py"],
+            },
+        },
+        executor={"type": "local", "concurrency": 2},
+    )
+    original_path = sys.path.copy()
+    pipeline = load_pipeline(path)
+    assert sys.path == original_path
+    assert not destination.exists()
+    plan = pipeline.plan(workspace=tmp_path / "workspace")
+    assert [step.name for step in plan.steps] == ["source", "collect"]
+    result = pipeline.run(workspace=tmp_path / "workspace")
+    assert result["collect"].value == {"value": 7}
+    assert json.loads(destination.read_text()) == {"value": 7}
+
+
+def test_explicit_installed_module_reference(tmp_path: Path) -> None:
+    path = _write_pipeline(
+        tmp_path,
+        steps={
+            "count": {
+                "operation": {"python": "mivern_forge.pipeline.artifacts:digest"},
+                "inputs": {"value": [1, 2]},
+                "packages": ["pydantic"],
+            }
+        },
+    )
+    pipeline = load_pipeline(path)
+    assert len(pipeline.plan(workspace=tmp_path / "workspace").steps) == 1
+    pipeline.run(workspace=tmp_path / "workspace")
+
+
+def test_declared_helper_edits_refresh_code_and_restore_import_state(tmp_path: Path) -> None:
+    _write_operations(tmp_path)
+    path = _write_pipeline(
+        tmp_path,
+        steps={
+            "source": {
+                "operation": {"python": "./operations.py:source"},
+                "inputs": {"value": 3},
+                "code_dependencies": ["helper.py"],
+            }
+        },
+    )
+    previous_helper = sys.modules.get("helper")
+    previous_path = sys.path.copy()
+    previous_finders = sys.meta_path.copy()
+    first = load_pipeline(path)
+    first_plan = first.plan(workspace=tmp_path / "first")
+    assert first.run(workspace=tmp_path / "first")["source"].value == 7
+    helper = tmp_path / "helper.py"
+    original_metadata = helper.stat()
+    helper.write_text("OFFSET = 9\n", encoding="utf-8")
+    # Match bytecode-cache timestamps as well as file size: source pins must win.
+    os.utime(helper, ns=(original_metadata.st_atime_ns, original_metadata.st_mtime_ns))
+    second = load_pipeline(path)
+    assert second.plan(workspace=tmp_path / "second").key != first_plan.key
+    assert second.run(workspace=tmp_path / "second")["source"].value == 12
+    assert sys.modules.get("helper") is previous_helper
+    assert sys.path == previous_path
+    assert sys.meta_path == previous_finders
+
+
+def test_loaded_helper_constant_change_rejected_before_first_plan(tmp_path: Path) -> None:
+    _write_operations(tmp_path)
+    path = _write_pipeline(
+        tmp_path,
+        steps={
+            "source": {
+                "operation": {"python": "./operations.py:source"},
+                "inputs": {"value": 3},
+                "code_dependencies": ["helper.py"],
+            }
+        },
+    )
+    pipeline = load_pipeline(path)
+    (tmp_path / "helper.py").write_text("OFFSET = 9\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    with pytest.raises(ValueError, match="changed|reload"):
+        pipeline.plan(workspace=workspace)
+    assert not workspace.exists()
+
+
+def test_custom_dataset_adapter_constructs_without_running_method(tmp_path: Path) -> None:
+    marker = tmp_path / "called"
+    (tmp_path / "custom.py").write_text(
+        textwrap.dedent(
+            f"""\
+            from pathlib import Path
+            from mivern_forge.adapters.base import DatasetAdapter
+
+            class CustomAdapter(DatasetAdapter):
+                def __init__(self, offset: int = 0) -> None:
+                    self.offset = offset
+
+                @property
+                def dataset_type(self) -> type[object]:
+                    return list
+
+                def configuration(self) -> dict[str, int]:
+                    return {{"offset": self.offset}}
+
+                def rows(self, value: int) -> list[int]:
+                    Path({str(marker)!r}).write_text("called")
+                    return [value + self.offset]
+            """
+        ),
+        encoding="utf-8",
+    )
+    path = _write_pipeline(
+        tmp_path,
+        adapters={"custom": {"python": "./custom.py:CustomAdapter", "config": {"offset": 2}}},
+        steps={"source": {"operation": "custom.rows", "inputs": {"value": 3}}},
+    )
+    pipeline = load_pipeline(path)
+    assert not marker.exists()
+    assert pipeline.run(workspace=tmp_path / "workspace")["source"].value == [5]
+    assert marker.read_text() == "called"
+
+
+def test_yaml_builtin_pandas_resolves_source_beside_yaml(tmp_path: Path) -> None:
+    pd = pytest.importorskip("pandas")
+    (tmp_path / "data.csv").write_text("value\n2\n3\n", encoding="utf-8")
+    path = _write_pipeline(
+        tmp_path,
+        adapters={"data": {"type": "pandas", "config": {"max_source_bytes": 100}}},
+        steps={"source": {"operation": "data.read_csv", "inputs": {"path": "data.csv"}}},
+    )
+    result = load_pipeline(path).run(workspace=tmp_path / "workspace")
+    frame = result["source"].value
+    assert isinstance(frame, pd.DataFrame)
+    assert frame.to_dict(orient="list") == {"value": [2, 3]}
+
+
+def test_explicit_registry_factory_preserves_registered_operation(tmp_path: Path) -> None:
+    (tmp_path / "registry.py").write_text(
+        textwrap.dedent(
+            """\
+            import json
+            from mivern_forge.pipeline.artifacts import ArtifactDraft, ContractRegistry, Record
+            from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry, Port
+
+            class Parameters(Record):
+                value: int = 1
+
+            def validate(root, manifest):
+                if not isinstance(json.loads((root / "data.json").read_text())["value"], int):
+                    raise ValueError("Expected integer")
+
+            def bind(raw, base_dir):
+                return BoundParameters(raw, raw.model_dump(mode="json"))
+
+            def execute(context, parameters):
+                output = context.workdir / "data"
+                output.mkdir()
+                (output / "data.json").write_text(json.dumps({"value": parameters.value}))
+                return {"data": ArtifactDraft(
+                    kind="dataset", contract="sample.data/v1",
+                    files={"data.json": "application/json"},
+                )}
+
+            def make_registry():
+                contracts = ContractRegistry()
+                contracts.register("sample.data/v1", validate)
+                registry = OperationRegistry(contracts)
+                registry.register(Operation(
+                    name="sample.source@1", parameters=Parameters, bind=bind, execute=execute,
+                    inputs={}, outputs={"data": Port(kind="dataset", contract="sample.data/v1")},
+                    code_sha256="1" * 64, environment_sha256="2" * 64,
+                ))
+                return registry
+            """
+        ),
+        encoding="utf-8",
+    )
+    path = _write_pipeline(
+        tmp_path,
+        registry="./registry.py:make_registry",
+        steps={"source": {"operation": "sample.source@1", "params": {"value": 9}}},
+    )
+    result = load_pipeline(path).run(workspace=tmp_path / "workspace")
+    assert json.loads((result["source"].path / "data.json").read_text()) == {"value": 9}
+
+
+@pytest.mark.parametrize(
+    "updates,match",
+    [
+        ({"unexpected": True}, "Extra inputs"),
+        ({"executor": {"type": "modal"}}, "profile and deadline"),
+        ({"executor": {"type": "local", "concurrency": True}}, "integer"),
+        ({"adapters": {"p": {"type": "pandas", "unknown": True}}}, "Extra inputs"),
+        ({"adapters": {"p": {"python": ""}}}, "at least 1 character"),
+        ({"steps": {"source": {"operation": "missing.method"}}}, "Unknown operation"),
+        (
+            {"steps": {"source": {"operation": {"python": "./operations.py:not_callable"}}}},
+            "callable",
+        ),
+        (
+            {"steps": {"source": {"operation": {"python": "./operations.py:_private"}}}},
+            "public attributes",
+        ),
+        (
+            {
+                "steps": {
+                    "source": {
+                        "operation": {"python": "./operations.py:source"},
+                        "inputs": {"value": "step://missing/result"},
+                    }
+                }
+            },
+            "Unknown input step",
+        ),
+        (
+            {
+                "steps": {
+                    "source": {
+                        "operation": {"python": "./operations.py:source"},
+                        "inputs": {"value": "step://source"},
+                    }
+                }
+            },
+            "Invalid step artifact reference",
+        ),
+        (
+            {
+                "steps": {
+                    "source": {
+                        "operation": {"python": "./operations.py:source"},
+                        "inputs": {"value": "step://source/absent"},
+                    }
+                }
+            },
+            "Unknown step output",
+        ),
+        (
+            {
+                "steps": {
+                    "source": {
+                        "operation": {"python": "./operations.py:source"},
+                        "needs": ["absent"],
+                    }
+                }
+            },
+            "Unknown ordering dependencies",
+        ),
+        (
+            {
+                "steps": {
+                    "source": {
+                        "operation": {"python": "./operations.py:source"},
+                        "params": {},
+                    }
+                }
+            },
+            "params is supported only",
+        ),
+        ({"apiVersion": "mivern.pipeline/v1"}, "mivern.forge/v1"),
+    ],
+)
+def test_invalid_schema_and_references(
+    tmp_path: Path, updates: dict[str, object], match: str
+) -> None:
+    _write_operations(tmp_path)
+    with pytest.raises(ValueError, match=match):
+        load_pipeline(_write_pipeline(tmp_path, **updates))
+
+
+def test_duplicate_yaml_keys_are_rejected_before_import(tmp_path: Path) -> None:
+    path = tmp_path / "pipeline.yaml"
+    path.write_text("name: first\nname: second\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate YAML mapping key: 'name'"):
+        load_pipeline(path)
+
+
+def test_cycles_rejected_during_planning(tmp_path: Path) -> None:
+    _write_operations(tmp_path)
+    path = _write_pipeline(
+        tmp_path,
+        steps={
+            "source": {
+                "operation": {"python": "./operations.py:source"},
+                "inputs": {"value": "step://source/result"},
+            }
+        },
+    )
+    pipeline = load_pipeline(path)
+    with pytest.raises(ValueError, match="cycle"):
+        pipeline.plan(workspace=tmp_path / "workspace")
+
+
+def test_import_failure_restores_module_search_path(tmp_path: Path) -> None:
+    (tmp_path / "operations.py").write_text("raise ValueError('bad module')\n", encoding="utf-8")
+    path = _write_pipeline(tmp_path)
+    original_path = sys.path.copy()
+    with pytest.raises(ValueError, match="bad module"):
+        load_pipeline(path)
+    assert sys.path == original_path
+
+
+def test_cli_plan_run_and_error_have_machine_readable_stdout(tmp_path: Path) -> None:
+    _write_operations(tmp_path)
+    path = _write_pipeline(tmp_path)
+    workspace = tmp_path / "workspace"
+    commands = [
+        ("plan", []),
+        ("run", ["--run-id", "cli-run"]),
+        ("run", ["--run-id", "cli-run", "--resume"]),
+    ]
+    for command, options in commands:
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "mivern_forge",
+                command,
+                str(path),
+                "--workspace",
+                str(workspace),
+                *options,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert process.returncode == 0, process.stderr
+        assert isinstance(json.loads(process.stdout), dict)
+        if command == "run":
+            if "--resume" not in options:
+                assert "source operation log" in process.stderr
+            assert json.loads(process.stdout)["status"] == "succeeded"
+            assert json.loads(process.stdout)["run_id"] == "cli-run"
+            assert "source" in json.loads(process.stdout)["outputs"]
+    process = subprocess.run(
+        [sys.executable, "-m", "mivern_forge", "run", str(tmp_path / "absent.yaml")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert process.returncode != 0
+    assert process.stdout == ""
+    assert "forge:" in process.stderr
+    assert "Traceback" not in process.stderr

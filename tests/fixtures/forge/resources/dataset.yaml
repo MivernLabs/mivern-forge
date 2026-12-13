@@ -1,0 +1,21 @@
+# Authored fixture only; no acquired dataset content.
+apiVersion: mivern.resources/v1
+kind: Dataset
+name: "Authored café"
+adapter: example.authored@1
+source:
+  id: "authored/雪"
+  revision: "0123456789abcdef0123456789abcdef01234567"
+inputs:
+  rows:
+    path: rows.txt
+    sha256: ad89bbc43323e529438decdafa7e945964c39851dded07e0dda5114384686e1e
+  notes:
+    path: notes.txt
+    sha256: 499beb0d4220bfd94ea8547bcf09324aecf1c7d3d1d64c20e84005e182657379
+config:
+  text: "naïve 雪 ☕"
+  nested:
+    enabled: true
+    tags: [β, alpha]
+  limit: 2

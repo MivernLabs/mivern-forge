@@ -1,0 +1,7 @@
+{
+  "artifact_id": "8120de943697fe98cd26d2c16051009ce399b34ddecf375fcd7bdaf5f2f8489e",
+  "contract": "example.number/v1",
+  "kind": "number",
+  "manifest_sha256": "8120de943697fe98cd26d2c16051009ce399b34ddecf375fcd7bdaf5f2f8489e",
+  "path": "attempts/67aa18210e274b1cab91859fbc5b0ed2/number"
+}
