@@ -33,8 +33,10 @@ only the base dependencies, install Forge without extras and run
 `python -m pytest -q tests/test_package_layout.py`. Embed-specific integration
 tests live in the Embed repository.
 
-On Python 3.11, constructing paths can change the adapter's code fingerprint.
-The composed MiniLM reattachment test exposes this issue.
+On Python 3.11, a code fingerprint can change within one process, so the
+composed MiniLM reattachment test fails there.
+[Issue #2](https://github.com/MivernLabs/mivern-forge/issues/2) tracks the fix.
+Run the standalone checks on Python 3.12 until it lands.
 
 The typing command above checks the standalone tests. Type-check changed
 runtime modules with strict mypy in the relevant integration environment.
