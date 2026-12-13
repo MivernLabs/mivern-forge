@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import math
+import subprocess
 import sys
 from collections.abc import Iterator
 from types import CodeType, FunctionType
 from typing import cast
+
+import pytest
 
 from mivern_forge.pipeline.callables import code_fingerprint
 
@@ -60,8 +64,70 @@ def test_fingerprint_changes_with_a_constant() -> None:
     )
 
 
-def test_fingerprint_separates_negative_zero() -> None:
-    changed = SOURCE.replace("-0.0", "0.0")
-    assert code_fingerprint(_step(SOURCE, "first.py")) != code_fingerprint(
-        _step(changed, "first.py")
-    )
+def _fingerprint_with(constant: object) -> str:
+    """Fingerprint one compiled function with a single constant swapped in place."""
+    code = _step("def step():\n    return 0.5\n", "first.py").__code__
+    position = code.co_consts.index(0.5)
+    constants = code.co_consts[:position] + (constant,) + code.co_consts[position + 1 :]
+    return code_fingerprint(FunctionType(code.replace(co_consts=constants), {}))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (0.0, -0.0),
+        (math.nan, math.copysign(math.nan, -1.0)),
+        (1, True),
+        (1, 1.0),
+        (1j, -1j),
+        ("a", b"a"),
+        (("a", "b"), ("a", ("b",))),
+        (("ab",), ("a", "b")),
+        (frozenset({"a"}), frozenset({"b"})),
+        (slice(None, 2), slice(2, None)),
+        (10**5000, 10**5000 + 1),
+    ],
+    ids=[
+        "signed-zero",
+        "nan-sign",
+        "bool-int",
+        "int-float",
+        "complex",
+        "str-bytes",
+        "tuple-nesting",
+        "tuple-split",
+        "frozenset",
+        "slice",
+        "long-int",
+    ],
+)
+def test_fingerprint_separates_distinct_constants(first: object, second: object) -> None:
+    assert _fingerprint_with(first) != _fingerprint_with(second)
+
+
+MEMBERSHIP = """
+import sys
+from typing import cast
+from types import FunctionType
+from mivern_forge.pipeline.callables import code_fingerprint
+
+namespace: dict[str, object] = {}
+exec("def step(value):\\n    return value in {'alpha', 'beta', 'gamma', 'delta'}\\n", namespace)
+step = cast(FunctionType, namespace["step"])
+assert any(isinstance(item, frozenset) for item in step.__code__.co_consts)
+print(code_fingerprint(step))
+"""
+
+
+def test_fingerprint_ignores_frozenset_iteration_order() -> None:
+    fingerprints = {
+        subprocess.run(
+            [sys.executable, "-c", MEMBERSHIP],
+            env={"PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in ("0", "1", "2", "3")
+    }
+    assert len(fingerprints) == 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import struct
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -36,9 +37,11 @@ def _encoded(value: object) -> bytes:
     if isinstance(value, bool):
         return _field(b"T" if value else b"F", b"")
     if isinstance(value, int):
-        return _field(b"I", str(value).encode())
+        # Hexadecimal has no conversion length limit, unlike str() on long literals.
+        return _field(b"I", format(value, "x").encode())
     if isinstance(value, float):
-        return _field(b"D", value.hex().encode())
+        # The raw bits keep the sign and payload of NaN, which float.hex() drops.
+        return _field(b"D", struct.pack(">d", value))
     if isinstance(value, complex):
         return _field(b"C", _encoded(value.real) + _encoded(value.imag))
     if isinstance(value, str):
@@ -49,6 +52,9 @@ def _encoded(value: object) -> bytes:
         return _field(b"(", b"".join(_encoded(item) for item in value))
     if isinstance(value, frozenset):
         return _field(b"{", b"".join(sorted(_encoded(item) for item in value)))
+    if isinstance(value, slice):
+        # Python 3.14 folds constant slices such as values[:2] into code constants.
+        return _field(b":", _encoded(value.start) + _encoded(value.stop) + _encoded(value.step))
     if isinstance(value, CodeType):
         return _field(b"K", _encoded_code(value))
     raise ValueError(f"Unsupported code constant type: {type(value).__name__}")
