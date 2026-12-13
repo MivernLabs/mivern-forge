@@ -19,9 +19,10 @@
   task authorization for that exact workload.
 - Preserve resource, code, plan and artifact identity. A changed plan key needs
   a new run ID. Reproduce old runs with their original pinned implementation.
-  Keep historical fixtures intact. Verify artifacts before reuse and distinguish
-  partial from completed outputs. Keep native checkpoint decoding with its
-  integration. Match storage to the executor's persistence and ownership model.
+  Keep historical compatibility fixtures intact. Verify artifacts before reuse
+  and distinguish partial from completed outputs. Keep native checkpoint
+  decoding with its integration. Match storage to the executor's persistence
+  and ownership model.
 
 ## Package checks
 
@@ -40,4 +41,4 @@ ruff format --check <changed-python-paths>
 mypy --strict <changed-source-paths>
 ```
 
-Commit completed, validated work unless requested otherwise. Push with authorization.
+Commit completed, validated work unless requested otherwise.
