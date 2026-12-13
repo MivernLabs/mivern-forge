@@ -27,8 +27,9 @@ def _field(tag: bytes, payload: bytes) -> bytes:
 def _encoded(value: object) -> bytes:
     """Encode a code constant without marshal.
 
-    marshal records whether a string is interned, so interning a constant later
-    gave the same function a second fingerprint within one process.
+    marshal output records whether each string is interned. Interning a
+    constant after the first fingerprint would change marshal's bytes for the
+    same function.
     """
     if value is None:
         return _field(b"N", b"")
@@ -61,7 +62,7 @@ def _encoded(value: object) -> bytes:
 
 
 def _encoded_code(code: CodeType) -> bytes:
-    """Encode the fields marshal wrote, except the file name."""
+    """Encode the code object fields that define behavior, except the file name."""
     fields: tuple[object, ...] = (
         code.co_argcount,
         code.co_posonlyargcount,

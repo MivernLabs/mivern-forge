@@ -78,9 +78,11 @@ def _fingerprint_with(constant: object) -> str:
         (0.0, -0.0),
         (math.nan, math.copysign(math.nan, -1.0)),
         (1, True),
+        (0, False),
         (1, 1.0),
         (1j, -1j),
         ("a", b"a"),
+        ("\ud800", "\ud801"),
         (("a", "b"), ("a", ("b",))),
         (("ab",), ("a", "b")),
         (frozenset({"a"}), frozenset({"b"})),
@@ -91,9 +93,11 @@ def _fingerprint_with(constant: object) -> str:
         "signed-zero",
         "nan-sign",
         "bool-int",
+        "false-zero",
         "int-float",
         "complex",
         "str-bytes",
+        "lone-surrogate",
         "tuple-nesting",
         "tuple-split",
         "frozenset",
@@ -103,6 +107,11 @@ def _fingerprint_with(constant: object) -> str:
 )
 def test_fingerprint_separates_distinct_constants(first: object, second: object) -> None:
     assert _fingerprint_with(first) != _fingerprint_with(second)
+
+
+def test_fingerprint_rejects_unsupported_constants() -> None:
+    with pytest.raises(ValueError, match="Unsupported code constant type: object"):
+        _fingerprint_with(object())
 
 
 MEMBERSHIP = """
