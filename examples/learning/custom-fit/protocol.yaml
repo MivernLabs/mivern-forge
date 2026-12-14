@@ -1,0 +1,14 @@
+apiVersion: mivern.forge.learning/v1
+kind: EvaluationProtocol
+name: Constant predictor held-out error
+adapter: example.evaluate_constant@1
+benchmark_contract: mivern.forge.json/v1
+model_capability: example.constant/v1
+metrics:
+  - id: mae
+    definition: example.mae/v1
+    unit: scalar
+    direction: minimize
+    aggregation: mean absolute error across the held-out targets
+required_scopes: [all]
+config: {}

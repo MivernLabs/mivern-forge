@@ -1,0 +1,7 @@
+apiVersion: mivern.forge.learning/v1
+kind: TrainingRecipe
+name: One update toward the mean
+adapter: example.train_constant@1
+dataset_contract: mivern.forge.json/v1
+model_capability: example.constant/v1
+config: {fraction: 0.5}

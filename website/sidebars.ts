@@ -1,9 +1,11 @@
 import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 
-// User docs follow the Diataxis split: getting started, concepts and reference.
+// User docs follow the Diataxis split: getting started, concepts, how-to guides and reference.
+// Internals keeps the original design guides at their old paths, because other docs link to them.
 const sidebars: SidebarsConfig = {
   forge: [
     {type: 'doc', id: 'README', label: 'Overview'},
+    {type: 'doc', id: 'docs/README', label: 'Documentation index'},
     {
       type: 'category',
       label: 'Getting started',
@@ -30,6 +32,19 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: 'How-to guides',
+      items: [
+        'docs/how-to/publish-step-files',
+        'docs/how-to/run-parallel-steps',
+        'docs/how-to/bind-a-dataset',
+        'docs/how-to/resume-a-run',
+        'docs/how-to/inspect-a-run',
+        'docs/how-to/wrap-a-library',
+        'docs/how-to/run-on-modal',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Reference',
       items: [
         'docs/reference/python-api',
@@ -42,24 +57,18 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Use Forge',
-      link: {type: 'doc', id: 'docs/README'},
+      label: 'Internals',
       items: [
         'docs/forge-standalone',
         'docs/forge-pipelines',
         'docs/forge-dataset-bindings',
-        'docs/forge-modal-configuration',
-      ],
-    },
-    {
-      type: 'category',
-      label: 'Extend and integrate',
-      items: [
         'docs/forge-learning',
+        'docs/forge-custom-learning',
+        'docs/forge-modal-configuration',
+        'docs/forge-modal',
+        'docs/forge-provider-pipelines',
         'docs/forge-invocations',
         'docs/forge-operation-tasks',
-        'docs/forge-provider-pipelines',
-        'docs/forge-modal',
       ],
     },
     {

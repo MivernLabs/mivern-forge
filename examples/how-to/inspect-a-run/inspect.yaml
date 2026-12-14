@@ -1,0 +1,6 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: inspect-output
+steps:
+  summary:
+    operation: {python: ./inspect_run.py:summarize}

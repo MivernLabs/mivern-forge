@@ -520,6 +520,20 @@ def export_model() -> ModelExport:
     return ModelExport(output_dir)
 ```
 
+## `Adapter`
+
+Import `Adapter` from `mivern_forge.adapters.base`. Subclass `Adapter` (`ABC`) to declare identity and binding metadata for a custom integration separately from its operations.
+
+| Member | Type or signature | Default or behavior |
+| --- | --- | --- |
+| `cache` | `Literal["reuse", "never"]` | Defaults to `"never"`. |
+| `replay_safe` | `bool` | Defaults to `False`. |
+| `packages` | `tuple[str, ...]` | Defaults to `()`. |
+| `configuration` | `() -> dict[str, JsonValue]` | Abstract method. Returns JSON configuration that affects the adapter's behavior. |
+| `bind` | `(method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding` | Resolves external inputs before execution with semantic fields excluding placement. Defaults to `CallBinding(dict(arguments), dict(arguments))`. |
+| `requirements` | `(method: str, arguments: Mapping[str, JsonValue]) -> dict[str, DatasetRequirement]` | Declares dataset requirements for a configured call without reading data. Defaults to `{}`. |
+| `declaration` | `() -> dict[str, JsonValue]` | Provides an explicit factory and config for transporting a custom integration. Defaults to raising `ValueError("Custom remote adapters must declare their public factory and config")`. |
+
 ## Execution adapters (`mivern_forge.adapters.execution`)
 
 Import `ExecutionAdapter`, `LocalExecutor`, `ModalExecutor`, and `ConfiguredModalExecutor` from `mivern_forge.adapters.execution`.

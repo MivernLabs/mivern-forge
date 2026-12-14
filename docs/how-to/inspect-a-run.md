@@ -1,0 +1,135 @@
+# Inspect a run and its artifacts
+
+Use this guide after a local run to read verified outputs in Python, locate on-disk manifests and working directories from CLI JSON output, and check payload integrity.
+
+## Prerequisites
+
+- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Run the commands below from `examples/how-to/inspect-a-run` with your virtual environment active.
+
+## Step 1. Read verified results in Python
+
+Open [`examples/how-to/inspect-a-run/inspect_run.py`](../../examples/how-to/inspect-a-run/inspect_run.py):
+
+```python title="examples/how-to/inspect-a-run/inspect_run.py"
+import json
+from pathlib import Path
+
+from mivern_forge import Pipeline, PipelineResult, Step
+
+
+def summarize() -> dict[str, int]:
+    return {"rows": 3}
+
+
+def show_result(result: PipelineResult) -> None:
+    summary = result["summary"]
+    print(f"{result.run_id} {result.status}")
+    print(json.dumps(summary.value, sort_keys=True))
+    print(summary.path.name)
+    print(json.dumps(result.as_dict(), sort_keys=True))
+
+
+def main() -> None:
+    step = Step("summary", summarize)
+    pipeline = Pipeline("inspect-output", [step], base_dir=Path(__file__).parent)
+    show_result(pipeline.run("inspect-runs", run_id="first"))
+
+
+if __name__ == "__main__":
+    main()
+```
+
+`PipelineResult` accepts either a step name (`result["summary"]`) or a `Step` object (`result[step]`). On a single-output `StepResult`, `summary.value` verifies and decodes a built-in codec payload. Local `.value` decodes only built-in codecs. `summary.path` verifies and returns the `payload` directory. `result.as_dict()` serializes the run ID, plan key, status, and output references rather than payload contents, and Forge caps its canonical JSON at 1 MiB.
+
+Run `inspect_run.py` from `examples/how-to/inspect-a-run`:
+
+```bash
+python inspect_run.py
+```
+
+The script prints these first three lines on stdout:
+
+```text
+first succeeded
+{"rows": 3}
+payload
+```
+
+The script prints `result.as_dict()` on the fourth line as JSON containing the run ID, plan key, status, and port reference for `summary`.
+
+## Step 2. Map CLI JSON references to workspace files
+
+Open [`examples/how-to/inspect-a-run/inspect.yaml`](../../examples/how-to/inspect-a-run/inspect.yaml):
+
+```yaml title="examples/how-to/inspect-a-run/inspect.yaml"
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: inspect-output
+steps:
+  summary:
+    operation: {python: ./inspect_run.py:summarize}
+```
+
+Run the pipeline from the CLI:
+
+```bash
+forge run inspect.yaml --workspace cli-runs --run-id first
+```
+
+The CLI JSON exposes the same reference fields as `result.as_dict()`. Read `outputs.summary.result.path` from the printed JSON and prefix it with `cli-runs/artifacts/` to locate the files on disk:
+
+- `cli-runs/artifacts/<path>/artifact.json` holds the manifest with contract `mivern.forge.json/v1`, producer metadata, payload file digests, and lineage.
+- `cli-runs/artifacts/<path>/payload/value.json` holds the JSON payload `{"rows": 3}`.
+- `cli-runs/control.sqlite` stores run and task state, and `cli-runs/controller.lock` guards local controller access.
+- `cli-runs/work/<attempt-id>/` holds the step's working directory, where `<attempt-id>` matches the attempt folder inside `outputs.summary.result.path`.
+
+## Step 3. Verify tamper detection on a modified payload
+
+Reading `payload/value.json` directly from the raw CLI JSON path performs no manifest or digest verification. Reading through `StepResult.path` or `StepResult.value` verifies the manifest and payload bytes against the recorded size and SHA-256 digest.
+
+Run the tamper check from `examples/how-to/inspect-a-run` in a fresh temporary workspace so each invocation produces the same digest-mismatch error:
+
+```bash
+python -c '
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from inspect_run import show_result, summarize
+from mivern_forge import Pipeline, Step
+
+step = Step("summary", summarize)
+with TemporaryDirectory() as workspace:
+    result = Pipeline("inspect-output", [step], base_dir=Path.cwd()).run(workspace)
+    (result[step].path / "value.json").write_text("0")
+    show_result(result)
+'
+```
+
+The command exits with status `1` and ends with an error of this form:
+
+```text
+ValueError: Unverified artifact at attempts/<attempt-id>/result: Artifact payload digest/size mismatch: value.json
+```
+
+If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: No verified output/checkpoint; operation does not permit replay`. Leave files under `artifacts/` unmodified. Start a run with a new `run_id` or a fresh workspace to regenerate the output and recover.
+
+## Common errors
+
+### Using single-port aliases on a multi-output step
+
+Accessing `.value`, `.path`, or `.ref` on a `StepResult` that has more than one output port raises `Select a named result for a multi-output operation`. Index `StepResult.outputs[port]` with the specific port name instead.
+
+### Calling `.value` on an application-owned contract
+
+Calling `.value` on a local artifact that uses an application-owned contract raises `Use path/ref for an application-owned artifact contract`. Read the verified files from `.path` or inspect metadata through `.ref`.
+
+## Limits
+
+See [Limits](../reference/limits.md) for all artifact, codec, and result size bounds.
+
+## Related pages
+
+- [Artifacts](../concepts/artifacts.md)
+- [CLI reference](../reference/cli.md)
+- [Python API reference](../reference/python-api.md)
+- [Limits](../reference/limits.md)
