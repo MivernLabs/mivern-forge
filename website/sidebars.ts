@@ -1,9 +1,45 @@
 import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 
-// The order follows docs/README.md.
+// User docs follow the Diataxis split: getting started, concepts and reference.
 const sidebars: SidebarsConfig = {
   forge: [
     {type: 'doc', id: 'README', label: 'Overview'},
+    {
+      type: 'category',
+      label: 'Getting started',
+      collapsed: false,
+      items: [
+        'docs/getting-started/introduction',
+        'docs/getting-started/installation',
+        'docs/getting-started/quickstart-python',
+        'docs/getting-started/quickstart-yaml',
+        'docs/getting-started/tutorial-train-and-evaluate',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Concepts',
+      items: [
+        'docs/concepts/pipelines-steps-runs',
+        'docs/concepts/artifacts',
+        'docs/concepts/identity',
+        'docs/concepts/reuse-and-recovery',
+        'docs/concepts/datasets',
+        'docs/concepts/adapters-and-executors',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Reference',
+      items: [
+        'docs/reference/python-api',
+        'docs/reference/yaml-schema',
+        'docs/reference/cli',
+        'docs/reference/extras',
+        'docs/reference/limits',
+        'docs/reference/glossary',
+      ],
+    },
     {
       type: 'category',
       label: 'Use Forge',

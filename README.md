@@ -10,27 +10,22 @@ and evaluation criteria; Forge handles the execution graph and artifact lifecycl
 
 ## Install
 
-Forge requires **Python 3.11 or later**. From a checkout of this package:
+Forge requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/). From a
+checkout of this repository:
 
 ```bash
-uv venv .venv
-uv pip install --python .venv/bin/python .
+uv venv --python 3.11 .venv
+uv pip install --exclude-newer '7 days' --python .venv/bin/python .
 source .venv/bin/activate
 forge --help
 ```
 
-These instructions install the local package; they do not assume a published PyPI
-release. The base installation needs only Pydantic and PyYAML. Add integrations as
-needed, using the same environment:
-
-```bash
-uv pip install --python .venv/bin/python '.[pandas]'
-uv pip install --python .venv/bin/python '.[sentence-transformers]'
-uv pip install --python .venv/bin/python '.[modal]'
-```
-
-The Pandas extra includes Arrow. The Sentence Transformers extra includes the
-dataset and training dependencies; it does not download a model or dataset.
+The base installation depends directly on only Pydantic and PyYAML. Add the
+`pandas`, `sentence-transformers` or `modal` extra when you need it, for example
+`'.[pandas]'`. The [installation guide](docs/getting-started/installation.md) covers
+the extras and supported platforms, and the
+[getting started docs](docs/getting-started/introduction.md) walk through a first
+pipeline, a YAML pipeline and a small training run.
 
 ## A complete Python pipeline
 
