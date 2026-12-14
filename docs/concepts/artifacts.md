@@ -1,0 +1,73 @@
+# Artifacts
+
+Forge stores every step output as an immutable, verified artifact rather than an unchecked file path. Forge checks the artifact manifest and payload bytes before any downstream step reads it and before any run reuses it.
+
+## Anatomy of an artifact
+
+A local artifact lives under `<workspace>/artifacts/attempts/<attempt-id>/<port>/` and has two parts:
+
+- `payload/` contains the output files that the step codec produces (for example, `value.json` for JSON values, `data.parquet` for a Pandas DataFrame, Parquet shards plus `table.json` for a sharded table, or model files for a `ModelExport`).
+- `artifact.json` is the completion manifest that Forge writes only after validating the payload files.
+
+The completion manifest records the artifact's `kind`, versioned `contract`, producer identity, task key, payload file paths, SHA-256 digests, byte counts, and ordered input lineage. An artifact manifest can also carry licence records, provenance, dataset split summaries, and metadata.
+
+An artifact reference (`ArtifactRef`) identifies a published artifact with five fields:
+
+| Field | Meaning |
+| --- | --- |
+| `artifact_id` | Lowercase 64-character SHA-256 digest of the completion manifest. |
+| `manifest_sha256` | Equal to `artifact_id`. |
+| `kind` | Nonempty category name (such as `value`). |
+| `contract` | Versioned contract name matching `[a-z][a-z0-9_.-]*/v[1-9][0-9]*` (such as `mivern.forge.json/v1`). |
+| `path` | Normalized relative POSIX path from `<workspace>/artifacts/` to the parent of `payload/`. |
+
+## Write-then-commit publication
+
+Publication happens in two distinct stages:
+
+1. A running step stages its output files inside its private working directory under `work/<attempt-id>/`.
+2. The artifact store creates a fresh directory under `artifacts/attempts/<attempt-id>/<port>/`, copies the payload files into `payload/`, validates digests and the contract, flushes the payload files, and writes `artifact.json` last.
+
+Because Forge writes the completion manifest last, it can distinguish a partial or interrupted directory from a completed artifact. A staged file in `work/` or a row in `control.sqlite` alone never counts as a valid output.
+
+## Verification before read and reuse
+
+Whenever Forge reads an artifact or checks whether a previous output can be reused, it verifies every layer:
+
+1. The manifest exists at the referenced path and its SHA-256 matches `manifest_sha256` and `artifact_id`.
+2. The manifest's `kind` and `contract` match the reference.
+3. For every listed payload file, the generic artifact store verifies that the path is normalized, that the file itself is not a symlink, and that its resolved path stays inside the `payload/` root. Stricter directory-tree and inventory rules (such as rejecting symlinks anywhere in nested directories or rejecting unlisted files) belong to the model and sharded-table codecs.
+4. Every payload file's byte count and SHA-256 digest match the manifest.
+5. Contract-specific validation passes for the artifact type.
+
+For cache or run reuse, Forge checks additional guarantees:
+
+- Every expected output port of the step is present and verified.
+- The recorded producer identity and task key match the current step.
+- The ordered input lineage matches the exact immutable input identities of this step.
+
+If any check fails, Forge treats the artifact as invalid. Reading a missing or corrupt payload raises `ValueError`. Forge invalidates a corrupt entry in the shared cache and runs a fresh attempt when the step allows execution.
+
+## Built-in codecs and Python access
+
+Forge does not pickle arbitrary Python objects. Callable steps use explicit codecs based on the value type and annotation:
+
+| Codec | Stored payload | Python `.value` result |
+| --- | --- | --- |
+| JSON (`mivern.forge.json/v1`) | `value.json` (canonical JSON, max 1 MiB) | Decoded JSON value |
+| DataFrame (requires `pandas` extra) | `data.parquet` | `pandas.DataFrame` |
+| Sharded table (requires `pandas` extra) | `table.json` and 1 to 4,095 Parquet shards | `DatasetInput` |
+| Model export | Closed ordinary directory (max 512 MiB) | `ModelExport` |
+| Application-owned contract | Custom payload tree | Raises `ValueError` (use `.path` or `.ref`) |
+
+On a local `PipelineResult`, `result[step].path` verifies the manifest and payload and returns the `payload/` directory directly. By contrast, `result.as_dict()` and `forge run` JSON emit `ArtifactRef` records whose `path` points one level above `payload/`, relative to `<workspace>/artifacts/`.
+
+## Remote artifacts
+
+Hosted executors such as Modal store payloads in remote storage and return `RemoteArtifactValue` objects to the caller. You can inspect `result[step].ref` locally, while accessing `.path` or `.value` raises `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. Read remote payloads inside a hosted step or transfer them explicitly outside those result accessors.
+
+## Related pages
+
+- [Identity](identity.md)
+- [Reuse and recovery](reuse-and-recovery.md)
+- [Limits](../reference/limits.md)

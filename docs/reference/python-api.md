@@ -1,0 +1,575 @@
+# Python API reference
+
+This page lists the package-root exports in `mivern_forge` and the public dataset, training, and execution classes imported by the examples.
+
+## Package-root exports (`mivern_forge`)
+
+Import these seven classes from `mivern_forge`:
+
+- `Pipeline`
+- `Step`
+- `PipelineResult`
+- `DatasetBinding`
+- `DatasetMetadata`
+- `Preparation`
+- `Resolve`
+
+### `Pipeline`
+
+```python
+Pipeline(
+    name: str,
+    steps: Sequence[Step],
+    *,
+    base_dir: str | Path | None = None,
+    executor: ExecutionAdapter | None = None,
+    registry: OperationRegistry | None = None,
+    document: Mapping[str, JsonValue] | None = None,
+) -> Pipeline
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `str` | Required | Pipeline identifier. Must be nonempty when compiled. |
+| `steps` | `Sequence[Step]` | Required | Steps in the pipeline graph. Every step name must be unique. |
+| `base_dir` | `str \| Path \| None` | `None` | Base directory for resolving relative resource and declaration paths. Defaults to the current working directory at construction. |
+| `executor` | `ExecutionAdapter \| None` | `None` | Executor used for placement and execution. |
+| `registry` | `OperationRegistry \| None` | `None` | Optional registry for custom registered operations and artifact contracts. |
+| `document` | `Mapping[str, JsonValue] \| None` | `None` | Optional declaration deep-copied and retained for export and remote placement. |
+
+Returns a `Pipeline` instance. Construction stores the arguments without compiling. Compilation raises `ValueError` for invalid or duplicate step names, references outside the pipeline, cycles, unsupported ports, or conflicting operation identities, and raises Pydantic `ValidationError` for invalid schema parameters.
+
+#### `Pipeline.plan`
+
+```python
+Pipeline.plan(workspace: str | Path = ".forge") -> CompiledPlan
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `workspace` | `str \| Path` | `".forge"` | Local artifact and control root, or executor workspace. |
+
+Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Uses the constructor `executor` when present, otherwise compiles locally. For Modal executors, `CompiledPlan.steps` is an empty tuple `()`, and the compiled step descriptions are in `snapshot["steps"]`. Local planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
+
+#### `Pipeline.run`
+
+```python
+Pipeline.run(
+    workspace: str | Path = ".forge",
+    *,
+    executor: ExecutionAdapter | None = None,
+    run_id: str | None = None,
+    resume: bool = False,
+) -> PipelineResult
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
+| `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
+| `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
+| `resume` | `bool` | `False` | Explicitly permits resuming a `failed`, `cancelled`, or `cancelling` local run. |
+
+Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Raises `ValueError` for invalid local run IDs, plan mismatches, missing resume state, disallowed replays, or `resume=True` on Modal. Operation failures propagate their original exception.
+
+#### `Pipeline.to_document`
+
+```python
+Pipeline.to_document() -> dict[str, JsonValue]
+```
+
+Takes no parameters and returns an explicit `mivern.forge/v1` declaration dictionary. Requires inspectable, public, reconstructable Python references, literal defaults, and declarable inputs. Raises `ValueError` for closures, local functions, changed definitions or defaults, unsupported values, ambiguous reserved strings or mappings, references outside the pipeline, unexportable adapters, inconsistent original declarations, or a registered operation without an explicit registry factory in a stored document.
+
+### `Step`
+
+```python
+Step(
+    name: str,
+    operation: Callable[..., object] | Operation,
+    inputs: Mapping[str, object] = {},
+    needs: Sequence[Step] = (),
+    params: Mapping[str, JsonValue] = {},
+    cache: Literal["reuse", "never"] | None = None,
+    code_dependencies: Sequence[Path] = (),
+    packages: Sequence[str] = (),
+    replay_safe: bool = False,
+) -> Step
+```
+
+Each `{}` default allocates a fresh dictionary per `Step`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `str` | Required | Step name. Must match `[A-Za-z][A-Za-z0-9_.-]*` when compiled. |
+| `operation` | `Callable[..., object] \| Operation` | Required | Source-backed Python function, bound method, or registered operation. |
+| `inputs` | `Mapping[str, object]` | `{}` | Map of argument or port names to literals, `StepOutput`, immutable artifact references, or dataset declarations. |
+| `needs` | `Sequence[Step]` | `()` | Ordering-only upstream step dependencies. |
+| `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
+| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy. `None` inherits the operation default. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra source or helper files hashed into the step code identity. Resolved from the current directory at construction. |
+| `packages` | `Sequence[str]` | `()` | Installed distribution names whose versions enter the environment identity. |
+| `replay_safe` | `bool` | `False` | Permits replay of a callable step after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
+
+Returns a `Step` instance.
+
+Errors raised during construction or compilation:
+
+- `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, or invalid annotations.
+- `OSError` when a referenced file path is missing or unreadable.
+- `TypeError` when `inputs` has missing or unexpected callable argument names.
+- Pydantic `ValidationError` for invalid schema parameters.
+- `importlib.metadata.PackageNotFoundError` when a distribution listed in `packages` is not installed.
+
+#### `Step.output` and `Step.outputs`
+
+| Member | Type | Behavior and errors |
+| --- | --- | --- |
+| `Step.output` | `StepOutput` | Returns the single output reference (`StepOutput(step=..., port="result")` for callables). Raises `ValueError("Select a named output for a multi-output operation")` unless the step has exactly one output port. |
+| `Step.outputs` | `dict[str, StepOutput]` | Maps output port names to `StepOutput` references. Unknown keys raise `KeyError`. |
+
+### `PipelineResult`
+
+```python
+PipelineResult(
+    run_id: str,
+    plan_key: str,
+    status: str,
+    outputs: Mapping[str, StepResult],
+) -> PipelineResult
+```
+
+Frozen record identifying a run, its semantic plan, its status, and its verified step outputs. Construction does not revalidate artifacts.
+
+| Attribute or method | Signature / Type | Behavior and errors |
+| --- | --- | --- |
+| `run_id` | `str` | Logical run ID. |
+| `plan_key` | `str` | Compiled plan SHA-256 digest. |
+| `status` | `str` | Run status (`"succeeded"` or `"cancelled"`). |
+| `outputs` | `Mapping[str, StepResult]` | Verified step results keyed by step name. |
+| `__getitem__` | `(step: Step \| str) -> StepResult` | Looks up a step result via `result[step]` or `result["name"]`. Raises `KeyError` if absent. |
+| `as_dict` | `() -> dict[str, JsonValue]` | Serializes `run_id`, `plan_key`, `status`, and output `ArtifactRef` mappings without decoding payloads. Applies the 1 MiB canonical JSON cap to the whole result and raises `ValueError` if exceeded. |
+
+#### `StepResult`, `ArtifactValue`, and `RemoteArtifactValue`
+
+`PipelineResult[step]` returns a frozen `StepResult` mapping port names to `ArtifactValue` (local) or `RemoteArtifactValue` (hosted).
+
+| Type | Member | Type | Behavior and errors |
+| --- | --- | --- | --- |
+| `StepResult` | `outputs` | `Mapping[str, ArtifactValue \| RemoteArtifactValue]` | Output values keyed by port name. Unknown keys raise `KeyError`. |
+| `StepResult` | `path` | `Path` | Single output payload directory. Raises `ValueError("Select a named result for a multi-output operation")` unless exactly one output exists. |
+| `StepResult` | `value` | `object` | Single decoded output value. Same single-output `ValueError` rule. |
+| `StepResult` | `ref` | `ArtifactRef` | Single immutable artifact reference. Same single-output `ValueError` rule. |
+| `ArtifactValue` | `ref` | `ArtifactRef` | Immutable reference (`artifact_id`, `manifest_sha256`, `kind`, `contract`, `path`). |
+| `ArtifactValue` | `path` | `Path` | Verifies manifest and payload bytes and returns the `payload/` directory. Raises `ValueError` if missing or corrupt. |
+| `ArtifactValue` | `value` | `object` | Verifies and decodes via the matching codec (JSON value, `pandas.DataFrame`, `DatasetInput`, or `ModelExport`). Raises `ValueError("Use path/ref for an application-owned artifact contract")` for application-owned contracts and `ValueError` on corrupt or missing payloads. |
+| `RemoteArtifactValue` | `ref` | `ArtifactRef` | Immutable remote reference available locally. |
+| `RemoteArtifactValue` | `path`, `value` | `Path`, `object` | Always raise `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. |
+
+### `DatasetBinding`
+
+```python
+DatasetBinding(
+    source: object,
+    fields: Mapping[str, str] | Resolve | object | None = None,
+    prepare: Sequence[Preparation] = (),
+    requirement: DatasetRequirement | None = None,
+) -> DatasetBinding
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `source` | `object` | Required | Step output or immutable artifact reference to a table or DataFrame. |
+| `fields` | `Mapping[str, str] \| Resolve \| object \| None` | `None` | Role-to-column mapping, `Resolve` declaration, or JSON map from a step output or artifact. `None` uses existing column names and consumer requirements. |
+| `prepare` | `Sequence[Preparation]` | `()` | Ordered transformations applied before describing, resolving, and validating. |
+| `requirement` | `DatasetRequirement \| None` | `None` | Additional dataset validation checks merged with any training adapter requirements. |
+
+Returns a `DatasetBinding` declaration. Construction does not validate the binding. Compilation or execution raises `ValueError` for invalid sources or mappings, invalid role values, missing columns or splits, group overlaps, cyclic bindings, or nesting deeper than 32 levels.
+
+### `DatasetMetadata`
+
+```python
+DatasetMetadata(source: object) -> DatasetMetadata
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `source` | `object` | Required | Step output, artifact reference, or `DatasetBinding`. |
+
+Returns a `DatasetMetadata` declaration. Forge lowers it to a describe step that supplies a `DatasetDescription` (`columns: dict[str, str]`, `rows: int | None`, `shards: int`, `split_names: tuple[str, ...]`). If `source` is a `DatasetBinding`, Forge runs its preparations and checks first. Wrong or unsupported artifact inputs raise `ValueError` or an argument-validation error during compilation or decode.
+
+### `Preparation`
+
+```python
+Preparation(
+    operation: Callable[..., object],
+    inputs: Mapping[str, object] = {},
+    input_name: str = "dataset",
+    code_dependencies: Sequence[Path] = (),
+    packages: Sequence[str] = (),
+    cache: Literal["reuse", "never"] | None = None,
+    replay_safe: bool = False,
+) -> Preparation
+```
+
+`inputs` allocates a fresh dictionary by default.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `operation` | `Callable[..., object]` | Required | Callable accepting the upstream dataset via `input_name` and returning a dataset artifact value. |
+| `inputs` | `Mapping[str, object]` | `{}` | Extra declared inputs passed to `operation`. Cannot contain `input_name`. |
+| `input_name` | `str` | `"dataset"` | Parameter name receiving the upstream dataset. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra source files included in code identity. |
+| `packages` | `Sequence[str]` | `()` | Installed distribution names included in environment identity. |
+| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `never`). |
+| `replay_safe` | `bool` | `False` | Replay policy for the preparation step. |
+
+Returns a `Preparation` declaration. Construction pins the callable's source files. Compilation checks for a changed source pin or an `inputs` entry that overwrites `input_name`, raising `ValueError`. Callable signature and codec errors follow `Step`.
+
+### `Resolve`
+
+```python
+Resolve(
+    operation: Callable[..., object],
+    inputs: Mapping[str, object] = {},
+    input_name: str = "info",
+    code_dependencies: Sequence[Path] = (),
+    packages: Sequence[str] = (),
+    cache: Literal["reuse", "never"] | None = None,
+    replay_safe: bool = False,
+) -> Resolve
+```
+
+`inputs` allocates a fresh dictionary by default.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `operation` | `Callable[..., object]` | Required | Callable receiving a `DatasetDescription` via `input_name` after the preparation chain and returning a role-to-column mapping. |
+| `inputs` | `Mapping[str, object]` | `{}` | Extra declared inputs passed to `operation`. Cannot contain `input_name`. |
+| `input_name` | `str` | `"info"` | Parameter name receiving the `DatasetDescription`. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra source files included in code identity. |
+| `packages` | `Sequence[str]` | `()` | Installed distribution names included in environment identity. |
+| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `never`). |
+| `replay_safe` | `bool` | `False` | Replay policy for the resolver step. |
+
+Returns a `Resolve` declaration. Construction pins the callable's source files. Compilation checks for a changed source pin or an `inputs` entry that overwrites `input_name`, raising `ValueError`. Execution validates the returned role-to-column mapping and raises `ValueError` for invalid mapping values or missing columns.
+
+## Dataset adapters (`mivern_forge.adapters.datasets`)
+
+Import `PandasAdapter`, `ParquetAdapter`, and `SourceShard` from `mivern_forge.adapters.datasets`. Both adapters require the `pandas` extra and default to `cache="reuse"` and `replay_safe=True`.
+
+### `PandasAdapter`
+
+```python
+PandasAdapter(max_source_bytes: int = 1024 * 1024) -> PandasAdapter
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `max_source_bytes` | `int` | `1048576` (1 MiB) | Maximum allowed byte size per ordinary source file. Must be an exact integer from `1` through `67,108,864` (64 MiB). |
+
+Returns a `PandasAdapter` instance. Raises `ValueError` if `max_source_bytes` is outside `1` through `67,108,864` or not an exact integer. Exposes `dataset_type: type[DataFrame]`.
+
+| Method | Signature | Behavior and errors |
+| --- | --- | --- |
+| `read_csv` | `(path: str) -> DataFrame` | Reads one CSV file resolved relative to `base_dir` or absolute. Fingerprints exact bytes at binding and rechecks before parsing. Raises `OSError` for missing or unreadable paths, `ValueError` for nonordinary, oversized, or changed files, and Pandas parse errors on malformed CSV. |
+| `read_parquet` | `(path: str) -> DataFrame` | Reads one Parquet file with the same path resolution, byte fingerprinting, and error rules as `read_csv`. |
+| `concat` | `(left: DataFrame, right: DataFrame) -> DataFrame` | Appends `left` and `right` rows and resets the index. Bind first when physical column names differ and need alignment. |
+
+### `ParquetAdapter`
+
+```python
+ParquetAdapter(
+    max_source_bytes: int = 8 * 1024**3,
+    max_shards: int = 4095,
+) -> ParquetAdapter
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `max_source_bytes` | `int` | `8589934592` (8 GiB) | Maximum total declared bytes across all shards. Must be an exact positive integer at most 8 GiB. |
+| `max_shards` | `int` | `4095` | Maximum shard count. Must be an exact positive integer at most 4,095. |
+
+Returns a `ParquetAdapter` instance. Raises `ValueError` for invalid bounds. Exposes `dataset_type: type[DatasetInput]`.
+
+| Method | Signature | Behavior and errors |
+| --- | --- | --- |
+| `read_shards` | `(files: list[SourceShard]) -> TableExport` | Copies bounded ordinary Parquet files in the given order, verifies pinned SHA-256 digests and byte counts, and returns a task-private `TableExport`. The sharded-table codec checks schema agreement across shards and adds `table.json` during publication. Binding raises `ValueError` for empty, duplicate, or oversized inventories and Pydantic `ValidationError` for malformed shard fields. Execution and publication raise `OSError` for unreadable sources and `ValueError` for invalid shard contents or conflicting schemas. |
+
+### `SourceShard`
+
+```python
+SourceShard(*, path: str, sha256: str, size_bytes: int) -> SourceShard
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | `str` | Required | Nonempty file path. |
+| `sha256` | `str` | Required | Lowercase 64-character hex SHA-256 digest of the file. |
+| `size_bytes` | `int` | Required | Nonnegative integer byte count. |
+
+Returns a validated `SourceShard`. Malformed fields raise Pydantic `ValidationError`.
+
+### Supporting dataset value types
+
+Import these types from `mivern_forge.datasets`:
+
+```python
+from mivern_forge.datasets import (
+    DatasetDescription,
+    DatasetInput,
+    DatasetRequirement,
+    RoleRequirement,
+    TableExport,
+)
+```
+
+#### `DatasetRequirement` and `RoleRequirement`
+
+```python
+DatasetRequirement(
+    *,
+    roles: dict[str, RoleRequirement],
+    required_splits: tuple[str, ...] = (),
+    disjoint_groups: bool = False,
+) -> DatasetRequirement
+
+RoleRequirement(
+    *,
+    kind: Literal["text", "text_list", "id", "number", "nonnull"] = "text",
+    min_items: int = 1,
+    max_items: int | None = None,
+) -> RoleRequirement
+```
+
+| Type | Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `DatasetRequirement` | `roles` | `dict[str, RoleRequirement]` | Required | Nonempty map from nonblank role names to role rules. |
+| `DatasetRequirement` | `required_splits` | `tuple[str, ...]` | `()` | Nonblank distinct split names that must appear in the dataset. |
+| `DatasetRequirement` | `disjoint_groups` | `bool` | `False` | When `True`, each group must appear in at most one split. |
+| `RoleRequirement` | `kind` | `Literal["text", "text_list", "id", "number", "nonnull"]` | `"text"` | Expected value rule for the role. |
+| `RoleRequirement` | `min_items` | `int` | `1` | Minimum list length for `text_list` (`>= 0`). |
+| `RoleRequirement` | `max_items` | `int \| None` | `None` | Optional maximum list length for `text_list` (`>= min_items`). |
+
+Pydantic raises `ValidationError` for unknown or invalid types, blank keys or split names, duplicate split names, or `max_items < min_items`.
+
+#### `DatasetInput` and `TableExport`
+
+`TableExport(path: Path) -> TableExport` represents a closed, task-private directory containing only schema-consistent Parquet shards. Forge validates it at publish and raises `ValueError` for unsafe roots, nonordinary files, bad shards, or incompatible schemas.
+
+`DatasetInput` is the verified table reader passed to annotated callables and returned by `.value` for sharded table artifacts:
+
+| Member | Signature / Type | Behavior and errors |
+| --- | --- | --- |
+| `from_dataframe` | `(frame: pd.DataFrame) -> DatasetInput` | Adapts an in-memory Pandas DataFrame. |
+| `physical_schema` | `pa.Schema` | Reports physical Arrow columns. |
+| `fields` | `Mapping[str, str]` | Active semantic role-to-column projection. |
+| `describe` | `() -> DatasetDescription` | Returns `DatasetDescription(columns, rows, shards, split_names)`. |
+| `select` | `(fields: Mapping[str, str]) -> DatasetInput` | Projects physical columns under semantic role names. Invalid projections raise `ValueError`. |
+| `scan_physical` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates physical columns (all physical columns when `columns=None`). `batch_size` must be `1` through `65,536`. |
+| `scan` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates logical role columns (all available names when `columns=None`). `batch_size` must be `1` through `65,536`. |
+| `to_pandas` | `(*, max_rows: int = 100000, max_bytes: int = 64 * 1024**2) -> pd.DataFrame` | Materializes a DataFrame within nonnegative row and byte limits. Raises `ValueError` for invalid or exceeded allowances. |
+
+## Training adapters and exports
+
+Import `SentenceTransformersAdapter`, `SentenceTransformersTrainConfig`, and `TrainingRequest` from `mivern_forge.adapters.training`. Import `ModelExport` from `mivern_forge.adapters.base`.
+
+`SentenceTransformersAdapter` requires the `sentence-transformers` extra and defaults to `cache="never"` and `replay_safe=False`.
+
+### `SentenceTransformersAdapter`
+
+```python
+SentenceTransformersAdapter(
+    model: str,
+    revision: str | None = None,
+    device: str = "cpu",
+) -> SentenceTransformersAdapter
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `model` | `str` | Required | Path to an existing local Sentence Transformers directory, relative to `base_dir` or absolute. |
+| `revision` | `str \| None` | `None` | Must be `None`. Any non-`None` value raises `ValueError`. |
+| `device` | `str` | `"cpu"` | Nonblank PyTorch device string. Runtime availability of non-CPU devices depends on the installed ML runtime. |
+
+Returns a `SentenceTransformersAdapter` instance with `model_capability == "mivern.sentence_embeddings/v1"`. Raises `ValueError` for blank or wrong-typed `model` or `device`, or any non-`None` `revision`. Validates and pins the local model directory during binding.
+
+#### `SentenceTransformersAdapter.train`
+
+```python
+SentenceTransformersAdapter.train(request: TrainingRequest) -> ModelExport
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `request` | `TrainingRequest` | Required | Resolved dataset and validated recipe settings. |
+
+Returns `ModelExport`. Counts and validates rows, stages the pinned local initialization, trains in the task workspace without saving checkpoints (`resume_from_checkpoint=False`, `push_to_hub=False`), and writes a verified inference export. Raises `ValueError` for unresolved data, too few rows, missing or invalid roles, or changed bindings; Pydantic `ValidationError` for bad recipe fields; `ImportError` if required training libraries are missing; and propagates learner exceptions.
+
+#### `SentenceTransformersAdapter.fine_tune`
+
+```python
+SentenceTransformersAdapter.fine_tune(
+    dataset: DataFrame,
+    query_column: str = "query",
+    document_column: str = "document",
+    epochs: float = 1,
+    batch_size: int = 16,
+    max_steps: int = -1,
+) -> ModelExport
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `dataset` | `DataFrame` | Required | Pandas DataFrame with at least 2 positive pairs. |
+| `query_column` | `str` | `"query"` | Nonempty column name appearing once with nonblank text. |
+| `document_column` | `str` | `"document"` | Nonempty column name distinct from `query_column`, appearing once with nonblank text. |
+| `epochs` | `float` | `1` | Finite positive epoch count. |
+| `batch_size` | `int` | `16` | Integer `>= 2`. |
+| `max_steps` | `int` | `-1` | `-1` to follow `epochs`, or a positive integer to cap optimizer steps. |
+
+Returns `ModelExport` trained with Multiple Negatives Ranking Loss inside a Forge task with a bound local model. Disables checkpoints and Hub upload. Raises `ValueError` for constraint violations.
+
+### `TrainingRequest`
+
+```python
+TrainingRequest(
+    dataset: object,
+    recipe: Mapping[str, JsonValue] | BaseModel = {},
+) -> TrainingRequest
+```
+
+`recipe` allocates a fresh dictionary by default.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `dataset` | `object` | Required | Author-time `DatasetBinding` or dataset reference. Delivered as `DatasetInput` to `train`. |
+| `recipe` | `Mapping[str, JsonValue] \| BaseModel` | `{}` | Adapter-specific training settings. |
+
+Returns a frozen `TrainingRequest`. Lowering raises `ValueError` if used outside `TrainingAdapter.train`, if extra step inputs accompany `request`, or if `recipe` is not JSON-compatible.
+
+### `SentenceTransformersTrainConfig`
+
+```python
+SentenceTransformersTrainConfig(
+    *,
+    objective: Literal["mnrl", "mnrl_hard_negatives", "triplet"] = "mnrl",
+    epochs: float = 1.0,
+    batch_size: int = 16,
+    max_steps: int = -1,
+    learning_rate: float = 5e-5,
+    warmup_ratio: float = 0.0,
+    seed: int = 42,
+) -> SentenceTransformersTrainConfig
+```
+
+| Parameter | Type | Default | Allowed values and meaning |
+| --- | --- | --- | --- |
+| `objective` | `Literal["mnrl", "mnrl_hard_negatives", "triplet"]` | `"mnrl"` | `mnrl` requires `query`, `positive`, and `>= 2` rows. `mnrl_hard_negatives` adds one nonempty `negative` per row and requires `>= 2` rows. `triplet` requires `query`, `positive`, `negative`, and `>= 1` row. |
+| `epochs` | `float` | `1.0` | Finite positive number. |
+| `batch_size` | `int` | `16` | Integer `>= 2`. |
+| `max_steps` | `int` | `-1` | `-1` to follow `epochs`, or a positive integer override. |
+| `learning_rate` | `float` | `5e-5` | Finite positive number. |
+| `warmup_ratio` | `float` | `0.0` | Finite number in `[0.0, 1.0]`. |
+| `seed` | `int` | `42` | Nonnegative integer. |
+
+Unknown fields and invalid values raise Pydantic `ValidationError`.
+
+### `ModelExport`
+
+```python
+ModelExport(path: Path) -> ModelExport
+```
+
+Import from `mivern_forge.adapters.base`.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | `Path` | Required | When returned by a step, a closed directory strictly inside the current task work directory. When received by a downstream callable, the verified payload tree. |
+
+The model codec rejects empty, oversized, symlinked, or outside directories with `ValueError`.
+
+## Task context (`mivern_forge.adapters.base`)
+
+Import `current_task_context` from `mivern_forge.adapters.base` inside a step callable or adapter method to access the running task's scratch directory, logging, and cooperative cancellation check.
+
+```python
+current_task_context() -> TaskContext
+```
+
+Raises `ValueError("This adapter operation must run inside a Forge task")` if called outside an executing Forge task.
+
+| Member | Type / Signature | Meaning |
+| --- | --- | --- |
+| `workdir` | `Path` | Private working directory for the current attempt (`<workspace>/work/<attempt-id>/`). |
+| `log` | `(message: str) -> None` | Records a task log message (stored in local SQLite, or published as a bounded log record on hosted workers). |
+| `check_cancelled` | `() -> None` | Raises `PipelineCancelled` when a cancellation is recorded for the run. |
+
+Callables that produce a `ModelExport` or `TableExport` create a child directory under `current_task_context().workdir` and return the annotated export:
+
+```python
+from mivern_forge.adapters.base import ModelExport, current_task_context
+
+
+def export_model() -> ModelExport:
+    context = current_task_context()
+    context.check_cancelled()
+    output_dir = context.workdir / "export"
+    output_dir.mkdir()
+    (output_dir / "config.json").write_text('{"dim": 384}', encoding="utf-8")
+    context.log("Exported model files")
+    return ModelExport(output_dir)
+```
+
+## Execution adapters (`mivern_forge.adapters.execution`)
+
+Import `ExecutionAdapter`, `LocalExecutor`, `ModalExecutor`, and `ConfiguredModalExecutor` from `mivern_forge.adapters.execution`.
+
+### `ExecutionAdapter`
+
+```python
+ExecutionAdapter()
+```
+
+Abstract base class for graph executors.
+
+| Method | Signature | Behavior and errors |
+| --- | --- | --- |
+| `plan` | `(pipeline: Pipeline, *, workspace: str \| Path) -> CompiledPlan` | Defaults to local compilation. Subclasses may override it for remote planning. |
+| `run` | `(pipeline: Pipeline, *, workspace: str \| Path, run_id: str \| None, resume: bool) -> PipelineResult` | Abstract method that executes the pipeline and returns a `PipelineResult`. Custom exceptions propagate. |
+
+### `LocalExecutor`
+
+```python
+LocalExecutor(concurrency: int = 1) -> LocalExecutor
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `concurrency` | `int` | `1` | Maximum concurrent ready steps. Must be an exact integer from `1` through `64`. |
+
+Returns a `LocalExecutor` instance. Raises `ValueError("Local concurrency must be an integer between 1 and 64")` for invalid values. Inherits `ExecutionAdapter.plan` and implements `ExecutionAdapter.run` with the local workspace runner.
+
+### `ModalExecutor`
+
+```python
+ModalExecutor(
+    client: ModalPipelineClient,
+    *,
+    base_dir: str,
+    run_id: str | None = None,
+) -> ModalExecutor
+```
+
+Requires the `modal` extra. Runs an exported pipeline document on a mounted Modal worker through separate plan, execute, and verify phases. Rejects `resume=True` with `ValueError` and returns `RemoteArtifactValue` outputs. See [Modal configuration](../forge-modal-configuration.md) for hosted setup and admission rules.
+
+### `ConfiguredModalExecutor`
+
+```python
+ConfiguredModalExecutor(
+    profile: ModalProfile,
+    *,
+    deadline: datetime,
+) -> ConfiguredModalExecutor
+```
+
+Requires the `modal` extra. Built-in Modal profile executor used by YAML `executor.profile` declarations. Call `authorize_launch(pipeline, run_id=...)` before planning or running a fresh hosted phase, and inspect `planned_run_id` after planning. See [Modal configuration](../forge-modal-configuration.md) for full profile fields and reattach rules.

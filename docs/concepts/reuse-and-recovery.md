@@ -1,0 +1,104 @@
+# Reuse and recovery
+
+Forge separates cross-run artifact sharing (`cache`) from retry permission (`replay_safe`), and requires explicit confirmation before resuming a failed or cancelled local run.
+
+## Shared caching with `cache`
+
+The `cache` setting controls whether a step reads from and writes to the workspace's shared cache across different run IDs:
+
+- `cache="reuse"` looks up verified outputs by `task_key` across runs in the same workspace and publishes new verified outputs into the shared cache.
+- `cache="never"` skips shared cache lookup and publication. Forge still reuses an already verified output that the current `run_id` owns under either policy.
+- `cache=None` (the default on `Step`) inherits the operation's default policy.
+
+Default `cache` policies by operation type:
+
+| Operation type | Default `cache` |
+| --- | --- |
+| Plain Python callable | `never` |
+| `PandasAdapter` methods | `reuse` |
+| `ParquetAdapter` methods | `reuse` |
+| `SentenceTransformersAdapter` methods | `never` |
+| Generated dataset describe and validate steps | `reuse` |
+
+If a cached artifact on disk fails verification, Forge invalidates that shared cache entry and runs a fresh attempt when replay rules allow it.
+
+## Replay safety with `replay_safe`
+
+`replay_safe` controls whether Forge may execute a fresh attempt for a step after an owned attempt with the same `task_key` failed, stopped on cancellation or interruption, or left corrupt outputs.
+
+Default `replay_safe` policies by operation type:
+
+| Operation type | Default `replay_safe` |
+| --- | --- |
+| Plain Python callable | `False` |
+| `PandasAdapter` methods | `True` |
+| `ParquetAdapter` methods | `True` |
+| `SentenceTransformersAdapter` methods | `False` |
+
+A plain callable step can opt in with `replay_safe=True`. For adapter methods, Forge combines the adapter's default and the step's setting with logical OR, so an adapter that declares `replay_safe=True` stays replay-safe even if the step leaves `replay_safe=False`. Registered operations always use their own declared `replay_safe` policy.
+
+`cache` and `replay_safe` are independent. Setting `cache="reuse"` does not permit replay after a failed attempt, and setting `replay_safe=True` does not enable cross-run shared caching.
+
+## What happens on a failed step
+
+When a step fails on a local run, Forge records the run as `failed` in `control.sqlite` and propagates the exception.
+
+If you run the same workspace and `run_id` again without `resume=True` or `--resume`, Forge refuses to continue and raises:
+
+```text
+Run needs an explicit pipeline resume
+```
+
+When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks the existing local state:
+
+- If the workspace has no `control.sqlite` state file at all, Forge raises `Cannot resume a run without existing local state`.
+- If the workspace exists and has `control.sqlite`, but has no run with that ID, Forge raises `Unknown pipeline run: <id>`.
+- If the plan changed under that `run_id`, Forge raises `Run ID already belongs to a different semantic plan; use a new run ID`.
+- For each step that already had an owned attempt, Forge first checks whether that attempt's recorded outputs exist and pass verification.
+- If no verified output exists and `replay_safe` is `False`, Forge stops before checking the shared cache and raises:
+
+```text
+No verified output/checkpoint; operation does not permit replay
+```
+
+Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. To recover from a failed non-replay-safe step, use a new `run_id` in the same workspace. (If you also set `replay_safe=True` on a callable step, that changes its `plan_key`, which also requires a new `run_id`.) Under the new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
+
+If `replay_safe` is `True`, Forge can reuse a verified shared cache hit (when `cache="reuse"`) or create a fresh attempt.
+
+## Interrupting a run with Ctrl-C
+
+Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and the interrupted task stay `running` in `control.sqlite`. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
+
+## Reattaching to a completed run
+
+Reattaching to a `succeeded` local run does not require `resume=True` or `--resume`. Call `pipeline.run(workspace, run_id=...)` or `forge run` with the same workspace, `run_id`, and semantic plan. Forge checks every owned output on disk and reuses the outputs that verify. If verification fails (for example, after a payload file is corrupted or deleted), Forge can use the shared cache or replay the step when policy allows. Otherwise Forge rejects the reattach.
+
+## Cancellation and current limits
+
+Forge has no public API to request local cancellation. There is no `forge cancel` CLI command, no special `SIGINT` cancellation handler in the CLI, and no public `Pipeline.cancel()` method.
+
+When a cancellation is recorded, local cancellation is cooperative:
+
+- Forge checks for cancellation at step boundaries, and step code that calls `current_task_context().check_cancelled()` stops at those checks.
+- `SentenceTransformersAdapter` checks for cancellation around dataset scans, model staging, and the optimizer call, without forcibly interrupting an in-progress optimizer step.
+- When a local run observes cancellation, it records status `cancelled` and returns any earlier verified step outputs.
+- On the command line, a cancelled local run exits with code `0` and prints JSON with `"status": "cancelled"`. Callers must inspect `status` rather than relying on the exit code alone.
+
+## Hosted Modal reattach and recovery
+
+Built-in Modal execution works differently from local recovery because the worker discards its SQLite state after a phase finishes:
+
+- Modal rejects `resume=True` and `--resume` with `ValueError`.
+- Changing the pipeline declaration, even only the pipeline `name`, changes the hosted job identity and can select a fresh hosted job.
+- Changing only the `deadline` for an existing selection fails validation and rejects the request.
+- To reattach, keep the original pipeline declaration, absolute `deadline`, local workspace (`<workspace>/modal/<job-id>/`), and `run_id`.
+- Phases the run already owns reattach without `--allow-modal`, including after the deadline expires, and reattaching to a recorded verification receipt can return previously verified references without rereading payload bodies.
+- A phase that still needs a launch requires `--allow-modal` and a `deadline` in the future.
+- Forge refuses to launch an automatic replacement for a submitted job that lacks terminal evidence.
+
+## Related pages
+
+- [Identity](identity.md)
+- [Artifacts](artifacts.md)
+- [CLI reference](../reference/cli.md)
+- [Limits](../reference/limits.md)

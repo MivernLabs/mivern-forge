@@ -1,8 +1,13 @@
 # Forge documentation
 
-Start with the [package README](../README.md) for installation and a complete
-Python/YAML pipeline. Commands in these guides use the package checkout as their
-working directory unless stated otherwise.
+New to Forge? Start with the [introduction](getting-started/introduction.md), then
+follow [installation](getting-started/installation.md) and the quickstarts. The
+[concepts](concepts/pipelines-steps-runs.md) explain how runs, reuse and recovery work,
+and the [reference](reference/python-api.md) lists every class, YAML field and CLI flag.
+
+The guides below describe Forge's design and contracts in more depth. Commands in
+these guides use the package checkout as their working directory unless stated
+otherwise.
 
 ## Use Forge
 

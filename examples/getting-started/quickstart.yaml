@@ -1,0 +1,14 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: quickstart
+steps:
+  sum:
+    operation: {python: ./quickstart_steps.py:add}
+    inputs: {left: 2, right: 3}
+    cache: reuse
+    replay_safe: true
+  doubled:
+    operation: {python: ./quickstart_steps.py:double}
+    inputs: {value: step://sum/result}
+    cache: reuse
+    replay_safe: true
