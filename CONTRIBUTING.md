@@ -48,7 +48,8 @@ Keep those integrations visible to the type checker.
 
 `website/` builds a local Docusaurus site from this package's Markdown. Run
 `npm ci` and `npm run build` there after changing docs. The build fails on a
-broken link. The [website folder](website/) has the details.
+broken link. The `docs` job in CI runs the same build. The [website folder](website/)
+has the details.
 
 ## Distribution acceptance
 
