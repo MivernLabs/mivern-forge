@@ -1,0 +1,7 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: modal-sum
+steps:
+  sum:
+    operation: {python: ./summarize.py:total}
+    inputs: {values: [2, 3, 5]}

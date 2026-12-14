@@ -5,11 +5,26 @@ follow [installation](getting-started/installation.md) and the quickstarts. The
 [concepts](concepts/pipelines-steps-runs.md) explain how runs, reuse and recovery work,
 and the [reference](reference/python-api.md) lists every class, YAML field and CLI flag.
 
-The guides below describe Forge's design and contracts in more depth. Commands in
-these guides use the package checkout as their working directory unless stated
-otherwise.
+## How-to guides
 
-## Use Forge
+Each guide solves one task and runs from the files in `examples/how-to/`.
+To train with your own code, publish the model files from a step and score them in
+another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) does.
+
+- [Publish files from a step](how-to/publish-step-files.md)
+- [Run independent steps in parallel](how-to/run-parallel-steps.md)
+- [Bind a dataset to a consumer](how-to/bind-a-dataset.md)
+- [Resume a failed or interrupted local run](how-to/resume-a-run.md)
+- [Inspect a run and its artifacts](how-to/inspect-a-run.md)
+- [Wrap a library in an adapter](how-to/wrap-a-library.md)
+- [Run a pipeline on Modal](how-to/run-on-modal.md)
+
+## Internals
+
+These guides predate the user docs above. They record Forge's design, contracts and
+validation history in more depth, and some describe modules that the reference does not
+list. Prefer the user docs when the two differ. Commands in these guides use the package
+checkout as their working directory unless stated otherwise.
 
 - [Standalone installation and complete examples](forge-standalone.md): install a
   distribution in a separate project and run without application dependencies.
@@ -17,21 +32,20 @@ otherwise.
   parallel branches and the YAML interface.
 - [Dataset bindings](forge-dataset-bindings.md): fields, splits, consumer-side
   preparation, runtime metadata and bounded sharded input access.
-- [Modal configuration](forge-modal-configuration.md): whole-pipeline CPU placement,
-  mounted storage, explicit launch authority and ownership after disconnection.
-
-## Extend and integrate
-
 - [Learning bindings](forge-learning.md): independent model, recipe and evaluation
   resources, training provenance and explicit metric coverage.
+- [Fit and evaluate a custom model](forge-custom-learning.md): a runnable example of
+  the learning bindings with a custom trainer and evaluator.
+- [Modal configuration](forge-modal-configuration.md): whole-pipeline CPU placement,
+  mounted storage, explicit launch authority and ownership after disconnection.
+- [Modal adapter internals](forge-modal.md): transport boundaries, provider journals,
+  worker receipts and the limits of stop and persistence evidence.
+- [Mounted pipeline hosting](forge-provider-pipelines.md): plan, execute and verify
+  inside a mounted worker, with exact preparation and output evidence.
 - [Typed invocations](forge-invocations.md): submission ownership, reconciliation,
   cancellation, logs and the explicitly driven local provider.
 - [Registered operation tasks](forge-operation-tasks.md): the lower-level typed
   bridge between operations and invocation providers.
-- [Mounted pipeline hosting](forge-provider-pipelines.md): plan, execute and verify
-  inside a mounted worker, with exact preparation and output evidence.
-- [Modal adapter internals](forge-modal.md): transport boundaries, provider journals,
-  worker receipts and the limits of stop and persistence evidence.
 
 ## Examples
 

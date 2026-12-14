@@ -1,0 +1,11 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: configured-average
+adapters:
+  averages:
+    python: ./averages.py:Averages
+    config: {digits: 2}
+steps:
+  mean:
+    operation: averages.mean
+    inputs: {values: [1, 1, 5]}

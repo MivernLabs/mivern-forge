@@ -1,0 +1,21 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: bind-text
+adapters:
+  tables: {type: pandas}
+steps:
+  source:
+    operation: tables.read_csv
+    inputs: {path: text.csv}
+  counts:
+    operation: {python: ./dataset_steps.py:count_by_split}
+    inputs:
+      dataset:
+        from: step://source/result
+        prepare:
+          - operation: {python: ./dataset_steps.py:clean_text}
+        fields: {text: sentence, split: partition, group: family}
+        requirement:
+          roles: {text: {kind: text}}
+          required_splits: [train, test]
+          disjoint_groups: true

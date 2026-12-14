@@ -1,0 +1,4 @@
+sentence,partition,family
+  alpha,train,a
+beta  ,test,b
+ gamma ,train,c

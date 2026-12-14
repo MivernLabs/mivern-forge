@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 EXAMPLES = ROOT / "examples"
-QUOTED_EXAMPLES = EXAMPLES / "getting-started"
+QUOTED_EXAMPLES = (EXAMPLES / "getting-started", EXAMPLES / "how-to")
 EXCERPT_SUFFIX = " (excerpt)"
 FENCE = re.compile(r"^ {0,3}(?P<marker>`{3,})(?P<info>.*)$")
 TITLE = re.compile(r"""title=(?P<quote>["'])(?P<value>.*?)(?P=quote)""")
@@ -84,14 +84,19 @@ def test_doc_fences_are_well_formed() -> None:
     assert ERRORS == []
 
 
-def test_every_getting_started_example_is_quoted() -> None:
+@pytest.mark.parametrize("directory", QUOTED_EXAMPLES, ids=lambda path: path.name)
+def test_every_user_doc_example_is_quoted(directory: Path) -> None:
     quoted = {block.source for block in BLOCKS}
     examples = {
         path.relative_to(ROOT).as_posix()
-        for path in QUOTED_EXAMPLES.iterdir()
+        for path in directory.rglob("*")
         if path.suffix in {".py", ".yaml"}
+        and not any(
+            part in {"__pycache__", ".forge"} or part.endswith("-runs")
+            for part in path.relative_to(directory).parts
+        )
     }
-    assert examples, "No getting-started examples found"
+    assert examples, f"No examples found in {directory.relative_to(ROOT)}"
     assert examples <= quoted, f"Docs never quote: {sorted(examples - quoted)}"
 
 

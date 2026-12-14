@@ -1,0 +1,18 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: parallel-counts
+executor: {type: local, concurrency: 2}
+steps:
+  ready:
+    operation: {python: ./branches.py:prepare}
+  words:
+    operation: {python: ./branches.py:count_words}
+    inputs: {text: Forge runs steps}
+    needs: [ready]
+  letters:
+    operation: {python: ./branches.py:count_letters}
+    inputs: {text: Forge runs steps}
+    needs: [ready]
+  summary:
+    operation: {python: ./branches.py:summarize}
+    inputs: {words: step://words/result, letters: step://letters/result}

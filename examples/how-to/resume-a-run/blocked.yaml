@@ -1,0 +1,11 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: blocked-locally
+steps:
+  prepare:
+    operation: {python: ./recovery.py:prepare}
+  double:
+    operation: {python: ./recovery.py:double}
+    inputs: {value: step://prepare/result}
+    cache: never
+    replay_safe: false

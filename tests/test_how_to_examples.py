@@ -1,0 +1,572 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+from tempfile import mkdtemp
+
+import pandas as pd
+import pytest
+from forge_number_fixture import fixture_registry
+from pydantic import BaseModel
+
+from mivern_forge import Pipeline, Step
+from mivern_forge.pipeline.artifacts import ArtifactDraft
+from mivern_forge.pipeline.operations import TaskContext
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+FORGE_SCRIPT = Path(sys.executable).with_name("forge")
+FORGE = (str(FORGE_SCRIPT),) if FORGE_SCRIPT.is_file() else (sys.executable, "-m", "mivern_forge")
+SUBPROCESS_GUARD = """
+import signal
+import sys
+
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
+def guard(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo", "socket.gethostbyname",
+                 "socket.gethostbyaddr", "socket.getnameinfo", "socket.sendto"}:
+        raise AssertionError(f"Offline example attempted network access: {event}")
+
+sys.addaudithook(guard)
+"""
+
+
+@pytest.fixture
+def example(tmp_path: Path) -> Callable[[str], Path]:
+    guard = tmp_path / "sitecustomize.py"
+    guard.write_text(SUBPROCESS_GUARD, encoding="utf-8")
+
+    def copy(slug: str) -> Path:
+        return shutil.copytree(
+            EXAMPLES / slug,
+            tmp_path / Path(slug).name,
+            ignore=shutil.ignore_patterns("__pycache__", ".forge", "*-runs", "shards", "ready.txt"),
+        )
+
+    return copy
+
+
+def run(folder: Path, *command: str, expected_exit: int = 0) -> subprocess.CompletedProcess[str]:
+    pythonpath = str(folder.parent)
+    if existing := os.environ.get("PYTHONPATH"):
+        pythonpath += os.pathsep + existing
+    env = {**os.environ, "PYTHONPATH": pythonpath, "PYTHONDONTWRITEBYTECODE": "1"}
+    completed = subprocess.run(
+        command, cwd=folder, env=env, capture_output=True, text=True, timeout=30
+    )
+    assert completed.returncode == expected_exit, (completed.stdout, completed.stderr)
+    return completed
+
+
+def output_root(folder: Path, workspace: str | Path, stdout: str, step: str) -> Path:
+    data = json.loads(stdout)
+    assert data["status"] == "succeeded"
+    output = data["outputs"][step]["result"]
+    return folder / workspace / "artifacts" / str(output["path"])
+
+
+def json_output(folder: Path, workspace: str | Path, stdout: str, step: str) -> object:
+    root = output_root(folder, workspace, stdout, step)
+    return json.loads((root / "payload" / "value.json").read_bytes())
+
+
+def test_publish_model(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/publish-step-files")
+    result = run(folder, sys.executable, "publish.py")
+    assert result.stdout.splitlines() == ["model", "weight=3"]
+    assert result.stderr == ""
+    (model_root,) = (folder / "model-runs/artifacts/attempts").glob("*/result")
+    manifest = json.loads((model_root / "artifact.json").read_bytes())
+    assert manifest["contract"] == "mivern.forge.model/v1"
+    assert [file["path"] for file in manifest["payloads"]] == ["weights.txt"]
+    with closing(sqlite3.connect(folder / "model-runs/control.sqlite")) as database:
+        (event,) = database.execute("SELECT step, detail FROM events WHERE event='log'").fetchall()
+    assert event == ("model", "Prepared the model export")
+
+
+def test_reject_empty_model_and_missing_task_context(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/publish-step-files")
+    empty = run(folder, sys.executable, "publish.py", "--empty", expected_exit=1)
+    assert empty.stderr.splitlines()[-1] == "ValueError: Model export is empty"
+    assert not list((folder / "model-runs/artifacts").glob("attempts/*/result/artifact.json"))
+    direct = run(
+        folder,
+        sys.executable,
+        "-c",
+        "from publish import export_model; export_model()",
+        expected_exit=1,
+    )
+    assert direct.stderr.splitlines()[-1] == (
+        "ValueError: This adapter operation must run inside a Forge task"
+    )
+
+
+def test_reject_export_of_task_workdir(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/publish-step-files")
+    script = folder / "publish.py"
+    source = script.read_text(encoding="utf-8")
+    script.write_text(
+        source.replace("return ModelExport(export)", "return ModelExport(context.workdir)"),
+        encoding="utf-8",
+    )
+    result = run(folder, sys.executable, script.name, expected_exit=1)
+    assert result.stdout == ""
+    assert result.stderr.splitlines()[-1] == (
+        "ValueError: Model export must be a private directory under the task workdir"
+    )
+    assert not list((folder / "model-runs/artifacts").glob("attempts/*/result/artifact.json"))
+
+
+def test_parallel_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-parallel-steps")
+    python = run(folder, sys.executable, "branches.py")
+    assert python.stdout == "{'letters': 14, 'words': 3}\n"
+    planned = run(folder, *FORGE, "plan", "branches.yaml", "--workspace", "yaml-runs")
+    steps = json.loads(planned.stdout)["steps"]
+    assert steps["words"]["needs"] == steps["letters"]["needs"] == ["ready"]
+    assert steps["summary"]["needs"] == ["letters", "words"]
+    assert steps["summary"]["inputs"] == {
+        "words": "step://words/result",
+        "letters": "step://letters/result",
+    }
+    yaml = run(folder, *FORGE, "run", "branches.yaml", "--workspace", "yaml-runs")
+    assert json_output(folder, "yaml-runs", yaml.stdout, "summary") == {"words": 3, "letters": 14}
+
+
+def test_ready_branches_overlap(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-parallel-steps")
+    pipeline_file = folder / "branches.py"
+    source = pipeline_file.read_text(encoding="utf-8")
+    # Both ready branches must be live before either one can finish.
+    source = "from threading import Barrier\n\n" + source.replace(
+        "def prepare()", "rendezvous = Barrier(2, timeout=5)\n\n\ndef prepare()", 1
+    )
+    for name in ("count_words", "count_letters"):
+        signature = f"def {name}(text: str) -> int:\n"
+        source = source.replace(signature, f"{signature}    rendezvous.wait()\n", 1)
+    assert source.count("rendezvous.wait()") == 2
+    pipeline_file.write_text(source, encoding="utf-8")
+    python = run(folder, sys.executable, "branches.py")
+    assert python.stdout == "{'letters': 14, 'words': 3}\n"
+    result = run(folder, *FORGE, "run", "branches.yaml", "--workspace", "yaml-runs")
+    assert json_output(folder, "yaml-runs", result.stdout, "summary") == {"words": 3, "letters": 14}
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "error"),
+    [
+        (
+            "concurrency: 2",
+            "concurrency: 65",
+            "Local concurrency must be an integer between 1 and 64",
+        ),
+        (
+            "step://words/result",
+            "step://words/unknown",
+            "Unknown step output: step://words/unknown",
+        ),
+        ("needs: [ready]", "needs: [summary]", "Pipeline has a dependency cycle"),
+    ],
+)
+def test_invalid_parallel_graph(
+    example: Callable[[str], Path], original: str, replacement: str, error: str
+) -> None:
+    folder = example("how-to/run-parallel-steps")
+    config = folder / "branches.yaml"
+    source = config.read_text(encoding="utf-8")
+    config.write_text(source.replace(original, replacement, 1), encoding="utf-8")
+    invalid = run(folder, *FORGE, "plan", config.name, expected_exit=1)
+    assert invalid.stderr == f"forge: {error}\n"
+    assert invalid.stdout == ""
+
+
+def test_parallel_concurrency_below_one(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-parallel-steps")
+    config = folder / "branches.yaml"
+    source = config.read_text(encoding="utf-8")
+    config.write_text(source.replace("concurrency: 2", "concurrency: 0"), encoding="utf-8")
+    invalid = run(folder, *FORGE, "plan", config.name, expected_exit=1)
+    assert invalid.stderr.startswith("forge: 1 validation error for")
+    assert "\nexecutor.concurrency\n" in invalid.stderr
+    assert "Input should be greater than or equal to 1" in invalid.stderr
+    assert invalid.stdout == ""
+
+
+def test_parallel_missing_letters_argument(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-parallel-steps")
+    config = folder / "branches.yaml"
+    source = config.read_text(encoding="utf-8")
+    config.write_text(source.replace(", letters: step://letters/result", ""), encoding="utf-8")
+    invalid = run(folder, *FORGE, "plan", config.name, expected_exit=1)
+    assert invalid.stderr.startswith("Traceback (most recent call last):\n")
+    assert invalid.stderr.endswith("TypeError: missing a required argument: 'letters'\n")
+    assert invalid.stdout == ""
+
+
+def assert_prepared_sentences(workspace: Path) -> None:
+    with closing(sqlite3.connect(workspace / "control.sqlite")) as database:
+        prepared_task = database.execute(
+            "SELECT status, outputs_json FROM tasks WHERE name='counts.dataset.prepare.0'"
+        ).fetchone()
+    assert prepared_task is not None
+    status, outputs = prepared_task
+    assert status == "succeeded"
+    prepared = workspace / "artifacts" / json.loads(outputs)["result"]["path"]
+    frame = pd.read_parquet(prepared / "payload" / "data.parquet")
+    assert frame["sentence"].tolist() == ["alpha", "beta", "gamma"]
+
+
+def test_bind_csv(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/bind-a-dataset")
+    expected = {"test": 1, "train": 2}
+    assert json.loads(run(folder, sys.executable, "bind.py").stdout) == expected
+    assert_prepared_sentences(folder / "binding-runs")
+    yaml = run(folder, *FORGE, "run", "bind.yaml", "--workspace", "yaml-runs")
+    assert json_output(folder, "yaml-runs", yaml.stdout, "counts") == expected
+    assert_prepared_sentences(folder / "yaml-runs")
+    evidence_root = output_root(folder, "yaml-runs", yaml.stdout, "counts")
+    evidence = json.loads((evidence_root / "artifact.json").read_bytes())["provenance"]
+    assert evidence["mivern.forge.input_checks/v1"]["dataset"]["reports"][0]["checked_rows"] == 3
+
+
+def test_bind_shards_in_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/bind-a-dataset")
+    caller = folder.with_name("parquet-caller")
+    caller.mkdir()
+    sharded = run(caller, sys.executable, str(folder / "sharded.py"))
+    contract, counts = sharded.stdout.splitlines()
+    assert contract == "mivern.forge.table/v1"
+    assert json.loads(counts) == {"test": 1, "train": 2}
+    assert not (caller / "shards").exists()
+    shards = sorted((folder / "shards").glob("*.parquet"))
+    assert len(shards) == 2
+    pins: list[dict[str, str | int]] = []
+    for path in shards:
+        data = path.read_bytes()
+        pins.append(
+            {
+                "path": path.relative_to(folder).as_posix(),
+                "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+    (folder / "sharded.yaml").write_text(
+        f"""\
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: bind-shards
+adapters:
+  tables: {{type: parquet}}
+steps:
+  source:
+    operation: tables.read_shards
+    inputs: {json.dumps({"files": pins})}
+  counts:
+    operation: {{python: ./dataset_steps.py:count_by_split}}
+    inputs:
+      dataset:
+        from: step://source/result
+        fields: {{text: sentence, split: partition, group: family}}
+        requirement:
+          roles: {{text: {{kind: text}}}}
+          required_splits: [train, test]
+          disjoint_groups: true
+""",
+        encoding="utf-8",
+    )
+    yaml = run(folder, *FORGE, "run", "sharded.yaml", "--workspace", "shard-yaml-runs")
+    assert json.loads(yaml.stdout)["outputs"]["source"]["result"]["contract"] == contract
+    assert json_output(folder, "shard-yaml-runs", yaml.stdout, "counts") == {"test": 1, "train": 2}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "error"),
+    [
+        ("beta  ,test,b", "beta  ,train,b", "Dataset is missing required splits: test"),
+        ("beta  ,test,b", "beta  ,test,a", "Dataset group occurs in multiple splits"),
+        ("  alpha,train,a", "   ,train,a", "Invalid dataset role 'text' at row 1"),
+    ],
+)
+def test_dataset_validation_blocks_consumer(
+    example: Callable[[str], Path], old: str, new: str, error: str
+) -> None:
+    folder = example("how-to/bind-a-dataset")
+    csv = folder / "text.csv"
+    csv.write_text(csv.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    result = run(folder, *FORGE, "run", "bind.yaml", "--workspace", "yaml-runs", expected_exit=1)
+    assert result.stderr == f"forge: {error}\n"
+    assert result.stdout == ""
+    with closing(sqlite3.connect(folder / "yaml-runs/control.sqlite")) as database:
+        (task,) = database.execute("SELECT status FROM tasks WHERE name='counts'").fetchone()
+    assert task == "pending"
+
+
+def test_train_and_evaluate(example: Callable[[str], Path]) -> None:
+    folder = example("learning/custom-fit")
+    result = run(folder, sys.executable, "fit.py")
+    report = json.loads(result.stdout)
+    assert report["values"] == [
+        {
+            "metric": "mae",
+            "scope": "all",
+            "value": 1.0,
+            "coverage": {"expected": 2, "observed": 2, "status": "evaluated", "reason": None},
+        }
+    ]
+    assert report["model"]["contract"] == "example.constant_model/v1"
+    (model_root,) = (folder / "fit-runs/artifacts/attempts").glob("*/model")
+    assert (model_root / "payload" / "prediction.txt").read_text(encoding="utf-8") == "2.0\n"
+    manifest = json.loads((model_root / "artifact.json").read_bytes())
+    provenance = manifest["provenance"]["mivern.forge.training/v1"]
+    assert provenance["recipe_snapshot"]["config"] == {"fraction": 0.5}
+    (report_path,) = (folder / "fit-runs/artifacts/attempts").glob("*/report/payload/report.json")
+    assert json.loads(report_path.read_bytes()) == report
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "error"),
+    [
+        ("initial.txt", "0", "1", "Local input digest mismatch: initialization"),
+        (
+            "protocol.yaml",
+            "[all]",
+            "[all, extra]",
+            "Report requires exactly every declared metric/scope pair",
+        ),
+    ],
+)
+def test_learning_rejects_incompatible_resources_or_report(
+    example: Callable[[str], Path], file: str, old: str, new: str, error: str
+) -> None:
+    folder = example("learning/custom-fit")
+    target = folder / file
+    target.write_text(target.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    invalid = run(folder, sys.executable, "fit.py", expected_exit=1)
+    assert error in invalid.stderr
+    assert invalid.stdout == ""
+    assert not list((folder / "fit-runs/artifacts/attempts").glob("*/report"))
+
+
+def test_resume_failed_run(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/resume-a-run")
+    command = (*FORGE, "run", "retry.yaml", "--workspace", "retry-runs", "--run-id", "first")
+    missing = run(folder, *command, "--resume", expected_exit=1)
+    assert missing.stderr == "forge: Cannot resume a run without existing local state\n"
+    first = run(folder, *command, expected_exit=1)
+    assert first.stderr.splitlines() == ["Preparing input", "forge: Waiting for ready.txt"]
+    (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
+    explicit = run(folder, *command, expected_exit=1)
+    assert explicit.stderr == "forge: Run needs an explicit pipeline resume\n"
+    resumed = run(folder, *command, "--resume")
+    assert resumed.stderr == "Doubling input\n"
+    assert json_output(folder, "retry-runs", resumed.stdout, "double") == 12
+    reattached = run(folder, *command)
+    assert reattached.stdout == resumed.stdout
+    assert reattached.stderr == ""
+
+    config = folder / "retry.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("cache: never", "cache: reuse"),
+        encoding="utf-8",
+    )
+    changed = run(folder, *command, "--resume", expected_exit=1)
+    assert changed.stderr == (
+        "forge: Run ID already belongs to a different semantic plan; use a new run ID\n"
+    )
+
+
+def test_resume_refuses_unsafe_replay(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/resume-a-run")
+    command = (*FORGE, "run", "blocked.yaml", "--workspace", "blocked-runs")
+    assert (
+        "forge: Waiting for ready.txt"
+        in run(folder, *command, "--run-id", "first", expected_exit=1).stderr
+    )
+    (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
+    blocked = run(folder, *command, "--run-id", "first", "--resume", expected_exit=1)
+    assert (
+        blocked.stderr == "forge: No verified output/checkpoint; operation does not permit replay\n"
+    )
+    new_run = run(folder, *command, "--run-id", "second")
+    assert new_run.stderr.splitlines() == ["Preparing input", "Doubling input"]
+    assert json_output(folder, "blocked-runs", new_run.stdout, "double") == 12
+
+
+def test_replay_after_sigint(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/resume-a-run")
+    readiness = folder / "ready.txt"
+    readiness.write_text("interrupt\n", encoding="utf-8")
+    command = (*FORGE, "run", "retry.yaml", "--workspace", "interrupt-runs", "--run-id", "first")
+    result = run(folder, *command, expected_exit=-signal.SIGINT)
+    assert result.stderr.splitlines()[-1] == "KeyboardInterrupt"
+    with closing(sqlite3.connect(folder / "interrupt-runs/control.sqlite")) as database:
+        assert database.execute("SELECT status FROM runs").fetchone() == ("running",)
+        assert database.execute("SELECT status FROM tasks WHERE name='double'").fetchone() == (
+            "running",
+        )
+    readiness.write_text("ready\n", encoding="utf-8")
+    replayed = run(folder, *command)
+    assert replayed.stderr == "Doubling input\n"
+    assert json_output(folder, "interrupt-runs", replayed.stdout, "double") == 12
+
+
+def test_modal_local_parity(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-on-modal")
+    local = ("local.yaml", "--workspace", "local-runs")
+    planned = run(folder, *FORGE, "plan", *local)
+    assert list(json.loads(planned.stdout)["steps"]) == ["sum"]
+    assert not (folder / "local-runs").exists()
+    result = run(folder, *FORGE, "run", *local)
+    assert json_output(folder, "local-runs", result.stdout, "sum") == 10
+
+
+@pytest.mark.parametrize("command", ["plan", "run"])
+def test_modal_requires_launch_authority(example: Callable[[str], Path], command: str) -> None:
+    folder = example("how-to/run-on-modal")
+    denied = run(
+        folder, *FORGE, command, "modal.yaml", "--workspace", "modal-runs", expected_exit=1
+    )
+    assert denied.stderr == (
+        "forge: Modal planning and execution launch remote workers. Pass --allow-modal "
+        "to authorize this exact YAML profile and absolute deadline.\n"
+    )
+    assert denied.stdout == ""
+    assert not (folder / "modal-runs").exists()
+
+
+def test_modal_refuses_resume(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-on-modal")
+    resume = run(
+        folder,
+        *FORGE,
+        "run",
+        "modal.yaml",
+        "--workspace",
+        "modal-runs",
+        "--resume",
+        expected_exit=1,
+    )
+    assert resume.stderr == "forge: Modal resume cannot restore discarded worker SQLite state\n"
+    assert resume.stdout == ""
+    assert not (folder / "modal-runs").exists()
+
+
+def test_inspect_python_and_cli_result(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/inspect-a-run")
+    python = run(folder, sys.executable, "inspect_run.py")
+    status, value, payload, result = python.stdout.splitlines()
+    assert (status, value, payload) == ("first succeeded", '{"rows": 3}', "payload")
+    cli = run(folder, *FORGE, "run", "inspect.yaml", "--workspace", "cli-runs", "--run-id", "first")
+    root = output_root(folder, "cli-runs", cli.stdout, "summary")
+    manifest = json.loads((root / "artifact.json").read_bytes())
+    assert manifest["contract"] == "mivern.forge.json/v1"
+    assert json_output(folder, "cli-runs", cli.stdout, "summary") == {"rows": 3}
+    assert json.loads(result)["outputs"]["summary"]["result"].keys() == (
+        json.loads(cli.stdout)["outputs"]["summary"]["result"].keys()
+    )
+    assert (folder / "cli-runs/control.sqlite").is_file()
+    assert (folder / "cli-runs/controller.lock").is_file()
+    assert (folder / "cli-runs/work" / root.parent.name).is_dir()
+
+
+def test_inspect_named_outputs_and_application_contract(tmp_path: Path) -> None:
+    # The result API is documented. The fixture registry supplies the custom operation.
+    registry = fixture_registry(lambda: None)
+    number = registry.require("example.number@1")
+
+    def produce_pair(context: TaskContext, arguments: BaseModel) -> dict[str, ArtifactDraft]:
+        draft = number.execute(context, arguments)["number"]
+        shutil.copytree(context.workdir / "number", context.workdir / "copy")
+        return {"number": draft, "copy": draft}
+
+    pair = replace(
+        number,
+        name="example.number_pair@1",
+        execute=produce_pair,
+        outputs={"number": number.outputs["number"], "copy": number.outputs["number"]},
+    )
+    step = Step("pair", pair, params={"value": 3})
+    result = Pipeline("inspect-pair", [step], registry=registry).run(tmp_path / "inspect-runs")
+    outputs = result[step]
+    assert set(outputs.outputs) == {"number", "copy"}
+    for alias in ("value", "path", "ref"):
+        with pytest.raises(ValueError) as error:
+            getattr(outputs, alias)
+        assert str(error.value) == "Select a named result for a multi-output operation"
+    artifact = outputs.outputs["number"]
+    assert artifact.ref.contract == "example.number/v1"
+    assert json.loads((artifact.path / "number.json").read_bytes()) == {"value": 3}
+    with pytest.raises(ValueError) as error:
+        _ = artifact.value
+    assert str(error.value) == "Use path/ref for an application-owned artifact contract"
+
+
+def test_artifact_reader_detects_corruption(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/inspect-a-run")
+    probe = """
+import sys
+from pathlib import Path
+
+from mivern_forge import Pipeline, Step
+from inspect_run import show_result, summarize
+
+step = Step("summary", summarize)
+result = Pipeline("inspect-output", [step], base_dir=Path.cwd()).run(sys.argv[1], run_id="first")
+(result[step].path / "value.json").write_text("0", encoding="utf-8")
+show_result(result)
+"""
+    for _ in range(2):
+        workspace = Path(mkdtemp(prefix="forge-tamper.", dir=folder.parent))
+        invalid = run(folder, sys.executable, "-c", probe, str(workspace), expected_exit=1)
+        assert invalid.stdout == "first succeeded\n"
+        assert "ValueError: Unverified artifact at attempts/" in invalid.stderr
+        assert invalid.stderr.endswith(": Artifact payload digest/size mismatch: value.json\n")
+        command = (*FORGE, "run", "inspect.yaml", "--workspace", str(workspace), "--run-id")
+        reattached = run(folder, *command, "first", expected_exit=1)
+        assert reattached.stdout == ""
+        assert reattached.stderr == (
+            "forge: No verified output/checkpoint; operation does not permit replay\n"
+        )
+        new_run = run(folder, *command, "second")
+        assert json_output(folder, workspace, new_run.stdout, "summary") == {"rows": 3}
+
+
+def test_wrap_library_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/wrap-a-library")
+    assert run(folder, sys.executable, "wrap.py").stdout == "2.33\n"
+    command = (*FORGE, "run", "wrap.yaml", "--workspace", "yaml-runs", "--run-id")
+    cli = run(folder, *command, "first")
+    assert json_output(folder, "yaml-runs", cli.stdout, "mean") == 2.33
+    first = json.loads(cli.stdout)
+    second = json.loads(run(folder, *command, "second").stdout)
+    assert (first["run_id"], second["run_id"]) == ("first", "second")
+    assert second["plan_key"] == first["plan_key"]
+    assert second["outputs"]["mean"]["result"] == first["outputs"]["mean"]["result"]
+    yaml = folder / "wrap.yaml"
+    source = yaml.read_text(encoding="utf-8")
+    yaml.write_text(source.replace("digits: 2", "digits: 1"), encoding="utf-8")
+    changed = run(folder, *command, "third")
+    changed_result = json.loads(changed.stdout)
+    assert changed_result["plan_key"] != first["plan_key"]
+    assert changed_result["outputs"]["mean"]["result"] != first["outputs"]["mean"]["result"]
+    assert json_output(folder, "yaml-runs", changed.stdout, "mean") == 2.3
+
+    yaml.write_text(source.replace("digits: 2", "digits: 9"), encoding="utf-8")
+    invalid = run(folder, *FORGE, "plan", "wrap.yaml", expected_exit=1)
+    assert invalid.stderr == "forge: digits must be an integer from 0 through 8\n"
+    assert invalid.stdout == ""
+    yaml.write_text(source.replace("[1, 1, 5]", "[]"), encoding="utf-8")
+    empty = run(folder, *FORGE, "run", "wrap.yaml", "--workspace", "empty-runs", expected_exit=1)
+    assert empty.stderr == "forge: mean requires at least one value\n"
+    assert empty.stdout == ""
