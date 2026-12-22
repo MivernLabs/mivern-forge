@@ -2,32 +2,74 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import sqlite3
-from collections.abc import Iterator
+import stat
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 from urllib.parse import quote
+
+from pydantic import JsonValue
 
 
 def now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+class ControllerBusy(ValueError):
+    pass
+
+
 @contextmanager
-def controller_lock(workspace: Path) -> Iterator[None]:
+def _active_marker(workspace: Path, *, write: bool = False) -> Iterator[TextIO]:
+    mode = os.O_WRONLY | os.O_CREAT if write else os.O_RDONLY
+    descriptor = os.open(workspace / "active-run", mode | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666)
+    with os.fdopen(descriptor, "w" if write else "r", encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("Workspace active-run marker must be an ordinary file")
+        yield stream
+
+
+@contextmanager
+def controller_lock(workspace: Path, *, run_id: str | None = None) -> Iterator[None]:
     workspace.mkdir(parents=True, exist_ok=True)
     # Keep the inode after unlock; unlinking it permits a second independent lock.
     with (workspace / "controller.lock").open("a+") as stream:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise ValueError("Another local controller owns this workspace") from error
-        try:
+            raise ControllerBusy("Another local controller owns this workspace") from error
+        if run_id is None:
             yield
-        finally:
-            fcntl.flock(stream, fcntl.LOCK_UN)
+            return
+        # The workspace lock owns updates to the name. Readers ignore the name
+        # until the exclusive lock is held, and never modify or unlink the file.
+        with _active_marker(workspace, write=True) as active:
+            active.write(run_id)
+            active.flush()
+            active.truncate()
+            fcntl.flock(active, fcntl.LOCK_EX)
+            yield
+
+
+def active_run_id(workspace: Path) -> str | None:
+    try:
+        with _active_marker(workspace) as active:
+            try:
+                fcntl.flock(active, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return active.read() or None
+    except FileNotFoundError:
+        return None
+    return None
+
+
+def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
+    row = db.execute("SELECT outputs_json FROM cache WHERE task_key=?", (task_key,)).fetchone()
+    return str(row[0]) if row else None
 
 
 class StateStore:
@@ -36,13 +78,17 @@ class StateStore:
         self.path = self.workspace / "control.sqlite"
 
     @contextmanager
-    def connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    def connection(
+        self, *, write: bool = False, snapshot: bool = False
+    ) -> Iterator[sqlite3.Connection]:
         if not self.path.is_file():
             raise ValueError("No local pipeline state exists in this workspace")
         uri = f"file:{quote(str(self.path))}?mode={'rw' if write else 'ro'}"
         db = sqlite3.connect(uri, uri=True, timeout=5)
         db.row_factory = sqlite3.Row
         try:
+            if snapshot:
+                db.execute("BEGIN")
             if db.execute("PRAGMA user_version").fetchone()[0] != 1:
                 raise ValueError("Unsupported pipeline state version")
             with db:
@@ -84,10 +130,25 @@ class StateStore:
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
                     step TEXT, event TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS run_details (
+                    run_id TEXT PRIMARY KEY, pipeline TEXT NOT NULL,
+                    source_json TEXT NOT NULL, details_json TEXT NOT NULL,
+                    FOREIGN KEY (run_id) REFERENCES runs (run_id)
+                );
                 PRAGMA user_version=1;
             """)
 
-    def register(self, run_id: str, plan_key: str, plan: dict[str, Any], steps: list[str]) -> None:
+    def register(
+        self,
+        run_id: str,
+        plan_key: str,
+        plan: dict[str, Any],
+        steps: list[str],
+        *,
+        pipeline: str,
+        source: Mapping[str, str] | None = None,
+        details: Mapping[str, JsonValue] | None = None,
+    ) -> None:
         with self.connection(write=True) as db:
             old = db.execute("SELECT plan_key FROM runs WHERE run_id=?", (run_id,)).fetchone()
             if old is not None and old[0] != plan_key:
@@ -97,6 +158,16 @@ class StateStore:
             db.execute(
                 "INSERT OR IGNORE INTO runs VALUES (?, ?, ?, 'pending', 0, ?)",
                 (run_id, plan_key, json.dumps(plan, sort_keys=True), now()),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO run_details (run_id,pipeline,source_json,details_json) "
+                "VALUES (?,?,?,?)",
+                (
+                    run_id,
+                    pipeline,
+                    json.dumps(dict(source or {}), sort_keys=True),
+                    json.dumps(dict(details or {}), sort_keys=True, allow_nan=False),
+                ),
             )
             db.executemany(
                 "INSERT OR IGNORE INTO tasks (run_id,name,status) VALUES (?,?,'pending')",
@@ -177,10 +248,8 @@ class StateStore:
 
     def cached(self, task_key: str) -> dict[str, Any] | None:
         with self.connection() as db:
-            row = db.execute(
-                "SELECT outputs_json FROM cache WHERE task_key=?", (task_key,)
-            ).fetchone()
-            return json.loads(row[0]) if row else None
+            outputs = cached_outputs(db, task_key)
+            return json.loads(outputs) if outputs is not None else None
 
     def invalidate(self, task_key: str) -> None:
         with self.connection(write=True) as db:
