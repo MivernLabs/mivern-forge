@@ -418,6 +418,7 @@ class Pipeline:
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
         self._execution_overridden = False
+        self._code_dependencies: tuple[Path, ...] = ()
 
     def to_document(self) -> dict[str, JsonValue]:
         """Export explicit code references/configuration without compiling or reading data."""
@@ -426,10 +427,26 @@ class Pipeline:
         return export_pipeline(self)
 
     def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
-        from mivern_forge.pipeline.declarations import step_document
+        from mivern_forge.pipeline.declarations import step_source
         from mivern_forge.pipeline.lowering import lower_steps
 
         steps = lower_steps(self.steps, inventory)
+        spec, registry = self._compile_steps(steps, inventory)
+        lowered = {step.name: step for step in steps}
+        spec._compute = {
+            step.name: ComputeSource(
+                step.compute.request(),
+                step_source(self, step, lowered[step.name], spec.steps[step.name].params),
+            )
+            for step in self.steps
+            if step.compute is not None
+        }
+        return spec, registry
+
+    def _compile_steps(
+        self, steps: Sequence[Step], inventory: SourceInventory
+    ) -> tuple[PipelineSpec, OperationRegistry]:
+        """Compile steps whose inputs are only artifacts, step outputs and plain values."""
         if not steps or len({step.name for step in steps}) != len(steps):
             raise ValueError("A pipeline requires uniquely named steps")
         if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", step.name) for step in steps):
@@ -519,11 +536,6 @@ class Pipeline:
         spec = PipelineSpec(
             apiVersion="mivern.pipeline/v1", kind="Pipeline", name=self.name, steps=specifications
         )
-        spec._compute = {
-            step.name: ComputeSource(step.compute.request(), step_document(self, step))
-            for step in self.steps
-            if step.compute is not None
-        }
         return spec, registry
 
     def plan(self, workspace: str | Path = ".forge") -> CompiledPlan:

@@ -134,11 +134,10 @@ def _show_compute(plan: CompiledPlan) -> None:
     for step in plan.steps:
         if step.compute is not None:
             request = step.compute.request
-            devices = (
-                f"{request.gpus_per_node} {request.device_type} GPU"
-                if request.gpus_per_node
-                else "CPU only"
-            )
+            count = request.gpus_per_node
+            devices = f"{count} {request.device_type} GPU{'s' if count > 1 else ''}"
+            if not count:
+                devices = "CPU only"
             print(
                 f"forge: {step.name} runs on this machine in its own process ({devices})",
                 file=sys.stderr,

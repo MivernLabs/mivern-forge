@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import IO
 
@@ -214,42 +214,43 @@ def test_stop_kills_the_group(tmp_path: Path) -> None:
         assert not live_group(job.group)
 
 
-def test_live_process_blocks_the_end_of_the_attempt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    launch = _launch(tmp_path, _command("pass"))
-    with pytest.raises(LiveProcessesError, match="live processes"):
-        with local_job(tmp_path, launch) as job:
-            job.start()
-            assert job.wait(_TIMEOUT) == 0
-            monkeypatch.setattr(compute_local, "live_group", lambda _: (1234,))
-
+def test_group_that_cannot_be_killed_leaves_no_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
     def deny(*_: object) -> None:
         raise PermissionError("The kernel denied the signal")
 
-    monkeypatch.setattr(os, "killpg", deny)
     with subprocess.Popen(_command("pass"), start_new_session=True) as leader:
+        monkeypatch.setattr(compute_local, "live_group", lambda _: (leader.pid,))
+        monkeypatch.setattr(os, "killpg", deny)
         with pytest.raises(LiveProcessesError, match="Cannot confirm"):
             compute_local._drain_group(leader)
 
 
-def test_hung_wrapper_is_killed_and_its_trainer_recovered(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("listing", ["works", "times out"])
+def test_hung_wrapper_is_killed_with_its_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: str
 ) -> None:
     monkeypatch.setattr(compute_local, "_SETUP_TIMEOUT", 1)
     monkeypatch.setattr(compute_local, "_CLEANUP_TIMEOUT", 0)
-    with _listener() as (listener, port):
-        with pytest.raises(LiveProcessesError):
+
+    def time_out(_: int) -> tuple[int, ...]:
+        raise subprocess.TimeoutExpired("/bin/ps", 3)
+
+    with _listener() as (listener, port), ExitStack() as cleanup:
+        with pytest.raises(LiveProcessesError) if listing == "times out" else nullcontext():
             with local_job(tmp_path, _launch(tmp_path, _command(_WAIT, port))) as job:
                 job.start()
-                conn, _ = listener.accept()
+                conn = cleanup.enter_context(listener.accept()[0])
                 pid = _pid_from(conn)
                 os.kill(job.wrapper_pid, signal.SIGSTOP)
-        with conn:
-            assert job.wait(0) == -signal.SIGKILL
+                if listing == "times out":
+                    monkeypatch.setattr(recovery, "live_group", time_out)
+        assert job.wait(0) == -signal.SIGKILL
+        monkeypatch.undo()
+        if listing == "times out":
+            # Forge cannot tell, so the step may still run and its GPUs stay reserved.
             assert pid in live_group(job.group)
             assert recover_group(job.group, "test-attempt").state == "ended"
-            assert conn.recv(1) == b""
+        assert conn.recv(1) == b""
 
 
 def test_gpu_job_gets_its_reserved_devices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,17 +8,27 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from mivern_forge.compute.records import AttemptIdentity, ComputeRecord, StepReport, write_atomic
+from mivern_forge.adapters.base import TrainingAdapter
+from mivern_forge.compute.records import (
+    AttemptIdentity,
+    ComputeRecord,
+    StepReport,
+    StepSource,
+    write_atomic,
+)
 from mivern_forge.config import load_pipeline_document
 from mivern_forge.pipeline.artifacts import (
     ArtifactManifest,
     ArtifactRef,
+    ContractRegistry,
     Producer,
     digest,
     file_digest,
 )
 from mivern_forge.pipeline.authoring import loading_step
+from mivern_forge.pipeline.identity_code import CodeTrace
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+from mivern_forge.pipeline.lowering import TrainingCall
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.verification import publish_task_outputs
@@ -27,15 +37,15 @@ from mivern_forge.pipeline.verification import publish_task_outputs
 class StepTask(ComputeRecord):
     """Everything that the plan says about one attempt of a step.
 
-    ``finished`` has the outputs of earlier steps, to which the document can refer. ``files`` has
-    the SHA-256 of each source file that counts for the result key, by its path from ``base_dir``.
+    ``files`` has the SHA-256 of each source file that counts for the result key, by its path from
+    ``base_dir``. ``script`` is the file that the planning process ran.
     """
 
     attempt: AttemptIdentity
-    document: dict[str, JsonValue]
+    source: StepSource
     base_dir: Path
     import_path: tuple[str, ...]
-    finished: dict[str, dict[str, ArtifactRef]]
+    script: Path | None
     files: dict[str, str]
     operation: dict[str, JsonValue]
     semantic_parameters: dict[str, JsonValue]
@@ -59,12 +69,30 @@ def _check_files(task: StepTask) -> None:
             raise ValueError(f"{name} changed after planning. Start the run again")
 
 
+def _check_code(task: StepTask, trace: CodeTrace) -> None:
+    step = task.attempt.step
+    found = {file.path for file in trace.files}
+    if other := sorted(found - task.files.keys()):
+        raise ValueError(
+            f"Step {step} finds {', '.join(other)} in a new Python process, and the plan has "
+            "another file or none in its place. Do not change sys.path before the run, and list "
+            "helper files in code_dependencies of the step"
+        )
+    # Code under the main guard of a script counts only in the process that runs the script.
+    guarded = task.script is not None and any(
+        (task.base_dir / name).resolve() == task.script for name in task.files
+    )
+    if not guarded and trace.code_sha256 != task.operation["code_sha256"]:
+        raise ValueError(
+            f"The code of step {step} is not the same in a new Python process as in the plan. "
+            "Start Python again if you edited a file after it was imported"
+        )
+
+
 def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) -> None:
-    found = operation.identity()
-    planned = dict(task.operation)
+    found, planned = operation.identity(), dict(task.operation)
     if operation.trace is not None:
-        # The files were compared. Code under the main guard of a script counts only in the
-        # process that runs the script, so this digest can differ.
+        _check_code(task, operation.trace)
         planned["code_sha256"] = found["code_sha256"]
     if found["environment_sha256"] != planned["environment_sha256"]:
         raise ValueError("The installed packages changed after planning. Start the run again")
@@ -74,7 +102,8 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
         raise ValueError(
             f"The parameters, default values or settings of step {task.attempt.step} are not the "
             "same in a new Python process as in the plan. Set them in the file that defines the "
-            "step, or pass them through inputs"
+            "step, or pass them through inputs. Start Python again if you edited that file after "
+            "it was imported"
         )
 
 
@@ -90,8 +119,9 @@ def _read_inputs(
     return paths, manifests
 
 
-def _untraced_files(base_dir: Path, counted: set[Path]) -> tuple[str, ...]:
-    inventory = SourceInventory(base_dir)
+def _untraced_files(task: StepTask) -> tuple[str, ...]:
+    counted = {(task.base_dir / name).resolve() for name in task.files}
+    inventory = SourceInventory(task.base_dir)
     loaded = {module_file(module) for module in inventory.modules.values()}
     return tuple(
         sorted(
@@ -102,21 +132,35 @@ def _untraced_files(base_dir: Path, counted: set[Path]) -> tuple[str, ...]:
     )
 
 
+def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractRegistry]:
+    """Load the code of the step and compile it with the inputs that the plan has."""
+    source = task.source
+    with loading_step(task.attempt.step):
+        pipeline = load_pipeline_document(
+            source.document, base_dir=task.base_dir, _code_dependencies=source.code_dependencies
+        )
+    (step,) = pipeline.steps
+    inventory = SourceInventory(task.base_dir)
+    step.inputs = {**task.inputs, **source.arguments}
+    step._dataset_checks = source.dataset_checks
+    if source.training:
+        adapter = getattr(step.operation, "__self__", None)
+        assert not isinstance(step.operation, Operation) and isinstance(adapter, TrainingAdapter)
+        step._traced = step.operation
+        step.operation = TrainingCall(adapter, inventory).invoke
+    spec, registry = pipeline._compile_steps((step,), inventory)
+    operation = registry.require(spec.steps[step.name].operation)
+    raw = operation.parameters.model_validate(spec.steps[step.name].params)
+    return operation, operation.bind(raw, task.base_dir), registry.contracts
+
+
 def run_step(task: StepTask) -> StepReport:
     _check_files(task)
-    step = task.attempt.step
-    with loading_step(step):
-        pipeline = load_pipeline_document(
-            task.document, base_dir=task.base_dir, _finished=task.finished
-        )
-    spec, registry = pipeline._compile(SourceInventory(task.base_dir))
-    operation = registry.require(spec.steps[step].operation)
-    raw = operation.parameters.model_validate(spec.steps[step].params)
-    bound = operation.bind(raw, task.base_dir)
+    operation, bound, contracts = _build_step(task)
     _check_plan(task, operation, bound)
 
     roots = {task.output_store, *task.input_stores.values()}
-    stores = {root: FileArtifactStore(root, registry.contracts) for root in roots}
+    stores = {root: FileArtifactStore(root, contracts) for root in roots}
     paths, manifests = _read_inputs(task, stores)
     context = TaskContext(
         workdir=task.workdir,
@@ -141,15 +185,7 @@ def run_step(task: StepTask) -> StepReport:
     )
     if operation.trace is None:
         return StepReport()
-    # The document can hold helper steps, such as the preparation of a dataset. Their files are
-    # loaded here too, and the keys of those steps cover them.
-    counted = {
-        (task.base_dir / file.path).resolve()
-        for item in spec.steps.values()
-        if (trace := registry.require(item.operation).trace) is not None
-        for file in trace.files
-    }
-    return StepReport(untraced_files=_untraced_files(task.base_dir, counted))
+    return StepReport(untraced_files=_untraced_files(task))
 
 
 def main(task_file: Path, report_file: Path) -> int:

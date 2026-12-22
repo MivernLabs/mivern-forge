@@ -16,7 +16,6 @@ import re
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import CodeType, ModuleType
@@ -444,14 +443,7 @@ def _resolve_operation(
     )
 
 
-@dataclass(frozen=True)
-class _FinishedStep:
-    """A step that is not in the document. Only its artifacts are known."""
-
-    outputs: Mapping[str, ArtifactRef]
-
-
-def _step_input(value: JsonValue, steps: Mapping[str, Step | _FinishedStep]) -> object:
+def _step_input(value: JsonValue, steps: Mapping[str, Step]) -> object:
     if not isinstance(value, str) or not value.startswith("step:"):
         return value
     name, output = step_reference(value)
@@ -468,7 +460,7 @@ class _InputReferences:
 
     def __init__(
         self,
-        steps: Mapping[str, Step | _FinishedStep],
+        steps: Mapping[str, Step],
         adapters: Mapping[str, object],
         registry: OperationRegistry | None,
         references: _PythonReferences,
@@ -614,7 +606,7 @@ def load_pipeline_document(
     admit_python: Callable[[str], None] | None = None,
     admit_dependency: Callable[[Path], None] | None = None,
     _source: Mapping[str, str] | None = None,
-    _finished: Mapping[str, Mapping[str, ArtifactRef]] | None = None,
+    _code_dependencies: Sequence[Path] = (),
 ) -> Pipeline:
     """Construct the same pipeline as YAML from an already parsed document.
 
@@ -633,7 +625,7 @@ def load_pipeline_document(
         # code, helpers and data may exist exclusively in the reviewed worker image.
         executor = _load_executor(spec.executor, _PythonReferences(base_dir, ()))
         return Pipeline(spec.name, (), base_dir=base_dir, executor=executor, document=document)
-    dependencies = tuple(
+    declared = tuple(
         dict.fromkeys(
             (base_dir / item).resolve()
             for step in spec.steps.values()
@@ -655,6 +647,8 @@ def load_pipeline_document(
             )
         )
     )
+    # They decide which helper an import finds, in the file of each step.
+    dependencies = tuple(dict.fromkeys((*declared, *_code_dependencies)))
     references = _PythonReferences(
         base_dir, dependencies, admit_python=admit_python, admit_dependency=admit_dependency
     )
@@ -682,8 +676,7 @@ def load_pipeline_document(
             limits=step.limits,
             compute=step.compute,
         )
-    finished = {name: _FinishedStep(outputs) for name, outputs in (_finished or {}).items()}
-    inputs = _InputReferences({**finished, **steps}, adapters, registry, references)
+    inputs = _InputReferences(steps, adapters, registry, references)
     for name, step in spec.steps.items():
         unknown = set(step.needs) - steps.keys()
         if unknown:
@@ -709,5 +702,6 @@ def load_pipeline_document(
         document=document,
     )
     pipeline._source = _source
+    pipeline._code_dependencies = dependencies
     pipeline._execution_overridden = execution_override is not None
     return pipeline

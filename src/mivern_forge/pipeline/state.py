@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Literal, TextIO
 from urllib.parse import quote
 
 from pydantic import JsonValue
@@ -180,6 +180,13 @@ class OpenAttempt:
     # The process group, if Forge saved one. Without it no step code ran.
     group: int | None
     error: str | None
+    task_key: str
+    # The operation of the step as the plan of the run describes it.
+    operation: dict[str, Any]
+    request_json: str
+    # Whether other runs may take the result.
+    reusable: bool
+    cancel_reason: Literal["user", "run-failed"] | None
 
 
 @dataclass(frozen=True)
@@ -263,7 +270,7 @@ def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: in
 
 def _succeed_attempt(db: sqlite3.Connection, attempt_id: str | None) -> None:
     db.execute(
-        "UPDATE attempts SET status='succeeded', updated_at=:now, "
+        "UPDATE attempts SET status='succeeded', updated_at=:now, error=NULL, outcome_class=NULL, "
         "ended_at=COALESCE(ended_at, :now) WHERE attempt_id=:attempt AND status!='succeeded'",
         {"now": now(), "attempt": attempt_id},
     )
@@ -773,10 +780,9 @@ class StateStore:
         """List the attempts of an adapter that have no known end, in every run."""
         with self.connection() as db:
             rows = db.execute(
-                "SELECT attempt_id, run_id, step, identity_json, provider_ids_json, error "
-                "FROM attempts "
-                "JOIN locations USING (location_id) WHERE adapter=? "
-                "AND status IN ('running','unknown') ORDER BY attempts.rowid",
+                "SELECT attempts.*, identity_json, plan_json FROM attempts "
+                "JOIN locations USING (location_id) JOIN runs USING (run_id) WHERE adapter=? "
+                "AND attempts.status IN ('running','unknown') ORDER BY attempts.rowid",
                 (adapter,),
             ).fetchall()
         attempts = []
@@ -791,6 +797,11 @@ class StateStore:
                     row["identity_json"],
                     group,
                     row["error"],
+                    row["task_key"],
+                    json.loads(row["plan_json"])["steps"][row["step"]]["operation"],
+                    row["request_json"],
+                    json.loads(row["request_json"])["reusable"],
+                    row["cancel_reason"],
                 )
             )
         return attempts

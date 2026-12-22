@@ -56,7 +56,10 @@ class Adapter(ABC):
 
     def declaration(self) -> dict[str, JsonValue]:
         """Provide an explicit factory/config for transporting a custom integration."""
-        raise ValueError("Custom remote adapters must declare their public factory and config")
+        raise ValueError(
+            f"{type(self).__name__} has to define declaration(), because another process builds "
+            'this adapter. Return {"python": "module:Class", "config": {...}}'
+        )
 
 
 class DatasetAdapter(Adapter, ABC):

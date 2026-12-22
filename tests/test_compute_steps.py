@@ -5,12 +5,10 @@ from __future__ import annotations
 import json
 import os
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Callable
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +17,7 @@ import yaml
 
 from mivern_forge import Compute, Pipeline, Step, Workspace
 from mivern_forge.adapters.execution.base import single_worker_document
+from mivern_forge.cli import main
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.recovery import Recovery, live_group
 from mivern_forge.compute.steps import LocalCompute, StepLaunch
@@ -125,7 +124,9 @@ class Project:
         environment = {
             **os.environ,
             "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
-            "PYTHONPATH": str(self.root),
+            "PYTHONPATH": os.pathsep.join(
+                filter(None, (str(self.root), os.environ.get("PYTHONPATH")))
+            ),
         }
         environment.pop("CUDA_VISIBLE_DEVICES", None)
         return subprocess.Popen(
@@ -288,7 +289,7 @@ def test_plan_holds_the_compute_part_and_replay_safe(project: Project) -> None:
     [
         ("fail", {}, "code-failure", "The loss is not a number"),
         ("leave", {}, "code-failure", "SystemExit(0)"),
-        ("wait", {"max_duration": "1s"}, "timed-out", "The local step reached max_duration"),
+        ("wait", {"max_duration": "8s"}, "timed-out", "The local step reached max_duration"),
     ],
 )
 def test_failed_step(
@@ -405,20 +406,62 @@ def test_cancel_stops_the_step(project: Project) -> None:
     assert project.reservations() == {}
 
 
-def test_receipt_that_forge_did_not_accept_completes_the_step(project: Project) -> None:
-    project.pipeline(_total(compute={}))
-    project.run("one")
-    with closing(sqlite3.connect(project.workspace / "control.sqlite")) as db, db:
-        attempt = db.execute("SELECT attempt_id FROM tasks WHERE name='total'").fetchone()[0]
-        db.execute("DELETE FROM results WHERE step='total'")
-        db.execute("UPDATE tasks SET status='running', result_id=NULL WHERE name='total'")
-        db.execute("UPDATE attempts SET status='running' WHERE attempt_id=?", (attempt,))
-        db.execute("UPDATE runs SET status='running'")
-    before = project.workspace.joinpath("artifacts/attempts").glob("*")
-    project.run("one", "--resume")
-    assert len(project.record("one").steps["total"].attempts) == 1
-    assert project.record("one").steps["total"].status == "succeeded"
-    assert set(before) <= set(project.workspace.joinpath("artifacts/attempts").glob("*"))
+def _kill_forge_before_it_reads_the_end(project: Project, **step: object) -> None:
+    """Let the wrapper write its record, then kill Forge."""
+    project.gpus("H100 PCIe")
+    project.write(
+        "driver.py",
+        """
+import os
+import signal
+import sys
+
+from mivern_forge.cli import main
+from mivern_forge.pipeline import runner
+
+runner.read_end = lambda *_, **__: os.kill(os.getpid(), signal.SIGKILL)
+main(sys.argv[1:])
+""",
+    )
+    project.pipeline({"step": {"compute": {"gpus": 1}, "cache": "reuse", **step}})
+    project.python("driver.py", *project.command("one")[2:], code=-signal.SIGKILL)
+    assert project.attempt("one", "step").status == "running"
+    assert len(project.reservations()) == 1
+
+
+@pytest.mark.parametrize("command", ["run", "cancel"])
+def test_receipt_that_forge_did_not_accept_completes_the_step(
+    project: Project, command: str
+) -> None:
+    _kill_forge_before_it_reads_the_end(project, operation="numbers")
+    if command == "run":
+        project.run("one")
+    else:
+        # The step finished before the request, so the request comes too late.
+        workspace = ("--workspace", str(project.workspace))
+        out, _ = project.python("-m", "mivern_forge", "cancel", "one", *workspace)
+        assert out.split() == ["one", "succeeded"]
+    assert project.record("one").status == "succeeded"
+    assert project.reservations() == {}
+    (attempt,) = project.record("one").steps["step"].attempts
+    assert (attempt.status, attempt.outcome_class) == ("succeeded", None)
+    result = project.record("one").steps["step"].result
+    assert result is not None and result.receipt is not None
+    project.run("two")
+    assert project.record("two").steps["step"].attempts == ()  # It takes the result of run one.
+
+
+def test_restart_does_not_repeat_a_step_that_failed(project: Project) -> None:
+    _kill_forge_before_it_reads_the_end(project, operation="fail", replay_safe=True)
+    error = project.run("one", code=1)
+    assert "The loss is not a number. The step printed to" in error
+    assert project.record("one").status == "failed"
+    assert project.attempt("one", "step").outcome_class == "code-failure"
+    assert project.reservations() == {}
+    assert "explicit pipeline resume" in project.run("one", code=1)
+    assert len(project.record("one").steps["step"].attempts) == 1
+    project.run("one", "--resume", code=1)
+    assert len(project.record("one").steps["step"].attempts) == 2
 
 
 def test_edit_after_planning_stops_only_the_step_that_changed(project: Project) -> None:
@@ -503,6 +546,189 @@ def test_python_script_defines_the_step(project: Project) -> None:
         project.write("script.py", f"{_SCRIPT}\nif __name__ == '__main__':\n    {main}\n")
         assert project.python("script.py")[0] == "6\n"
     assert project.attempt("one", "count").adapter == "local"
+
+
+_CASES = """
+import functools
+from dataclasses import dataclass
+from datetime import datetime
+
+import pandas as pd
+
+from mivern_forge import Compute, DatasetBinding, Pipeline, Preparation, Step
+from mivern_forge.adapters.base import current_task_context
+from mivern_forge.datasets.table import DatasetInput
+
+from .scale import FACTOR
+
+
+class _Base:
+    @classmethod
+    def name(cls) -> str:
+        return cls.__name__
+
+
+class Child(_Base):
+    pass
+
+
+@dataclass
+class Settings:
+    size: int
+
+
+def times(value: int) -> int:
+    return value * FACTOR
+
+
+@functools.wraps(times)
+def twice(value: int) -> int:
+    return 2 * times(value)
+
+
+doubled = twice
+del twice
+
+
+def show(value: object) -> str:
+    return repr(value)
+
+
+def next_year(value: datetime) -> int:
+    return value.year + 1
+
+
+def count(value: set[str]) -> int:
+    return len(value)
+
+
+def size(value: Settings) -> int:
+    return value.size
+
+
+def workdir() -> list[str]:
+    return [path.name for path in current_task_context().workdir.iterdir()]
+
+
+def rows() -> pd.DataFrame:
+    return pd.DataFrame({"text": ["a"]})
+
+
+def _upper(dataset: pd.DataFrame) -> pd.DataFrame:
+    return dataset.assign(text=dataset["text"].str.upper())
+
+
+def texts(data: DatasetInput) -> list[str]:
+    return list(data.to_pandas()["text"])
+
+
+def main() -> None:
+    table = Step("rows", rows)
+    dataset = DatasetBinding(table.output, prepare=(Preparation(_upper),))
+    calls = [
+        (Child.name, {}),
+        (doubled, {"value": 3}),
+        (show, {"value": "step: hello"}),
+        (show, {"value": {"artifact": 1}}),
+        (next_year, {"value": datetime(2024, 1, 1)}),
+        (count, {"value": set("abcdefgh")}),
+        (size, {"value": Settings(4)}),
+        (workdir, {}),
+        (texts, {"data": dataset}),
+    ]
+    steps = [table]
+    for index, (function, inputs) in enumerate(calls):
+        steps.append(Step(f"plain{index}", function, inputs=inputs))
+        steps.append(Step(f"compute{index}", function, inputs=inputs, compute=Compute()))
+    result = Pipeline("x", steps).run("cases", run_id="one")
+    for index in range(len(calls)):
+        print(result[f"plain{index}"].value, "|", result[f"compute{index}"].value)
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+def test_step_gives_the_same_value_with_and_without_compute(project: Project) -> None:
+    (project.root / "package").mkdir()
+    project.write("package/__init__.py", "")
+    project.write("package/scale.py", "FACTOR = 5\n")
+    project.write("package/cases.py", _CASES)
+    out, _ = project.python("-m", "package.cases")
+    pairs = [line.split(" | ") for line in out.splitlines()]
+    assert [plain for plain, _ in pairs] == [compute for _, compute in pairs]
+    assert [plain for plain, _ in pairs] == [
+        "Child",
+        "30",
+        "'step: hello'",
+        "{'artifact': 1}",
+        "2025",
+        "8",
+        "4",
+        "[]",
+        "['A']",
+    ]
+
+
+def test_step_does_not_run_other_code_than_the_plan_has(project: Project) -> None:
+    for folder, value in (("first", 1), ("second", 2)):
+        (project.root / folder).mkdir()
+        project.write(f"{folder}/found.py", f"VALUE = {value}\n")
+    project.write("work.py", "from found import VALUE\n\n\ndef value() -> int:\n    return VALUE\n")
+    project.write(
+        "script.py",
+        """
+import sys
+
+sys.path.insert(0, "first")
+import work
+from mivern_forge import Compute, Pipeline, Step
+
+sys.path.insert(0, "second")
+step = Step("value", work.value, cache="reuse", compute=Compute())
+if __name__ == "__main__":
+    Pipeline("x", [step]).run("runs", run_id="one")
+""",
+    )
+    error = project.python("script.py", code=1)[1]
+    assert "Step value finds second/found.py in a new Python process" in error
+
+
+def test_yaml_step_gets_the_helpers_and_no_unused_adapter(project: Project) -> None:
+    (project.root / "sub").mkdir()
+    project.write("late.py", "VALUE = 1\n")
+    project.write("sub/late.py", "VALUE = 2\n")
+    project.write("sub/work.py", "import late\n\n\ndef value() -> int:\n    return late.VALUE\n")
+    project.write("echo.py", "def echo(name: str) -> str:\n    return name\n")
+    project.write(
+        "tool.py",
+        "from mivern_forge.adapters.base import Adapter\n\n\nclass Tool(Adapter):\n"
+        "    def configuration(self):\n        return {}\n",
+    )
+    value = {"operation": {"python": "./sub/work.py:value"}}
+    document = {
+        "apiVersion": "mivern.forge/v1",
+        "kind": "Pipeline",
+        "name": "x",
+        "adapters": {"data": {"python": "./tool.py:Tool"}},
+        "steps": {
+            # The files that one step declares decide what the imports of all steps find.
+            "plain": {**value, "code_dependencies": ["late.py"]},
+            "value": {**value, "compute": {}},
+            "echo": {
+                "operation": {"python": "./echo.py:echo"},
+                "inputs": {"name": "data.csv"},
+                "cache": "reuse",
+                "compute": {},
+            },
+        },
+    }
+    project.write("pipeline.yaml", yaml.safe_dump(document))
+    project.run("one")
+    assert project.value("one", "plain") == project.value("one", "value") == 1
+    result = project.record("one").steps["echo"].result
+    assert result is not None and result.reusable
 
 
 def test_script_without_a_main_guard_does_not_run_itself_again(project: Project) -> None:
@@ -631,13 +857,19 @@ def test_registered_operation(project: Project) -> None:
         "kind": "Pipeline",
         "name": "x",
         "registry": "./registry.py:make",
-        "steps": {"plain": step, "number": {**step, "compute": {}}},
+        "steps": {
+            "plain": {**step, "cache": "never"},
+            "number": {**step, "cache": "reuse", "compute": {}},
+        },
     }
     project.write("pipeline.yaml", yaml.safe_dump(document))
     project.run("one")
     steps = project.record("one").steps
     assert steps["number"].attempts[0].adapter == "local"
     assert steps["number"].task_key != steps["plain"].task_key
+    # The other step has another result key, so its cache setting does not matter here.
+    project.run("two")
+    assert project.record("two").steps["number"].attempts == ()
     planned = project.plan()
     assert isinstance(planned, dict)
     assert planned["number"]["replay_safe"] is True and "replay_safe" not in planned["plain"]
@@ -715,6 +947,37 @@ def test_process_that_forge_cannot_identify_blocks_its_run(
     with pytest.raises(ValueError, match="does not permit replay"):
         _sum_pipeline().run(tmp_path, run_id="one", resume=True)
     assert json.loads(allocator.read_text()) == {}
+
+
+def test_cancel_waits_for_a_process_that_forge_cannot_identify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(*_: Any, **__: Any) -> None:
+        StateStore(tmp_path).cancel("one")
+        raise LiveProcessesError("Cannot list the saved process group")
+
+    monkeypatch.setattr(LocalCompute, "run", interrupt)
+    with pytest.raises(ValueError, match="Stop the process, then try again"):
+        _sum_pipeline().run(tmp_path, run_id="one")
+    state = StateStore(tmp_path)
+    assert state.pending_cancels() == ["one"]
+    assert main(["cancel", "one", "--workspace", str(tmp_path)]) == 0
+    assert Workspace(tmp_path).run("one").status == "cancelled"
+    assert state.open_attempts("local") == []
+
+
+def test_cancel_before_the_step_starts_runs_no_step_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save = StateStore.save_process
+
+    def save_and_cancel(self: StateStore, *args: Any) -> None:
+        save(self, *args)
+        self.cancel("one")
+
+    monkeypatch.setattr(StateStore, "save_process", save_and_cancel)
+    assert _sum_pipeline().run(tmp_path, run_id="one").status == "cancelled"
+    assert not list(tmp_path.glob("artifacts/attempts/*/start.json"))
 
 
 def test_failure_of_another_step_stops_the_step(project: Project) -> None:

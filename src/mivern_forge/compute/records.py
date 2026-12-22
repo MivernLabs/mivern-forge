@@ -187,6 +187,23 @@ class Outcome(AttemptRecord):
         return self
 
 
+class StepSource(ComputeRecord):
+    """How a new process builds the call of one step.
+
+    ``document`` names the function or operation and its settings, without the inputs. The process
+    gets the artifacts of the inputs separately, and ``arguments`` has the other values.
+    ``code_dependencies`` has the files that the whole pipeline declares.
+    """
+
+    document: dict[str, JsonValue]
+    code_dependencies: tuple[Path, ...]
+    arguments: dict[str, JsonValue]
+    # The input with the validation report of each dataset input.
+    dataset_checks: dict[str, str]
+    # A training request is split into its dataset and its recipe.
+    training: bool
+
+
 class StepReport(ComputeRecord):
     """What the step process tells the wrapper. ``input`` names an input that failed its check."""
 

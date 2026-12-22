@@ -13,7 +13,8 @@ import inspect
 import math
 import sys
 import textwrap
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from mivern_forge.adapters.base import Adapter
 from mivern_forge.adapters.training.request import TrainingRequest
+from mivern_forge.compute.records import StepSource
 from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes
 from mivern_forge.pipeline.authoring import Pipeline, Step, StepOutput
@@ -34,6 +36,7 @@ from mivern_forge.pipeline.bindings import (
 from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.identity_code import defining_function, plain_step, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.lowering import TrainingCall
 from mivern_forge.pipeline.operations import Operation
 
 if TYPE_CHECKING:
@@ -365,6 +368,24 @@ class _Exporter:
         return result
 
 
+def _public_name(operation: Callable[..., object], scope: Mapping[str, object]) -> str | None:
+    """Return the name under which another process finds a function or method in its module."""
+    owner = getattr(operation, "__self__", None)
+    if isinstance(owner, type):
+        name = f"{owner.__qualname__}.{operation.__name__}"
+    else:
+        name = defining_function(operation).__qualname__
+    aliases = (alias for alias, value in scope.items() if value is operation)
+    for candidate in (name, *aliases):
+        first, *members = candidate.split(".")
+        found: object = scope.get(first)
+        for member in members:
+            found = getattr(found, member, None)
+        if found == operation and not any(part.startswith("_") for part in (first, *members)):
+            return candidate
+    return None
+
+
 class _StepExporter(_Exporter):
     """Describe a step for a new process on this machine, with the same import path.
 
@@ -381,67 +402,60 @@ class _StepExporter(_Exporter):
         owner = getattr(operation, "__self__", None)
         if isinstance(owner, Adapter):
             return f"{self._adapter(owner)}.{operation.__name__}"
-        function = defining_function(operation)
-        scope = function.__globals__
-        module, name = str(scope["__name__"]), function.__qualname__
-        first, *members = name.split(".")
-        found: object = scope.get(first)
-        for member in members:
-            found = getattr(found, member, None)
-        if found != operation or any(part.startswith("_") for part in (first, *members)):
+        scope: Mapping[str, object] = (
+            vars(sys.modules[owner.__module__])
+            if isinstance(owner, type)
+            else defining_function(operation).__globals__
+        )
+        name, module = _public_name(operation, scope), scope["__name__"]
+        if module in ("__main__", "__mp_main__"):
+            # ``python -m`` runs an importable module. Another script is only a file.
+            module = getattr(scope.get("__spec__"), "name", None) or scope.get("__file__")
+        if name is None or module is None:
+            shown = getattr(operation, "__qualname__", repr(operation))
             raise ValueError(
-                f"Step function {name} has a compute request, so a new Python process loads it "
+                f"Step function {shown} has a compute request, so a new Python process loads it "
                 "from its file by name. Define it at the top level of a .py file, under a public "
                 "name that nothing else replaces."
             )
-        if module in ("__main__", "__mp_main__"):
-            module = str(Path(function.__code__.co_filename).resolve())
         return {"python": f"{module}:{name}"}
 
 
-def _strings(value: JsonValue) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item)
+def step_source(
+    pipeline: Pipeline, step: Step, lowered: Step, params: Mapping[str, JsonValue]
+) -> StepSource:
+    """Say how a new process on this machine builds a step that has a compute request.
 
-
-def step_document(pipeline: Pipeline, step: Step) -> dict[str, JsonValue]:
-    """Return a document with one step, from which a new process on this machine builds it.
-
-    It leaves out the other steps, so an edit to one of them cannot stop this one. References to
-    their outputs stay, and the process gets the artifacts.
+    ``lowered`` is the same step with artifacts and plain values as its inputs, and ``params`` has
+    what the plan knows about those values.
     """
+    registered = isinstance(step.operation, Operation)
+    document: dict[str, JsonValue]
     if pipeline.document is not None:
-        document = _object(pipeline.document)
-        steps = _object(document["steps"])
+        declared = _object(pipeline.document)
+        steps = _object(declared["steps"])
         if step.name not in steps:
             raise ValueError("Pipeline graph changed after loading its document")
-        entry, adapters = _object(steps[step.name]), _object(document["adapters"])
+        entry, adapters = _object(steps[step.name]), _object(declared["adapters"])
+        document = {name: declared[name] for name in ("apiVersion", "kind", "name")}
+        if registered:
+            document["registry"] = declared["registry"]
     else:
         exporter = _StepExporter(pipeline, registry_reference=None)
-        entry, adapters = exporter.step(step), exporter.adapters
-        document = {
-            "apiVersion": "mivern.forge/v1",
-            "kind": "Pipeline",
-            "name": pipeline.name,
-        }
-    entry = {name: value for name, value in entry.items() if name != "compute"} | {"needs": []}
-    aliases = {text.rpartition(".")[0] for text in _strings(entry)}
-    result: dict[str, JsonValue] = {
-        "apiVersion": document["apiVersion"],
-        "kind": document["kind"],
-        "name": document["name"],
-        "adapters": {name: value for name, value in adapters.items() if name in aliases},
-        "steps": {step.name: entry},
-    }
-    if isinstance(step.operation, Operation):
-        result["registry"] = document["registry"]
-    return result
+        entry, adapters = exporter.step(replace(step, inputs={}, needs=())), exporter.adapters
+        document = {"apiVersion": "mivern.forge/v1", "kind": "Pipeline", "name": pipeline.name}
+    entry = {name: value for name, value in entry.items() if name != "compute"}
+    operation = entry["operation"]
+    alias = operation.rpartition(".")[0] if isinstance(operation, str) else None
+    document["adapters"] = {name: value for name, value in adapters.items() if name == alias}
+    document["steps"] = {step.name: {**entry, "inputs": {}, "needs": []}}
+    return StepSource(
+        document=document,
+        code_dependencies=pipeline._code_dependencies,
+        arguments={} if registered else _object(params["arguments"]),
+        dataset_checks=lowered._dataset_checks,
+        training=isinstance(getattr(lowered.operation, "__self__", None), TrainingCall),
+    )
 
 
 def _normalized(
