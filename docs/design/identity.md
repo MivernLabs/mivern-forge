@@ -66,8 +66,8 @@ shows what version 2 puts in each part.
 - `callable` gets `index` instead. It tells apart two functions with the same qualified name in one
   file, such as two lambdas or a function that is defined twice. Forge numbers them from 0 in the
   order of the file and finds the right one by the line and column that Python keeps for the code.
-  If it cannot find exactly one, the step takes and offers no saved result. Two lambdas with the same
-  text on one line can share a number, because some Python versions compile them into one.
+  If it cannot find exactly one, the step takes and offers no saved result. Two lambdas with the
+  same text on one line can share a number, because some Python versions compile them into one.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form, and it hands over the user's files as starting files, not as
   listed ones ([lowering.py, lines 41 to 48](../../src/mivern_forge/pipeline/lowering.py#L41-L48)).
@@ -91,7 +91,8 @@ cannot be using. When Forge is not sure, the code counts.
 
 1. Forge starts at the file that defines the function. For a bound method, it adds the file of the
    object's class and of each parent class. For a decorated function, it adds the file of the
-   wrapper and of each function it wraps.
+   wrapper and of each function it wraps. It does the same for functions, classes and objects that
+   the step holds in a default value, a closure or an attribute of its object.
 2. It follows every `import` in the code that counts, at the top of the file or inside a function. A
    package's `__init__.py` counts when anything in the package is imported.
    `importlib.import_module` with a plain string is an import too.
@@ -103,10 +104,14 @@ cannot be using. When Forge is not sure, the code counts.
 To find a module, Forge does what Python would do, without running code. If the module is already
 loaded, its file counts. Otherwise Forge looks in these places, in order, and takes the first match.
 
-1. The folder of the step's file, unless the step was imported from a package.
+1. The folder of the step's file, unless the step was imported from a package. For a bound method,
+   that is the file of the object's class.
 2. The folders of `sys.path`.
-3. The folder of each listed file, because Python runs a script with its own folder on the path.
-4. The finder that setuptools installs for some editable packages.
+3. The finder that setuptools installs for some editable packages.
+
+A step can also run a listed file as a script. Python then searches the folder of the script first
+and has nothing loaded. Forge cannot tell, so it also looks up every import in that way, and both
+files count if they differ.
 
 If Forge finds no such module, it may still exist while the step runs, for example after the step
 changes `sys.path`. The step then takes and offers no saved result until `code_dependencies` lists a

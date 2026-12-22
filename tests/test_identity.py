@@ -6,6 +6,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from importlib import import_module
 from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_file_location
@@ -258,6 +259,17 @@ def project(
             id="namespace-package",
         ),
         pytest.param(
+            "import inspect\nfrom trace_pkg import left as right\n"
+            "def step(): return inspect.getmembers(right.nested)\n",
+            {
+                "trace_pkg/__init__.py": "import trace_target as left\n",
+                "trace_target/__init__.py": "from . import nested\n",
+                "trace_target/nested.py": "def hidden(): return 1\n",
+            },
+            {"trace_target/nested.py": "def hidden(): return 2\n"},
+            id="module-escape-renamed-attribute",
+        ),
+        pytest.param(
             "def step():\n from importlib import import_module as load\n return load('trace_h').helper()\n",
             {"trace_h.py": "def helper(): return 1\n"},
             {"trace_h.py": "def helper(): return 2\n"},
@@ -373,7 +385,7 @@ def test_identity_code_trace_starts_at_the_wrapped_function(project: Path) -> No
             "def decorate(f):\n @wraps(f)\n def wrapped(): return f()\n return wrapped\n",
             "tools/trace_sibling.py": sibling,
             "steps/trace_sibling.py": sibling,
-            "steps/step.py": "import sys\nsys.path.insert(0, 'tools')\n"
+            "steps/step.py": "import sys\nsys.path.append('tools')\n"
             "from trace_decorator import decorate\n"
             "@decorate\ndef step():\n from trace_sibling import value\n return value()\n",
         },
@@ -382,11 +394,87 @@ def test_identity_code_trace_starts_at_the_wrapped_function(project: Path) -> No
 from pathlib import Path
 from step import step
 from mivern_forge.pipeline.identity_code import trace_code
-print([file.path for file in trace_code(step, base_dir=Path.cwd()).files])
+trace = trace_code(step, base_dir=Path.cwd())
+assert trace.reusable, trace.no_reuse
+print([file.path for file in trace.files])
 """
     program = f"import sys\nsys.path.insert(0, 'steps')\n{program}"
     files = ["steps/step.py", "steps/trace_sibling.py", "tools/trace_decorator.py"]
     assert child(project, program).strip() == str(files)
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        "trace_h.helper",
+        "partial(trace_h.helper, 1)",
+        "trace_h.Plain().run",
+        "trace_h.Plain",
+        "{'items': [trace_h.Plain()]}",
+        "trace_h.Data()",
+        "trace_h.Kind.ONE",
+    ],
+)
+@pytest.mark.parametrize("place", ["attribute", "default", "closure"])
+def test_identity_code_trace_follows_held_values(project: Path, held: str, place: str) -> None:
+    helper = (
+        "from dataclasses import dataclass\nfrom enum import Enum\n"
+        "def helper(x=0): return 1\n"
+        "class Plain:\n def run(self): return 1\n"
+        "@dataclass\nclass Data:\n def run(self): return 1\n"
+        "class Kind(Enum):\n ONE = 1\n"
+    )
+    write(
+        project,
+        {
+            # The step's file does not import the helper itself.
+            "step.py": "from mivern_forge.adapters.base import Adapter\n"
+            "class Held(Adapter):\n def __init__(self, value): self.value = value\n"
+            " def configuration(self): return {}\n def step(self): return self.value\n"
+            "def attribute(value): return Held(value).step\n"
+            "def default(value):\n def step(value=value): return value\n return step\n"
+            "def closure(value):\n def step(): return value\n return step\n"
+            "step = None\n",
+            "trace_h.py": helper,
+        },
+    )
+    path = project / "step.py"
+    scope: dict[str, object] = {"__name__": "step_fixture", "__file__": str(path)}
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), scope)
+    try:
+        value = eval(held, {"trace_h": import_module("trace_h"), "partial": partial})
+        function = cast(Callable[[object], Callable[..., object]], scope[place])(value)
+        trace = trace_code(function, base_dir=project, execution="new-process")
+    finally:
+        sys.modules.pop("trace_h", None)
+    assert trace.reusable, trace.no_reuse
+    assert [file.path for file in trace.files] == ["step.py", "trace_h.py"]
+
+
+def test_identity_code_trace_starts_at_the_class_of_a_method(project: Path) -> None:
+    write(
+        project,
+        {
+            "library/trace_base.py": "class Base:\n def run(self): return self.work()\n",
+            "library/trace_sibling.py": "",
+            "steps/step.py": "from trace_base import Base\nclass Own(Base):\n"
+            " def work(self):\n  import trace_sibling\nstep = Own().run\n",
+            "steps/trace_sibling.py": "",
+        },
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(project / "library"))
+        patch.syspath_prepend(str(project / "steps"))
+        try:
+            trace = trace_code(step(project / "steps"), base_dir=project, execution="new-process")
+        finally:
+            sys.modules.pop("trace_base", None)
+    assert trace.reusable, trace.no_reuse
+    assert [file.path for file in trace.files] == [
+        "library/trace_base.py",
+        "steps/step.py",
+        "steps/trace_sibling.py",
+    ]
 
 
 def test_identity_code_trace_installed_parent_class(project: Path) -> None:
@@ -422,23 +510,26 @@ def test_identity_code_trace_editable_finder(
     write(
         project,
         {
-            "step.py": "def step():\n import trace_editable\n",
-            "python/trace_editable/__init__.py": "N = 1\n",
+            "step.py": "def step():\n import trace_editable.inner\n",
+            "python/trace_editable/inner.py": "N = 1\n",
         },
     )
-    package = project / "python/trace_editable/__init__.py"
 
     class Finder:
         @classmethod
         def find_spec(cls, name: str, path: object, target: object = None) -> ModuleSpec | None:
-            return spec_from_file_location(name, package) if name == "trace_editable" else None
+            if name == "trace_editable":
+                return ModuleSpec(name, None, is_package=True)
+            if name == "trace_editable.inner":
+                return spec_from_file_location(name, project / "python/trace_editable/inner.py")
+            return None
 
     # Setuptools gives the module of its finder a name of this form.
     Finder.__module__ = "__editable___trace_finder"
     monkeypatch.setattr(sys, "meta_path", [*sys.meta_path, Finder])
     trace = trace_code(step(project), base_dir=project, execution="new-process")
     assert trace.reusable, trace.no_reuse
-    assert [file.path for file in trace.files] == ["python/trace_editable/__init__.py", "step.py"]
+    assert [file.path for file in trace.files] == ["python/trace_editable/inner.py", "step.py"]
 
 
 def test_identity_code_trace_same_line_lambdas(project: Path) -> None:
@@ -545,10 +636,16 @@ def test_identity_dynamic_code_follows_listed_files(project: Path) -> None:
         project,
         {
             "step.py": "def step(): pass\n",
-            "scripts/train.py": "import trace_model\n",
-            "scripts/trace_model.py": "N = 1\n",
-            "trace_ns/inner/worker.py": "from . import base\n",
-            "trace_ns/inner/base.py": "N = 1\n",
+            "trace_model.py": "",
+            "scripts/train.py": "import trace_model, statistics\n",
+            "scripts/trace_model.py": "from trace_parts import one\n",
+            "scripts/trace_parts/one.py": "from . import two\n",
+            "scripts/trace_parts/two.py": "",
+            "scripts/statistics.py": "",
+            "trace_ns/step.py": "def step(): pass\n",
+            "trace_ns/sibling.py": "",
+            "trace_ns/inner/worker.py": "from . import base\nfrom .. import sibling\n",
+            "trace_ns/inner/base.py": "",
         },
     )
     function = step(project)
@@ -560,12 +657,20 @@ def test_identity_dynamic_code_follows_listed_files(project: Path) -> None:
         assert trace.reusable, trace.no_reuse
         return [file.path for file in trace.files]
 
-    assert files("scripts/train.py") == ["scripts/trace_model.py", "scripts/train.py", "step.py"]
-    assert files("trace_ns/inner/worker.py") == [
+    assert files("scripts/train.py") == [
+        "scripts/statistics.py",
+        "scripts/trace_model.py",
+        "scripts/trace_parts/one.py",
+        "scripts/trace_parts/two.py",
+        "scripts/train.py",
         "step.py",
-        "trace_ns/inner/base.py",
-        "trace_ns/inner/worker.py",
+        "trace_model.py",
     ]
+    namespace = ["trace_ns/inner/base.py", "trace_ns/inner/worker.py", "trace_ns/sibling.py"]
+    assert files("trace_ns/inner/worker.py") == ["step.py", *namespace]
+    # The folder of the step is an import root inside the namespace package.
+    function = step(project / "trace_ns")
+    assert files("trace_ns/inner/worker.py") == [*namespace, "trace_ns/step.py"]
 
 
 def test_identity_missing_imports(project: Path) -> None:

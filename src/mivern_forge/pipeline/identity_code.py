@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import inspect
 import os
 import sys
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import CodeType, FunctionType
-from typing import Literal
+from types import CodeType, FunctionType, MethodType
+from typing import Literal, cast
 
+from mivern_forge.adapters.base import Adapter
 from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pipeline.callables import _definitions
 from mivern_forge.pipeline.identity_environment import SourceInventory
@@ -25,6 +27,8 @@ from mivern_forge.pipeline.identity_syntax import (
     encode_syntax,
     statement_uses,
 )
+
+_PLAIN = (str, bytes, int, float, bool)
 
 
 @dataclass(frozen=True)
@@ -127,31 +131,13 @@ def trace_code(
     if inventory is None:
         inventory = SourceInventory(base_dir)
     starting = [(base_dir / path).resolve() for path in starting_files]
-    # An installed package can define the function, for example in a parent class.
-    candidates = [_function_path(defining), *map(_class_path, _parents(function)), *starting]
+    # A parent class in another folder or in an installed package can define the function.
+    candidates = [*map(_class_path, _parents(function)), _function_path(defining), *starting]
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
-    # Python runs a script with its own folder on the import path.
-    script_dirs = [
-        path.parent
-        for path in (*starting, *listed)
-        if path.suffix == ".py" and not (path.parent / "__init__.py").is_file()
-    ]
-    trace = _Trace(base_dir, ImportSources(home, inventory, script_dirs), listed)
+    trace = _Trace(base_dir, ImportSources(home, inventory, loaded=True), listed)
     for start in (function, *starting_functions):
-        for wrapped in _wrappers(_python_function(start)):
-            trace.add_function(wrapped)
-        for parent in _parents(start):
-            path = _class_path(parent)
-            if path is not None and inventory.is_user_source(path):
-                trace.enter(path)
-            for method in _class_functions(parent):
-                trace.add_function(method)
-            if path is None and parent.__module__ not in trace.imports.modules:
-                trace.no_reuse.add(
-                    f"Forge could not locate source for {parent.__qualname__}. "
-                    "Import the class from a .py module to enable reuse."
-                )
+        trace.add_value(start)
     for path in (*starting, *sorted(trace.listed)):
         trace.enter(path)
 
@@ -165,9 +151,17 @@ class _Trace:
         self.base = base
         self.imports = imports
         self.listed = set(listed)
+        # A step can run a listed file as a script, in a new process and with the folder of the
+        # script first on the import path. Forge cannot tell, so it follows both ways.
+        self.scripts = [
+            ImportSources(path, imports.inventory, loaded=False)
+            for path in sorted(self.listed)
+            if path.suffix == ".py" and not (path.parent / "__init__.py").is_file()
+        ]
         self.sources: dict[Path, _Source] = {}
         self.other: dict[Path, str] = {}
         self.functions: dict[Path, set[FunctionType]] = defaultdict(set)
+        self.values: dict[int, object] = {}
         self.scopes: dict[Path, tuple[str, bool]] = {}
         self.loaded: dict[Path, list[dict[str, object]]] = defaultdict(list)
         for module in imports.modules.values():
@@ -188,6 +182,49 @@ class _Trace:
     def relative(self, path: Path) -> str:
         return Path(os.path.relpath(path, self.base)).as_posix()
 
+    def add_value(self, value: object) -> None:
+        """Follow a step, or a value that it holds, to the user's functions and classes."""
+        if value is None or type(value) in _PLAIN or id(value) in self.values:
+            return
+        self.values[id(value)] = value
+        if isinstance(value, FunctionType):
+            for wrapped in _wrappers(value):
+                self.add_function(wrapped)
+        elif isinstance(value, MethodType):
+            self.add_value(value.__func__)
+            self.add_value(value.__self__)
+        elif isinstance(value, functools.partial):
+            self.add_value((value.func, value.args, value.keywords))
+        elif isinstance(value, dict):
+            self.add_value(tuple(value.values()))
+        elif type(value) in (tuple, list, set, frozenset):
+            for item in cast(Collection[object], value):
+                self.add_value(item)
+        elif isinstance(value, type):
+            self._add_class(value)
+        else:
+            own = self._add_class(type(value))
+            # Objects of installed packages can be large and hold no code of the user.
+            if own or isinstance(value, Adapter):
+                self.add_value(getattr(value, "__dict__", None))
+
+    def _add_class(self, cls: type[object]) -> bool:
+        """Enter the class and its parents. Return whether one of them is the user's own."""
+        own = False
+        for parent in cls.__mro__:
+            path = _class_path(parent)
+            if path is not None and self.imports.inventory.is_user_source(path):
+                own = True
+                self.enter(path)
+            for method in _class_functions(parent):
+                self.add_function(method)
+            if path is None and parent.__module__ not in self.imports.modules:
+                self.no_reuse.add(
+                    f"Forge could not locate source for {parent.__qualname__}. "
+                    "Import the class from a .py module to enable reuse."
+                )
+        return own
+
     def add_function(self, function: FunctionType) -> None:
         path = Path(function.__code__.co_filename).resolve()
         if path.suffix != ".py" or not self.imports.inventory.is_user_source(path):
@@ -204,10 +241,11 @@ class _Trace:
             self.scopes[path] = (package if isinstance(package, str) else "", script)
         self.words.add(function.__code__.co_qualname.split(".")[0])
         self.enter(path)
-        # Forge refuses a step whose closure, defaults or object hold anything but JSON values,
-        # so nothing but a function can lead to another file here.
         closure = inspect.getclosurevars(function)
-        for value in (*closure.nonlocals.values(), *closure.globals.values()):
+        for value in (function.__defaults__, function.__kwdefaults__, dict(closure.nonlocals)):
+            self.add_value(value)
+        # The source names the other globals, but code can replace a function while it runs.
+        for value in closure.globals.values():
             if isinstance(value, FunctionType):
                 self.add_function(value)
 
@@ -224,7 +262,7 @@ class _Trace:
         if content is None:
             self.other[path] = checksum
             return
-        package, script = self.scopes.get(path, (self.imports.package(path), False))
+        package, script = self.scopes.get(path, (self._package(path), False))
         packages = set()
         for scope in self.loaded.get(path, ()):
             if scope.get("__name__") in ("__main__", "__mp_main__"):
@@ -254,13 +292,21 @@ class _Trace:
         # Importing a callable from a package can execute its initializers even when
         # the callable has no imports of its own.
         if package:
-            for _, initializer in self.imports.reached(package):
+            for _, initializer in self._reached(package):
                 if initializer != path and initializer.name == "__init__.py":
                     self.enter(initializer)
 
+    def _package(self, path: Path) -> str:
+        names = (imports.inferred_package(path) for imports in (self.imports, *self.scripts))
+        return next((name for name in names if name is not None), self.imports.package(path))
+
+    def _reached(self, name: str) -> tuple[tuple[str, Path], ...]:
+        hits = (hit for imports in (self.imports, *self.scripts) for hit in imports.reached(name))
+        return tuple(dict.fromkeys(hits))
+
     def _follow(self, binding: ImportBinding, path: Path, line: int) -> None:
         relative = binding.name.startswith(".")
-        hits = () if relative else self.imports.reached(binding.name)
+        hits = () if relative else self._reached(binding.name)
         member = binding.name.rpartition(".")[2]
         for name, source in hits:
             if name == binding.name and binding.binding:
@@ -327,24 +373,27 @@ class _Trace:
 
     def _mark_whole(self) -> None:
         """Keep every function of a module that code can look into, as with getmembers(module)."""
-        loose = list(self.loose)
-        for name in loose:
-            loose.extend(self.renamed.pop(name, ()))
-        self.loose.update(loose)
+        pending = list(self.loose)
+        while pending:
+            originals = self.renamed.get(pending.pop(), set()) - self.loose
+            self.loose.update(originals)
+            pending.extend(originals)
         for binding, paths in self.bindings.items():
             if any(prefix in self.loose for prefix in _prefixes(binding)):
                 self.whole.update(paths)
         for name in self.loose:
             package, _, member = name.rpartition(".")
-            if package.partition(".")[0] in self.bindings and member in self.members:
+            module = package.partition(".")[0]
+            if (module in self.bindings or module in self.renamed) and member in self.members:
                 self.whole.update(self.members[member])
 
     def verify(self, target: FunctionType, *, in_process: bool) -> int | None:
         started = process_started_ns() if in_process else None
         target_path = _function_path(target)
         # An installed package can define the function. Its source belongs to the environment.
-        contents = {target_path: target_path.read_bytes()}
-        contents.update((path, source.content) for path, source in self.sources.items())
+        contents = {path: source.content for path, source in self.sources.items()}
+        if target_path not in contents:
+            contents[target_path] = target_path.read_bytes()
         index: int | None = None
         for path, content in contents.items():
             candidates = {target} if path == target_path else set()
