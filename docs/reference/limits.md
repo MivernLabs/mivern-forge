@@ -59,8 +59,9 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 
 ## Cancellation, Ctrl-C, and replay limits
 
-- Forge has no public API to request local cancellation. The CLI has no `cancel`, `status`, `logs`, or `--version` commands or flags, and Python has no public `Pipeline.cancel()` method.
+- Forge has no `cancel` command or public `Pipeline.cancel()` method.
 - Step code that calls `current_task_context().check_cancelled()` stops at those checks when a cancellation is recorded.
-- Pressing Ctrl-C stops the local controller without recording a terminal state, leaving the run and the interrupted task `running`. Rerunning the same `run_id` replays steps that permit replay and fails others with `No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
-- A cancelled local `forge run` exits with status `0` and reports `"status": "cancelled"` on stdout. Callers must inspect `status`.
-- Resuming a failed local step without verified outputs fails unless the step was already replay-safe. Marking a callable step `replay_safe=True` afterward changes the compiled plan, so start a new `run_id`.
+- A cancelled local `forge run` exits `3` and reports `"status": "cancelled"` on stdout.
+- Ctrl-C interrupts a local `forge run`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The saved run and unfinished active attempts stay `running`. Python callers of `Pipeline.run()` receive `KeyboardInterrupt`.
+- In parallel local runs, Forge stops scheduling steps, signals active steps through `current_task_context().check_cancelled()`, and waits for its worker threads to exit. A step that blocks or ignores the interruption can delay exit. Forge cannot forcibly stop in-process Python threads. Steps that start subprocesses must stop and reap them as part of their own cleanup.
+- On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.
