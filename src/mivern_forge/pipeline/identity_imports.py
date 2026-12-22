@@ -20,24 +20,23 @@ def module_file(module: ModuleType) -> Path | None:
 
 
 class ImportSources:
-    def __init__(
-        self, home: Path | None, inventory: SourceInventory, script_dirs: Sequence[Path] = ()
-    ) -> None:
+    """Find modules as Python does in this process, or in a new one if not `loaded`."""
+
+    def __init__(self, home: Path | None, inventory: SourceInventory, *, loaded: bool) -> None:
         self.inventory = inventory
         self.modules = {
             name: module
             for name, module in sys.modules.copy().items()
-            if isinstance(module, ModuleType)
+            if loaded and isinstance(module, ModuleType)
         }
         # Python does not search the folder of a module that it imported from a package.
-        packaged = home is None or any(
+        packaged = any(
             module_file(module) == home
             for module in self.modules.values()
             if vars(module).get("__package__")
         )
         first = [] if home is None or packaged else [str(home.parent)]
-        self.roots = [*first, *inventory.search_path]
-        self.search_path = list(dict.fromkeys([*self.roots, *map(str, script_dirs)]))
+        self.search_path = list(dict.fromkeys([*first, *inventory.search_path]))
         self._specs: dict[str, importlib.machinery.ModuleSpec | None] = {}
         self._inferred: dict[Path, str] = {}
         self._shadowed: dict[str, bool] = {}
@@ -70,8 +69,8 @@ class ImportSources:
             spec = importlib.machinery.PathFinder.find_spec(name.rpartition(".")[2], search)
             if spec is not None and spec.submodule_search_locations is not None:
                 spec.submodule_search_locations = list(spec.submodule_search_locations)
-        if spec is None and not parent:
-            spec = _editable_spec(name)
+        if spec is None:
+            spec = _editable_spec(name, search)
         self._specs[name] = spec
         return spec
 
@@ -133,30 +132,38 @@ class ImportSources:
         spec = self._spec(name)
         return spec is not None and spec.origin in {"built-in", "frozen"}
 
-    def package(self, path: Path) -> str:
+    def inferred_package(self, path: Path) -> str | None:
+        """Return the package under which an import reached the file."""
         name = self._inferred.get(path)
-        if name is not None:
-            return name if path.name == "__init__.py" else name.rpartition(".")[0]
+        if name is None or path.name == "__init__.py":
+            return name
+        return name.rpartition(".")[0]
+
+    def package(self, path: Path) -> str:
         names = [] if path.name == "__init__.py" else [path.stem]
         folder = path.parent
         while (folder / "__init__.py").is_file():
             names.insert(0, folder.name)
             folder = folder.parent
         # The folders between an import root and the first __init__.py form a namespace package.
-        roots = [root for root in map(Path, self.roots) if folder.is_relative_to(root.resolve())]
-        if roots:
-            nearest = max((root.resolve() for root in roots), key=lambda root: len(root.parts))
-            names = [*folder.relative_to(nearest).parts, *names]
+        # Take the outermost root, so that every relative import in the package stays inside it.
+        roots = [Path(entry).resolve() for entry in self.search_path]
+        inside = [root for root in roots if folder.is_relative_to(root)]
+        if inside:
+            outermost = min(inside, key=lambda root: len(root.parts))
+            names = [*folder.relative_to(outermost).parts, *names]
         if path.name == "__init__.py":
             return ".".join(names)
         return ".".join(names[:-1])
 
 
-def _editable_spec(name: str) -> importlib.machinery.ModuleSpec | None:
+def _editable_spec(
+    name: str, search: Sequence[str] | None
+) -> importlib.machinery.ModuleSpec | None:
     # Setuptools finds some editable packages through a finder instead of a folder on sys.path.
     for finder in sys.meta_path:
         if getattr(finder, "__module__", "").startswith("__editable__"):
-            spec = finder.find_spec(name, None)
+            spec = finder.find_spec(name, search)
             if spec is not None:
                 return spec
     return None
