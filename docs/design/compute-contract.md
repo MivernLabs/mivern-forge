@@ -354,8 +354,8 @@ states come from `ManagedJobStatus` in
 | `unknown` | The provider did not answer. | The API server did not answer. |
 
 `get(timeout=0)` raises Python's built-in `TimeoutError` when the call has no output yet
-(`modal/_functions.py`, line 334, in the 1.5.5 package). `OutputExpiredError` and
-`FunctionTimeoutError` subclass `modal.exception.TimeoutError`
+(`modal/_functions.py`, lines 269 to 284 and 2430 to 2450 in the 1.7.0 package).
+`OutputExpiredError` and `FunctionTimeoutError` subclass `modal.exception.TimeoutError`
 ([Modal exceptions](https://modal.com/docs/reference/modal.exception)), so `status` handles each
 of the three on its own.
 
@@ -459,22 +459,24 @@ covers mistakes in step code, not hostile code. The mechanisms are Proposed.
 
 On Modal, files move in three steps.
 
-1. The function mounts the whole Volume with `read_only=True`. Modal's client refuses to mount
-   one Volume at two paths of a function (`modal/_utils/mount_utils.py`, lines 104 to 121, in the
-   1.5.5 package), so a second writable mount of the attempt directory is not possible.
+1. The function mounts the whole Volume with `Volume.with_mount_options(read_only=True)`.
+   The SDK sends that flag in the mount definition (`modal/volume.py`, lines 474 to 483 in the
+   1.7.0 package). Modal's client refuses to mount one Volume at two paths of a function
+   (`modal/_utils/mount_utils.py`, lines 88 to 105 in the same package).
 2. The step gets the paths of its declared inputs in the mount, and writes to local disk. The
    function keeps `single_use_containers=True`, as today
    ([_modal_sdk.py, line 220](../../src/mivern_forge/execution/_modal_sdk.py#L220)), so no start
    inherits an older view of the Volume.
-3. The wrapper uploads the files to the attempt directory with `Volume.batch_upload`. A read-only
-   handle rejects uploads (`modal/volume.py`, lines 1047 to 1048, same package), so the wrapper
-   opens a second handle. Without `force=True` an upload does not overwrite a file
+3. The wrapper uploads the files to the attempt directory with `Volume.batch_upload`.
+   The mount option leaves uploads available through the SDK handle
+   (`modal/volume.py`, lines 632 to 662 and 1213 to 1240 in the same package).
+   Without `force=True` an upload does not overwrite a file
    ([Modal Volume reference](https://modal.com/docs/reference/modal.Volume)).
 
-Calling `batch_upload` from inside a container is `unverified`. It is the first probe of phase
-3a. If it fails, the access rule in issue #10 cannot hold on Modal, and the owner decides again.
-The same probe measures when the Forge machine and a second container see the uploaded files,
-because the order of checks depends on it.
+A live [probe](../validation/forge-modal-volume-probe.md) ran these steps on a version 2 Volume. The
+upload from inside the container worked, and a write to the mount failed with
+`Read-only file system`. An upload to a path that exists raised `modal.exception.InvalidError`, not
+`FileExistsError`, so the wrapper has to treat both as a refusal.
 
 The start marker and the upload both need access to Modal from the container, so the function
 cannot set `restrict_modal_access=True`
