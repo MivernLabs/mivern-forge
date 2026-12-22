@@ -19,6 +19,16 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 - [Wrap a library in an adapter](how-to/wrap-a-library.md)
 - [Run a pipeline on Modal](how-to/run-on-modal.md)
 
+## Design specifications
+
+These pages are proposed specifications. Nothing in them is built yet, except where a statement
+is labelled Done. They define what later work on compute must build and test.
+
+- [Execution guarantees](design/guarantees.md) defines completed work, the faults Forge
+  covers and one test per guarantee.
+- [Compute contract](design/compute-contract.md) lists the fields and operations of a compute
+  adapter, covers local compute, and maps each item to Modal and SkyPilot.
+
 ## Internals
 
 These guides predate the user docs above. They record Forge's design, contracts and
