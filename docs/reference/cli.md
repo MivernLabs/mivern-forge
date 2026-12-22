@@ -110,9 +110,10 @@ know yet. This field is outside the compiled plan, so it does not affect the pla
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer and lineage. |
-| `cache_never` | The step has `cache: never`. |
+| `equal_step` | Another step of this run has the same key. One of them runs, and the others take its result. |
+| `cache_never` | The step has `cache: never`, or the plan has such a step with the same registered operation and parameters. |
 | `no_saved_result` | The workspace has no reusable result for the step's key. |
-| `invalid_result` | The saved result failed verification. |
+| `invalid_result` | No saved result for the step's key passed verification. |
 | `upstream_runs` | The steps in `upstream`, or steps before them, have to run first, so the status is `depends` and the key is unset. Forge reuses this step if their outputs come out the same and a saved result exists. |
 
 An ordering dependency alone does not prevent verification during planning. When

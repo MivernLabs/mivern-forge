@@ -578,11 +578,11 @@ class Pipeline:
         plan, _ = self._compile_local_plan(workspace)
         return plan
 
-    def _compile_local_plan(self, workspace: str | Path) -> tuple[CompiledPlan, FileArtifactStore]:
+    def _compile_local_plan(self, workspace: str | Path) -> tuple[CompiledPlan, LocalRunner]:
         spec, registry = self._compile()
         runner = LocalRunner(workspace, registry)
         plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store)
-        return plan, runner.store
+        return plan, runner
 
     def run(
         self,

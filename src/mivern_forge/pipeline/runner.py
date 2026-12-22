@@ -165,7 +165,7 @@ class LocalRunner:
         path = "artifacts" if self.store.root == default.resolve() else str(self.store.root)
         return json.dumps({"path": path})
 
-    def _store(self, identity: str | None) -> FileArtifactStore:
+    def open_store(self, identity: str | None) -> FileArtifactStore:
         """Open the store of a saved result. Without an identity it is this runner's store."""
         if identity is None or identity == self._store_identity:
             return self.store
@@ -174,7 +174,7 @@ class LocalRunner:
 
     def output_store(self, run_id: str, step: str) -> FileArtifactStore:
         """Return the store that holds the accepted outputs of a step."""
-        return self._store(self.state.task(run_id, step)["identity_json"])
+        return self.open_store(self.state.task(run_id, step)["identity_json"])
 
     def _reject(
         self,
@@ -194,7 +194,9 @@ class LocalRunner:
         reason = failure_reason(error)
         if reason == "unreadable":
             return False
-        if reason == "missing" and (identity is None or not self._store(identity).root.is_dir()):
+        if reason == "missing" and (
+            identity is None or not self.open_store(identity).root.is_dir()
+        ):
             return False
         self.state.mark_invalid(result_id, reason, run_id=run_id, step=step, detail=str(error))
         return True
@@ -206,7 +208,7 @@ class LocalRunner:
         """
         unchecked = set()
         for result in self.state.held_results(run_id):
-            store = self._store(result.identity)
+            store = self.open_store(result.identity)
             try:
                 for value in result.outputs.values():
                     store.verify(ArtifactRef.model_validate(value))
@@ -236,7 +238,7 @@ class LocalRunner:
 
     def _read_input(self, run_id: str, source: _InputSource) -> tuple[Path, ArtifactManifest]:
         """Check an input. A failure marks the result it came from, so no run gets it again."""
-        store = self._store(source.identity)
+        store = self.open_store(source.identity)
         try:
             return store.read(source.ref)
         except ValueError as error:
@@ -267,9 +269,9 @@ class LocalRunner:
         if task["task_key"] != task_key:
             raise ValueError("Pipeline task does not match the expected semantic task key")
         for source in self._sources(run_id, step, inputs).values():
-            self._store(source.identity).read(source.ref)
+            self.open_store(source.identity).read(source.ref)
         return verify_task_outputs(
-            self._store(task["identity_json"]),
+            self.open_store(task["identity_json"]),
             step.operation,
             task_key,
             inputs,
@@ -286,7 +288,7 @@ class LocalRunner:
         """Complete the step with a saved result, or return None if it has to run."""
         unavailable: dict[int, ValueError] = {}
         for result in self.state.run_results(run_id, step.name, task_key):
-            store = self._store(result.identity)
+            store = self.open_store(result.identity)
             try:
                 refs = verify_task_outputs(store, step.operation, task_key, inputs, result.outputs)
             except ValueError as error:
@@ -310,7 +312,7 @@ class LocalRunner:
         for attempt in attempts:
             if attempt.has_result:
                 continue
-            store = self._store(attempt.identity)
+            store = self.open_store(attempt.identity)
             try:
                 refs = {
                     name: store.recover(attempt.attempt_id, name) for name in step.operation.outputs
@@ -338,7 +340,7 @@ class LocalRunner:
 
         if step.reuses_other_runs:
             for result in self.state.reusable_results(task_key):
-                store = self._store(result.identity)
+                store = self.open_store(result.identity)
                 try:
                     refs = verify_task_outputs(
                         store, step.operation, task_key, inputs, result.outputs

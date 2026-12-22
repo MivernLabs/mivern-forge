@@ -262,8 +262,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             if arguments.command == "plan":
                 if isinstance(pipeline.executor, LocalExecutor) and arguments.workspace is not None:
-                    plan, store = pipeline._compile_local_plan(workspace)
-                    preview = preview_reuse(plan, store, workspace)
+                    plan, runner = pipeline._compile_local_plan(workspace)
+                    preview = preview_reuse(plan, runner)
                 else:
                     plan = pipeline.plan(workspace=workspace)
                     preview = None
