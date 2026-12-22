@@ -128,6 +128,24 @@ def test_reject_export_of_task_workdir(example: Callable[[str], Path]) -> None:
     assert not list((folder / "model-runs/artifacts").glob("attempts/*/result/artifact.json"))
 
 
+def test_pass_files_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/pass-files-between-steps")
+    expected = ["file directory", "{'label-0.jsonl': 3, 'label-1.jsonl': 2}"]
+    refused = run(folder, sys.executable, "pass_files.py", "--max-bytes", "10", expected_exit=1)
+    assert refused.stderr.splitlines()[-1] == (
+        "ValueError: File export exceeds 10 bytes; raise max_bytes in limits"
+    )
+    assert not list((folder / "file-runs/artifacts").glob("attempts/*/result/artifact.json"))
+    resumed = run(folder, sys.executable, "pass_files.py", "--resume")
+    assert resumed.stdout.splitlines() == expected
+
+    declared = run(folder, *FORGE, "run", "pass_files.yaml", "--workspace", "yaml-runs")
+    predictions = output_root(folder, "yaml-runs", declared.stdout, "predictions")
+    assert len((predictions / "payload/predictions.jsonl").read_text().splitlines()) == 5
+    counts = json_output(folder, "yaml-runs", declared.stdout, "counts")
+    assert counts == {"label-0.jsonl": 3, "label-1.jsonl": 2}
+
+
 def test_parallel_python_and_yaml(example: Callable[[str], Path]) -> None:
     folder = example("how-to/run-parallel-steps")
     python = run(folder, sys.executable, "branches.py")

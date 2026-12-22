@@ -179,7 +179,9 @@ def test_corrupt_trained_artifact_rejects_reattachment_without_replay(
     calls = _inject_training(monkeypatch)
     result = pipeline.run(tmp_path / "run", run_id="smoke")
     trainer = calls["trainer"]
-    (result["training"].path / "model.safetensors").write_bytes(b"corrupt")
+    payload = result["training"].path / "model.safetensors"
+    payload.chmod(0o644)
+    payload.write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="permit replay"):
         pipeline.run(tmp_path / "run", run_id="smoke")
     assert calls["trainer"] is trainer

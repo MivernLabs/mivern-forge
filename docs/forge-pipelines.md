@@ -49,10 +49,11 @@ Registered operations with several outputs use `step.outputs["port"]` and
 
 Ordinary functions need no decorator or adapter base class. Return annotations
 select the persistence codec: JSON-compatible values (including `None`), Pandas
-DataFrames, or `ModelExport` from a private task directory. Arbitrary Python objects
-are rejected, never pickled. JSON values are limited to 1 MiB. DataFrame Parquet
-persistence preserves the index. Models are bounded to 4,096 ordinary files,
-8,192 entries and 512 MiB; custom serialization contracts remain available through
+DataFrames, or `ModelExport`, `FileExport` or `DirectoryExport` from a private task
+directory. Arbitrary Python objects are rejected, never pickled. JSON values are
+limited to 1 MiB. DataFrame Parquet persistence preserves the index. Models and
+directories are bounded to 4,096 ordinary files, 8,192 entries and 512 MiB unless the
+step raises its `limits`; custom serialization contracts remain available through
 registered operations.
 
 ## A YAML-only pipeline

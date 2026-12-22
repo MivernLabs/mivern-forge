@@ -18,7 +18,7 @@ from mivern_forge.datasets import contracts as dataset_contracts
 from mivern_forge.datasets import table as dataset_table
 from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline import callables as callable_code
-from mivern_forge.pipeline import values
+from mivern_forge.pipeline import files, values
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactRef,
@@ -28,6 +28,7 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.callables import code_fingerprint, verify_loaded_sources
+from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.operations import (
     BoundParameters,
     Operation,
@@ -41,11 +42,13 @@ from mivern_forge.pipeline.planning import CompiledPlan, PipelineSpec, StepSpec
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
+    LIMITED_KINDS,
     PORTS,
     ValueKind,
     dump_value,
     json_value,
     load_value,
+    output_kind,
     value_kind,
 )
 from mivern_forge.pipeline.verification import StepCompletion
@@ -71,6 +74,7 @@ class Step:
     code_dependencies: Sequence[Path] = ()
     packages: Sequence[str] = ()
     replay_safe: bool = False
+    limits: ArtifactLimits | None = None
     _loaded_paths: tuple[Path, ...] = field(init=False, repr=False, default=())
     _loaded_identity: str = field(init=False, repr=False, default="")
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
@@ -108,6 +112,7 @@ def _source_paths(
     paths = [
         Path(__file__),
         Path(values.__file__),
+        Path(files.__file__),
         Path(adapter_code.__file__),
         Path(callable_code.__file__),
         Path(dataset_contracts.__file__),
@@ -187,6 +192,8 @@ def _typed_argument(value: object, annotation: object) -> object:
         return _dataset_input(value)
     if isinstance(value, DatasetInput) and value_kind(annotation) == "dataframe":
         return value.to_pandas()
+    if annotation is Path and isinstance(value, (FileExport, DirectoryExport)):
+        return value.path
     if annotation in (inspect.Signature.empty, Any, object):
         return value
     if value_kind(annotation) != "json":
@@ -228,7 +235,14 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
     ):
         raise ValueError("Step functions require explicit keyword-compatible parameters")
     hints = get_type_hints(function)
-    output_kind = value_kind(hints.get("return", inspect.Signature.empty))
+    result_kind = output_kind(hints.get("return", inspect.Signature.empty))
+    limits = step.limits
+    if limits is not None and not isinstance(limits, ArtifactLimits):
+        raise ValueError("limits must be an ArtifactLimits value")
+    if limits is not None and result_kind not in LIMITED_KINDS:
+        raise ValueError(
+            f"Step {step.name} sets limits, which apply only to file, directory and model outputs"
+        )
     auxiliary = set(step._dataset_checks.values())
     signature.bind(**{name: value for name, value in step.inputs.items() if name not in auxiliary})
     paths = _source_paths(function, step.code_dependencies)
@@ -244,9 +258,9 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         raise ValueError("replay_safe must be a boolean")
     policy: dict[str, JsonValue] = {"replay_safe": replay_safe}
     packages = (*step.packages, *(adapter.packages if adapter is not None else ()))
-    if output_kind == "dataframe" or "dataframe" in input_kinds.values():
+    if result_kind == "dataframe" or "dataframe" in input_kinds.values():
         packages = (*packages, "pandas", "pyarrow")
-    if output_kind == "table" or "table" in input_kinds.values():
+    if result_kind == "table" or "table" in input_kinds.values():
         packages = (*packages, "pyarrow")
     environment = environment_identity("mivern-forge", "pydantic", *packages)
 
@@ -318,10 +332,12 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         annotation = hints.get("return", object)
         returned = (
             _json_argument(returned, annotation)
-            if output_kind == "json"
+            if result_kind == "json"
             else _typed_argument(returned, annotation)
         )
-        draft = dump_value(returned, output_kind, context.workdir / "result", context.workdir)
+        draft = dump_value(
+            returned, result_kind, context.workdir / "result", context.workdir, limits
+        )
         if evidence:
             draft = draft.model_copy(
                 update={
@@ -336,7 +352,7 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         bind=bind_at_base,
         execute=execute,
         inputs={name: PORTS[kind] for name, kind in input_kinds.items()},
-        outputs={"result": PORTS[output_kind]},
+        outputs={"result": PORTS[result_kind]},
         code_sha256=code,
         environment_sha256=environment,
         replay_safe=replay_safe,
@@ -482,6 +498,8 @@ class Pipeline:
                 if not dependencies <= operations.keys():
                     continue
                 if isinstance(step.operation, Operation):
+                    if step.limits is not None:
+                        raise ValueError("Limits apply only to callable steps")
                     operation = step.operation
                     try:
                         registered = registry.require(operation.name)

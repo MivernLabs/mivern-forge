@@ -36,6 +36,16 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | `replay_safe` | `bool` | `false` | Permits replay for callable steps. An adapter method whose own default is `true` stays `true` even if this field is `false`. Registered operations use their own replay policy. |
 | `code_dependencies` | `list[str]` | `[]` | File paths (resolved relative to the YAML file) hashed into callable code identity. Does not rewrite a registered operation's supplied identity. |
 | `packages` | `list[str]` | `[]` | Installed distribution names included in callable environment identity. Does not rewrite a registered operation's supplied identity. |
+| `limits` | `Limits \| null` | `null` | Publication limits for a callable step that returns a `FileExport`, `DirectoryExport` or `ModelExport`. `null` uses the defaults below. Other steps reject it. |
+
+### `steps.<name>.limits`
+
+| Field | Type | Default | Allowed values and rules |
+| --- | --- | --- | --- |
+| `max_bytes` | `int` | `536870912` (512 MiB) | Positive integer. Largest total size of the output's files. |
+| `max_files` | `int` | `4096` | Positive integer. Largest number of files in the output. |
+
+Write plain integers. Forge does not parse size suffixes such as `2GiB`. Limits do not change the plan key. See [Limits](limits.md#raise-a-limit).
 
 ## Referencing Python code
 
@@ -61,6 +71,7 @@ Use `step://<step>/<port>` as a full input string value to pass an upstream outp
 
 - Both `<step>` and `<port>` must match `[A-Za-z][A-Za-z0-9_.-]*`.
 - Python callables expose one output port named `result` (for example, `step://sum/result`).
+- A reference to a file or directory output passes a `pathlib.Path` to a parameter annotated `Path`.
 - A step reference adds a data dependency automatically.
 - Any input string starting with `step:` is parsed as a step reference. Malformed strings, unknown steps, and unknown ports fail.
 - Forge does not interpolate `step://` strings inside nested arbitrary JSON objects or lists.

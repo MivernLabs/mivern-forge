@@ -6,7 +6,7 @@ import os
 import shutil
 import stat
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -171,6 +171,8 @@ class FileArtifactStore:
             if (manifest.kind, manifest.contract) != (ref.kind, ref.contract):
                 raise ValueError("Artifact reference/manifest contract mismatch")
             payload_root = directory / "payload"
+            if payload_root.is_symlink():
+                raise ValueError("Artifact payload directory is a symlink")
             for item in manifest.payloads:
                 target = self._payload(payload_root, item.path)
                 if file_digest(target) != (item.sha256, item.size_bytes):
@@ -240,6 +242,10 @@ class FileArtifactStore:
                 expected = file_digest(original)
             else:
                 expected = _copy_pinned(original, target, sizes[name])
+            if not original.stat().st_mode & 0o222:
+                # Verification still guards a filesystem without permission support.
+                with suppress(OSError):
+                    target.chmod(0o444)
             observed = file_digest(target) if sizes is None else _pinned_digest(target, sizes[name])
             if observed != expected:
                 raise ValueError(f"Payload changed during publication: {name}")
