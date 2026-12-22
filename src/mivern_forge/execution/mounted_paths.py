@@ -22,7 +22,7 @@ def _absolute(path: Path) -> Path:
 
 
 def modal_volume_root(volume_id: str) -> Path:
-    """Return Modal SDK 1.5.5's physical Volume root for an admitted Volume ID.
+    """Return Modal's physical Volume root for an admitted Volume ID.
 
     The caller must independently establish the actual mounted Volume identity.
     This path convention does not grant permission to access that Volume.
