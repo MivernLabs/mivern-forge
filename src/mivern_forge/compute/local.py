@@ -36,7 +36,12 @@ from mivern_forge.compute.records import (
     read_record,
     write_record,
 )
-from mivern_forge.compute.recovery import EXECUTION_KEY_ENV, WRAPPER_LOCK, live_group
+from mivern_forge.compute.recovery import (
+    EXECUTION_KEY_ENV,
+    WRAPPER_LOCK,
+    live_group,
+    recover_group,
+)
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef, Producer, file_digest
 from mivern_forge.pipeline.operations import Port
 
@@ -170,10 +175,21 @@ def local_job(root: Path, launch: LocalLaunch, *, gpus: tuple[GPU, ...] = ()) ->
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-                raise
             finally:
-                if group is not None and (pids := live_group(group)):
-                    raise LiveProcessesError(f"Local attempt still has live processes: {pids}")
+                if group is not None:
+                    _confirm_end(directory, group, launch.attempt.execution_key)
+
+
+def _confirm_end(directory: Path, group: int, execution_key: str) -> None:
+    """End what a wrapper left that died before it could end the group."""
+    if any((directory / name).exists() for name in ("receipt.json", "outcome.json")):
+        return  # The wrapper writes these only after the last process has ended.
+    recovery = recover_group(group, execution_key)
+    if recovery.state == "unknown":
+        problem = recovery.reason or "Processes of the step may still run"
+        if recovery.pids:
+            problem += f". Process IDs: {', '.join(map(str, recovery.pids))}"
+        raise LiveProcessesError(problem)
 
 
 @contextmanager

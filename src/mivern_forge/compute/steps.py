@@ -33,10 +33,10 @@ from mivern_forge.compute.records import (
     Outcome,
     Receipt,
     RetryClass,
-    read_record,
 )
 from mivern_forge.compute.recovery import WRAPPER_LOCK, Recovery, recover_group
 from mivern_forge.pipeline.artifacts import ArtifactRef, Producer
+from mivern_forge.pipeline.operations import Port
 from mivern_forge.pipeline.planning import PlannedCompute, PlannedStep
 from mivern_forge.pipeline.state import OpenAttempt, SavedAttempt
 
@@ -69,7 +69,6 @@ class StepLaunch:
     attempt: AttemptIdentity
     inputs: Mapping[str, ArtifactRef]
     input_stores: Mapping[str, Path]
-    finished: Mapping[str, Mapping[str, ArtifactRef]]
 
     @property
     def request(self) -> ComputeRequest:
@@ -86,14 +85,15 @@ def _task_json(launch: StepLaunch, store: Path, workdir: Path) -> str:
 
     operation = launch.step.operation
     files = () if operation.trace is None else operation.trace.files
+    script = getattr(sys.modules["__main__"], "__file__", None)
     return StepTask(
         attempt=launch.attempt,
-        document=dict(launch.compute.document),
+        source=launch.compute.source,
         base_dir=launch.compute.base_dir,
         import_path=tuple(
             str(Path(entry).resolve()) if entry == "" else entry for entry in sys.path
         ),
-        finished={name: dict(outputs) for name, outputs in launch.finished.items()},
+        script=None if script is None else Path(script).resolve(),
         files={file.path: file.source_sha256 for file in files},
         operation=operation.identity(),
         semantic_parameters=launch.step.parameters.semantic,
@@ -194,9 +194,10 @@ class LocalCompute:
         exception from ``check_cancelled`` stops the step. LiveProcessesError means that a process
         of the attempt can still be alive.
         """
-        workdir = self._workspace / "work" / launch.attempt.execution_key
+        folder = self._workspace / "work" / launch.attempt.execution_key
+        workdir = folder / "step"  # The step finds it empty.
         workdir.mkdir(parents=True)
-        task, report = workdir / "task.json", workdir / "report.json"
+        task, report = folder / "task.json", folder / "report.json"
         task.write_text(_task_json(launch, store, workdir), encoding="utf-8")
         device = launch.compute.check.device
         assert device is not None  # Planning refuses a request that this machine cannot meet.
@@ -233,6 +234,7 @@ class LocalCompute:
                     save_process(
                         [{"kind": kind, "id": value, "time": saved_at} for kind, value in entries]
                     )
+                    check_cancelled()  # A request can arrive during the preparation.
                     job.start()
                     _follow(job, log, check_cancelled)
             finally:
@@ -305,18 +307,20 @@ def accepted_receipt(
     return None
 
 
-def read_end(launch: StepLaunch, store: Path, cancel_reason: CancelReason | None) -> AttemptEnd:
+def read_end(
+    store: Path,
+    attempt: AttemptIdentity,
+    request: ComputeRequest,
+    *,
+    outputs: Mapping[str, Port],
+    producer: Producer,
+    cancel_reason: CancelReason | None,
+) -> AttemptEnd:
     """Apply the order of checks to an attempt whose processes have ended."""
-    receipt = accept_receipt(
-        store,
-        launch.attempt,
-        launch.request,
-        outputs=launch.step.operation.outputs,
-        producer=launch.producer,
-    )
+    receipt = accept_receipt(store, attempt, request, outputs=outputs, producer=producer)
     if receipt.receipt is not None:
         return AttemptEnd(receipt.receipt, None, "")
-    outcome = read_outcome(store, launch.attempt)
+    outcome = read_outcome(store, attempt)
     failure = retry_class(
         TerminalEvidence(
             receipts=(receipt,),
@@ -362,9 +366,32 @@ def recover_attempt(store: Path, attempt: OpenAttempt) -> Recovery:
     return Recovery("ended")
 
 
-def saved_outcome(store: Path, attempt: OpenAttempt) -> Outcome | None:
-    for directory in generations(store, attempt.attempt_id):
-        record = read_record(directory / "outcome.json", Outcome).record
-        if record is not None and record.execution_key == attempt.attempt_id:
-            return record
-    return None
+def recovered_end(store: Path, attempt: OpenAttempt) -> tuple[Path, AttemptEnd]:
+    """Apply the order of checks to an attempt of a stopped Forge process. Name its directory too.
+
+    The plan and the request that Forge saved at the start take the place of the current plan.
+    """
+    directories = generations(store, attempt.attempt_id)
+    if not directories:
+        message = "The Forge process stopped before the step started"
+        return store, AttemptEnd(None, "infrastructure-failure", message)
+    operation = attempt.operation
+    return directories[-1], read_end(
+        store,
+        AttemptIdentity(
+            run_id=attempt.run_id,
+            step=attempt.step,
+            result_key=attempt.task_key,
+            execution_key=attempt.attempt_id,
+            generation=directories[-1].name.removeprefix("gen-"),
+        ),
+        ComputeRequest.model_validate_json(attempt.request_json),
+        outputs={name: Port.model_validate(port) for name, port in operation["outputs"].items()},
+        producer=Producer(
+            operation=operation["operation"],
+            code_sha256=operation["code_sha256"],
+            environment_sha256=operation["environment_sha256"],
+            task_key=attempt.task_key,
+        ),
+        cancel_reason=attempt.cancel_reason,
+    )

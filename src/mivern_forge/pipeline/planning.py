@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, JsonValue, PrivateAttr, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 
 from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
-from mivern_forge.compute.records import ComputeRequest
+from mivern_forge.compute.records import ComputeRequest, StepSource
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
 from mivern_forge.pipeline.identity_keys import compute_identity
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
@@ -21,10 +21,8 @@ from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 
 @dataclass(frozen=True)
 class ComputeSource:
-    """The compute request of a step, and the document from which a new process builds the step."""
-
     request: ComputeRequest
-    document: Mapping[str, JsonValue]
+    step: StepSource
 
 
 class StepSpec(Record):
@@ -69,7 +67,8 @@ def steps_without_reuse(steps: Mapping[str, Any]) -> dict[str, NoReuse]:
     one result in a run. Such a step must not get files of another run that way.
     """
     operations = {
-        name: digest([entry["operation"], entry["params"]]) for name, entry in steps.items()
+        name: digest([entry["operation"], entry["params"], entry.get("compute")])
+        for name, entry in steps.items()
     }
     never = {operations[name] for name, entry in steps.items() if entry["cache"] == "never"}
     return {
@@ -85,7 +84,7 @@ class PlannedCompute:
 
     request: ComputeRequest
     check: RequestCheck
-    document: Mapping[str, JsonValue]
+    source: StepSource
     base_dir: Path
 
 
@@ -187,7 +186,7 @@ def _plan_compute(
                 for field, reason in check.reasons
             )
         else:
-            planned[name] = PlannedCompute(check.request, check, source.document, base_dir)
+            planned[name] = PlannedCompute(check.request, check, source.step, base_dir)
     if problems:
         raise ValueError(
             "This machine cannot meet the compute request of each step:\n" + "\n".join(problems)
