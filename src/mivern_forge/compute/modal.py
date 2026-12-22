@@ -13,6 +13,8 @@ from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
 from math import floor
 from pathlib import Path
+from socket import gaierror
+from ssl import SSLError
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import TYPE_CHECKING
@@ -52,12 +54,20 @@ _BOOTSTRAP_LOCK = Lock()
 def _lost_connection() -> tuple[type[Exception], ...]:
     from aiohttp import ClientError
     from grpclib.exceptions import StreamTerminatedError
+    from h2.exceptions import ProtocolError
     from modal import exception as sdk
 
-    # Python's own ConnectionError and TimeoutError are not parents of the SDK's.
-    python_errors = (ConnectionError, TimeoutError, ClientError, StreamTerminatedError)
+    # Python's own ConnectionError and TimeoutError are not parents of the SDK's. The SDK does not
+    # translate the network errors of a stream.
+    python_errors = (ConnectionError, TimeoutError, gaierror, SSLError)
+    library_errors = (ClientError, StreamTerminatedError, ProtocolError)
     sdk_errors = (sdk.ConnectionError, sdk.TimeoutError, sdk.InternalError, sdk.ServiceError)
-    return (*python_errors, *sdk_errors)
+    return (*python_errors, *library_errors, *sdk_errors)
+
+
+def _connection_closed(error: AttributeError) -> bool:
+    """Recognize how grpclib fails on a closed connection. The SDK raises it after its retries."""
+    return error.name in ("_transport", "_write_appdata")
 
 
 @contextmanager
@@ -67,6 +77,10 @@ def _provider_call(*also: type[Exception]) -> Iterator[None]:
         yield
     except (*_lost_connection(), *also) as error:
         raise ProviderUnavailable("Modal did not confirm the operation") from error
+    except AttributeError as error:
+        if not _connection_closed(error):
+            raise
+        raise ProviderUnavailable("The connection to Modal closed") from error
 
 
 class ModalVolume:
@@ -108,15 +122,12 @@ class ModalVolume:
         }
 
     def list(self, path: str) -> dict[str, int]:
-        from h2.exceptions import ProtocolError
         from modal.exception import NotFoundError
         from modal.types import FileEntryType
 
         path = relative_path(path)
         volume = self._open()
-        # The SDK does not translate the network errors of a stream. grpclib raises AttributeError
-        # for a connection that has closed.
-        with _provider_call(OSError, ProtocolError, AttributeError):
+        with _provider_call(OSError):
             try:
                 entries = volume.listdir(path, recursive=True)
             except (FileNotFoundError, NotFoundError):
@@ -426,7 +437,9 @@ class ModalProvider:
                 raise
             except Error:
                 raise
-            except Exception as error:  # noqa: BLE001 - Modal raises what a container start raised
+            except Exception as error:  # Modal raises what a container start raised.
+                if isinstance(error, AttributeError) and _connection_closed(error):
+                    raise
                 result = JobStatus("exited", type(error).__name__)
             else:
                 result = JobStatus("exited", "success", succeeded=True)
@@ -456,7 +469,8 @@ class ModalProvider:
         with _provider_call():
             if app_id is None:
                 if call_id is not None:
-                    modal.FunctionCall.from_id(call_id).cancel(terminate_containers=True)
+                    with suppress(NotFoundError):
+                        modal.FunctionCall.from_id(call_id).cancel(terminate_containers=True)
                 return
             try:
                 if call_id is not None:

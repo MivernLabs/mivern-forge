@@ -10,6 +10,8 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from socket import gaierror
+from ssl import SSLError
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, TypeVar
 
@@ -474,6 +476,41 @@ def test_refused_login_is_no_ending(transport: Transport) -> None:
         ModalProvider(PROFILE).status({APP_KIND: APP, CALL_KIND: CALL}, False)
 
 
+@pytest.mark.parametrize("name", ["_transport", "_write_appdata"])
+def test_closed_connection_does_not_stop_a_queued_app(transport: Transport, name: str) -> None:
+    transport.app_state = transport.api.APP_STATE_DETACHED
+
+    def closed(request: object) -> None:
+        raise AttributeError("the connection is closed", name=name)
+
+    transport.bind("FunctionGetOutputs", closed)
+    with pytest.raises(ProviderUnavailable):
+        ModalProvider(PROFILE).status({APP_KIND: APP, CALL_KIND: CALL}, False)
+    assert "AppStop" not in transport.events
+
+
+@pytest.mark.parametrize("kind", ["dns", "tls", "protocol"])
+def test_lost_connection_during_an_image_build(
+    transport: Transport, project: Project, kind: str
+) -> None:
+    from h2.exceptions import ProtocolError
+    from modal_proto import api_pb2 as a
+
+    error = {"dns": gaierror("no address"), "tls": SSLError("bad"), "protocol": ProtocolError()}
+
+    async def join(request: object, **options: object) -> AsyncIterator[object]:
+        raise error[kind]
+        yield
+
+    _bind_submission(transport)
+    transport.bind("ImageGetOrCreate", lambda request: a.ImageGetOrCreateResponse(image_id="im-1"))
+    transport.stub.ImageJoinStreaming = SimpleNamespace(unary_stream=join)
+    ids: dict[str, str] = {}
+    with pytest.raises(ProviderUnavailable):
+        ModalProvider(PROFILE).submit(_job(project), ids.__setitem__)
+    assert ids == {} and "FunctionMap" not in transport.events
+
+
 def test_app_that_stopped_without_an_output(transport: Transport) -> None:
     from modal.exception import NotFoundError
 
@@ -491,6 +528,8 @@ def test_app_that_stopped_without_an_output(transport: Transport) -> None:
     transport.bind("AppGetOrCreate", missing)
     provider.cancel(ids)
     assert provider.status(ids, True).status == "unknown"
+    transport.bind("FunctionCallCancel", missing)
+    provider.cancel({CALL_KIND: CALL})
 
 
 def test_g9_provider_restart_follows_replay_rule(transport: Transport) -> None:
