@@ -190,8 +190,9 @@ cancel. A step that failed for its own reason fails its run, so a plain restart 
 A step whose receipt names a missing file stays `unknown` with free GPUs. A cancel then ends the
 run, because no process is alive.
 
-Forge does not reuse the GPUs or start another attempt until the old processes are gone. A process
-that leaves the group or clears its environment escapes this, and Forge does not look for it.
+Forge does not reuse the GPUs, start another attempt or give the run a final status until the old
+processes are gone. A process that leaves the group or clears its environment escapes this, and Forge
+does not look for it.
 
 The provider tables below cover Modal and SkyPilot, because those are the two that Forge reaches
 over a network.

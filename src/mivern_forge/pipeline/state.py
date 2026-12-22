@@ -440,7 +440,9 @@ class StateStore:
         """Start or continue a run. A request that arrived after its last end has no effect."""
         with self.connection(write=True) as db:
             db.execute(
-                "UPDATE tasks SET status='pending' WHERE run_id=? AND status='failed'", (run_id,)
+                "UPDATE tasks SET status='pending' WHERE run_id=? "
+                "AND status IN ('failed','cancelled')",
+                (run_id,),
             )
             _end_attempts(db, run_id, "failed")
             db.execute(
@@ -468,8 +470,8 @@ class StateStore:
     ) -> str:
         """Set and return the final status. ``unchecked`` names results that Forge could not check.
 
-        An invalid result means that its step is not complete, even if the run already used it. A
-        cancelled run keeps its status while a process of a step can still be alive.
+        An invalid result means that its step is not complete, even if the run already used it. The
+        run keeps its status while a process of a step can still be alive.
         """
         with self.connection(write=True) as db:
             results = db.execute(
@@ -486,7 +488,7 @@ class StateStore:
                 "SELECT 1 FROM attempts WHERE run_id=? AND status='unknown' AND ended_at IS NULL",
                 (run_id,),
             ).fetchone()
-            if live is not None and requested:
+            if live is not None:
                 return str(current)
             if complete and error is None:
                 status = "succeeded"

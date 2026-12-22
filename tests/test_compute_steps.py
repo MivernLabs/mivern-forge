@@ -22,7 +22,7 @@ from mivern_forge.adapters.execution.base import single_worker_document
 from mivern_forge.cli import main
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.recovery import Recovery, live_group
-from mivern_forge.compute.steps import LocalCompute, StepLaunch
+from mivern_forge.compute.steps import AttemptEnd, LocalCompute, StepLaunch
 from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.state import StateStore
@@ -481,9 +481,35 @@ def test_second_crash_does_not_repeat_a_step_that_failed(project: Project) -> No
     )
     project.write("driver.py", driver)
     project.python("driver.py", *project.command("one")[2:], code=-signal.SIGKILL)
-    assert "The loss is not a number. The step printed to" in project.run("one", code=1)
+    logs = project.workspace / "artifacts" / "attempts"
+    away = logs.rename(project.shared / "away")
+    # The error is in the state, so a run needs no log to go on.
+    assert "The loss is not a number" in project.run("one", code=1)
+    away.rename(logs)
     assert project.record("one").status == "failed"
     assert len(project.record("one").steps["step"].attempts) == 1
+
+
+def test_killed_resume_does_not_repeat_an_old_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    step = Step("numbers", make_numbers, compute=Compute(), replay_safe=True)
+    pipeline = Pipeline("x", [step])
+    with monkeypatch.context() as patch, pytest.raises(ValueError, match="No receipt"):
+        patch.setattr(
+            runner, "read_end", lambda *_, **__: AttemptEnd(None, "cancelled", "No receipt")
+        )
+        pipeline.run(tmp_path, run_id="one")
+    state = StateStore(tmp_path)
+    with state.connection(write=True) as db:
+        db.execute("UPDATE attempts SET cancel_reason='run-failed'")
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(runner.LocalRunner, "_check_held_results", stop)
+        pipeline.run(tmp_path, run_id="one", resume=True)
+    assert pipeline.run(tmp_path, run_id="one").status == "succeeded"
 
 
 def test_step_with_a_missing_output_file_waits_for_it(project: Project) -> None:
@@ -774,7 +800,6 @@ def test_yaml_step_gets_the_helpers_and_no_unused_adapter(project: Project) -> N
     project.write("sub/late.py", "VALUE = 2\n")
     project.write("sub/work.py", "import late\n\n\ndef value() -> int:\n    return late.VALUE\n")
     project.write("echo.py", "def echo(name: str) -> str:\n    return name\n")
-    project.write("facade.py", "from echo import echo as echo\n")
     project.write(
         "tool.py",
         "from mivern_forge.adapters.base import Adapter\n\n\nclass Tool(Adapter):\n"
@@ -791,7 +816,7 @@ def test_yaml_step_gets_the_helpers_and_no_unused_adapter(project: Project) -> N
             "plain": {**value, "code_dependencies": ["late.py"]},
             "value": {**value, "compute": {}},
             "echo": {
-                "operation": {"python": "./facade.py:echo"},
+                "operation": {"python": "./echo.py:echo"},
                 "inputs": {"name": "data.csv"},
                 "cache": "reuse",
                 "compute": {},
@@ -803,6 +828,19 @@ def test_yaml_step_gets_the_helpers_and_no_unused_adapter(project: Project) -> N
     assert project.value("one", "plain") == project.value("one", "value") == 1
     result = project.record("one").steps["echo"].result
     assert result is not None and result.reusable
+
+
+def test_edit_of_a_file_that_configures_the_step_gives_no_old_result(project: Project) -> None:
+    project.write("scaled.py", "SCALE = 1\n\n\ndef ten() -> int:\n    return 10 * SCALE\n")
+    project.pipeline({"step": {"operation": "ten", "cache": "reuse", "compute": {}}})
+    document = (project.root / "pipeline.yaml").read_text()
+    project.write("pipeline.yaml", document.replace("steps.py", "facade.py"))
+    for run, scale in (("one", 2), ("two", 3)):
+        project.write(
+            "facade.py", f"import scaled\nfrom scaled import ten\n\nscaled.SCALE = {scale}\n"
+        )
+        project.run(run)
+        assert project.value(run, "step") == 10 * scale
 
 
 def test_script_without_a_main_guard_does_not_run_itself_again(project: Project) -> None:
@@ -1050,9 +1088,11 @@ def test_cancel_during_recovery_waits_for_a_process_of_another_step(
     with pytest.raises(LiveProcessesError):
         _sum_pipeline().run(tmp_path, run_id="one")
     state = StateStore(tmp_path)
-    with state.connection(write=True) as db:
-        db.execute("UPDATE runs SET status='running', cancel_requested=1")
     assert state.finish_run("one", error="Another step failed") == "running"
+    unknown = Recovery("unknown", (12,), "Cannot verify process identity or environment")
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "recover_attempt", lambda *_: unknown)
+        assert main(["cancel", "one", "--workspace", str(tmp_path)]) == 1
     assert state.pending_cancels() == ["one"]
     assert main(["cancel", "one", "--workspace", str(tmp_path)]) == 0
     assert Workspace(tmp_path).run("one").status == "cancelled"

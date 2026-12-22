@@ -225,8 +225,11 @@ class LocalRunner:
         for failure in self.state.failed_attempts(ADAPTER):
             if failure.run_id in failed:
                 continue
-            directory = generations(self.open_store(failure.identity).root, failure.attempt_id)[-1]
-            error = _failure_message(directory, failure.error)
+            store = self.open_store(failure.identity).root
+            directories = generations(store, failure.attempt_id)
+            error = failure.error
+            if directories:  # The store can be away.
+                error = _failure_message(directories[-1], error)
             if self.state.finish_run(failure.run_id, error=error) == "failed":
                 failed[failure.run_id] = error
         return failed
