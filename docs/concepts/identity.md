@@ -15,7 +15,7 @@ The compiled snapshot includes:
 - Input edges (`step://<step>/<port>`) and immutable input artifact identities (`artifact_id`, `kind`, and `contract`).
 - Sorted ordering dependencies (`needs`).
 - Each step's effective `cache` policy (`reuse` or `never`).
-- The effective `replay_safe` flag of each callable step, after combining the step and adapter policies.
+- The effective `replay_safe` flag of each callable step and each step with a compute request, after combining the step and adapter policies.
 
 The compiled snapshot omits:
 
@@ -26,7 +26,7 @@ The compiled snapshot omits:
 - Step `limits`. A limit accepts or refuses a finished output and never changes what the step computes.
 - Physical input file paths, unless an operation explicitly records a path in its bound semantic parameters.
 
-Changing `replay_safe` on a callable step changes `plan_key`, so the step needs a new run ID. It does not change the task key, so the new run can reuse the saved result. A registered operation's `replay_safe` setting is in neither key.
+Changing `replay_safe` on a callable step or a step with a compute request changes `plan_key`, so the step needs a new run ID. It does not change the task key, so the new run can reuse the saved result. For a registered operation without a compute request, `replay_safe` is in neither key.
 
 ## Run IDs
 

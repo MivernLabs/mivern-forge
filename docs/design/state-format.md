@@ -39,7 +39,7 @@ This section is Done.
 - Five tables hold runs, tasks, attempts, the shared cache and events
   ([state_schema.py, line 87](../../src/mivern_forge/pipeline/state_schema.py#L87)).
 - Forge refuses a file with any other version, for reads and for writes
-  ([state.py, lines 307 to 308](../../src/mivern_forge/pipeline/state.py#L307-L308),
+  ([state.py, lines 321 to 322](../../src/mivern_forge/pipeline/state.py#L321-L322),
   [state_schema.py, lines 186 to 187](../../src/mivern_forge/pipeline/state_schema.py#L186-L187)).
 - The outputs of a step are saved on the task row and with
   `cache="reuse"`, copied to the cache row
@@ -80,7 +80,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 293 to 313](../../src/mivern_forge/pipeline/runner.py#L293-L313)). Forge marks
+([runner.py, lines 315 to 335](../../src/mivern_forge/pipeline/runner.py#L315-L335)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -88,7 +88,7 @@ cancel cannot turn its run into a success.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 735](../../src/mivern_forge/pipeline/runner.py#L735)).
+([runner.py, line 761](../../src/mivern_forge/pipeline/runner.py#L761)).
 
 | Column | Meaning |
 | --- | --- |
@@ -97,14 +97,14 @@ cancel cannot turn its run into a success.
 | `inputs_json` | For each input, its artifact reference, its location and the `result_id` it came from. An external input has no `result_id`. |
 | `adapter` | `in-process` for a step without a compute request, or the compute adapter's name. |
 | `location_id` | Where its files go. |
-| `request_json` | The whole compute request, including the fields that stay out of the result key, how long Forge waits for late files, and in `reusable` whether other runs may take the result. It holds what a later Forge process needs to follow the job and to accept its receipt without the pipeline file. A `resume_checkpoint` in it is a [checkpoint reference](#checkpoint-reference). |
+| `request_json` | The whole compute request, including the fields that stay out of the result key, how long Forge waits for late files, and in `reusable` whether other runs may take the result, and in `replaced` which results of the run it replaces because their store is not available. It holds what a later Forge process needs to follow the job and to accept its receipt without the pipeline file. A `resume_checkpoint` in it is a [checkpoint reference](#checkpoint-reference). |
 | `start_by`, `deadline` | The time limits fixed at submit (G11). |
 | `provider_ids_json` | A list of entries with a kind, such as `modal-call`, an ID and a time. An entry never changes once saved (G6). The local adapter saves its process group ID, GPU numbers and port here before step code runs. |
 | `observed_json` | The last provider status, as a contract status, and when Forge read it. For display only. |
 | `outcome_class` | The class of a failed attempt, under [Retry classes](compute-contract.md#retry-classes). Forge sets it even when the worker left no record. |
 | `outcome_json` | The worker's outcome record, if there is one. |
 | `cancel_reason` | `user`, `deadline` or `run-failed`. Forge saves it before it sends the cancel. |
-| `ended_at` | When Forge first saw that the attempt had ended. |
+| `ended_at` | When Forge first saw that the attempt had ended. An `unknown` attempt with this value has no live process, and its receipt names a file that Forge cannot use. |
 
 ### `results`
 
@@ -153,7 +153,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 254 to 259](../../src/mivern_forge/pipeline/runner.py#L254-L259)). Each local store
+([runner.py, lines 276 to 281](../../src/mivern_forge/pipeline/runner.py#L276-L281)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -216,7 +216,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 507 to 517](../../src/mivern_forge/pipeline/state.py#L507-L517)).
+  ([state.py, lines 531 to 541](../../src/mivern_forge/pipeline/state.py#L531-L541)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
@@ -398,7 +398,7 @@ print(record.steps["train"].result.outputs)
 - One call reads everything in one transaction, so a running Forge cannot change it halfway.
 - The calls never migrate a workspace and never change a record. They open the database read-only,
   as the status call does today
-  ([state.py, lines 284 to 291](../../src/mivern_forge/pipeline/state.py#L284-L291)).
+  ([state.py, lines 298 to 305](../../src/mivern_forge/pipeline/state.py#L298-L305)).
 - A Forge process killed during a write can leave a journal that SQLite must roll back first. A
   read-only connection cannot do that and fails with `SQLITE_READONLY_ROLLBACK`
   ([SQLite result codes](https://www.sqlite.org/rescode.html)). The reader then takes the

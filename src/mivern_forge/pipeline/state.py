@@ -186,7 +186,21 @@ class OpenAttempt:
     request_json: str
     # Whether other runs may take the result.
     reusable: bool
+    # The unavailable results of the run that the result replaces, each with its problem.
+    replaced: dict[int, str]
     cancel_reason: Literal["user", "run-failed"] | None
+    # No process is alive, but Forge cannot tell whether the outputs are whole.
+    ended: bool
+
+
+@dataclass(frozen=True)
+class FailedAttempt:
+    """The failure of a step in a run that a stopped Forge process did not end."""
+
+    attempt_id: str
+    run_id: str
+    identity: str | None
+    error: str
 
 
 @dataclass(frozen=True)
@@ -425,6 +439,9 @@ class StateStore:
     def begin_run(self, run_id: str) -> None:
         """Start or continue a run. A request that arrived after its last end has no effect."""
         with self.connection(write=True) as db:
+            db.execute(
+                "UPDATE tasks SET status='pending' WHERE run_id=? AND status='failed'", (run_id,)
+            )
             _end_attempts(db, run_id, "failed")
             db.execute(
                 "UPDATE runs SET status='running', updated_at=?, cancel_requested="
@@ -451,7 +468,8 @@ class StateStore:
     ) -> str:
         """Set and return the final status. ``unchecked`` names results that Forge could not check.
 
-        An invalid result means that its step is not complete, even if the run already used it.
+        An invalid result means that its step is not complete, even if the run already used it. A
+        cancelled run keeps its status while a process of a step can still be alive.
         """
         with self.connection(write=True) as db:
             results = db.execute(
@@ -461,9 +479,15 @@ class StateStore:
                 (run_id,),
             ).fetchall()
             complete = all(row[0] is not None and row[0] not in unchecked for row in results)
-            requested = db.execute(
-                "SELECT cancel_requested FROM runs WHERE run_id=?", (run_id,)
-            ).fetchone()[0]
+            current, requested = db.execute(
+                "SELECT status, cancel_requested FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            live = db.execute(
+                "SELECT 1 FROM attempts WHERE run_id=? AND status='unknown' AND ended_at IS NULL",
+                (run_id,),
+            ).fetchone()
+            if live is not None and requested:
+                return str(current)
             if complete and error is None:
                 status = "succeeded"
                 db.execute("UPDATE tasks SET status='succeeded' WHERE run_id=?", (run_id,))
@@ -788,6 +812,7 @@ class StateStore:
         attempts = []
         for row in rows:
             entries = json.loads(row["provider_ids_json"] or "[]")
+            request = json.loads(row["request_json"])
             group = next((item["id"] for item in entries if item["kind"] == "process-group"), None)
             attempts.append(
                 OpenAttempt(
@@ -800,19 +825,44 @@ class StateStore:
                     row["task_key"],
                     json.loads(row["plan_json"])["steps"][row["step"]]["operation"],
                     row["request_json"],
-                    json.loads(row["request_json"])["reusable"],
+                    request["reusable"],
+                    {int(name): problem for name, problem in request["replaced"].items()},
                     row["cancel_reason"],
+                    row["ended_at"] is not None,
                 )
             )
         return attempts
 
-    def mark_unknown(self, run_id: str, step: str, attempt_id: str, problem: str) -> None:
-        """Keep an attempt open, because Forge cannot tell whether its processes have ended."""
+    def failed_attempts(self, adapter: str) -> list[FailedAttempt]:
+        """List the steps that failed for their own reason in runs that are still open."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT attempts.*, identity_json FROM tasks JOIN attempts USING (attempt_id) "
+                "JOIN locations USING (location_id) JOIN runs ON runs.run_id = tasks.run_id "
+                "WHERE adapter=? AND runs.status IN ('running','cancelling') AND ("
+                "(tasks.status='failed' AND outcome_class!='infrastructure-failure') OR "
+                "(tasks.status='cancelled' AND cancel_reason='run-failed')) "
+                "ORDER BY tasks.status='cancelled', attempts.rowid",
+                (adapter,),
+            ).fetchall()
+        return [
+            FailedAttempt(row["attempt_id"], row["run_id"], row["identity_json"], row["error"])
+            for row in rows
+        ]
+
+    def mark_unknown(
+        self, run_id: str, step: str, attempt_id: str, problem: str, *, ended: bool = False
+    ) -> None:
+        """Keep an attempt open, because Forge cannot tell how it ended.
+
+        ``ended`` says that no process of the attempt is alive.
+        """
         with self.connection(write=True) as db:
             changed = db.execute(
-                "UPDATE attempts SET status='unknown',error=?,updated_at=? "
-                "WHERE attempt_id=? AND (status!='unknown' OR error IS NOT ?)",
-                (problem, now(), attempt_id, problem),
+                "UPDATE attempts SET status='unknown',error=:problem,updated_at=:now,"
+                "ended_at=CASE WHEN :ended THEN COALESCE(ended_at, :now) END "
+                "WHERE attempt_id=:attempt AND (status!='unknown' OR error IS NOT :problem)",
+                {"problem": problem, "now": now(), "attempt": attempt_id, "ended": ended},
             )
             if changed.rowcount:
                 _add_event(db, run_id, step, "unknown", problem, attempt_id)

@@ -107,7 +107,7 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | `plan_key` | SHA-256 digest of the compiled semantic plan. |
 | `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
 | `apiVersion` | `"mivern.pipeline/v1"`, the internal compiled format rather than authoring `"mivern.forge/v1"`. |
-| `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. A step with a compute request also has `compute` with `device_type`, `precision`, and `world_size`. |
+| `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. A step with a compute request has it too, and also `compute` with `device_type`, `precision`, and `world_size`. |
 | `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace` for a local pipeline. |
 
 For a local pipeline, `forge plan` also writes one line to stderr for each problem or warning about the code of a step with `cache: reuse`, with and without `--workspace`.
@@ -127,7 +127,7 @@ in the step's code. This field is outside the compiled plan, so it does not affe
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer and lineage. |
 | `equal_step` | An earlier step of the plan has the same key, and this step takes its result. If steps run in parallel, Forge can start this one first, and the earlier step then takes its result. |
 | `cache_never` | The step has `cache: never`. |
-| `equal_cache_never` | The plan has a step with `cache: never` and the same registered operation and parameters. This step then does not look for results of other runs. |
+| `equal_cache_never` | The plan has a step with `cache: never` and the same registered operation, parameters and `compute` settings that count for the key. This step then does not look for results of other runs. |
 | `code_uncertain` | Forge cannot tell which code the step runs, so it does not look for results of other runs. `problems` says why and what to do. |
 | `no_saved_result` | The workspace has no reusable result for the step's key. |
 | `invalid_result` | No saved result for the step's key passed verification. |

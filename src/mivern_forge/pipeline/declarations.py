@@ -401,6 +401,8 @@ class _StepExporter(_Exporter):
             )
         owner = getattr(operation, "__self__", None)
         if isinstance(owner, Adapter):
+            if operation.__name__.startswith("_"):
+                raise ValueError("Adapter declarations require a public method")
             return f"{self._adapter(owner)}.{operation.__name__}"
         scope: Mapping[str, object] = (
             vars(sys.modules[owner.__module__])
@@ -410,7 +412,9 @@ class _StepExporter(_Exporter):
         name, module = _public_name(operation, scope), scope["__name__"]
         if module in ("__main__", "__mp_main__"):
             # ``python -m`` runs an importable module. Another script is only a file.
-            module = getattr(scope.get("__spec__"), "name", None) or scope.get("__file__")
+            file = scope.get("__file__")
+            script = str(Path(file).resolve()) if isinstance(file, str) else None
+            module = getattr(scope.get("__spec__"), "name", None) or script
         if name is None or module is None:
             shown = getattr(operation, "__qualname__", repr(operation))
             raise ValueError(
