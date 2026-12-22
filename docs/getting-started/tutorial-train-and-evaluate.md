@@ -210,9 +210,9 @@ The final JSON line confirms `"status": "succeeded"`, `"queries": 2`, and `"hit_
 
 ## Step 5. Recover from an interrupted run
 
-If you press Ctrl-C during `training`, rerunning with the same `--run-id first` fails with `Step training: No verified output/checkpoint; operation does not permit replay`. If `training` raises an error instead, the rerun fails with `Run needs an explicit pipeline resume`, and a resume would then stop on the same replay rule. `SentenceTransformersAdapter.train` defaults to `replay_safe=False` and disables training checkpoints, so Forge refuses to replay an unfinished training step under the same run ID.
+If you press Ctrl-C during `training`, rerunning with the same `--run-id first` fails with `Step training: No verified output/checkpoint; operation does not permit replay`. If `training` raises an error instead, the rerun fails with `Run needs an explicit pipeline resume`, and a resume would then stop on the same replay rule. `SentenceTransformersAdapter.train` defaults to `replay_safe=False` and disables training checkpoints, so `Pipeline.run` refuses to replay an unfinished training step under the same run ID. In Python, `Pipeline.retry("training", workspace, run_id="first")` approves one more attempt under the same run ID when repeating training is safe.
 
-To continue in the same workspace without repeating finished data steps, pass a new `--run-id`:
+From `tutorial.py`, pass a new `--run-id` to start over in the same workspace without repeating finished data steps:
 
 ```bash
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \

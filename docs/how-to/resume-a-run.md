@@ -135,9 +135,18 @@ Forge exits with status `1` and prints on stderr:
 
 ```text
 forge: Step double: No verified output/checkpoint; operation does not permit replay
+forge: If it is safe to run the step again, approve one more attempt with: forge retry first double --workspace blocked-runs
 ```
 
-When starting over is safe, run under a new run ID without `--resume`:
+If you check that running `double` again is safe, approve one more attempt and finish run `first`:
+
+```bash
+forge retry first double --workspace blocked-runs
+```
+
+Forge finds `blocked.yaml` from the saved run, keeps the verified `prepare` output, and runs `double` once more. It writes `Doubling input` on stderr, prints result JSON on stdout with `"status": "succeeded"`, and writes `12` to `blocked-runs/artifacts/<path>/payload/value.json`. In Python, call `Pipeline.retry("double", "blocked-runs", run_id="first")`.
+
+To start over instead of continuing run `first`, run under a new run ID without `--resume`:
 
 ```bash
 forge run blocked.yaml --workspace blocked-runs --run-id second
@@ -165,7 +174,7 @@ forge run retry.yaml --workspace interrupt-runs --run-id first --resume
 
 Forge replays the replay-safe `double` step, writes `Doubling input` on stderr, and writes `12` to `interrupt-runs/artifacts/<path>/payload/value.json`.
 
-If an interrupted step is not replay-safe, Forge names it in the interruption message and warns that resume will refuse to replay it without verified outputs or a checkpoint. Use a new run ID when starting over is safe.
+If an interrupted step is not replay-safe, Forge names it in the interruption message, warns that resume will refuse to replay it without verified outputs or a checkpoint, and notes that `forge retry` approves one more attempt of a step. Run `forge retry RUN STEP` to continue the interrupted run when repeating the step is safe, or use a new run ID to start over.
 
 ## Common errors
 

@@ -149,7 +149,9 @@ r  slow  failed
       The local step reached max_duration
 ```
 
-A failed step does not restart by itself. `forge run --resume` runs it again only when `replay_safe: true`, as for any step.
+Forge automatically starts a new attempt only when a step has a compute request, sets `replay_safe: true`, and ends with `infrastructure-failure` (the machine or a Forge helper process failed, not the step code). Each step gets at most 2 automatic attempts in one run, and this limit has no setting. Forge records a `retrying` event in `forge logs` for each automatic attempt.
+
+A failure of the step code, a timeout, or a cancel gets no automatic attempt. A step killed by a signal, for example when it runs out of memory, counts as `code-failure` and gets no automatic attempt. To run a failed step again later, use `forge run --resume` when `replay_safe: true`, or approve one more attempt with `forge retry RUN STEP`.
 
 ## Common errors
 

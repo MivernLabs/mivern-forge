@@ -15,6 +15,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge logs` | List saved events for a run in sequence order. |
 | `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
 | `forge cancel` | Cancel a local run and wait until it has ended. |
+| `forge retry` | Approve one more attempt of a step and resume its local run. |
 
 ## Inspect saved runs
 
@@ -82,6 +83,40 @@ Forge records the request, waits until the run has ended, and prints the run ID 
 If an older Forge is running in a workspace that is not [converted](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) yet, the command fails and records nothing. Stop the older Forge or wait until it ends, then try again.
 
 A step with a compute request and any processes it started end at once without help from step code. Steps without a compute request stop when they reach a cancellation check. See [Cancellation](../concepts/reuse-and-recovery.md#cancellation-and-current-limits).
+
+## `forge retry`
+
+```bash
+forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] RUN STEP
+```
+
+| Argument or flag | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `RUN` | Positional string | Required | Saved local run ID in the workspace. |
+| `STEP` | Positional string | Required | Step name in that run to approve for one more attempt. |
+| `--workspace WORKSPACE` | Option | `.forge` | Local workspace directory. |
+| `--pipeline FILE` | Option | Saved path | Path to the `mivern.forge/v1` YAML pipeline file. Omit to use the file that the run started from. Pass this option if the file moved or the run started from Python. |
+| `--yes` | Boolean flag | Off | Repeat the step without a prompt if an earlier attempt finished and Forge cannot use its files. Required when stdin is not a terminal. |
+| `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
+
+`forge retry` approves one more attempt of `STEP` in local run `RUN` and continues the run. It works for steps with or without a compute request, including steps with `replay_safe: false`. You judge whether repeating the step is safe.
+
+Forge loads the pipeline file recorded in the saved run unless you pass `--pipeline`. Results that the run already holds stay accepted after Forge verifies them. Forge runs `STEP` and the steps it needs first, then continues with the remaining steps. Another step that needs approval stops the run afterward with its own message and needs its own `forge retry`.
+
+Forge refuses `forge retry` in these cases:
+
+- The pipeline uses a non-local executor such as Modal.
+- The compiled plan changed since the run started.
+- `RUN` does not exist in the workspace, or `STEP` is not in `RUN`.
+- `STEP` already has a verified result in `RUN`.
+- `STEP` never started in `RUN`. Use `forge run --resume` instead.
+- A process of an earlier attempt in `RUN` can still be alive.
+- The artifact store that holds an earlier attempt or result of `STEP` is not available.
+- An earlier attempt of `STEP` finished, and Forge has no permission to read one of its files.
+
+If an earlier attempt of `STEP` finished but some of its output files are missing, Forge prompts `Run the step again? [y/N]` on stderr when stdin is a terminal. Answering `y` or `yes` rechecks the workspace state and repeats the step if the files are still unusable. Answering anything else stops with `forge: Nothing was started`. When stdin is not a terminal, pass `--yes` to confirm.
+
+`forge retry` writes the same sorted JSON line to stdout and uses the same exit codes as `forge run`. It works for local runs only.
 
 ## `forge plan`
 
@@ -174,7 +209,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 
 ## Output streams
 
-- **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan` or `forge run` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
+- **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan`, `forge run`, or `forge retry` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
 - **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
 - Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) on local runs, and hosted workers publish bounded log records (up to `profile.resources.max_log_entries`).
 
@@ -186,7 +221,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 | `1` | Caught errors (`OSError`, `ValueError`, `RuntimeError`) or unhandled ordinary exceptions during loading, planning, validation, execution, resume, Modal authorization, or result serialization. |
 | `2` | CLI usage error (such as a missing subcommand or missing `pipeline` path). |
 | `3` | A local run stopped on cancellation, also if a step failed after the request. `forge logs` shows the error of that step. Stdout still contains one JSON line with `"status": "cancelled"`. |
-| `130` | Ctrl-C interrupted `forge run` or `forge cancel`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
+| `130` | Ctrl-C interrupted `forge run`, `forge retry`, or `forge cancel`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
 
 If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
 
@@ -197,7 +232,20 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | Message on stderr | Cause |
 | --- | --- |
 | `forge: Run needs an explicit pipeline resume` | Re-running a `failed`, `cancelled`, or `cancelling` run ID without `--resume`. |
-| `forge: Step <step>: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. The step can also hold a result whose files failed their check or whose artifact store is not available. |
+| `forge: Step <step>: No verified output/checkpoint; operation does not permit replay` followed by `forge: If it is safe to run the step again, approve one more attempt with: forge retry <run> <step> [--workspace <workspace>]` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. The step can also hold a result whose files failed their check or whose artifact store is not available. `--workspace` appears only when the workspace is not `.forge`. |
+| `forge: Run <id> did not start from a pipeline file. Pass the file with --pipeline, or call Pipeline.retry in the Python program that defines the pipeline` | Running `forge retry` without `--pipeline` on a run that started from Python. |
+| `forge: The pipeline file <path> of run <id> does not exist. Pass its new path with --pipeline` | Running `forge retry` when the saved YAML pipeline file moved or no longer exists. |
+| `forge: The pipeline changed since run <id> started, so this run cannot go on with it. Undo the change, or start a new run` | Running `forge retry` after changing the compiled plan of the pipeline. |
+| `forge: Only a local run can retry a step` | Running `forge retry` on a pipeline with a non-local executor such as Modal. |
+| `forge: Run <id> has no step <step>` | Passing a step name that is not in the saved run to `forge retry`. |
+| `forge: Step <step> already has a result in run <id>, so there is nothing to retry` | Running `forge retry` on a step that already has a verified result. |
+| `forge: Step <step> has not started in run <id>, so there is nothing to retry. Resume the run instead` | Running `forge retry` on a step that never started in the run. |
+| `forge: Forge cannot tell whether an earlier process of step <step> still runs, so run <id> cannot go on. <error>. Stop the process, then try again` | Running `forge run`, `forge retry`, or `forge cancel` while a process of an earlier attempt can still be alive. |
+| `forge: Step <step>: Forge cannot read the artifact store <folder>, which can hold a result of the step. Make it available, then try again` | Running `forge retry` while the artifact store for an earlier attempt or result of the step is not available. |
+| `forge: Step <step> finished, but Forge cannot use its files, so run <id> cannot go on. <error>. Restore the files, approve another attempt with forge retry <id> <step>, or use a new run ID` | Resuming a local run whose earlier attempt finished without usable output files. |
+| `forge: Step <step> finished, but Forge cannot use its files. <error>. A new attempt repeats its work, and Forge then ignores the earlier attempt <attempt-id>. Add --yes to confirm it` | Running `forge retry` without `--yes` and without a terminal when an earlier attempt finished without usable files. |
+| `forge: Step <step> finished, and Forge cannot read <path>. Make it readable, then try again` | Running `forge retry` when a file of the earlier attempt exists and Forge has no permission to read it. |
+| `forge: Nothing was started` | Answering anything other than `y` or `yes` at the `forge retry` confirmation prompt. |
 | `forge: An older Forge is running in this workspace, ...` | Running `forge cancel` while an older Forge runs in a workspace that is not converted yet. |
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
 | `forge: Forge <version> made run <id> with older step keys, ...` | Using a run ID of an [older Forge](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) whose plan has Python function or adapter steps. Without a recorded version, the message starts with `An older Forge`. |
