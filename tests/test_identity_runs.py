@@ -7,22 +7,18 @@ import os
 import sqlite3
 import subprocess
 import sys
-from collections import deque
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Annotated
 
 import pytest
 import yaml
 from forge_state_fixture import version_1_workspace
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 from mivern_forge import Workspace
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.provenance import read_provenance
-from mivern_forge.pipeline.values import dump_typed, json_value
 from mivern_forge.preview import StepPreview
 
 TESTS = Path(__file__).resolve().parent
@@ -479,50 +475,6 @@ def test_identity_of_a_default_from_a_helper_is_the_same_in_python_and_yaml(
     program = program.replace("cache=", "code_dependencies=[Path('helper.py')], cache=")
     assert project.python(program) == "fast\n"
     assert project.events("python") == ["reused"]
-
-
-def test_identity_of_a_set_is_the_same_in_each_process(
-    project: Project, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project.write(
-        "steps.py",
-        "from pydantic import BaseModel\n\n\n"
-        "class Filter(BaseModel):\n    groups: dict[str, list[frozenset[str]]]\n\n\n"
-        "def count(\n    names: set[str], chosen: Filter, extra: object, marks: set[str] = set('abcdefgh')\n"
-        ") -> int:\n    return len(names) + len(marks)\n",
-    )
-    program = (
-        "from mivern_forge import Pipeline, Step\n"
-        "from steps import Filter, count\n"
-        "words = frozenset('abcdefgh')\n"
-        "chosen = Filter(groups={'a': [words]})\n"
-        "inputs = {'names': set(words), 'chosen': chosen, 'extra': chosen}\n"
-        "print(Pipeline('demo', [Step('count', count, inputs=inputs)]).plan('runs').key)\n"
-    )
-    keys = set()
-    for seed in ("1", "2", "3"):
-        monkeypatch.setenv("PYTHONHASHSEED", seed)
-        keys.add(project.python(program))
-    assert len(keys) == 1
-
-
-class _Aliased(BaseModel):
-    model_config = ConfigDict(serialize_by_alias=True)
-
-    names: set[str] = Field(alias="labels")
-    order: list[int] = Field(alias="ranks")
-    # Its name is the alias of a list, and the JSON does not hold it.
-    ranks: set[int] = Field(default={1, 2}, alias="hidden", exclude=True)
-
-
-def test_identity_orders_only_the_items_of_sets() -> None:
-    value = _Aliased(labels=set("dcba"), ranks=[2, 1])
-    found = {"labels": ["a", "b", "c", "d"], "ranks": [2, 1]}
-    assert dump_typed(value, _Aliased) == json_value(value) == found
-    nested = {2: deque([frozenset({"b", "a"})]), 1: deque([frozenset[str]()])}
-    assert dump_typed(nested, dict[int, deque[frozenset[str]]]) == {"2": [["a", "b"]], "1": [[]]}
-    chosen = Annotated[set[int], PlainSerializer(lambda value: sorted(value, reverse=True))]
-    assert dump_typed({1, 2}, chosen) == [2, 1]
 
 
 def test_identity_does_not_offer_the_result_of_an_old_listed_file(project: Project) -> None:

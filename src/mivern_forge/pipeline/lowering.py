@@ -58,7 +58,7 @@ class TrainingCall(Adapter):
 
 
 def _recipe(value: Mapping[str, JsonValue] | BaseModel) -> dict[str, JsonValue]:
-    result = json_value(value)
+    result = json_value(value.model_dump(mode="json") if isinstance(value, BaseModel) else value)
     if not isinstance(result, dict):
         raise ValueError("A training recipe must be a JSON object")
     return result

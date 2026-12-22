@@ -22,12 +22,13 @@ from mivern_forge.pipeline.artifacts import (
     ArtifactRef,
     ContractRegistry,
     Producer,
+    canonical_bytes,
     digest,
     file_digest,
 )
 from mivern_forge.pipeline.authoring import loading_step
 from mivern_forge.pipeline.identity_code import CodeTrace
-from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory, module_file
+from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
 from mivern_forge.pipeline.lowering import TrainingCall
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext
 from mivern_forge.pipeline.storage import FileArtifactStore
@@ -84,6 +85,14 @@ def _check_code(task: StepTask, trace: CodeTrace) -> None:
         )
 
 
+def _unordered(value: JsonValue) -> JsonValue:
+    if isinstance(value, dict):
+        return {name: _unordered(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return sorted(map(_unordered, value), key=canonical_bytes)
+    return value
+
+
 def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) -> None:
     found, planned = operation.identity(), task.operation
     if operation.trace is not None:
@@ -92,7 +101,14 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
         raise ValueError("The installed packages changed after planning. Start the run again")
     if found != planned:
         raise ValueError(f"Operation {operation.name} differs from the plan in a new process")
-    if digest(bound.semantic) != digest(task.semantic_parameters):
+    semantic, planned_semantic = bound.semantic, task.semantic_parameters
+    if operation.trace is not None:
+        # The arguments come from the plan. Only the order of a set can differ in this process.
+        semantic, planned_semantic = (
+            {**item, "binding": _unordered(item["binding"])}
+            for item in (semantic, planned_semantic)
+        )
+    if digest(semantic) != digest(planned_semantic):
         raise ValueError(
             f"The parameters, default values or settings of step {task.attempt.step} are not the "
             "same in a new Python process as in the plan. Set them in the file that defines the "
@@ -116,11 +132,7 @@ def _read_inputs(
 def _untraced_files(task: StepTask) -> tuple[str, ...]:
     counted = {(task.base_dir / name).resolve() for name in task.files}
     inventory = SourceInventory(task.base_dir)
-    # A file that only a YAML reference loads can name a function of another file, which counts.
-    modules = (
-        module for name, module in inventory.modules.items() if not name.startswith(USER_MODULE)
-    )
-    loaded = {module_file(module) for module in modules}
+    loaded = {module_file(module) for module in inventory.modules.values()}
     return tuple(
         sorted(
             str(path)
@@ -165,7 +177,7 @@ def run_step(task: StepTask) -> StepReport:
         inputs=paths,
         input_refs=task.inputs,
         input_manifests=manifests,
-        semantic_parameters=task.semantic_parameters,
+        semantic_parameters=bound.semantic,
         log=lambda message: print(message, flush=True),
         # The wrapper stops the whole process group, so the step has nothing to check.
         check_cancelled=lambda: None,

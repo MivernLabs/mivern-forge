@@ -51,7 +51,6 @@ from mivern_forge.pipeline.values import (
     LIMITED_KINDS,
     PORTS,
     ValueKind,
-    dump_typed,
     dump_value,
     json_value,
     load_value,
@@ -154,7 +153,8 @@ def _dataset_input(value: object) -> DatasetInput:
 def _json_argument(value: object, annotation: object) -> JsonValue:
     typed = _typed_argument(value, annotation)
     if annotation not in (inspect.Signature.empty, Any, object):
-        typed = dump_typed(typed, annotation)
+        serializer: TypeAdapter[object] = TypeAdapter(annotation)
+        typed = serializer.dump_python(typed, mode="json", warnings="error")
     return json_value(typed)
 
 
