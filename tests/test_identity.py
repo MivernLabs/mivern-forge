@@ -36,8 +36,7 @@ def step(root: Path, *, namespace: str = "step_fixture") -> Callable[..., object
     scope: dict[str, object] = {"__name__": namespace, "__file__": str(path)}
     exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), scope)
     result = scope["step"]
-    assert callable(result)
-    return result
+    return cast(Callable[..., object], result)
 
 
 def step_without_imports(root: Path) -> Callable[..., object]:
@@ -1030,6 +1029,7 @@ def test_identity_environment_names_a_package_with_damaged_metadata(
 
 _DECORATORS = """
 from functools import wraps
+from inspect import signature
 
 def timer(f):
     @wraps(f)
@@ -1058,6 +1058,38 @@ def scaled(factor):
         return call
     return decorate
 
+def held(setting):
+    def decorate(f):
+        @wraps(f)
+        def call(*args, **kwargs): return setting, f(*args, **kwargs)
+        return call
+    return decorate
+
+def positional(setting):
+    def decorate(f):
+        @wraps(f)
+        def call(value, extra=setting): return extra, f(value)
+        return call
+    return decorate
+
+def hidden_default(setting):
+    def decorate(f):
+        @wraps(f)
+        def call(value, *, extra=setting): return extra, f(value)
+        call.__signature__ = signature(f)
+        del call.__wrapped__
+        return call
+    return decorate
+
+def by_attribute(f):
+    @wraps(f)
+    def call(value): return call.__wrapped__(value)
+    return call
+
+def adding(number):
+    def step(value: int) -> int: return value + number
+    return step
+
 def factory(f):
     def step(value: int) -> int: return f(value)
     return step
@@ -1080,6 +1112,27 @@ _WRAPPED = {
     "class-as-text": "retry(errors='builtins:OSError')(one)",
     "wrapper-default": "scaled(2)(one)",
     "other-wrapper-default": "scaled(3)(one)",
+    "tuple": "held(((1,),))(one)",
+    "list-in-tuple": "held(([1],))(one)",
+    "tagged-tuple-as-dict": "held({'tuple': [{'tuple': [{'value': 1}]}]})(one)",
+    "dict": "held({'a': 1, 'b': 2})(one)",
+    "dict-in-other-order": "held({'b': 2, 'a': 1})(one)",
+    "dict-with-number-key": "held({1: 1})(one)",
+    "dict-with-text-key": "held({'1': 1})(one)",
+    "infinity": "held(float('inf'))(one)",
+    "infinity-as-text": "held('inf')(one)",
+    "true": "held(True)(one)",
+    "one": "held(1)(one)",
+    "positional-default": "positional(((1,),))(one)",
+    "list-in-positional-default": "positional(([1],))(one)",
+    "classes-in-default": "positional((OSError,))(one)",
+    "path-in-default": "positional((Path('x'),))(one)",
+    "text-in-default": "positional(('x',))(one)",
+    "hidden-default": "hidden_default(1)(one)",
+    "other-hidden-default": "hidden_default(2)(one)",
+    "by-attribute": "by_attribute(adding(1))",
+    "other-by-attribute": "by_attribute(adding(2))",
+    "functions-in-a-list": "held([one])(one)",
     "factory": "factory(one)",
     "other-factory": "factory(two)",
     "recursive": "looping(one)",
@@ -1131,11 +1184,16 @@ def test_identity_tells_wrapped_functions_apart(project: Path) -> None:
         ("partial(one, 1)", "not an object of type partial"),
         ("cache(one)", "not an object of type _lru_cache_wrapper"),
         ("Call()", "not an object of type Call"),
-        ("held(Call())(one)", "'extra', which step function one uses.* type Call"),
-        ("held([one])(one)", "'extra', which step function one uses.* type list"),
-        ("held(eval('lambda: 1'))(one)", "uses <lambda>, which has no .py file"),
-        ("Owner(one).run", "settings of its object, which step function Owner.run uses"),
-        ("default", "default value of 'f', which step function default uses.* type function"),
+        ("held(Call())(one)", "one uses 'extra', which has the type Call"),
+        ("held([{1}])(one)", "one uses 'extra', which has the type set"),
+        ("held(Model(n=1))(one)", "one uses 'extra', which has the type Model"),
+        ("factory(Model.model_construct(n=Call()))", "factory.<locals>.run uses 'setting'"),
+        ("typed", "typed uses the default value of 'call', which has the type Call"),
+        ("held(eval('lambda: 1'))(one)", "one uses <lambda>, which has no .py file"),
+        ("Owner(one).run", "Owner.run uses the attribute 'f', which has the type function"),
+        ("Slots().run", "Slots.run uses an object without __dict__, which has the type Slots"),
+        ("classmethod(one)", "not an object of type classmethod"),
+        ("default", "default uses the default value of 'f', which has the type function"),
     ],
 )
 def test_identity_names_what_a_step_function_cannot_hold(
@@ -1145,10 +1203,16 @@ def test_identity_names_what_a_step_function_cannot_hold(
         project,
         {
             "step.py": "from functools import cache, partial, wraps\n"
+            "from pydantic import BaseModel\n"
+            "class Model(BaseModel): n: int\n"
             "def one(value: int) -> int: return 1\n"
             "class Call:\n def __call__(self, value: int) -> int: return 1\n"
             "class Owner:\n def __init__(self, f): self.f = f\n"
             " def run(self, value: int) -> int: return self.f(value)\n"
+            "def factory(setting):\n def run(value: int) -> int: return setting.n(value)\n"
+            " return run\n"
+            "class Slots:\n __slots__ = ()\n def run(self, value: int) -> int: return 1\n"
+            "def typed(value: int, call: Call = Call()) -> int: return call(value)\n"
             "def default(value: int, f=one) -> int: return f(value)\n"
             "def held(extra):\n def decorate(f):\n  @wraps(f)\n"
             "  def call(*args): return extra, f(*args)\n  return call\n return decorate\n"
@@ -1158,7 +1222,7 @@ def test_identity_names_what_a_step_function_cannot_hold(
     pipeline = Pipeline("x", [Step("one", step(project), {"value": 1})], base_dir=project)
     with pytest.raises(ValueError, match=message) as raised:
         pipeline.plan(project / "runs")
-    assert "Write a plain function that calls it" in str(raised.value)
+    assert "Write a plain function that calls " in str(raised.value)
     assert "validation error" not in str(raised.value)
 
 

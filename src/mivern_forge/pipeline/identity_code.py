@@ -9,7 +9,7 @@ import inspect
 import os
 import sys
 from collections import defaultdict, deque
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -35,7 +35,6 @@ _PLAIN = (str, bytes, int, float, bool)
 # A module that a YAML reference loaded holds its helper modules under this name, because Forge does
 # not leave them in sys.modules.
 DECLARED_MODULES = "__mivern_forge_modules__"
-PLAIN_STEP = "Write a plain function that calls it, and use that function as the step."
 _RESTART = "changed after Python started. Restart Python to enable reuse."
 
 
@@ -75,12 +74,16 @@ class _Source:
     kept: set[int]
 
 
+def plain_step(name: str) -> str:
+    return f"Write a plain function that calls {name}. Use the plain function as the step."
+
+
 def python_function(function: Callable[..., object]) -> FunctionType:
-    target = getattr(function, "__func__", function)
+    target = function.__func__ if isinstance(function, MethodType) else function
     if not isinstance(target, FunctionType):
         raise ValueError(
             "A step needs a Python function or a method, not an object of type "
-            f"{type(target).__name__}. {PLAIN_STEP}"
+            f"{type(target).__name__}. {plain_step('that object')}"
         )
     return target
 
@@ -137,6 +140,15 @@ def _defining(function: Callable[..., object]) -> FunctionType:
     return tuple(function_wrappers(python_function(function)))[-1]
 
 
+def declared_modules(function: FunctionType) -> Mapping[str, ModuleType]:
+    """Return the helper modules that only the YAML reference to a step holds."""
+    for wrapper in function_wrappers(function):
+        declared = wrapper.__globals__.get(DECLARED_MODULES)
+        if isinstance(declared, dict):
+            return declared
+    return {}
+
+
 def callable_index(function: Callable[..., object]) -> int | None:
     """Tell apart two functions with the same qualified name in one file."""
     return definition_index(_defining(function))
@@ -169,7 +181,8 @@ def trace_code(
     candidates = [*map(_class_path, _parents(function)), _function_path(defining), *starting]
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
-    trace = _Trace(base_dir, ImportSources(home, inventory, loaded=True), listed)
+    declared = declared_modules(python_function(function))
+    trace = _Trace(base_dir, ImportSources(home, inventory, loaded=True), listed, declared)
     trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
         trace.enter(path)
@@ -181,8 +194,15 @@ def trace_code(
 
 
 class _Trace:
-    def __init__(self, base: Path, imports: ImportSources, listed: Sequence[Path]) -> None:
+    def __init__(
+        self,
+        base: Path,
+        imports: ImportSources,
+        listed: Sequence[Path],
+        declared: Mapping[str, ModuleType],
+    ) -> None:
         self.base = base
+        self.declared = declared
         self.imports = imports
         self.listed = set(listed)
         # A step can run a listed file as a script, in a new process and with the folder of the
@@ -224,6 +244,8 @@ class _Trace:
         if isinstance(value, FunctionType):
             for wrapped in function_wrappers(value):
                 self.add_function(wrapped)
+                # An installed decorator can hold the user's own functions.
+                self._add_held(wrapped)
         elif isinstance(value, MethodType):
             self.add_value(value.__func__)
             self.add_value(value.__self__)
@@ -247,6 +269,8 @@ class _Trace:
         own = False
         for parent in cls.__mro__:
             path = _class_path(parent)
+            if path is None and parent.__module__ in self.declared:
+                path = module_file(self.declared[parent.__module__])
             if path is not None and self.imports.inventory.is_user_source(path):
                 own = True
                 if parent is cls:
@@ -282,9 +306,7 @@ class _Trace:
             self.scopes[path] = (package if isinstance(package, str) else "", script)
         self.words.add(function.__code__.co_qualname.split(".")[0])
         self.enter(path)
-        closure = inspect.getclosurevars(function)
-        for value in (function.__defaults__, function.__kwdefaults__, dict(closure.nonlocals)):
-            self.add_value(value)
+        closure = self._add_held(function)
         # The source names the other globals, but code can replace a function while it runs.
         for value in closure.globals.values():
             if isinstance(value, FunctionType):
@@ -294,6 +316,12 @@ class _Trace:
                     member = vars(value).get(name)
                     if isinstance(member, FunctionType):
                         self.add_function(member)
+
+    def _add_held(self, function: FunctionType) -> inspect.ClosureVars:
+        closure = inspect.getclosurevars(function)
+        for value in (function.__defaults__, function.__kwdefaults__, dict(closure.nonlocals)):
+            self.add_value(value)
+        return closure
 
     def _add_scope(self, path: Path, scope: dict[str, object]) -> None:
         if all(scope is not loaded for loaded in self.loaded[path]):
