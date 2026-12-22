@@ -283,6 +283,9 @@ def test_version_1_accepts_new_tables(tmp_path: Path) -> None:
         "profile": "/project/profile.yaml",
     }
     assert record.details == {"executor": {"type": "local"}}
+    shown = _forge(tmp_path, "show", "details", "--workspace", ".").stdout
+    assert "Details   not readable by this Forge version." in shown
+    assert "  value  " in _forge(tmp_path, "show", "new", "--workspace", ".").stdout
 
     assert [run.run_id for run in workspace.runs(pipeline="registered")] == ["details", "new"]
     assert [run.run_id for run in workspace.runs(limit=1)] == ["details"]

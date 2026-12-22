@@ -17,6 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 from mivern_forge import Pipeline, Step, Workspace
+from mivern_forge.cli import main
 from mivern_forge.pipeline import provenance
 from mivern_forge.pipeline.provenance import (
     CodeSnapshot,
@@ -423,7 +424,9 @@ def test_large_repository_is_read_in_batches(repo: Path, monkeypatch: pytest.Mon
 def test_older_and_newer_documents() -> None:
     assert read_provenance(None) is read_provenance({}) is None
     for document in ({"version": 2}, {"python_version": "3.11"}):
-        with pytest.raises(ValidationError, match="version"):
+        assert read_provenance(document) is None
+    for document in ({"version": 1, "unknown": 1}, {"version": 1, "problems": 1}):
+        with pytest.raises(ValidationError):
             read_provenance(document)
 
 
@@ -513,6 +516,67 @@ def test_run_saves_its_record_once(repo: Path) -> None:
     assert len(list((workspace / "code-snapshots").iterdir())) == 1
     _forge(repo, "run", "pipeline.yaml", "--run-id", "second")
     assert Workspace(workspace).run("second").details != first.details
+
+
+_ADAPTER = """
+from mivern_forge.adapters.base import Adapter
+
+
+class Numbers(Adapter):
+    def configuration(self):
+        return {}
+
+    def one(self) -> int:
+        return 1
+"""
+
+
+def test_adapter_step_records_only_project_files(repo: Path) -> None:
+    (repo / "numbers_adapter.py").write_text(_ADAPTER)
+    (repo / "pipeline.yaml").write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: example\n"
+        "adapters:\n  numbers: {python: './numbers_adapter.py:Numbers'}\n"
+        "steps:\n  number: {operation: numbers.one}\n"
+    )
+    _commit(repo, "numbers_adapter.py", "pipeline.yaml")
+    _git(repo, "checkout", "--detach")
+    _forge(repo, "run", "pipeline.yaml", "--run-id", "first")
+    details = read_provenance(Workspace(repo.parent / "runs").run("first").details)
+    assert details is not None and details.step_sources is not None
+    assert [file.path for file in details.step_sources[0].files] == ["numbers_adapter.py"]
+    assert details.snapshot is not None and details.snapshot.missing == ()
+    assert "Git       detached " in _forge(repo, "show", "first")
+
+
+def test_resume_keeps_the_first_record(repo: Path) -> None:
+    (repo / "steps.py").write_text(
+        "from pathlib import Path\n\n"
+        "def number() -> int:\n"
+        "    if not Path(__file__).with_name('ready').exists():\n"
+        "        raise RuntimeError('not ready')\n"
+        "    return 1\n"
+    )
+    (repo / "pipeline.yaml").write_text(f"{_PIPELINE}    replay_safe: true\n")
+    arguments = ["run", str(repo / "pipeline.yaml"), "--run-id", "first"]
+    arguments += ["--workspace", str(repo.parent / "runs")]
+    assert main(arguments) == 1
+    workspace = Workspace(repo.parent / "runs")
+    first = workspace.run("first").details
+    (repo / "ready").touch()
+    (repo / "number.py").write_bytes(b"return 2\n")
+    assert main([*arguments, "--resume"]) == 0
+    assert first is not None and workspace.run("first").details == first
+
+
+def test_run_starts_without_an_archive(repo: Path) -> None:
+    workspace = repo.parent / "runs"
+    workspace.mkdir()
+    (workspace / "code-snapshots").write_text("This file is in the way.")
+    result = Pipeline("example", [Step("one", _one)], base_dir=repo).run(workspace)
+    assert result.status == "succeeded"
+    details = read_provenance(Workspace(workspace).run(result.run_id).details)
+    assert details is not None and details.git is not None and details.snapshot is None
+    assert details.problems == ("snapshot: FileExistsError",)
 
 
 def _one() -> int:

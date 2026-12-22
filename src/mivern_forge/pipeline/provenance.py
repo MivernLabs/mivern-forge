@@ -8,6 +8,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sysconfig
 import tarfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -27,6 +28,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 _BATCH_BYTES = 64 * 1024 * 1024
 _GIT_TIMEOUT = 30
 _FORGE = Path(__file__).resolve().parents[1]
+_STDLIB = Path(os.path.realpath(sysconfig.get_path("stdlib")))
 
 
 def _archive_name(tree: str, sha256: str) -> str:
@@ -300,6 +302,15 @@ def _distributions() -> tuple[DistributionVersion, ...]:
     )
 
 
+def _has_recorded_version(path: Path) -> bool:
+    """Say whether a file is part of Forge or Python, whose versions the record already has."""
+    real = Path(os.path.realpath(path))
+    if real.is_relative_to(_FORGE):
+        return True
+    # Without a virtual environment, installed packages are inside the standard library folder.
+    return real.is_relative_to(_STDLIB) and "site-packages" not in real.parts
+
+
 def _source_file(path: Path, root: Path | None, tracked: set[str]) -> SourceFile:
     # Git tracks a file under its real path, not under a symlinked folder.
     real = Path(os.path.realpath(path))
@@ -334,8 +345,8 @@ def collect_provenance(
     """Return the JSON document for a new run and write its code snapshot to the workspace.
 
     Call it while holding the workspace lock. A part that fails is named in ``problems``.
-    Relative source paths start at ``base_dir``. Forge's own source files are left out, because
-    its version is in ``distributions``.
+    Relative source paths start at ``base_dir``. The source files of Forge and of Python's
+    standard library are left out, because the record has their versions.
     """
     problems: list[str] = []
     python = system = distributions = steps = pipeline = repository = git = snapshot = None
@@ -361,7 +372,7 @@ def collect_provenance(
                     dict.fromkeys(
                         _source_file(base_dir / path, root, tracked)
                         for path in paths
-                        if not Path(os.path.realpath(base_dir / path)).is_relative_to(_FORGE)
+                        if not _has_recorded_version(base_dir / path)
                     )
                 ),
             )
@@ -389,8 +400,10 @@ def collect_provenance(
 
 
 def read_provenance(details: Mapping[str, object] | None) -> ProvenanceDetails | None:
-    """Return None for a run that an older Forge started without recording its provenance."""
-    return ProvenanceDetails.model_validate(details) if details else None
+    """Return None if there is no record, or if it has a version that this Forge does not know."""
+    if not details or details.get("version") != 1:
+        return None
+    return ProvenanceDetails.model_validate(details)
 
 
 def read_snapshot(workspace: Path, snapshot: CodeSnapshot) -> tuple[SnapshotFile, ...]:

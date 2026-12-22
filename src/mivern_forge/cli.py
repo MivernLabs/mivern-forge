@@ -25,7 +25,7 @@ def _show_provenance(details: ProvenanceDetails) -> None:
     if details.git is not None:
         commit = (details.git.commit or "no commit")[:12]
         edits = " with uncommitted changes" if details.git.dirty else ""
-        print(f"Git       {details.git.branch or '-'} {commit}{edits}")
+        print(f"Git       {details.git.branch or 'detached'} {commit}{edits}")
     if details.snapshot is not None:
         print(f"Code      {details.snapshot.path}")
         for path in details.snapshot.missing:
@@ -43,6 +43,8 @@ def _show_run(run: RunRecord) -> None:
     details = read_provenance(run.details)
     if details is not None:
         _show_provenance(details)
+    elif run.details:
+        print("Details   not readable by this Forge version. Use --json to see them.")
     for name, step in run.steps.items():
         print(f"  {name}  {step.status}")
         if step.result:
