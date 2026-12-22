@@ -57,6 +57,11 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: 'Design',
+      items: ['docs/design/guarantees', 'docs/design/compute-contract'],
+    },
+    {
+      type: 'category',
       label: 'Internals',
       items: [
         'docs/forge-standalone',
