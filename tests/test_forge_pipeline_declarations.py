@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import importlib.util
 import subprocess
 import sys
@@ -299,6 +300,10 @@ def test_closures_and_missing_custom_declarations_are_actionable(
 
     pipeline = Pipeline("closure", [Step("local", local, inputs={"value": 2})], base_dir=tmp_path)
     with pytest.raises(ValueError, match="module-level"):
+        export_pipeline(pipeline)
+    decorated = functools.wraps(module.add)(lambda value: module.add(value))
+    pipeline = Pipeline("wraps", [Step("add", decorated, inputs={"value": 2})], base_dir=tmp_path)
+    with pytest.raises(ValueError, match="decorated function add. Write a plain function"):
         export_pipeline(pipeline)
     adapter = module.UndeclaredAdapter()
     with pytest.raises(ValueError, match="declare"):

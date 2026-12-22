@@ -35,6 +35,7 @@ _PLAIN = (str, bytes, int, float, bool)
 # A module that a YAML reference loaded holds its helper modules under this name, because Forge does
 # not leave them in sys.modules.
 DECLARED_MODULES = "__mivern_forge_modules__"
+PLAIN_STEP = "Write a plain function that calls it, and use that function as the step."
 _RESTART = "changed after Python started. Restart Python to enable reuse."
 
 
@@ -74,10 +75,13 @@ class _Source:
     kept: set[int]
 
 
-def _python_function(function: Callable[..., object]) -> FunctionType:
+def python_function(function: Callable[..., object]) -> FunctionType:
     target = getattr(function, "__func__", function)
     if not isinstance(target, FunctionType):
-        raise ValueError("Step callables must be Python functions or bound methods.")
+        raise ValueError(
+            "A step needs a Python function or a method, not an object of type "
+            f"{type(target).__name__}. {PLAIN_STEP}"
+        )
     return target
 
 
@@ -88,7 +92,7 @@ def _function_path(function: FunctionType) -> Path:
     return path
 
 
-def _wrappers(target: FunctionType) -> Iterator[FunctionType]:
+def function_wrappers(target: FunctionType) -> Iterator[FunctionType]:
     seen: set[FunctionType] = set()
     while target not in seen:
         yield target
@@ -130,14 +134,17 @@ def _class_path(cls: type[object]) -> Path | None:
 
 def _defining(function: Callable[..., object]) -> FunctionType:
     """Decorators from other files or from installed packages wrap the step's own function."""
-    return tuple(_wrappers(_python_function(function)))[-1]
+    return tuple(function_wrappers(python_function(function)))[-1]
 
 
 def callable_index(function: Callable[..., object]) -> int | None:
     """Tell apart two functions with the same qualified name in one file."""
-    defining = _defining(function)
-    path = _function_path(defining)
-    return matching_definition(defining, _compiled(path, path.read_bytes()), in_process=True).index
+    return definition_index(_defining(function))
+
+
+def definition_index(function: FunctionType) -> int | None:
+    path = _function_path(function)
+    return matching_definition(function, _compiled(path, path.read_bytes()), in_process=True).index
 
 
 def trace_code(
@@ -215,7 +222,7 @@ class _Trace:
             return
         self.values[id(value)] = value
         if isinstance(value, FunctionType):
-            for wrapped in _wrappers(value):
+            for wrapped in function_wrappers(value):
                 self.add_function(wrapped)
         elif isinstance(value, MethodType):
             self.add_value(value.__func__)

@@ -15,8 +15,10 @@ from typing import cast
 
 import pytest
 
+from mivern_forge import Pipeline, Step
 from mivern_forge.compute.records import ComputeRequest, Placement
 from mivern_forge.pipeline.artifacts import digest
+from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_code import CodeTrace, callable_index, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_keys import compute_identity
@@ -1024,3 +1026,150 @@ def test_identity_environment_names_a_package_with_damaged_metadata(
     write(site / "broken-1.dist-info", {"direct_url.json": content})
     with pytest.raises(ValueError, match="installed package broken is damaged. Reinstall"):
         _ = SourceInventory(project, search_path=[str(site)]).environment
+
+
+_DECORATORS = """
+from functools import wraps
+
+def timer(f):
+    @wraps(f)
+    def call(*args, **kwargs): return f(*args, **kwargs)
+    return call
+
+def again(f):
+    @wraps(f)
+    def call(*args, **kwargs): return f(*args, **kwargs)
+    return call
+
+def retry(times=2, errors=(OSError,)):
+    def decorate(f):
+        @wraps(f)
+        def call(*args, **kwargs):
+            for _ in range(times):
+                try: return f(*args, **kwargs)
+                except errors: pass
+        return call
+    return decorate
+
+def scaled(factor):
+    def decorate(f):
+        @wraps(f)
+        def call(*args, _factor=factor, **kwargs): return _factor * f(*args, **kwargs)
+        return call
+    return decorate
+
+def factory(f):
+    def step(value: int) -> int: return f(value)
+    return step
+
+def looping(f):
+    def call(value, left=1): return call(value, left - 1) if left else f(value)
+    @wraps(f)
+    def outer(value): return call(value)
+    return outer
+"""
+_WRAPPED = {
+    "timer": "timer(one)",
+    "other-decorator": "again(one)",
+    "other-function": "timer(two)",
+    "stacked": "timer(retry()(one))",
+    "stacked-in-other-order": "retry()(timer(one))",
+    "setting": "retry(3)(one)",
+    "error-class": "retry(errors=(KeyError,))(one)",
+    "single-class": "retry(errors=OSError)(one)",
+    "class-as-text": "retry(errors='builtins:OSError')(one)",
+    "wrapper-default": "scaled(2)(one)",
+    "other-wrapper-default": "scaled(3)(one)",
+    "factory": "factory(one)",
+    "other-factory": "factory(two)",
+    "recursive": "looping(one)",
+    "class-method": "First.make",
+    "class-method-of-other-class": "Second.make",
+    "decorated-method": "First(1).run",
+    "decorated-method-of-other-object": "First(2).run",
+}
+
+
+def test_identity_tells_wrapped_functions_apart(project: Path) -> None:
+    write(
+        project,
+        {
+            "trace_h.py": _DECORATORS,
+            "step.py": "from pathlib import Path\nfrom trace_h import *\n"
+            "def one(value: int, path: Path = Path('x')) -> int: return 1\n"
+            "def two(value: int, path: Path = Path('x')) -> int: return 2\n"
+            "class First:\n"
+            " def __init__(self, number): self.number = number\n"
+            " @classmethod\n def make(cls, value: int) -> int: return value\n"
+            " @timer\n def run(self, value: int) -> int: return self.number\n"
+            "class Second(First): pass\n"
+            f"STEPS = {{{', '.join(f'{name!r}: {code}' for name, code in _WRAPPED.items())}}}\n"
+            "def step(): pass\n",
+        },
+    )
+
+    def states() -> dict[str, str]:
+        scope = step(project).__globals__
+        inventory = SourceInventory(project)
+        return {
+            name: digest(callable_state(function, inventory))
+            for name, function in scope["STEPS"].items()
+        }
+
+    try:
+        first = states()
+        sys.modules.pop("trace_h")
+        assert states() == first
+    finally:
+        sys.modules.pop("trace_h", None)
+    assert len(set(first.values())) == len(_WRAPPED), first
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("partial(one, 1)", "not an object of type partial"),
+        ("cache(one)", "not an object of type _lru_cache_wrapper"),
+        ("Call()", "not an object of type Call"),
+        ("held(Call())(one)", "'extra', which step function one uses.* type Call"),
+        ("held([one])(one)", "'extra', which step function one uses.* type list"),
+        ("held(eval('lambda: 1'))(one)", "uses <lambda>, which has no .py file"),
+        ("Owner(one).run", "settings of its object, which step function Owner.run uses"),
+        ("default", "default value of 'f', which step function default uses.* type function"),
+    ],
+)
+def test_identity_names_what_a_step_function_cannot_hold(
+    project: Path, code: str, message: str
+) -> None:
+    write(
+        project,
+        {
+            "step.py": "from functools import cache, partial, wraps\n"
+            "def one(value: int) -> int: return 1\n"
+            "class Call:\n def __call__(self, value: int) -> int: return 1\n"
+            "class Owner:\n def __init__(self, f): self.f = f\n"
+            " def run(self, value: int) -> int: return self.f(value)\n"
+            "def default(value: int, f=one) -> int: return f(value)\n"
+            "def held(extra):\n def decorate(f):\n  @wraps(f)\n"
+            "  def call(*args): return extra, f(*args)\n  return call\n return decorate\n"
+            f"step = {code}\n"
+        },
+    )
+    pipeline = Pipeline("x", [Step("one", step(project), {"value": 1})], base_dir=project)
+    with pytest.raises(ValueError, match=message) as raised:
+        pipeline.plan(project / "runs")
+    assert "Write a plain function that calls it" in str(raised.value)
+    assert "validation error" not in str(raised.value)
+
+
+def test_identity_says_that_a_decorator_hides_the_parameters(project: Path) -> None:
+    write(
+        project,
+        {
+            "step.py": "def hide(f):\n def call(*args, **kwargs): return f(*args, **kwargs)\n"
+            " return call\n@hide\ndef step(value: int) -> int: return value\n"
+        },
+    )
+    pipeline = Pipeline("x", [Step("one", step(project), {"value": 1})], base_dir=project)
+    with pytest.raises(ValueError, match="must use functools.wraps"):
+        pipeline.plan(project / "runs")

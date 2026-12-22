@@ -183,6 +183,7 @@ def authored_worker_key(
         "pipeline/checkpoint_publication.py",
         "pipeline/dataset_operations.py",
         "pipeline/files.py",
+        "pipeline/identity_callable.py",
         "pipeline/identity_code.py",
         "pipeline/identity_environment.py",
         "pipeline/identity_imports.py",

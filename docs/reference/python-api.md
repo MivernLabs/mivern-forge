@@ -135,7 +135,7 @@ Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResu
 Pipeline.to_document() -> dict[str, JsonValue]
 ```
 
-Takes no parameters and returns an explicit `mivern.forge/v1` declaration dictionary. Requires inspectable, public, reconstructable Python references, literal defaults, and declarable inputs. Raises `ValueError` for closures, local functions, changed definitions or defaults, unsupported values, ambiguous reserved strings or mappings, references outside the pipeline, unexportable adapters, inconsistent original declarations, or a registered operation without an explicit registry factory in a stored document.
+Takes no parameters and returns an explicit `mivern.forge/v1` declaration dictionary. Requires inspectable, public, reconstructable Python references, literal defaults, and declarable inputs. Raises `ValueError` for closures, decorated functions, local functions, changed definitions or defaults, unsupported values, ambiguous reserved strings or mappings, references outside the pipeline, unexportable adapters, inconsistent original declarations, or a registered operation without an explicit registry factory in a stored document.
 
 ### `Step`
 
@@ -159,7 +159,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `str` | Required | Step name. Must match `[A-Za-z][A-Za-z0-9_.-]*` when compiled. |
-| `operation` | `Callable[..., object] \| Operation` | Required | Source-backed Python function, bound method, or registered operation. |
+| `operation` | `Callable[..., object] \| Operation` | Required | Source-backed Python function, bound method, class method, or registered operation. [Decorated functions](../concepts/identity.md#decorated-functions-and-class-methods) work if the decorator uses `functools.wraps`. |
 | `inputs` | `Mapping[str, object]` | `{}` | Map of argument or port names to literals, `StepOutput`, immutable artifact references, or dataset declarations. |
 | `needs` | `Sequence[Step]` | `()` | Ordering-only upstream step dependencies. |
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
@@ -173,7 +173,7 @@ Returns a `Step` instance.
 
 Errors raised during construction or compilation:
 
-- `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, or `limits` on a step without a file, directory or model output.
+- `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a function that holds an object which Forge cannot describe, or `limits` on a step without a file, directory or model output.
 - `OSError` when a referenced file path is missing or unreadable.
 - `TypeError` when `inputs` has missing or unexpected callable argument names.
 - Pydantic `ValidationError` for invalid schema parameters.

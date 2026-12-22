@@ -2,7 +2,7 @@
 
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a local
 step without a compute request are Done. Every new local run uses them and saves `identity_version`
-2 ([authoring.py, lines 196 to 334](../../src/mivern_forge/pipeline/authoring.py#L196-L334)).
+2 ([authoring.py, lines 141 to 285](../../src/mivern_forge/pipeline/authoring.py#L141-L285)).
 The rules for compute requests, images and remote workers are Proposed and come with phase 3a. The
 labels and terms are explained in
 [How to read this page](guarantees.md#how-to-read-this-page) and [Terms](guarantees.md#terms).
@@ -74,10 +74,20 @@ shows what version 2 puts in each part.
   order of the file and finds the right one by the line and column that Python keeps for the code.
   If it cannot find exactly one, the step takes and offers no saved result. Two lambdas with the
   same text on one line can share a number, because some Python versions compile them into one.
+- `closure` holds the values that a function captured. A decorated function, or one that captured
+  functions, classes or tuples, has `wrapper` instead. It describes the function that Forge calls
+  first, with its origin, name, index, own default values and captured values. It describes a
+  captured function in the same way, so the entry goes down to the user's own function. Functions,
+  classes and tuples carry a tag, so that no text or list equals one of them
+  ([identity_callable.py](../../src/mivern_forge/pipeline/identity_callable.py)).
+- Forge refuses to plan a step whose function holds another kind of value, such as a client or a
+  retry object, because it cannot tell when that object changes. A plain function that calls the
+  decorated one works, because the code digest covers what the file says about the object.
+- A class method has its class as `owner`. The code digest covers the attributes of the class.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  223](../../src/mivern_forge/pipeline/lowering.py#L223)).
+  222](../../src/mivern_forge/pipeline/lowering.py#L222)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([runner.py,
   lines 75 to 79](../../src/mivern_forge/pipeline/runner.py#L75-L79)).
@@ -209,8 +219,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 521 to
-  532](../../src/mivern_forge/pipeline/identity_code.py#L521-L532)). The code digest took the place
+  ([identity_code.py, lines 528 to
+  539](../../src/mivern_forge/pipeline/identity_code.py#L528-L539)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
@@ -352,6 +362,8 @@ in a new process.
 | `test_identity_dynamic_code` | A computed import without a listed file gives no reuse, for lookup and for saving. A started process gives the warning. Once a file is listed, an edit to it changes the key. A listed script brings its helpers. | 2 |
 | `test_identity_stale_module` | A helper constant edited after it was loaded gives no reuse in that process, also when the edit keeps the modification time. The result is not offered to another run. The same holds for a listed settings file and for an editable library. A run without a run ID after a reload does not find the older result. An old method or function that the step reaches stops the run. | 2 |
 | `test_identity_tells_installed_functions_with_the_same_name_apart` | Two installed functions with one name, and two classes that inherit one method, each get their own result. | 2 |
+| `test_identity_of_a_decorated_step`, `test_identity_of_a_class_method` | A step with a decorator from a helper file runs again after an edit to the helper, the decorator or its setting, and after no other edit. YAML and Python give the same key. | 2 |
+| `test_identity_tells_wrapped_functions_apart` | Two decorators, two orders, two settings, two wrapped functions and two classes each give their own key, and a second process load gives the same one. | 2 |
 | `test_identity_of_a_trainer_in_a_yaml_pipeline` | A trainer from a YAML pipeline keeps its result after an edit to an unused function and in a moved project. | 2 |
 | `test_identity_environment` | A package change, a changed editable library, a changed Git commit and `-O` each change the key. A changed lockfile alone does not. An edit to an unused function in the user's own editable package does not. | 2 |
 | `test_identity_replay_safe` | Changing `replay_safe` on a callable step keeps the result key and changes the plan key. | 2 |

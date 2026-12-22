@@ -16,6 +16,7 @@ from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Resolve
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
+from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.values import json_value
 
@@ -40,11 +41,9 @@ class TrainingCall(Adapter):
         self.packages = adapter.packages
 
     def configuration(self) -> dict[str, JsonValue]:
-        from mivern_forge.pipeline.authoring import _call_state
-
         return {
             "configuration": self.adapter.configuration(),
-            "train": _call_state(self.adapter.train, self.inventory),
+            "train": callable_state(self.adapter.train, self.inventory),
         }
 
     def bind(self, method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding:
