@@ -111,14 +111,14 @@ class RemoteJob:
     """All that a provider needs to start the worker of one attempt.
 
     ``files`` has the content of each file by its path below the job's folder. A provider has to
-    keep those paths and may choose the folder.
+    keep those paths and may choose the folder. Forge has checked these bytes.
     """
 
     execution_key: str
     task: str
     request: ComputeRequest
     limits: AttemptLimits
-    files: Mapping[str, Content]
+    files: Mapping[str, bytes]
 
 
 @dataclass(frozen=True)
@@ -161,7 +161,7 @@ class FileLocation(Protocol):
         """Save files. Without ``overwrite``, raise FileExistsError if one exists."""
 
     def download(self, path: str, target: Path) -> None:
-        """Copy the files below a folder to the same places below ``target``."""
+        """Copy the content of the folder ``path`` into ``target``."""
 
 
 class ComputeProvider(Protocol):
@@ -185,7 +185,11 @@ class ComputeProvider(Protocol):
     def lookup(self, execution_key: str) -> tuple[str, ...]:
         """Return the ID of each job that the provider has for an attempt."""
 
-    def status(self, ids: Mapping[str, str], cancel_requested: bool) -> JobStatus: ...
+    def status(self, ids: Mapping[str, str], cancel_requested: bool) -> JobStatus:
+        """Say what the provider knows. Without an ID of ``job_kind`` that is ``unknown``.
+
+        After a cancel request the other IDs are enough.
+        """
 
     def cancel(self, ids: Mapping[str, str]) -> None: ...
 
@@ -193,9 +197,8 @@ class ComputeProvider(Protocol):
 class WorkerFiles(Protocol):
     """The same file location, seen from the wrapper on a worker.
 
-    Step code gets paths below ``mount`` only. The wrapper uploads the outputs once, so ``upload``
-    itself tries again after a short failure of the provider. An upload that raises
-    ProviderUnavailable can still have saved some of its files.
+    Step code gets paths below ``mount`` only. An upload that raises ProviderUnavailable can still
+    have saved some of its files.
     """
 
     @property

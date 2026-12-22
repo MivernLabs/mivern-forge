@@ -16,8 +16,8 @@ import pytest
 import yaml
 from pydantic import JsonValue
 
-from mivern_forge import Compute, Pipeline, Step, Workspace
-from mivern_forge.adapters.base import Adapter
+from mivern_forge import Compute, FileExport, Pipeline, Step, Workspace
+from mivern_forge.adapters.base import Adapter, current_task_context
 from mivern_forge.adapters.execution.base import single_worker_document
 from mivern_forge.cli import main
 from mivern_forge.compute.local import LiveProcessesError
@@ -1018,6 +1018,28 @@ def test_changed_input_stops_the_step_and_marks_its_producer(
     steps = Workspace(tmp_path).run("one").steps
     assert steps["total"].attempts[0].outcome_class == "input-corrupt"
     assert steps["numbers"].status == "invalid"
+
+
+def save_number() -> FileExport:
+    path = Path(current_task_context().workdir, "number.txt")
+    path.write_text("1")
+    return FileExport(path)
+
+
+def add_file(values: Path) -> int:
+    values.with_name("extra.txt").write_text("1")
+    return 0
+
+
+def test_step_that_adds_a_file_to_its_input_leaves_no_receipt(tmp_path: Path) -> None:
+    first = Step("number", save_number)
+    second = Step("add", add_file, inputs={"values": first.output}, compute=Compute())
+    with pytest.raises(ValueError):
+        Pipeline("x", [first, second]).run(tmp_path, run_id="one")
+    steps = Workspace(tmp_path).run("one").steps
+    assert steps["add"].attempts[0].outcome_class == "input-corrupt"
+    assert steps["number"].status == "invalid"
+    assert not list(tmp_path.rglob("receipt.json"))
 
 
 def test_receipt_wins_over_a_late_cancel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

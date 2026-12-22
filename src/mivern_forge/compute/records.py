@@ -211,6 +211,8 @@ class StepReport(ComputeRecord):
 
     message: str = ""
     input: str | None = None
+    # The process could not read the input, which proves nothing about its files.
+    input_unavailable: bool = False
     untraced_files: tuple[str, ...] = ()
 
 

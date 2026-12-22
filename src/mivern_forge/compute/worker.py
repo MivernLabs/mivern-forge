@@ -39,7 +39,7 @@ from mivern_forge.pipeline.identity_environment import (
 from mivern_forge.pipeline.identity_imports import ImportSources
 from mivern_forge.pipeline.lowering import TrainingCall
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext
-from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.storage import FileArtifactStore, failure_reason
 from mivern_forge.pipeline.verification import publish_task_outputs
 
 
@@ -91,10 +91,11 @@ class _SentInventory(SourceInventory):
         pass
 
 
-class _InputCorrupt(ValueError):
-    def __init__(self, name: str, problem: str) -> None:
+class _InputFailed(ValueError):
+    def __init__(self, name: str, problem: str, *, unavailable: bool) -> None:
         super().__init__(f"Input {name} failed its check. {problem}")
         self.name = name
+        self.unavailable = unavailable
 
 
 def _check_files(task: StepTask) -> None:
@@ -168,7 +169,11 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
 
 
 def _verify_inputs(task: StepTask) -> dict[str, tuple[Path, ArtifactManifest]]:
-    """Compare every file of each input with its digest. This needs no code of the step."""
+    """Compare every file of each input with its digest. This needs no code of the step.
+
+    An upload can show up late on a remote worker, and a read can fail there for a moment. Only a
+    file that is there and has other content may make Forge discard the saved result.
+    """
     verified = {}
     for name, ref in task.inputs.items():
         try:
@@ -176,7 +181,8 @@ def _verify_inputs(task: StepTask) -> dict[str, tuple[Path, ArtifactManifest]]:
                 ref
             )
         except ValueError as error:
-            raise _InputCorrupt(name, str(error)) from error
+            unavailable = task.sent is not None and failure_reason(error) != "corrupt"
+            raise _InputFailed(name, str(error), unavailable=unavailable) from error
     return verified
 
 
@@ -190,7 +196,8 @@ def _check_contracts(
             contracts.validate(path, manifest)
         except (OSError, ValueError) as error:
             problem = f"Unverified artifact at {task.inputs[name].path}: {error}"
-            raise _InputCorrupt(name, problem) from error
+            unavailable = task.sent is not None and failure_reason(error) == "unreadable"
+            raise _InputFailed(name, problem, unavailable=unavailable) from error
 
 
 def _untraced_files(task: StepTask) -> tuple[str, ...]:
@@ -258,7 +265,7 @@ def run_step(task: StepTask) -> StepReport:
         check_cancelled=lambda: None,
     )
     drafts = operation.execute(context, bound.value)
-    _verify_inputs(task)
+    _check_contracts(task, _verify_inputs(task), contracts)
     publish_task_outputs(
         FileArtifactStore(task.output_store, contracts),
         operation,
@@ -287,12 +294,13 @@ def main(task_file: Path, report_file: Path) -> int:
         report = run_step(task)
     except BaseException as error:  # noqa: BLE001 - this process ends here and reports the reason
         traceback.print_exc()
-        name = error.name if isinstance(error, _InputCorrupt) else None
         detail = str(error)
-        message = detail if isinstance(error, ValueError) and detail else repr(error)
-        write_atomic(
-            report_file, StepReport(message=message, input=name).model_dump_json().encode()
+        failure = StepReport(
+            message=detail if isinstance(error, ValueError) and detail else repr(error),
+            input=error.name if isinstance(error, _InputFailed) else None,
+            input_unavailable=isinstance(error, _InputFailed) and error.unavailable,
         )
+        write_atomic(report_file, failure.model_dump_json().encode())
         return 1
     write_atomic(report_file, report.model_dump_json().encode())
     return 0

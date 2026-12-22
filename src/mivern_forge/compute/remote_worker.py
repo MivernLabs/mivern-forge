@@ -38,18 +38,17 @@ from mivern_forge.compute.records import (
 )
 from mivern_forge.compute.remote import (
     CODE_FOLDER,
-    Content,
     ProviderUnavailable,
     RemoteTask,
     StartMarkers,
     WorkerFiles,
 )
 from mivern_forge.compute.steps import generations
-from mivern_forge.pipeline.artifacts import ArtifactManifest, file_digest
+from mivern_forge.pipeline.artifacts import file_digest
 
 Clock = Callable[[], datetime]
-# The seconds before each try to save a record and read it back.
-_RECORD_WAITS = (0, 1, 5)
+# The seconds before each try to save files and to confirm that they are there.
+_SAVE_WAITS = (0, 1, 5)
 
 
 class AttemptFailed(RuntimeError):
@@ -139,7 +138,9 @@ class _Start:
             if ending.outcome is None:
                 ending, receipt = self._save_outputs(ending)
         except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
-            ending = StepEnding("infrastructure-failure", f"The worker failed. {error!r}")
+            ending = StepEnding(
+                "infrastructure-failure", f"The worker failed. {type(error).__name__}: {error}"
+            )
         except BaseException:
             # The provider takes the worker away, and the step process has ended already.
             message = "The provider stopped the worker"
@@ -190,9 +191,13 @@ class _Start:
         if marker is None:
             return StepEnding("infrastructure-failure", "Cannot read the start marker")
         if marker.started_at > limits.start_by:
-            return StepEnding("infrastructure-failure", "The first start came after max_queue_time")
+            message = "The first start came after max_queue_time. A longer one gives it more time"
+            return StepEnding("infrastructure-failure", message)
         if marker.generation != self.attempt.generation and not self.task.replay_safe:
-            message = "The provider started the step again, and the step is not replay-safe"
+            message = (
+                "The provider started the step again, and the step is not replay-safe. Approve "
+                "another attempt, or set replay_safe if the step may repeat its work"
+            )
             return StepEnding("replay-refused", message)
         self.stop_time = limits.stop_time(marker.started_at)
         return None
@@ -211,9 +216,6 @@ class _Start:
                 return StepEnding("infrastructure-failure", problem)
         if (problem := self._copy_code()) is not None:
             return StepEnding("code-failure", problem)
-        if (missing := self._missing_input()) is not None:
-            message = f"The worker cannot see all files of input {missing}"
-            return StepEnding("infrastructure-failure", message)
 
         directory = self.store / self.attempt.directory
         directory.mkdir(parents=True)
@@ -236,9 +238,12 @@ class _Start:
         left = self._seconds_left()
         if left > 0:
             group.start()
-            if select.select((group.report,), (), (), left)[0]:
+            ready = select.select((group.report,), (), (), left)[0]
+            # The clock can get ahead of the wait, for example while the machine is suspended.
+            if ready and self._seconds_left() > 0:
                 return group.ending()
-        return StepEnding("timed-out", "The step reached its time limit")
+        message = "The step reached its time limit. Raise max_duration if it needs more time"
+        return StepEnding("timed-out", message)
 
     def _check_device(self, gpus: tuple[GPU, ...]) -> str | None:
         found = sorted({gpu.device_type or gpu.name for gpu in gpus})
@@ -248,10 +253,8 @@ class _Start:
         self.device = Device(
             device_type=", ".join(found) or "cpu", count=len(gpus), world_size=max(1, len(gpus))
         )
-        return (
-            f"The worker has {self.device.count} x {self.device.device_type}, and the plan has "
-            f"{planned.count} x {planned.device_type}"
-        )
+        actual = f"{len(gpus)} x {self.device.device_type}" if gpus else "no GPU"
+        return f"The worker has {actual}, and the plan has {planned.count} x {planned.device_type}"
 
     def _copy_code(self) -> str | None:
         """Copy the sent code to local disk and check every sent file. Name one that differs."""
@@ -268,26 +271,6 @@ class _Start:
                 matches = False
             if not matches:
                 return f"The worker did not get the file {name} that the plan has"
-        return None
-
-    def _missing_input(self) -> str | None:
-        """Name an input with a file that is absent. An upload can show up late on a worker.
-
-        ``input-corrupt`` would make Forge discard the saved result for good, so only a file that is
-        there and has other content may give it.
-        """
-        for name, ref in self.task.inputs.items():
-            folder = self.files.mount / ref.path
-            try:
-                manifest = ArtifactManifest.model_validate_json(
-                    (folder / "artifact.json").read_bytes()
-                )
-            except FileNotFoundError:
-                return name
-            except ValueError:
-                continue  # The step process compares the digest and reports the mismatch.
-            if not all((folder / "payload" / item.path).exists() for item in manifest.payloads):
-                return name
         return None
 
     def _write_task(self) -> None:
@@ -321,22 +304,48 @@ class _Start:
             receipt = collect_receipt(self.store, self.launch, self._fields())
         except (OSError, ValueError, RuntimeError):
             return invalid_outputs(ending), None
-        outputs: dict[str, Content] = {}
+        outputs: dict[str, Path] = {}
         for output in receipt.outputs.values():
             names = (f"payload/{item.path}" for item in output.manifest.payloads)
             for name in ("artifact.json", *names):
                 path = f"{output.ref.path}/{name}"
                 outputs[path] = self.store / path
         try:
-            self.files.upload({**outputs, **self._log()})
+            self._upload_outputs(outputs)
         except ValueError as error:
             message = f"The provider refused the output files. {error}"
             return StepEnding("code-failure", message), None
+        self._save_log()
         return ending, receipt.model_copy(update={"finished_at": self.clock()})
 
-    def _log(self) -> dict[str, Content]:
+    def _upload_outputs(self, outputs: Mapping[str, Path]) -> None:
+        """Upload the output files. An upload without an answer can have saved some of them."""
+        missing = dict(outputs)
+        for wait in _SAVE_WAITS:
+            time.sleep(wait)
+            try:
+                self.files.upload(missing)
+                return
+            except (ProviderUnavailable, FileExistsError):
+                with suppress(ProviderUnavailable):
+                    self.files.reload()
+                missing = {path: file for path, file in missing.items() if not self._saved(path)}
+            if not missing:
+                return
+        raise ProviderUnavailable("Cannot confirm that the output files were saved")
+
+    def _saved(self, path: str) -> bool:
+        saved = self.files.mount / path
+        try:
+            return file_digest(saved) == file_digest(self.store / path)
+        except OSError:
+            return False
+
+    def _save_log(self) -> None:
         path = f"{self.attempt.directory}/log.txt"
-        return {path: self.store / path} if (self.store / path).is_file() else {}
+        if (self.store / path).is_file():
+            with suppress(Exception):  # A missing log fails nothing.
+                self.files.upload({path: self.store / path})
 
     def _fields(self) -> AttemptRecord:
         return AttemptRecord(
@@ -348,16 +357,14 @@ class _Start:
         )
 
     def _save_outcome(self, ending: StepEnding) -> None:
-        if log := self._log():
-            with suppress(Exception):  # A missing log fails nothing.
-                self.files.upload(log)
+        self._save_log()
         outcome = failed_outcome(self.launch, self._fields(), ending)
         self._save_record("outcome.json", encode_record(outcome))
 
     def _save_record(self, name: str, content: bytes) -> None:
         """Upload a record and read it back. An upload that got no answer can have worked."""
         path = f"{self.attempt.directory}/{name}"
-        for wait in _RECORD_WAITS:
+        for wait in _SAVE_WAITS:
             time.sleep(wait)
             with suppress(ProviderUnavailable, FileExistsError):
                 self.files.upload({path: content})
