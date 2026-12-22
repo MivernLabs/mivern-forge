@@ -1,0 +1,238 @@
+"""Compute records and their local file representation."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Generic, Literal, TypeVar
+
+from pydantic import (
+    AliasChoices,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    JsonValue,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from mivern_forge.pipeline.artifacts import (
+    SHA256,
+    ArtifactManifest,
+    ArtifactRef,
+    canonical_bytes,
+    digest,
+    relative_path,
+)
+
+PositiveSeconds = Annotated[FiniteFloat, Field(gt=0)]
+RecordState = Literal["read", "not-written", "unknown"]
+OutcomeClass = Literal[
+    "infrastructure-failure",
+    "code-failure",
+    "timed-out",
+    "replay-refused",
+    "cancelled",
+    "input-corrupt",
+]
+RetryClass = OutcomeClass | Literal["receipt-invalid", "unknown"]
+PathPart = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")]
+
+
+class ComputeRecord(BaseModel):
+    model_config = ConfigDict(frozen=True, strict=True, extra="ignore", allow_inf_nan=False)
+
+
+class Placement(ComputeRecord):
+    provider: str | None = None
+    region: str | None = None
+    instance_type: str | None = None
+
+
+class CheckpointLocation(ComputeRecord):
+    kind: str
+    identity_json: dict[str, JsonValue]
+
+
+class CheckpointRef(ComputeRecord):
+    location: CheckpointLocation
+    path: str
+
+    _path = field_validator("path")(relative_path)
+
+
+class ComputeRequest(ComputeRecord):
+    api_version: Literal["mivern.compute/v1"] = "mivern.compute/v1"
+    nodes: int = Field(default=1, ge=1)
+    gpus_per_node: int = Field(default=0, ge=0)
+    device_type: str | None = None
+    precision: str | None = None
+    cpu: FiniteFloat | None = Field(default=None, gt=0)
+    memory: int | None = Field(default=None, gt=0)
+    local_disk: int | None = Field(default=None, gt=0)
+    image: str | None = None
+    preemptible: bool | None = None
+    placement: Placement | None = None
+    max_queue_time: PositiveSeconds | None = None
+    max_duration: PositiveSeconds | None = None
+    inputs: dict[str, ArtifactRef] = Field(default_factory=dict)
+    resume_checkpoint: CheckpointRef | None = None
+
+    @field_validator("max_queue_time", "max_duration", mode="before")
+    @classmethod
+    def duration_in_seconds(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([smhd])", value)
+        if match is None:
+            raise ValueError("Use a duration such as 30m or 4h")
+        return float(match[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
+
+    @property
+    def world_size(self) -> int:
+        return self.nodes * max(1, self.gpus_per_node)
+
+
+class Device(ComputeRecord):
+    device_type: str
+    count: int = Field(ge=0)
+    world_size: int = Field(ge=1)
+
+
+class AttemptIdentity(ComputeRecord):
+    run_id: str = Field(min_length=1)
+    step: str = Field(min_length=1)
+    result_key: str = Field(pattern=SHA256)
+    execution_key: PathPart
+    generation: PathPart
+
+    @property
+    def directory(self) -> str:
+        return f"attempts/{self.execution_key}/gen-{self.generation}"
+
+
+class AttemptRecord(AttemptIdentity):
+    device: Device
+    started_at: AwareDatetime
+    finished_at: AwareDatetime
+    forge_version: str
+
+
+class ReceiptOutput(ComputeRecord):
+    ref: ArtifactRef
+    manifest: ArtifactManifest
+
+
+class Receipt(AttemptRecord):
+    api_version: Literal["mivern.receipt/v1"] = "mivern.receipt/v1"
+    outputs: dict[str, ReceiptOutput]
+    code_sha256: str = Field(pattern=SHA256)
+    image: str | None = None
+    resumed_from: CheckpointRef | None = None
+
+
+class Outcome(AttemptRecord):
+    api_version: Literal["mivern.outcome/v1"] = "mivern.outcome/v1"
+    outcome_class: OutcomeClass = Field(
+        validation_alias=AliasChoices("class", "outcome_class"), serialization_alias="class"
+    )
+    message: str
+    exit_code: int | None = None
+    input: str | None = None
+
+    @model_validator(mode="after")
+    def input_corruption_names_the_input(self) -> Outcome:
+        if self.outcome_class == "input-corrupt" and not self.input:
+            raise ValueError("An input-corrupt outcome must name its input")
+        return self
+
+
+class StartMarker(ComputeRecord):
+    api_version: Literal["mivern.start/v1"] = "mivern.start/v1"
+    run_id: str
+    step: str
+    result_key: str = Field(pattern=SHA256)
+    generation: PathPart
+    started_at: AwareDatetime
+    provider_job_id: str
+
+
+RecordModel = TypeVar("RecordModel", ComputeRequest, Receipt, Outcome, StartMarker)
+
+
+@dataclass(frozen=True)
+class RecordRead(Generic[RecordModel]):
+    state: RecordState
+    record: RecordModel | None = None
+    reason: str | None = None
+
+
+def read_record(path: Path, model: type[RecordModel]) -> RecordRead[RecordModel]:
+    """Check the wire record before decoding it into the current schema."""
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return RecordRead("unknown", reason="The record path is not a regular file")
+        raw: object = json.loads(path.read_bytes())
+    except (FileNotFoundError, UnicodeError, ValueError, RecursionError):
+        return RecordRead("not-written")
+    except OSError:
+        return RecordRead("unknown", reason="Cannot read the record")
+
+    try:
+        if model is StartMarker:
+            body = raw
+        else:
+            match raw:
+                case {"body": dict(body), "sha256": str(checksum)} if checksum == digest(body):
+                    pass
+                case _:
+                    return RecordRead("not-written")
+        encoded = canonical_bytes(body)
+    except (UnicodeError, ValueError, RecursionError):
+        return RecordRead("not-written")
+
+    if not isinstance(body, dict) or not isinstance(body.get("api_version"), str):
+        return RecordRead("unknown", reason="The record has no valid api_version")
+    if body["api_version"] != model.model_fields["api_version"].default:
+        return RecordRead("unknown", reason="The record needs a newer Forge version")
+    try:
+        return RecordRead("read", model.model_validate_json(encoded))
+    except ValidationError:
+        return RecordRead("unknown", reason="The record does not match its schema")
+
+
+def write_record(
+    path: Path, record: ComputeRequest | Receipt | Outcome | StartMarker, *, claim: bool = False
+) -> None:
+    body = record.model_dump(mode="json", by_alias=True)
+    wire = body if isinstance(record, StartMarker) else {"body": body, "sha256": digest(body)}
+    write_atomic(path, canonical_bytes(wire), claim=claim)
+
+
+def write_atomic(path: Path, content: bytes, *, claim: bool = False) -> None:
+    """Publish a flushed file within its directory. A claim never replaces a winner."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            if claim:
+                os.link(temporary, path)
+            else:
+                os.replace(temporary, path)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            temporary.unlink(missing_ok=True)
