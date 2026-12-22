@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import calendar
+import ctypes
 import os
-import subprocess
+import struct
 import sys
 import time
-from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -31,22 +30,25 @@ def _process(pid: int) -> _Process:
         root = Path("/proc")
         process = root / str(pid)
         fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
-        ticks = int(fields[19])
-        with (root / "stat").open() as source:
-            boot = next(int(line.split()[1]) for line in source if line.startswith("btime "))
-        started = boot * 10**9 + ticks * 10**9 // os.sysconf("SC_CLK_TCK")
+        # The boot time in /proc/stat has whole seconds only.
+        boot = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        started = boot + int(fields[19]) * 10**9 // os.sysconf("SC_CLK_TCK")
         return _Process(int(fields[1]), started, (process / "cmdline").read_bytes())
     if sys.platform == "darwin":
-        result = subprocess.run(
-            ["ps", "-ww", "-p", str(pid), "-o", "ppid=,lstart=,command="],
-            capture_output=True,
-            check=True,
-            timeout=5,
-            env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
-        )
-        fields = result.stdout.strip().split(maxsplit=6)
-        started = time.strptime(b" ".join(fields[1:6]).decode("ascii"), "%a %b %d %H:%M:%S %Y")
-        return _Process(int(fields[0]), calendar.timegm(started) * 10**9, fields[6])
+        # ps prints whole seconds only, so read struct proc_bsdinfo from sys/proc_info.h.
+        library = ctypes.CDLL(None)
+        info = ctypes.create_string_buffer(136)
+        if library.proc_pidinfo(pid, 3, ctypes.c_uint64(0), info, len(info)) != len(info):
+            raise OSError("macOS did not describe the process.")
+        seconds, micros = struct.unpack_from("QQ", info, 120)
+        # KERN_PROCARGS2 holds the arguments and the environment.
+        name = (ctypes.c_int * 3)(1, 49, pid)
+        command = ctypes.create_string_buffer(os.sysconf("SC_ARG_MAX"))
+        size = ctypes.c_size_t(len(command))
+        if library.sysctl(name, 3, command, ctypes.byref(size), None, ctypes.c_size_t(0)):
+            raise OSError("macOS did not return the command of the process.")
+        started = (seconds * 10**6 + micros) * 1000
+        return _Process(struct.unpack_from("I", info, 16)[0], started, command.raw[: size.value])
     raise OSError("Process start time is unavailable on this platform.")
 
 
@@ -55,26 +57,19 @@ def process_started_ns() -> int | None:
     """Return a lower bound for the start time of the original Python process."""
     try:
         process = _process(_IMPORT_PID)
-    except (OSError, ValueError, IndexError, StopIteration, subprocess.SubprocessError):
+    except (OSError, ValueError, IndexError):
         return None
     # If the tracer was first imported after a fork, the child retains the
     # parent's command line. An exec of that same command may also rerun a step.
     while process.parent > 1:
         try:
             parent = _process(process.parent)
-        except (OSError, ValueError, IndexError, StopIteration, subprocess.SubprocessError):
+        except (OSError, ValueError, IndexError):
             break
         if parent.command != process.command or parent.started_ns > process.started_ns:
             break
         process = parent
     return process.started_ns
-
-
-def definitions(code: CodeType) -> Iterator[CodeType]:
-    for value in code.co_consts:
-        if isinstance(value, CodeType):
-            yield value
-            yield from definitions(value)
 
 
 def _without_positions(code: CodeType) -> CodeType:

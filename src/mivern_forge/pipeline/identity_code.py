@@ -11,17 +11,14 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import FunctionType
+from types import CodeType, FunctionType
 from typing import Literal
 
 from mivern_forge.pipeline.artifacts import digest
+from mivern_forge.pipeline.callables import _definitions
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_imports import ImportSources, module_file
-from mivern_forge.pipeline.identity_loaded import (
-    definitions,
-    matching_definition,
-    process_started_ns,
-)
+from mivern_forge.pipeline.identity_loaded import matching_definition, process_started_ns
 from mivern_forge.pipeline.identity_syntax import (
     ImportBinding,
     SourceSyntax,
@@ -96,6 +93,23 @@ def _class_functions(owner: type[object]) -> Iterator[FunctionType]:
             yield value
 
 
+def _parents(function: Callable[..., object]) -> tuple[type[object], ...]:
+    owner = getattr(function, "__self__", None)
+    if owner is None:
+        return ()
+    return (owner if isinstance(owner, type) else type(owner)).__mro__
+
+
+def _class_path(cls: type[object]) -> Path | None:
+    try:
+        filename = inspect.getsourcefile(cls)
+    except TypeError:
+        # A class created by a script can outlive its entry in sys.modules.
+        names = (method.__code__.co_filename for method in _class_functions(cls))
+        filename = next((name for name in names if name.endswith(".py")), None)
+    return Path(filename).resolve() if filename else None
+
+
 def trace_code(
     function: Callable[..., object],
     *,
@@ -108,53 +122,49 @@ def trace_code(
 ) -> CodeTrace:
     """Read callable source and imports. Compare loaded code for in-process steps."""
     base_dir = base_dir.resolve()
-    target = _python_function(function)
-    origin = _function_path(target)
+    # Decorators from other files or from installed packages wrap the step's own function.
+    defining = tuple(_wrappers(_python_function(function)))[-1]
     if inventory is None:
         inventory = SourceInventory(base_dir)
-    trace = _Trace(base_dir, ImportSources(origin.parent, inventory), code_dependencies)
+    starting = [(base_dir / path).resolve() for path in starting_files]
+    # An installed package can define the function, for example in a parent class.
+    candidates = [_function_path(defining), *map(_class_path, _parents(function)), *starting]
+    home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
+    listed = [(base_dir / path).resolve() for path in code_dependencies]
+    # Python runs a script with its own folder on the import path.
+    script_dirs = [
+        path.parent
+        for path in (*starting, *listed)
+        if path.suffix == ".py" and not (path.parent / "__init__.py").is_file()
+    ]
+    trace = _Trace(base_dir, ImportSources(home, inventory, script_dirs), listed)
     for start in (function, *starting_functions):
-        entry = _python_function(start)
-        for wrapped in _wrappers(entry):
-            trace.add_function(wrapped, required=wrapped is entry)
-        owner = getattr(start, "__self__", None)
-        if owner is None:
-            continue
-        cls = owner if isinstance(owner, type) else type(owner)
-        for parent in cls.__mro__:
-            try:
-                filename = inspect.getsourcefile(parent)
-            except TypeError:
-                filename = None
-            if filename:
-                path = Path(filename).resolve()
-                if inventory.is_user_source(path):
-                    trace.enter(path)
-            # A class created by a script can outlive its entry in sys.modules.
-            methods = tuple(_class_functions(parent))
-            for method in methods:
+        for wrapped in _wrappers(_python_function(start)):
+            trace.add_function(wrapped)
+        for parent in _parents(start):
+            path = _class_path(parent)
+            if path is not None and inventory.is_user_source(path):
+                trace.enter(path)
+            for method in _class_functions(parent):
                 trace.add_function(method)
-            if not filename and not methods and parent.__module__ not in trace.imports.modules:
+            if path is None and parent.__module__ not in trace.imports.modules:
                 trace.no_reuse.add(
                     f"Forge could not locate source for {parent.__qualname__}. "
                     "Import the class from a .py module to enable reuse."
                 )
-    for path in starting_files:
-        trace.enter(trace.resolve(path))
-    for path in sorted(trace.listed):
+    for path in (*starting, *sorted(trace.listed)):
         trace.enter(path)
 
     trace.settle()
-    defining_function = tuple(_wrappers(target))[-1]
-    index = trace.verify(defining_function, in_process=execution == "in-process")
+    index = trace.verify(defining, in_process=execution == "in-process")
     return trace.result(index)
 
 
 class _Trace:
-    def __init__(self, base: Path, imports: ImportSources, dependencies: Sequence[Path]) -> None:
+    def __init__(self, base: Path, imports: ImportSources, listed: Sequence[Path]) -> None:
         self.base = base
         self.imports = imports
-        self.listed = {self.resolve(path) for path in dependencies}
+        self.listed = set(listed)
         self.sources: dict[Path, _Source] = {}
         self.other: dict[Path, str] = {}
         self.functions: dict[Path, set[FunctionType]] = defaultdict(set)
@@ -168,23 +178,20 @@ class _Trace:
         self.words: set[str] = set()
         self.loose: set[str] = set()
         self.bindings: dict[str, set[Path]] = defaultdict(set)
+        self.members: dict[str, set[Path]] = defaultdict(set)
+        self.renamed: dict[str, set[str]] = defaultdict(set)
         self.whole: set[Path] = set()
         self.reflection = False
         self.no_reuse: set[str] = set()
         self.warnings: set[str] = set()
 
-    def resolve(self, path: Path) -> Path:
-        return (self.base / path).resolve()
-
     def relative(self, path: Path) -> str:
         return Path(os.path.relpath(path, self.base)).as_posix()
 
-    def add_function(self, function: FunctionType, *, required: bool = False) -> None:
-        if not required:
-            candidate = Path(function.__code__.co_filename).resolve()
-            if candidate.suffix != ".py" or not self.imports.inventory.is_user_source(candidate):
-                return
-        path = _function_path(function)
+    def add_function(self, function: FunctionType) -> None:
+        path = Path(function.__code__.co_filename).resolve()
+        if path.suffix != ".py" or not self.imports.inventory.is_user_source(path):
+            return
         if function in self.functions[path]:
             return
         self.functions[path].add(function)
@@ -197,6 +204,8 @@ class _Trace:
             self.scopes[path] = (package if isinstance(package, str) else "", script)
         self.words.add(function.__code__.co_qualname.split(".")[0])
         self.enter(path)
+        # Forge refuses a step whose closure, defaults or object hold anything but JSON values,
+        # so nothing but a function can lead to another file here.
         closure = inspect.getclosurevars(function)
         for value in (*closure.nonlocals.values(), *closure.globals.values()):
             if isinstance(value, FunctionType):
@@ -205,18 +214,13 @@ class _Trace:
     def enter(self, path: Path) -> None:
         if path in self.sources or path in self.other:
             return
-        before = path.stat()
         with path.open("rb") as file:
             if path.suffix != ".py":
                 checksum = hashlib.file_digest(file, "sha256").hexdigest()
                 content = None
             else:
                 content = file.read()
-        after = path.stat()
-        if (before.st_ino, before.st_ctime_ns) != (after.st_ino, after.st_ctime_ns):
-            raise ValueError(
-                f"Source {self.relative(path)} changed while Forge read it. Plan again."
-            )
+            ctime_ns = os.fstat(file.fileno()).st_ctime_ns
         if content is None:
             self.other[path] = checksum
             return
@@ -243,7 +247,7 @@ class _Trace:
             script=script,
             listed=path in self.listed,
         )
-        self.sources[path] = _Source(syntax, content, after.st_ctime_ns, set())
+        self.sources[path] = _Source(syntax, content, ctime_ns, set())
         self.pending.extend(
             (path, index) for index in range(len(syntax.statements)) if index not in syntax.optional
         )
@@ -255,12 +259,20 @@ class _Trace:
                     self.enter(initializer)
 
     def _follow(self, binding: ImportBinding, path: Path, line: int) -> None:
-        hits = self.imports.reached(binding.name)
+        relative = binding.name.startswith(".")
+        hits = () if relative else self.imports.reached(binding.name)
+        member = binding.name.rpartition(".")[2]
         for name, source in hits:
             if name == binding.name and binding.binding:
                 self.bindings[binding.binding].add(source)
+            elif binding.binding == binding.name:
+                # "import a.b" makes "a" available too.
+                self.bindings[name].add(source)
+            self.members[name.rpartition(".")[2]].add(source)
             self.enter(source)
-        if not self.imports.exists(binding.name):
+        if binding.member and binding.binding != member:
+            self.renamed[binding.binding].add(member)
+        if relative or not self.imports.exists(binding.name):
             # A module of the standard library can be missing on this platform.
             known = binding.name.partition(".")[0] in sys.stdlib_module_names
             if not (binding.member or binding.optional or known or self.listed):
@@ -301,12 +313,7 @@ class _Trace:
                             f"{self.relative(path)}:{notice.line} starts a process with {notice.call}. "
                             "List any scripts it runs in code_dependencies."
                         )
-            self.whole.update(
-                path
-                for binding, paths in self.bindings.items()
-                if any(prefix in self.loose for prefix in _prefixes(binding))
-                for path in paths
-            )
+            self._mark_whole()
             for path, source in self.sources.items():
                 pending.extend(
                     (path, index)
@@ -318,43 +325,36 @@ class _Trace:
             if not pending:
                 return
 
+    def _mark_whole(self) -> None:
+        """Keep every function of a module that code can look into, as with getmembers(module)."""
+        loose = list(self.loose)
+        for name in loose:
+            loose.extend(self.renamed.pop(name, ()))
+        self.loose.update(loose)
+        for binding, paths in self.bindings.items():
+            if any(prefix in self.loose for prefix in _prefixes(binding)):
+                self.whole.update(paths)
+        for name in self.loose:
+            package, _, member = name.rpartition(".")
+            if package.partition(".")[0] in self.bindings and member in self.members:
+                self.whole.update(self.members[member])
+
     def verify(self, target: FunctionType, *, in_process: bool) -> int | None:
-        index: int | None = None
         started = process_started_ns() if in_process else None
-        for path, source in self.sources.items():
-            scopes = self.loaded.get(path, ())
-            if in_process and scopes:
-                self._check_change_time(path, source, scopes, started)
-            candidates = set(self.functions.get(path, ()))
-            if not in_process:
-                candidates.intersection_update({target})
-            else:
-                kept_names = self._kept_names(source)
-                for scope in scopes:
-                    for name in kept_names & scope.keys():
-                        value = scope[name]
-                        if isinstance(value, FunctionType):
-                            candidates.add(value)
-                        elif isinstance(value, type):
-                            candidates.update(_class_functions(value))
-            candidates = {
-                function
-                for function in candidates
-                if Path(function.__code__.co_filename).resolve() == path
-            }
+        target_path = _function_path(target)
+        # An installed package can define the function. Its source belongs to the environment.
+        contents = {target_path: target_path.read_bytes()}
+        contents.update((path, source.content) for path, source in self.sources.items())
+        index: int | None = None
+        for path, content in contents.items():
+            candidates = {target} if path == target_path else set()
+            if in_process and path in self.sources:
+                if self.loaded.get(path):
+                    self._check_change_time(path, self.sources[path], started)
+                candidates |= self._loaded_functions(path)
             if not candidates:
                 continue
-            compiled = tuple(
-                definitions(
-                    compile(
-                        source.content,
-                        str(path),
-                        "exec",
-                        dont_inherit=True,
-                        optimize=sys.flags.optimize,
-                    )
-                )
-            )
+            compiled = _compiled(path, content)
             for candidate in candidates:
                 match, current = matching_definition(candidate, compiled, in_process=in_process)
                 if candidate is target:
@@ -371,13 +371,23 @@ class _Trace:
             )
         return index
 
-    def _check_change_time(
-        self,
-        path: Path,
-        source: _Source,
-        scopes: Sequence[dict[str, object]],
-        started: int | None,
-    ) -> None:
+    def _loaded_functions(self, path: Path) -> set[FunctionType]:
+        functions = set(self.functions.get(path, ()))
+        kept_names = self._kept_names(self.sources[path])
+        for scope in self.loaded.get(path, ()):
+            for name in kept_names & scope.keys():
+                value = scope[name]
+                if isinstance(value, FunctionType):
+                    functions.add(value)
+                elif isinstance(value, type):
+                    functions.update(_class_functions(value))
+        return {
+            function
+            for function in functions
+            if Path(function.__code__.co_filename).resolve() == path
+        }
+
+    def _check_change_time(self, path: Path, source: _Source, started: int | None) -> None:
         if started is None:
             self.no_reuse.add(
                 f"Forge could not determine whether {self.relative(path)} changed after Python "
@@ -387,19 +397,6 @@ class _Trace:
             self.no_reuse.add(
                 f"{self.relative(path)} changed after Python started. Restart Python to enable reuse."
             )
-        for scope in scopes:
-            cache = scope.get("__cached__")
-            if not isinstance(cache, str):
-                continue
-            try:
-                cached_ctime = Path(cache).stat().st_ctime_ns
-            except FileNotFoundError:
-                continue
-            if cached_ctime < source.ctime_ns:
-                self.no_reuse.add(
-                    f"{self.relative(path)} is newer than its bytecode cache. "
-                    "Clear the bytecode cache and restart Python to enable reuse."
-                )
 
     @staticmethod
     def _kept_names(source: _Source) -> set[str]:
@@ -438,6 +435,11 @@ class _Trace:
             tuple(sorted(self.no_reuse)),
             tuple(sorted(self.warnings)),
         )
+
+
+def _compiled(path: Path, content: bytes) -> tuple[CodeType, ...]:
+    module = compile(content, str(path), "exec", dont_inherit=True, optimize=sys.flags.optimize)
+    return tuple(_definitions(module))
 
 
 def _prefixes(name: str) -> Iterator[str]:
