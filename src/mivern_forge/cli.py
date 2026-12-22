@@ -61,7 +61,10 @@ def _show_run(run: RunRecord) -> None:
             for port, ref in step.result.outputs.items():
                 print(f"    {port}  {Path(step.result.store or '', ref.path)}")
         for attempt in step.attempts:
-            print(f"    {attempt.attempt_id}  {attempt.status}")
+            kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
+            print(f"    {attempt.attempt_id}  {attempt.status}{kind}")
+            if attempt.log_path:
+                print(f"      log  {attempt.log_path}")
             if attempt.error:
                 print(f"      {attempt.error}")
 
@@ -124,6 +127,22 @@ def _show_explanation(record: StepExplanation) -> None:
             print(f"    The {what} {state}.")
         for line in _changed_values(previous.get(part), record.parts.get(part)):
             print(f"    {line}")
+
+
+def _show_compute(plan: CompiledPlan) -> None:
+    """Say which steps get their own processes, and what this machine gives them."""
+    for step in plan.steps:
+        if step.compute is not None:
+            request = step.compute.request
+            devices = (
+                f"{request.gpus_per_node} {request.device_type} GPU"
+                if request.gpus_per_node
+                else "CPU only"
+            )
+            print(
+                f"forge: {step.name} runs on this machine in its own process ({devices})",
+                file=sys.stderr,
+            )
 
 
 def _show_code_notes(plan: CompiledPlan) -> None:
@@ -292,6 +311,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     preview = None
                 if isinstance(pipeline.executor, LocalExecutor):
                     _show_code_notes(plan)
+                    _show_compute(plan)
                 run_id = plan.default_run_id
                 if isinstance(pipeline.executor, ConfiguredModalExecutor):
                     if pipeline.executor.planned_run_id is None:

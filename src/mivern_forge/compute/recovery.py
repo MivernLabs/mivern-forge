@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Literal
 
 EXECUTION_KEY_ENV = "FORGE_EXECUTION_KEY"
+# The wrapper holds a lock on this file in its generation directory until it exits.
+WRAPPER_LOCK = "wrapper.lock"
 _ZOMBIES = {"Z", "X"}
 
 

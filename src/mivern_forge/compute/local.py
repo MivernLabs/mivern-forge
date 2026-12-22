@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import select
 import signal
@@ -9,7 +10,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -31,14 +32,15 @@ from mivern_forge.compute.records import (
     Receipt,
     ReceiptOutput,
     StartMarker,
+    StepReport,
     read_record,
     write_record,
 )
-from mivern_forge.compute.recovery import EXECUTION_KEY_ENV, live_group
+from mivern_forge.compute.recovery import EXECUTION_KEY_ENV, WRAPPER_LOCK, live_group
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef, Producer, file_digest
 from mivern_forge.pipeline.operations import Port
 
-_MODULE = "mivern_forge.compute.local"
+_MODULE = "mivern_forge.compute"
 _SETUP_TIMEOUT = 10
 _CLEANUP_TIMEOUT = 5
 # The wrapper cannot tell a cancel from a dead Forge. A saved cancel reason takes precedence.
@@ -58,6 +60,8 @@ class LocalLaunch(ComputeRecord):
     cwd: Path
     device: Device
     main_port: int | None = Field(default=None, ge=1, le=65535)
+    # Where the command leaves its StepReport, if it writes one.
+    report: Path | None = None
 
 
 class LocalJob:
@@ -225,6 +229,15 @@ def _kill_group(leader: subprocess.Popen[bytes]) -> None:
     leader.wait(timeout=max(0, deadline - time.monotonic()))
 
 
+def _read_report(launch: LocalLaunch) -> StepReport:
+    if launch.report is None:
+        return StepReport()
+    try:
+        return StepReport.model_validate_json(launch.report.read_bytes())
+    except (OSError, ValueError):
+        return StepReport()  # The command ended before it could write one.
+
+
 def _run_group(
     launch: LocalLaunch, directory: Path, control: BinaryIO
 ) -> tuple[OutcomeClass | None, str, int | None, datetime]:
@@ -346,7 +359,10 @@ def _collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> 
             manifest=manifest,
         )
     receipt = Receipt(
-        **fields.model_dump(), code_sha256=launch.producer.code_sha256, outputs=outputs
+        **fields.model_dump(),
+        code_sha256=launch.producer.code_sha256,
+        outputs=outputs,
+        untraced_files=_read_report(launch).untraced_files,
     )
     result = verify_receipt(
         root,
@@ -370,6 +386,13 @@ def _wrapper_main(root: Path) -> int:
     control = sys.stdin.buffer
     launch = LocalLaunch.model_validate_json(control.readline())
     directory = root / launch.attempt.directory
+    with (directory / WRAPPER_LOCK).open("a") as lock:
+        # A later Forge process waits for this lock before it reads the records.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _supervise(root, launch, directory, control)
+
+
+def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: BinaryIO) -> int:
     try:
         outcome, message, exit_code, started = _run_group(launch, directory, control)
     except (OSError, ValueError, subprocess.SubprocessError, TimeoutError):
@@ -397,20 +420,26 @@ def _wrapper_main(root: Path) -> int:
                 receipt.model_copy(update={"finished_at": datetime.now(UTC)}),
             )
             return 0
+    # Only a command that ran to its end has an exit code. Its report says why it failed.
+    report = StepReport() if exit_code is None else _read_report(launch)
+    if report.input is not None:
+        outcome = "input-corrupt"
     write_record(
         directory / "outcome.json",
         Outcome(
             **fields.model_dump(),
             outcome_class=outcome,
-            message=message,
+            message=report.message or message,
             exit_code=exit_code,
+            input=report.input,
         ),
     )
     return 1
 
 
-if __name__ == "__main__":
-    if sys.argv[1] == "--group":
-        _group_main(int(sys.argv[2]), int(sys.argv[3]), tuple(sys.argv[4:]))
-    else:
-        sys.exit(_wrapper_main(Path(sys.argv[1])))
+def main(arguments: Sequence[str]) -> int:
+    """Run as the wrapper of an attempt, or as the leader of its process group."""
+    if arguments[0] == "--group":
+        _group_main(int(arguments[1]), int(arguments[2]), tuple(arguments[3:]))
+        return 0
+    return _wrapper_main(Path(arguments[0]))

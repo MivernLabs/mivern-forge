@@ -5,7 +5,6 @@ from typing import Literal
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record, digest
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.runner import LocalRunner
-from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 from mivern_forge.pipeline.verification import verify_task_outputs
 from mivern_forge.workspace import Workspace
 
@@ -90,8 +89,7 @@ def _preview_steps(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPre
                 value = outputs[producer][port]
             inputs[name] = value
 
-        identity = OperationIdentity.from_operation(step.operation)
-        key = semantic_task_key(identity, step.parameters.semantic, inputs)
+        key = step.task_key(inputs)
         task_key = None if upstream else key
         waits_for = tuple(sorted(upstream))
         # Steps with the same unknown inputs get the same key, whatever that key will be.

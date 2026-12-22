@@ -1,4 +1,4 @@
-"""The compute part of a result key. No step has a compute request yet."""
+"""The compute part of a result key. Only a step with a compute request has one."""
 
 from __future__ import annotations
 

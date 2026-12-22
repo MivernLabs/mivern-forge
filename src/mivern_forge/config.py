@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import CodeType, ModuleType
@@ -28,6 +29,7 @@ from yaml.nodes import MappingNode
 from mivern_forge.adapters.base import TrainingAdapter
 from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
 from mivern_forge.adapters.training.request import TrainingRequest
+from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.execution.modal_profile import ModalProfile
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef
@@ -308,8 +310,9 @@ class _StepSpec(_StrictSpec):
     cache: Literal["reuse", "never"] | None = None
     code_dependencies: list[str] = Field(default_factory=list)
     packages: list[str] = Field(default_factory=list)
-    # Omitted when unset, so documents without limits keep their digest and Modal run ID.
+    # Omitted when unset, so documents without them keep their digest and Modal run ID.
     limits: ArtifactLimits | None = Field(default=None, exclude_if=lambda value: value is None)
+    compute: Compute | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _PipelineSpec(_StrictSpec):
@@ -441,7 +444,14 @@ def _resolve_operation(
     )
 
 
-def _step_input(value: JsonValue, steps: Mapping[str, Step]) -> object:
+@dataclass(frozen=True)
+class _FinishedStep:
+    """A step that is not in the document. Only its artifacts are known."""
+
+    outputs: Mapping[str, ArtifactRef]
+
+
+def _step_input(value: JsonValue, steps: Mapping[str, Step | _FinishedStep]) -> object:
     if not isinstance(value, str) or not value.startswith("step:"):
         return value
     name, output = step_reference(value)
@@ -458,7 +468,7 @@ class _InputReferences:
 
     def __init__(
         self,
-        steps: Mapping[str, Step],
+        steps: Mapping[str, Step | _FinishedStep],
         adapters: Mapping[str, object],
         registry: OperationRegistry | None,
         references: _PythonReferences,
@@ -604,6 +614,7 @@ def load_pipeline_document(
     admit_python: Callable[[str], None] | None = None,
     admit_dependency: Callable[[Path], None] | None = None,
     _source: Mapping[str, str] | None = None,
+    _finished: Mapping[str, Mapping[str, ArtifactRef]] | None = None,
 ) -> Pipeline:
     """Construct the same pipeline as YAML from an already parsed document.
 
@@ -669,8 +680,10 @@ def load_pipeline_document(
             code_dependencies=tuple((base_dir / item).resolve() for item in step.code_dependencies),
             packages=tuple(step.packages),
             limits=step.limits,
+            compute=step.compute,
         )
-    inputs = _InputReferences(steps, adapters, registry, references)
+    finished = {name: _FinishedStep(outputs) for name, outputs in (_finished or {}).items()}
+    inputs = _InputReferences({**finished, **steps}, adapters, registry, references)
     for name, step in spec.steps.items():
         unknown = set(step.needs) - steps.keys()
         if unknown:

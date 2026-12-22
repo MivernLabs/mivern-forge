@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
-from mivern_forge.adapters.execution.base import ExecutionAdapter
+from mivern_forge.adapters.execution.base import ExecutionAdapter, single_worker_document
 from mivern_forge.execution.modal_application import open_profiled_executor
 from mivern_forge.execution.modal_profile import ModalProfile
 from mivern_forge.pipeline.artifacts import digest
@@ -48,7 +48,7 @@ class ConfiguredModalExecutor(ExecutionAdapter):
         if pipeline.executor is not self:
             raise ValueError("Launch authority requires the pipeline's selected executor")
         self._authority = _LaunchAuthority(
-            digest(pipeline.to_document()), self.profile.key, self.deadline, run_id
+            digest(single_worker_document(pipeline)), self.profile.key, self.deadline, run_id
         )
 
     def _consume_authority(self, pipeline: Pipeline, run_id: str | None) -> bool:
@@ -56,7 +56,7 @@ class ConfiguredModalExecutor(ExecutionAdapter):
         if authority is None:
             return False
         expected = _LaunchAuthority(
-            digest(pipeline.to_document()), self.profile.key, self.deadline, run_id
+            digest(single_worker_document(pipeline)), self.profile.key, self.deadline, run_id
         )
         if authority != expected:
             raise ValueError("Pipeline selection changed after Modal launch authorization")
@@ -72,7 +72,7 @@ class ConfiguredModalExecutor(ExecutionAdapter):
     def plan(self, pipeline: Pipeline, *, workspace: str | Path) -> CompiledPlan:
         executor = open_profiled_executor(
             self.profile,
-            document=pipeline.to_document(),
+            document=single_worker_document(pipeline),
             deadline=self.deadline,
             workspace=Path(workspace),
             allow_launch=self._consume_authority(pipeline, None),
@@ -88,7 +88,7 @@ class ConfiguredModalExecutor(ExecutionAdapter):
             raise ValueError("Modal resume cannot restore discarded worker SQLite state")
         executor = open_profiled_executor(
             self.profile,
-            document=pipeline.to_document(),
+            document=single_worker_document(pipeline),
             deadline=self.deadline,
             workspace=Path(workspace),
             allow_launch=self._consume_authority(pipeline, run_id),

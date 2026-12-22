@@ -9,6 +9,7 @@ from typing import Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
+from mivern_forge.pipeline.identity_keys import ComputeIdentity
 from mivern_forge.pipeline.operations import Operation, Port
 
 ParametersT = TypeVar("ParametersT", bound=BaseModel)
@@ -39,15 +40,17 @@ def semantic_task_key(
     operation: OperationIdentity,
     semantic_parameters: Mapping[str, object],
     inputs: Mapping[str, ArtifactRef],
+    compute: ComputeIdentity | None = None,
 ) -> str:
     """Preserve runner identity while excluding artifact and execution placement."""
-    return digest(
-        {
-            "operation": operation.model_dump(mode="json"),
-            "params": dict(semantic_parameters),
-            "inputs": {name: ref.identity().model_dump() for name, ref in sorted(inputs.items())},
-        }
-    )
+    parts: dict[str, object] = {
+        "operation": operation.model_dump(mode="json"),
+        "params": dict(semantic_parameters),
+        "inputs": {name: ref.identity().model_dump() for name, ref in sorted(inputs.items())},
+    }
+    if compute is not None:
+        parts["compute"] = compute
+    return digest(parts)
 
 
 class TaskSpec(Record, Generic[ParametersT]):

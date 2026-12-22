@@ -1,0 +1,776 @@
+"""Steps with a compute request, run by real Forge processes on this machine."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from mivern_forge import Compute, Pipeline, Step, Workspace
+from mivern_forge.adapters.execution.base import single_worker_document
+from mivern_forge.compute.local import LiveProcessesError
+from mivern_forge.compute.recovery import Recovery, live_group
+from mivern_forge.compute.steps import LocalCompute, StepLaunch
+from mivern_forge.pipeline import runner
+from mivern_forge.pipeline.state import StateStore
+from mivern_forge.workspace import AttemptRecord, RunRecord
+
+_TIMEOUT = 60
+_STEPS = """
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from helper import add
+
+
+def numbers() -> list[int]:
+    return [1, 2]
+
+
+def total(values: list[int], extra: int = 1) -> dict[str, object]:
+    print("step output")
+    names = ("CUDA_VISIBLE_DEVICES", "FORGE_WORLD_SIZE", "FORGE_MAIN_PORT")
+    return {"sum": add(sum(values), extra), "pid": os.getpid()} | {n: os.environ[n] for n in names}
+
+
+def fail() -> int:
+    raise ValueError("The loss is not a number")
+
+
+def leave() -> int:
+    sys.exit(0)
+
+
+def wait(folder: str) -> int:
+    print("waiting")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    Path(folder, f"{os.getpid()}.ready").write_text(str(child.pid))
+    while not Path(folder, "go").exists():
+        time.sleep(0.02)
+    child.kill()
+    return 1
+
+
+def hold(folder: str, name: str) -> list[str]:
+    gpu, port = os.environ["CUDA_VISIBLE_DEVICES"], os.environ["FORGE_MAIN_PORT"]
+    lock = Path(folder, gpu)
+    lock.touch(exist_ok=False)
+    time.sleep(0.3)
+    lock.unlink()
+    return [name, gpu, port]
+
+
+def hidden() -> int:
+    name = "late"
+    return __import__(name).VALUE
+
+
+def listed() -> int:
+    import runpy
+
+    return runpy.run_path("late.py")["VALUE"]
+"""
+
+
+class Project:
+    def __init__(self, folder: Path) -> None:
+        self.root = folder / "project"
+        self.workspace = folder / "runs"
+        self.tools = folder / "bin"
+        self.shared = folder / "shared"
+        for path in (self.root, self.tools, self.shared):
+            path.mkdir()
+        self.write("steps.py", _STEPS)
+        self.write("helper.py", "def add(a: int, b: int) -> int:\n    return a + b\n")
+        self.gpus()
+
+    def write(self, name: str, content: str) -> None:
+        (self.root / name).write_text(content, encoding="utf-8")
+
+    def gpus(self, *models: str) -> None:
+        lines = "".join(f"echo '{i}, GPU-{i}, NVIDIA {m}'\n" for i, m in enumerate(models))
+        smi = self.tools / "nvidia-smi"
+        smi.write_text(f"#!/bin/sh\n{lines}")
+        smi.chmod(0o755)
+
+    def pipeline(self, steps: dict[str, dict[str, object]], concurrency: int = 1) -> None:
+        document = {
+            "apiVersion": "mivern.forge/v1",
+            "kind": "Pipeline",
+            "name": "x",
+            "executor": {"type": "local", "concurrency": concurrency},
+            "steps": {
+                name: {**step, "operation": {"python": f"./steps.py:{step['operation']}"}}
+                for name, step in steps.items()
+            },
+        }
+        self.write("pipeline.yaml", yaml.safe_dump(document))
+
+    def start(self, *args: str) -> subprocess.Popen[str]:
+        environment = {
+            **os.environ,
+            "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
+            "PYTHONPATH": str(self.root),
+        }
+        environment.pop("CUDA_VISIBLE_DEVICES", None)
+        return subprocess.Popen(
+            [sys.executable, "-B", *args],
+            cwd=self.root,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def python(self, *args: str, code: int = 0) -> tuple[str, str]:
+        with self.start(*args) as process:
+            out, err = process.communicate(timeout=_TIMEOUT)
+        assert process.returncode == code, (out, err)
+        return out, err
+
+    def run(self, run_id: str, *options: str, code: int = 0) -> str:
+        return self.python(*self.command(run_id, *options), code=code)[1]
+
+    def command(self, run_id: str, *options: str) -> tuple[str, ...]:
+        workspace = ("--workspace", str(self.workspace))
+        return (
+            "-m",
+            "mivern_forge",
+            "run",
+            "pipeline.yaml",
+            *workspace,
+            "--run-id",
+            run_id,
+            *options,
+        )
+
+    def plan(self, code: int = 0) -> dict[str, dict[str, object]] | str:
+        out, err = self.python("-m", "mivern_forge", "plan", "pipeline.yaml", code=code)
+        if code:
+            return err
+        steps: dict[str, dict[str, object]] = json.loads(out)["steps"]
+        return steps
+
+    def record(self, run_id: str) -> RunRecord:
+        return Workspace(self.workspace).run(run_id)
+
+    def attempt(self, run_id: str, step: str) -> AttemptRecord:
+        return self.record(run_id).steps[step].attempts[-1]
+
+    def value(self, run_id: str, step: str) -> object:
+        result = self.record(run_id).steps[step].result
+        assert result is not None
+        folder = self.workspace / "artifacts" / result.outputs["result"].path / "payload"
+        (payload,) = folder.iterdir()
+        return json.loads(payload.read_text())
+
+    def ready(self) -> int:
+        """Wait until the step ``wait`` runs. Return the process ID of the step."""
+        return int(_until(lambda: next(self.shared.glob("*.ready"), None)).stem)
+
+    def reservations(self) -> dict[str, list[str]]:
+        file = self.workspace / "compute-gpus.json"
+        saved: dict[str, list[str]] = json.loads(file.read_text()) if file.exists() else {}
+        return saved
+
+
+def _until(probe: Callable[[], Path | None]) -> Path:
+    deadline = time.monotonic() + _TIMEOUT
+    while (found := probe()) is None:
+        assert time.monotonic() < deadline, "The step did not get ready"
+        time.sleep(0.02)
+    return found
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    return Project(tmp_path)
+
+
+def _total(**step: object) -> dict[str, dict[str, object]]:
+    return {
+        "numbers": {"operation": "numbers", "cache": "reuse"},
+        "total": {
+            "operation": "total",
+            "inputs": {"values": "step://numbers/result"},
+            "cache": "reuse",
+            "compute": {"gpus": 1},
+            **step,
+        },
+    }
+
+
+def test_step_runs_in_its_own_process_on_the_gpu_that_forge_found(project: Project) -> None:
+    project.gpus("H100 PCIe")
+    project.pipeline(_total())
+    assert "step output" in project.run("one")
+
+    value = project.value("one", "total")
+    assert isinstance(value, dict)
+    attempt = project.attempt("one", "total")
+    assert value["sum"] == 4
+    assert (value["CUDA_VISIBLE_DEVICES"], value["FORGE_WORLD_SIZE"]) == ("GPU-0", "1")
+    assert attempt.provider_ids is not None and attempt.request is not None
+    ids = {entry["kind"]: entry["id"] for entry in attempt.provider_ids}
+    assert ids.keys() == {"process-group", "gpu", "main-port"}
+    assert (ids["gpu"], str(ids["main-port"])) == ("GPU-0", value["FORGE_MAIN_PORT"])
+    assert (attempt.adapter, attempt.status) == ("local", "succeeded")
+    assert attempt.request["device_type"] == "h100"
+    assert attempt.log_path is not None
+    assert Path(attempt.log_path).read_text() == "step output\n"
+    result = project.record("one").steps["total"].result
+    assert result is not None and result.receipt is not None and result.reusable
+    assert project.attempt("one", "numbers").adapter == "in-process"
+    assert project.reservations() == {}
+
+    project.run("two")
+    assert project.record("two").steps["total"].attempts == ()
+
+
+def test_g4_placement_does_not_change_result_key(project: Project) -> None:
+    project.gpus("H100 PCIe")
+
+    def key(**compute: object) -> object:
+        project.pipeline(_total(compute=compute))
+        project.run(run_id := f"run-{len(Workspace(project.workspace).runs()) if ran else 0}")
+        ran.append(run_id)
+        return project.record(run_id).steps["total"].task_key
+
+    ran: list[str] = []
+    found = key(gpus=1)
+    assert key(gpus=1, device_type="h100", cpu=1, max_duration="1h") == found
+    assert len({found, key(gpus=1, precision="bf16"), key(), key(precision="fp32")}) == 4
+    project.gpus("A100-SXM4-80GB", "A100-SXM4-80GB")
+    assert key(gpus=1) != found
+    assert key(gpus=2) != key(gpus=1)
+
+
+def test_plan_names_every_part_that_the_machine_cannot_meet(project: Project) -> None:
+    steps = _total(compute={"gpus": 1, "cpu": 100_000})
+    steps["other"] = {"operation": "numbers", "compute": {"precision": "bf16"}}
+    project.pipeline(steps)
+    error = project.plan(code=1)
+    assert "total  gpus: No GPUs are visible" in error
+    assert "total  cpu: Available capacity is" in error
+    assert "other  precision: Precision bf16 is unsupported" in error
+    assert not project.workspace.exists()
+
+    project.gpus("H100 PCIe", "Tesla T4")
+    project.pipeline(_total())
+    assert "device_type: Choose a recognized model" in project.plan(code=1)
+
+
+def test_plan_holds_the_compute_part_and_replay_safe(project: Project) -> None:
+    project.pipeline(_total(compute={}))
+    steps = project.plan()
+    assert isinstance(steps, dict)
+    assert steps["total"]["compute"] == {"device_type": "cpu", "precision": None, "world_size": 1}
+    assert "compute" not in steps["numbers"]
+
+
+@pytest.mark.parametrize(
+    ("operation", "compute", "outcome", "message"),
+    [
+        ("fail", {}, "code-failure", "The loss is not a number"),
+        ("leave", {}, "code-failure", "SystemExit(0)"),
+        ("wait", {"max_duration": "1s"}, "timed-out", "The local step reached max_duration"),
+    ],
+)
+def test_failed_step(
+    project: Project, operation: str, compute: dict[str, object], outcome: str, message: str
+) -> None:
+    inputs = {"folder": str(project.shared)} if operation == "wait" else {}
+    project.pipeline({"step": {"operation": operation, "inputs": inputs, "compute": compute}})
+    error = project.run("one", code=1)
+    attempt = project.attempt("one", "step")
+    assert (attempt.status, attempt.outcome_class) == ("failed", outcome)
+    assert attempt.error == message and message in error
+    assert attempt.log_path is not None and attempt.log_path in error
+    assert {"fail": message, "leave": "SystemExit: 0", "wait": "waiting"}[operation] in Path(
+        attempt.log_path
+    ).read_text()
+    assert project.record("one").status == "failed"
+
+
+def test_two_steps_never_share_a_gpu(project: Project) -> None:
+    project.gpus("H100 PCIe", "H100 PCIe")
+    project.pipeline(
+        {
+            f"step{i}": {
+                "operation": "hold",
+                "inputs": {"folder": str(project.shared), "name": str(i)},
+                "compute": {"gpus": 1},
+            }
+            for i in range(4)
+        },
+        concurrency=4,
+    )
+    project.run("one")
+    values = [project.value("one", f"step{i}") for i in range(4)]
+    assert {value[1] for value in values if isinstance(value, list)} == {"GPU-0", "GPU-1"}
+    events = [event.event for event in Workspace(project.workspace).logs("one")]
+    assert events.count("waiting") >= 1
+    assert project.reservations() == {}
+
+
+def _waiting(project: Project, **step: object) -> None:
+    project.gpus("H100 PCIe")
+    inputs = {"folder": str(project.shared)}
+    project.pipeline(
+        {"step": {"operation": "wait", "inputs": inputs, "compute": {"gpus": 1}, **step}}
+    )
+
+
+def _groups(project: Project) -> list[int]:
+    ids = project.attempt("one", "step").provider_ids or ()
+    return [int(str(entry["id"])) for entry in ids if entry["kind"] == "process-group"]
+
+
+@pytest.mark.parametrize("replay_safe", [True, False])
+@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGKILL])
+def test_a_stopped_forge_stops_the_step(
+    project: Project, stop: signal.Signals, replay_safe: bool
+) -> None:
+    _waiting(project, replay_safe=replay_safe)
+    with project.start(*project.command("one")) as forge:
+        project.ready()
+        forge.send_signal(stop)
+        forge.communicate(timeout=_TIMEOUT)
+    assert forge.returncode == (130 if stop == signal.SIGINT else -signal.SIGKILL)
+    (project.shared / "go").touch()
+    error = project.run("one", "--resume", code=0 if replay_safe else 1)
+    assert not any(live_group(group) for group in _groups(project))
+    attempts = project.record("one").steps["step"].attempts
+    assert (attempts[0].status, attempts[0].outcome_class) == ("failed", "infrastructure-failure")
+    assert project.reservations() == {}
+    if replay_safe:
+        assert [attempt.status for attempt in attempts] == ["failed", "succeeded"]
+    else:
+        assert "does not permit replay" in error and len(attempts) == 1
+
+
+def test_next_forge_ends_a_step_whose_wrapper_died_too(project: Project) -> None:
+    _waiting(project, replay_safe=True)
+    with project.start(*project.command("one")) as forge:
+        step = project.ready()
+        (wrapper,) = _children(forge.pid)
+        os.kill(wrapper, signal.SIGSTOP)  # It cannot act when the pipe from Forge closes.
+        forge.kill()
+        forge.wait(_TIMEOUT)
+        os.kill(wrapper, signal.SIGKILL)
+    (group,) = _groups(project)
+    assert step in live_group(group)
+    assert len(project.reservations()) == 1
+    (project.shared / "go").touch()
+    project.run("one", "--resume")
+    assert live_group(group) == ()
+    assert project.record("one").status == "succeeded"
+    assert project.reservations() == {}
+
+
+def _children(pid: int) -> list[int]:
+    listing = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid="], text=True)
+    return [int(line.split()[0]) for line in listing.splitlines() if line.split()[1] == str(pid)]
+
+
+def test_cancel_stops_the_step(project: Project) -> None:
+    _waiting(project)
+    with project.start(*project.command("one")) as forge:
+        project.ready()
+        project.python("-m", "mivern_forge", "cancel", "one", "--workspace", str(project.workspace))
+        forge.communicate(timeout=_TIMEOUT)
+    assert forge.returncode == 3
+    attempt = project.attempt("one", "step")
+    assert (attempt.status, attempt.outcome_class, attempt.cancel_reason) == (
+        "cancelled",
+        "cancelled",
+        "user",
+    )
+    assert not any(live_group(group) for group in _groups(project))
+    assert project.reservations() == {}
+
+
+def test_receipt_that_forge_did_not_accept_completes_the_step(project: Project) -> None:
+    project.pipeline(_total(compute={}))
+    project.run("one")
+    with closing(sqlite3.connect(project.workspace / "control.sqlite")) as db, db:
+        attempt = db.execute("SELECT attempt_id FROM tasks WHERE name='total'").fetchone()[0]
+        db.execute("DELETE FROM results WHERE step='total'")
+        db.execute("UPDATE tasks SET status='running', result_id=NULL WHERE name='total'")
+        db.execute("UPDATE attempts SET status='running' WHERE attempt_id=?", (attempt,))
+        db.execute("UPDATE runs SET status='running'")
+    before = project.workspace.joinpath("artifacts/attempts").glob("*")
+    project.run("one", "--resume")
+    assert len(project.record("one").steps["total"].attempts) == 1
+    assert project.record("one").steps["total"].status == "succeeded"
+    assert set(before) <= set(project.workspace.joinpath("artifacts/attempts").glob("*"))
+
+
+def test_edit_after_planning_stops_only_the_step_that_changed(project: Project) -> None:
+    _waiting(project)
+    document = yaml.safe_load((project.root / "pipeline.yaml").read_text())
+    for name in ("same", "changed"):
+        project.write(f"{name}.py", "def step() -> int:\n    return 1\n")
+        document["steps"][name] = {
+            "operation": {"python": f"./{name}.py:step"},
+            "needs": ["step"],
+            "compute": {},
+        }
+    document["steps"]["changed"]["needs"] = ["same"]
+    project.write("pipeline.yaml", yaml.safe_dump(document))
+    with project.start(*project.command("one")) as forge:
+        project.ready()
+        project.write("changed.py", "def step( -> int:")
+        (project.shared / "go").touch()
+        _, error = forge.communicate(timeout=_TIMEOUT)
+    assert forge.returncode == 1
+    assert project.record("one").steps["same"].status == "succeeded"
+    assert "changed.py changed after planning" in error
+
+
+def test_identity_untraced_files(project: Project) -> None:
+    project.write("late.py", "VALUE = 1\n")
+    project.write(
+        "steps.py",
+        "import sys\n\n\ndef count() -> int:\n"
+        "    finder = sys.meta_path[-1]\n"
+        "    spec = finder.find_spec('late')\n"
+        "    module = type(sys)(spec.name)\n"
+        "    sys.modules[spec.name] = module\n"
+        "    module.__file__ = spec.origin\n"
+        "    spec.loader.exec_module(module)\n"
+        "    return module.VALUE\n",
+    )
+    step: dict[str, object] = {"operation": "count", "cache": "reuse", "compute": {}}
+    project.pipeline({"count": step})
+    project.run("one")
+    result = project.record("one").steps["count"].result
+    assert result is not None and result.receipt is not None
+    assert not result.reusable
+    assert result.receipt["untraced_files"] == [str((project.root / "late.py").resolve())]
+    warnings = [e.detail for e in Workspace(project.workspace).logs("one") if e.event == "warning"]
+    assert any("late.py" in warning for warning in warnings)
+
+    project.pipeline({"count": {**step, "code_dependencies": ["late.py"]}})
+    project.run("two")
+    result = project.record("two").steps["count"].result
+    assert result is not None and result.reusable
+
+
+_SCRIPT = """
+import functools
+from pathlib import Path
+
+from mivern_forge import Compute, Pipeline, Step
+
+
+def twice(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        return 2 * function(*args, **kwargs)
+    return wrapper
+
+
+@twice
+def count(value: int, extra: int = len("ab")) -> int:
+    return value + extra
+
+
+step = Step("count", count, inputs={"value": 1}, compute=Compute(max_duration="1m"), cache="reuse")
+"""
+_MAIN = "print(Pipeline('x', [step]).run({workspace!r}, run_id={run!r})['count'].value)"
+
+
+def test_python_script_defines_the_step(project: Project) -> None:
+    workspace = str(project.workspace)
+    for run in ("one", "two"):
+        main = _MAIN.format(workspace=workspace, run=run)
+        project.write("script.py", f"{_SCRIPT}\nif __name__ == '__main__':\n    {main}\n")
+        assert project.python("script.py")[0] == "6\n"
+    assert project.attempt("one", "count").adapter == "local"
+
+
+def test_script_without_a_main_guard_does_not_run_itself_again(project: Project) -> None:
+    main = _MAIN.format(workspace=str(project.workspace), run="one")
+    project.write("script.py", f"{_SCRIPT}\n{main}\n")
+    error = project.python("script.py", code=1)[1]
+    assert "runs a pipeline while a new process loads it" in error
+    assert len(project.record("one").steps["count"].attempts) == 1
+
+
+_TRAINER = """
+from pathlib import Path
+
+import pandas as pd
+
+from mivern_forge import Compute, DatasetBinding, Pipeline, Preparation, Resolve, Step
+from mivern_forge.adapters.base import ModelExport, TrainingAdapter, current_task_context
+from mivern_forge.adapters.training.request import TrainingRequest
+from mivern_forge.datasets.contracts import DatasetRequirement, RoleRequirement
+
+
+class Trainer(TrainingAdapter):
+    def __init__(self, scale: int) -> None:
+        self.scale = scale
+
+    model_capability = "test"
+
+    def configuration(self):
+        return {"scale": self.scale}
+
+    def declaration(self):
+        return {"python": f"{__file__}:Trainer", "config": {"scale": self.scale}}
+
+    def requirements(self, method, arguments):
+        return {"dataset": DatasetRequirement(roles={"text": RoleRequirement(kind="text")})}
+
+    def train(self, request) -> ModelExport:
+        texts = list(request.dataset.to_pandas()["text"])
+        folder = current_task_context().workdir / "model"
+        folder.mkdir()
+        (folder / "model.txt").write_text(f"{texts} {self.scale * request.recipe['epochs']}")
+        return ModelExport(folder)
+
+
+def rows() -> pd.DataFrame:
+    return pd.DataFrame({"question": ["a", "b"]})
+
+
+def upper(dataset: pd.DataFrame) -> pd.DataFrame:
+    return dataset.assign(question=dataset["question"].str.upper())
+
+
+def fields(info: dict[str, object]) -> dict[str, str]:
+    return {"text": "question"}
+
+
+def build(workspace: str) -> None:
+    first = Step("rows", rows)
+    dataset = DatasetBinding(first.output, fields=Resolve(fields), prepare=(Preparation(upper),))
+    request = TrainingRequest(dataset=dataset, recipe={"epochs": 3})
+    train = Step("train", Trainer(2).train, inputs={"request": request}, compute=Compute())
+    Pipeline("x", [first, train]).run(workspace, run_id="one")
+"""
+
+
+@pytest.mark.parametrize("authored", ["yaml", "module", "script"])
+def test_training_adapter_with_a_dataset_binding(project: Project, authored: str) -> None:
+    project.write("trainer.py", _TRAINER)
+    if authored == "yaml":
+        dataset = {
+            "from": "step://rows/result",
+            "fields": {"resolve": {"python": "./trainer.py:fields"}},
+            "prepare": [{"operation": {"python": "./trainer.py:upper"}}],
+        }
+        document = {
+            "apiVersion": "mivern.forge/v1",
+            "kind": "Pipeline",
+            "name": "x",
+            "adapters": {
+                "trainer": {"python": "./trainer.py:Trainer", "config": {"scale": 2}},
+                "unused": {"type": "pandas"},
+            },
+            "steps": {
+                "rows": {"operation": {"python": "./trainer.py:rows"}},
+                "train": {
+                    "operation": "trainer.train",
+                    "inputs": {"request": {"dataset": dataset, "recipe": {"epochs": 3}}},
+                    "compute": {},
+                },
+            },
+        }
+        project.write("pipeline.yaml", yaml.safe_dump(document))
+        project.run("one")
+    elif authored == "module":
+        project.python("-c", f"import trainer; trainer.build({str(project.workspace)!r})")
+    else:
+        main = f"build({str(project.workspace)!r})"
+        project.write("trainer.py", f"{_TRAINER}\n\nif __name__ == '__main__':\n    {main}\n")
+        project.python("trainer.py")
+    result = project.record("one").steps["train"].result
+    assert result is not None and result.attempt_id is not None
+    assert result.receipt is not None and "untraced_files" not in result.receipt
+    folder = project.workspace / "artifacts" / result.outputs["result"].path
+    assert next(folder.rglob("model.txt")).read_text() == "['A', 'B'] 6"
+
+
+_REGISTRY = """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, {tests!r})
+from forge_number_fixture import fixture_registry
+
+
+def make():
+    return fixture_registry(lambda: None)
+"""
+
+
+def test_registered_operation(project: Project) -> None:
+    tests = str(Path(__file__).resolve().parent)
+    project.write("registry.py", _REGISTRY.format(tests=tests))
+    step: dict[str, object] = {"operation": "example.number@1", "params": {"value": 7}}
+    document = {
+        "apiVersion": "mivern.forge/v1",
+        "kind": "Pipeline",
+        "name": "x",
+        "registry": "./registry.py:make",
+        "steps": {"plain": step, "number": {**step, "compute": {}}},
+    }
+    project.write("pipeline.yaml", yaml.safe_dump(document))
+    project.run("one")
+    steps = project.record("one").steps
+    assert steps["number"].attempts[0].adapter == "local"
+    assert steps["number"].task_key != steps["plain"].task_key
+    planned = project.plan()
+    assert isinstance(planned, dict)
+    assert planned["number"]["replay_safe"] is True and "replay_safe" not in planned["plain"]
+
+
+def make_numbers() -> list[int]:
+    return [1, 2]
+
+
+def sum_numbers(values: list[int]) -> int:
+    return sum(values)
+
+
+def _sum_pipeline() -> Pipeline:
+    first = Step("numbers", make_numbers, cache="reuse")
+    total = Step("total", sum_numbers, inputs={"values": first.output}, compute=Compute())
+    return Pipeline("x", [first, total])
+
+
+def test_changed_input_stops_the_step_and_marks_its_producer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = LocalCompute.run
+
+    def corrupt(self: LocalCompute, launch: StepLaunch, *args: Any, **kwargs: Any) -> None:
+        ref = launch.inputs["values"]
+        (payload,) = (launch.input_stores["values"] / ref.path / "payload").iterdir()
+        payload.write_text("[1,3]")
+        run(self, launch, *args, **kwargs)
+
+    monkeypatch.setattr(LocalCompute, "run", corrupt)
+    with pytest.raises(ValueError, match="digest/size mismatch"):
+        _sum_pipeline().run(tmp_path, run_id="one")
+    steps = Workspace(tmp_path).run("one").steps
+    assert steps["total"].attempts[0].outcome_class == "input-corrupt"
+    assert steps["numbers"].status == "invalid"
+
+
+def test_receipt_wins_over_a_late_cancel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = LocalCompute.run
+
+    def finish_first(self: LocalCompute, *args: Any, check_cancelled: Any, **kwargs: Any) -> None:
+        run(self, *args, check_cancelled=lambda: None, **kwargs)
+        StateStore(tmp_path).cancel("one")
+        check_cancelled()
+
+    monkeypatch.setattr(LocalCompute, "run", finish_first)
+    assert _sum_pipeline().run(tmp_path, run_id="one").status == "succeeded"
+
+
+def test_process_that_forge_cannot_identify_blocks_its_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(self: LocalCompute, launch: StepLaunch, *_: Any, **__: Any) -> None:
+        raise LiveProcessesError("Local attempt still has live processes: (12,)")
+
+    monkeypatch.setattr(LocalCompute, "run", interrupt)
+    with pytest.raises(LiveProcessesError):
+        _sum_pipeline().run(tmp_path, run_id="one")
+    monkeypatch.undo()
+    (attempt,) = StateStore(tmp_path).open_attempts("local")
+    allocator = tmp_path / "compute-gpus.json"
+    allocator.write_text(json.dumps({attempt.attempt_id: ["GPU-0"], "leaked": ["GPU-1"]}))
+
+    unknown = Recovery("unknown", (12,), "Cannot verify process identity or environment")
+    monkeypatch.setattr(runner, "recover_attempt", lambda *_: unknown)
+    with pytest.raises(ValueError, match="Process IDs: 12. Stop the process"):
+        _sum_pipeline().run(tmp_path, run_id="one", resume=True)
+    assert json.loads(allocator.read_text()) == {attempt.attempt_id: ["GPU-0"]}
+    assert Workspace(tmp_path).run("one").steps["total"].attempts[0].status == "unknown"
+    # Another run is free to go on.
+    assert _sum_pipeline().run(tmp_path, run_id="two").status == "succeeded"
+
+    monkeypatch.undo()
+    with pytest.raises(ValueError, match="does not permit replay"):
+        _sum_pipeline().run(tmp_path, run_id="one", resume=True)
+    assert json.loads(allocator.read_text()) == {}
+
+
+def test_failure_of_another_step_stops_the_step(project: Project) -> None:
+    project.pipeline(
+        {
+            "step": {
+                "operation": "wait",
+                "inputs": {"folder": str(project.shared)},
+                "compute": {},
+            },
+            "bad": {"operation": "fail"},
+        },
+        concurrency=2,
+    )
+    assert "The loss is not a number" in project.run("one", code=1)
+    record = project.record("one")
+    assert record.status == "failed"
+    for attempt in record.steps["step"].attempts:
+        assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
+
+
+def test_cancel_after_forge_died(project: Project) -> None:
+    _waiting(project)
+    with project.start(*project.command("one")) as forge:
+        project.ready()
+        forge.kill()
+    project.python("-m", "mivern_forge", "cancel", "one", "--workspace", str(project.workspace))
+    assert project.record("one").status == "cancelled"
+    assert not any(live_group(group) for group in _groups(project))
+    assert project.reservations() == {}
+
+
+def test_modal_refuses_a_step_with_compute() -> None:
+    with pytest.raises(ValueError, match="Step total asks for its own compute"):
+        single_worker_document(_sum_pipeline())
+    steps = _sum_pipeline().to_document()["steps"]
+    assert isinstance(steps, dict) and isinstance(steps["total"], dict)
+    assert steps["total"]["compute"] == {"gpus": 0}
+
+
+def _module_step(value: int) -> int:
+    return value
+
+
+def test_function_that_a_new_process_cannot_find_is_refused(tmp_path: Path) -> None:
+    def local(value: int) -> int:
+        return value
+
+    for function in (local, _module_step):
+        step = Step("count", function, inputs={"value": 1}, compute=Compute())
+        with pytest.raises(ValueError, match="loads it from its file by name"):
+            Pipeline("x", [step]).plan(tmp_path)
+
+
+def test_compute_needs_the_right_values() -> None:
+    assert Compute(max_duration="4h").request().max_duration == 4 * 3600
+    for wrong in ({"gpus": -1}, {"gpu": 1}, {"max_duration": "4"}, {"cpu": 0}):
+        with pytest.raises(ValueError):
+            Compute(**wrong)
