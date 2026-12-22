@@ -80,7 +80,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 400 to 420](../../src/mivern_forge/pipeline/runner.py#L400-L420)). Forge marks
+([runner.py, lines 407 to 427](../../src/mivern_forge/pipeline/runner.py#L407-L427)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -88,7 +88,7 @@ cancel cannot turn its run into a success.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 888](../../src/mivern_forge/pipeline/runner.py#L888)).
+([runner.py, line 894](../../src/mivern_forge/pipeline/runner.py#L894)).
 
 | Column | Meaning |
 | --- | --- |
@@ -153,7 +153,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 354 to 359](../../src/mivern_forge/pipeline/runner.py#L354-L359)). Each local store
+([runner.py, lines 361 to 366](../../src/mivern_forge/pipeline/runner.py#L361-L366)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 

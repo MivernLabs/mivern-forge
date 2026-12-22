@@ -594,7 +594,8 @@ class StateStore:
 
         The result that the step points at comes first. A migrated row that came from another run
         completes only its own step. The attempts are those of each step of the run with this
-        result key.
+        result key. A step has also started if its last attempt had another key, because an input
+        changed since, and left no result.
         """
         with self.connection(snapshot=True) as db:
             results = db.execute(
@@ -617,6 +618,11 @@ class StateStore:
                 "ORDER BY attempts.rowid DESC",
                 (task_key, run_id),
             ).fetchall()
+            unfinished = db.execute(
+                "SELECT 1 FROM tasks JOIN attempts USING (attempt_id) "
+                "WHERE tasks.run_id=? AND name=? AND attempts.status!='succeeded'",
+                (run_id, step),
+            ).fetchone()
         return OwnWork(
             results=[_saved_result(row) for row in results if row["invalid_at"] is None],
             attempts=[
@@ -629,18 +635,8 @@ class StateStore:
                 )
                 for row in attempts
             ],
-            started=bool(results or attempts),
+            started=bool(results or attempts or unfinished),
         )
-
-    def attempted(self, run_id: str, step: str) -> bool:
-        """Say whether the step ever started in the run, or took a result."""
-        with self.connection() as db:
-            row = db.execute(
-                "SELECT EXISTS (SELECT 1 FROM attempts WHERE run_id=:run AND step=:step) "
-                "OR EXISTS (SELECT 1 FROM results WHERE run_id=:run AND step=:step)",
-                {"run": run_id, "step": step},
-            ).fetchone()
-        return bool(row[0])
 
     def automatic_attempts(self, run_id: str, step: str) -> int:
         with self.connection() as db:
