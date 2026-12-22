@@ -293,13 +293,13 @@ Forge is not running.
 ## Job records
 
 Planned by the issue #10 defaults and by Q4. Field names and layout are Proposed. Forge's own
-records are rows in local state. The worker's records are files in the attempt directory, and
-each carries a digest of its own content (G14). The [state and receipt format](state-format.md)
-defines the tables and files.
+records are rows in local state. The receipt and the outcome are files in the attempt directory, and
+each carries a digest of its own content (G14). The start marker is a provider entry without a
+digest. The [state and receipt format](state-format.md) defines the tables and files.
 
 | Record | Where | Written by and when | Fields and purpose |
 | --- | --- | --- | --- |
-| Attempt | State | Forge, before submit. | `execution_key`, `run_id`, `step_name`, `result_key`, `adapter`, the whole request, the file location with the Volume ID, `start_by`, `deadline`, `created_at`. |
+| Attempt | State | Forge, before submit. | The execution key, run ID, step name, result key, adapter, whole request, file location with the Volume ID, both time limits and the creation time. |
 | Provider IDs | State, on the attempt row | Forge, each one as soon as the provider returns it, before any wait (G6). | Modal app ID, then function call ID. SkyPilot launch request ID, then managed job ID. |
 | Start marker | A `modal.Dict` entry on Modal. Set in phase 3b on SkyPilot. | The wrapper, before step code. Only the first start adds it. | Generation ID, start time, function call ID, run ID, step name and result key. It detects a restart (G9), finds a Modal job (G7) and fixes the stop time (G11). |
 | Receipt | Attempt directory | The wrapper, last. | One entry per declared output with its artifact identity, sizes and SHA-256 digests, and the device that ran. Forge accepts the result from it (G1). |
@@ -366,6 +366,8 @@ The first rule that applies gives the class.
 
 - If Forge cancelled the job at its deadline, or the provider reports a timeout, it is `timed-out`.
 - If the user cancelled the job, or Forge cancelled it because the run failed, it is `cancelled`.
+- If a receipt is whole but fails a check other than a missing file, it is `receipt-invalid` (see
+  [Receipt](state-format.md#receipt)).
 - If there is an outcome record, the newest one gives the class.
 - A SkyPilot status that the status table ties to a class keeps that class.
 - If the provider no longer holds the call's result, the step is `unknown`.
@@ -382,6 +384,7 @@ The first rule that applies gives the class.
 | `timed-out` | Step work reached the stop time, or the second limit ended a hung wrapper. | No automatic retry. |
 | `replay-refused` | A provider restarted a step that is not replay-safe. | No automatic retry. |
 | `cancelled` | The user cancelled the run, or another step failed it. | No automatic retry. |
+| `receipt-invalid` | A receipt names an output that the step did not declare. Forge or its wrapper has a fault. | No automatic retry. |
 | `input-corrupt` | An input file does not match its recorded digest. | No automatic retry. Forge marks the producer's result corrupt and fails the run (G3). |
 
 After any of these outcomes the user can approve one more attempt with `forge retry` (G8).
