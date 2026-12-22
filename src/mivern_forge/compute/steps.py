@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import chain
 from pathlib import Path
 from threading import Lock
 from typing import BinaryIO, Literal
@@ -267,16 +268,22 @@ def new_attempt(run_id: str, step: str, result_key: str, execution_key: str) -> 
 
 
 def generations(store: Path, execution_key: str) -> list[Path]:
-    """Return the directory of each start of an attempt."""
-    return sorted((store / "attempts" / execution_key).glob("gen-*"))
+    """Return the directory of each start of an attempt. An unreadable folder is an error."""
+    try:
+        names = os.listdir(store / "attempts" / execution_key)
+    except FileNotFoundError:
+        return []
+    return [store / "attempts" / execution_key / n for n in sorted(names) if n.startswith("gen-")]
 
 
 def unreadable_path(store: Path, execution_key: str) -> Path | None:
     """Return a file or folder of an attempt that exists and that this process cannot read."""
-    for directory in generations(store, execution_key):
-        for path in (directory, *directory.rglob("*")):
-            if not os.access(path, os.R_OK):
-                return path
+    attempts = store / "attempts"
+    folder = attempts / execution_key
+    for path in chain((store, attempts, folder), folder.rglob("*")):
+        mode = os.R_OK | os.X_OK if os.path.isdir(path) else os.R_OK
+        if os.path.lexists(path) and not os.access(path, mode):
+            return path
     return None
 
 
@@ -296,7 +303,11 @@ def accepted_receipt(
     if step.compute is None:
         return None
     request = step.compute.request.model_copy(update={"inputs": dict(inputs)})
-    for directory in generations(store, saved.attempt_id):
+    try:
+        directories = generations(store, saved.attempt_id)
+    except OSError as error:
+        raise UnreadableReceipt(f"Cannot read the files of the attempt. {error}") from error
+    for directory in directories:
         attempt = AttemptIdentity(
             run_id=run_id,
             step=saved.step,
@@ -376,8 +387,11 @@ def recover_attempt(store: Path, attempt: OpenAttempt) -> Recovery:
         recovery = recover_group(attempt.group, attempt.attempt_id)
         if recovery.state == "unknown":
             return recovery
-    if not _wrappers_ended(generations(store, attempt.attempt_id)):
-        return Recovery("unknown", reason="The wrapper of the step still runs")
+    try:
+        if not _wrappers_ended(generations(store, attempt.attempt_id)):
+            return Recovery("unknown", reason="The wrapper of the step still runs")
+    except OSError:
+        pass  # The group has ended, and ``recovered_end`` says what it cannot read.
     return Recovery("ended")
 
 
@@ -386,7 +400,13 @@ def recovered_end(store: Path, attempt: OpenAttempt) -> AttemptEnd:
 
     The plan and the request that Forge saved at the start take the place of the current plan.
     """
-    directories = generations(store, attempt.attempt_id)
+    try:
+        directories = generations(store, attempt.attempt_id)
+    except OSError as error:
+        return AttemptEnd(None, "unknown", f"Cannot read the files of the attempt. {error}")
+    if not directories and attempt.group is not None:
+        folder = store / "attempts" / attempt.attempt_id
+        return AttemptEnd(None, "unknown", f"The folder {folder} of the attempt is missing")
     if not directories:
         message = "The Forge process stopped before the step started"
         return AttemptEnd(None, "infrastructure-failure", message)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -253,10 +254,6 @@ class LocalRunner:
                 unknown.add(attempt.attempt_id)
                 continue
             run_id, step = attempt.run_id, attempt.step
-            if attempt.group is not None and self._store_is_away(attempt.identity):
-                problem = f"The artifact store {store} is not available"
-                self.state.mark_unknown(run_id, step, attempt.attempt_id, problem, ended=True)
-                continue
             end = recovered_end(store, attempt)
             if end.receipt is not None:
                 self._accept_receipt(
@@ -278,10 +275,9 @@ class LocalRunner:
             if failure.run_id in failed:
                 continue
             store = self.open_store(failure.identity).root
-            directories = generations(store, failure.attempt_id)
             error = failure.error
-            if directories:  # The store can be away.
-                error = _failure_message(directories[-1], error)
+            with contextlib.suppress(OSError, IndexError):  # The log can be away.
+                error = _failure_message(generations(store, failure.attempt_id)[-1], error)
             if self.state.finish_run(failure.run_id, error=error) == "failed":
                 failed[failure.run_id] = error
         return failed
@@ -325,19 +321,22 @@ class LocalRunner:
                 "retry"
             )
 
+    def _check_readable(self, step: str, attempt_id: str, identity: str | None) -> None:
+        """Refuse an approval while the files of the last attempt can hold an unread result."""
+        if identity is not None and self._store_is_away(identity):
+            raise self._store_away(step, identity)
+        path = unreadable_path(self.open_store(identity).root, attempt_id)
+        if path is not None:
+            raise ValueError(
+                f"Step {step} ended, and Forge cannot read {path}. Make it readable, then try again"
+            )
+
     def _check_confirmed(self, run_id: str, retry: StepRetry) -> None:
         """Ask for a confirmation if Forge cannot use the files of the last attempt."""
         for attempt in self.state.open_attempts(ADAPTER):
             if (attempt.run_id, attempt.step) != (run_id, retry.step):
                 continue
-            if attempt.identity is not None and self._store_is_away(attempt.identity):
-                raise self._store_away(retry.step, attempt.identity)
-            path = unreadable_path(self.open_store(attempt.identity).root, attempt.attempt_id)
-            if path is not None:
-                raise ValueError(
-                    f"Step {retry.step} ended, and Forge cannot read {path}. Make it readable, "
-                    "then try again"
-                )
+            self._check_readable(retry.step, attempt.attempt_id, attempt.identity)
             if not retry.confirmed:
                 raise UnsettledStep(
                     run_id,
@@ -542,8 +541,8 @@ class LocalRunner:
         for attempt in own.attempts:
             if attempt.has_result:
                 continue
-            if approved and attempt.identity is not None and self._store_is_away(attempt.identity):
-                raise self._store_away(step.name, attempt.identity)
+            if approved:
+                self._check_readable(attempt.step, attempt.attempt_id, attempt.identity)
             store = self.open_store(attempt.identity)
             given_up = approved and attempt.step == step.name
             receipt = None
@@ -802,6 +801,7 @@ class LocalRunner:
         gpus = self._compute.reserve(attempt, step.compute, on_wait=on_wait, check_cancelled=check)
         ended = True
         try:
+            check()  # A request can arrive while the step waits for its GPUs.
             self._start_attempt(
                 run_id,
                 step,
@@ -1060,13 +1060,19 @@ class LocalRunner:
         assert plan.pipeline is not None  # Local compilation always names the pipeline.
         with controller_lock(self.workspace, run_id=run_id):
             self.state.initialize()
+            if resume:
+                self.state.status(run_id)
+            # A resume goes on after an old cancel request, and not after one that arrives now.
+            requested = resume and self.state.cancelled(run_id)
             if retry is not None:
                 # A receipt that the recovery finds completes the step, and the run goes on.
                 self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
-            self._settle_cancels()
-            if resume:
-                self.state.status(run_id)
+            if self._settle_cancels(active=run_id if resume and not requested else None):
+                self._refuse_live(run_id)
+                held = self._check_held_results(run_id)
+                self.state.finish_run(run_id, cancelled=True, unchecked=held)
+                return self.state.status(run_id)
             if retry is None:
                 self._refuse_unknown(run_id)
             else:

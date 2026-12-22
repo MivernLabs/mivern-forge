@@ -251,14 +251,13 @@ def _saved_pipeline(workspace: str, run_id: str) -> Path:
     return Path(path)
 
 
-def _retry(pipeline: Pipeline, arguments: argparse.Namespace) -> PipelineResult:
-    def retry(confirmed: bool) -> PipelineResult:
+def _retry(
+    pipeline: Pipeline, path: Path, arguments: argparse.Namespace, *, confirmed: bool
+) -> PipelineResult:
+    try:
         return pipeline.retry(
             arguments.step, arguments.workspace, run_id=arguments.run, confirmed=confirmed
         )
-
-    try:
-        return retry(arguments.yes)
     except PlanChanged as error:
         raise ValueError(
             f"The pipeline changed since run {arguments.run} started, so this run cannot go on "
@@ -273,8 +272,8 @@ def _retry(pipeline: Pipeline, arguments: argparse.Namespace) -> PipelineResult:
         print("Run the step again? [y/N] ", end="", file=sys.stderr, flush=True)
         if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
             raise ValueError("Nothing was started") from error
-    # The state can be different after the wait, so this checks everything again.
-    return retry(True)
+    # The file and the state can be different after the wait, so this checks everything again.
+    return _retry(load_pipeline(path), path, arguments, confirmed=True)
 
 
 def _retry_command(refused: ApprovalNeeded, workspace: str) -> str:
@@ -392,7 +391,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     }
             else:
                 if arguments.command == "retry":
-                    run_result = _retry(pipeline, arguments)
+                    run_result = _retry(pipeline, pipeline_path, arguments, confirmed=arguments.yes)
                 else:
                     run_result = pipeline.run(
                         workspace=workspace,
