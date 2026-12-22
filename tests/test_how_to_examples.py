@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -408,8 +407,9 @@ def test_replay_after_sigint(example: Callable[[str], Path]) -> None:
     readiness = folder / "ready.txt"
     readiness.write_text("interrupt\n", encoding="utf-8")
     command = (*FORGE, "run", "retry.yaml", "--workspace", "interrupt-runs", "--run-id", "first")
-    result = run(folder, *command, expected_exit=-signal.SIGINT)
-    assert result.stderr.splitlines()[-1] == "KeyboardInterrupt"
+    result = run(folder, *command, expected_exit=130)
+    assert "Traceback" not in result.stderr
+    assert "forge: Run first interrupted. To resume:" in result.stderr.splitlines()
     with closing(sqlite3.connect(folder / "interrupt-runs/control.sqlite")) as database:
         assert database.execute("SELECT status FROM runs").fetchone() == ("running",)
         assert database.execute("SELECT status FROM tasks WHERE name='double'").fetchone() == (

@@ -491,6 +491,8 @@ def test_cli_stops_a_running_pipeline(
             stderr=subprocess.PIPE,
             text=True,
             pass_fds=(write_fd,),
+            # A background test run can inherit an ignored SIGINT.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
             env=dict(os.environ, FORGE_TEST_READY_FD=str(write_fd)),
         ) as process:
             try:
