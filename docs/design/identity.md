@@ -291,7 +291,9 @@ This section is Done
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
 folder that holds them all, they keep their places. The folders in which Forge found the modules go
 first on the worker's import path, in the order in which Forge searched them. Forge also sends the
-files that hold the registry, the adapters and the operation of the step.
+files that hold the registry, the adapters and the operation of the step. It sends the content of a
+file without its permissions, so a step has to start a sent script through its interpreter, such as
+`bash run.sh`.
 
 - The job holds the SHA-256 of each file sent. The wrapper checks them before step code runs. It
   does not compute the code digest again, so the image may have another Python version than the
