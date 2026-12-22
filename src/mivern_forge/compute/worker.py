@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import traceback
+from collections.abc import Mapping, Sequence
+from functools import cached_property
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -28,18 +31,33 @@ from mivern_forge.pipeline.artifacts import (
 )
 from mivern_forge.pipeline.authoring import loading_step
 from mivern_forge.pipeline.identity_code import CodeTrace
-from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+from mivern_forge.pipeline.identity_environment import (
+    LocalEnvironment,
+    SourceInventory,
+    module_file,
+)
+from mivern_forge.pipeline.identity_imports import ImportSources
 from mivern_forge.pipeline.lowering import TrainingCall
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.verification import publish_task_outputs
 
 
+class SentCode(ComputeRecord):
+    """The code that Forge sent to a remote worker.
+
+    ``modules`` has the path from ``folder`` to which each module name must lead.
+    """
+
+    folder: Path
+    modules: dict[str, str]
+
+
 class StepTask(ComputeRecord):
     """Everything that the plan says about one attempt of a step.
 
     ``files`` has the SHA-256 of each source file that counts for the result key, by its path from
-    ``base_dir``.
+    ``base_dir``. On a remote worker, ``import_path`` comes before the import path of the image.
     """
 
     attempt: AttemptIdentity
@@ -54,6 +72,23 @@ class StepTask(ComputeRecord):
     input_stores: dict[str, Path]
     output_store: Path
     workdir: Path
+    # Only on a remote worker. The image digest and the digests in the plan count there.
+    sent: SentCode | None = None
+
+
+class _SentInventory(SourceInventory):
+    """Take the code digest from the plan, and list no packages of the image."""
+
+    def __init__(self, base_dir: Path, code_sha256: str) -> None:
+        super().__init__(base_dir)
+        self.planned_trace = CodeTrace(code_sha256, (), (), (), False)
+
+    @cached_property
+    def environment(self) -> LocalEnvironment:
+        return LocalEnvironment(("", "", 0), ("", ""), ())
+
+    def require(self, names: Sequence[str]) -> None:
+        pass
 
 
 class _InputCorrupt(ValueError):
@@ -67,6 +102,19 @@ def _check_files(task: StepTask) -> None:
         path = task.base_dir / name
         if not path.is_file() or file_digest(path)[0] != expected:
             raise ValueError(f"{name} changed after planning. Start the run again")
+
+
+def _check_modules(task: StepTask, sent: SentCode) -> None:
+    """Stop if the image has a module that hides a sent one."""
+    sources = ImportSources(None, SourceInventory(task.base_dir), loaded=True)
+    for name, path in sent.modules.items():
+        found = sources.file(name)
+        if found != sent.folder / path:
+            other = "no source file" if found is None else str(found)
+            raise ValueError(
+                f"Module {name} leads to {other} on the worker, and not to {path}, which Forge "
+                "sent. Rename the module, or remove the package of that name from the image"
+            )
 
 
 def _check_code(task: StepTask, trace: CodeTrace) -> None:
@@ -95,7 +143,9 @@ def _unordered(value: JsonValue) -> JsonValue:
 
 def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) -> None:
     found, planned = operation.identity(), task.operation
-    if operation.trace is not None:
+    if task.sent is not None:
+        found = {**found, "environment_sha256": planned["environment_sha256"]}
+    elif operation.trace is not None:
         _check_code(task, operation.trace)
     if found["environment_sha256"] != planned["environment_sha256"]:
         raise ValueError("The installed packages changed after planning. Start the run again")
@@ -117,29 +167,47 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
         )
 
 
-def _read_inputs(
-    task: StepTask, stores: dict[Path, FileArtifactStore]
-) -> tuple[dict[str, Path], dict[str, ArtifactManifest]]:
-    paths, manifests = {}, {}
+def _verify_inputs(task: StepTask) -> dict[str, tuple[Path, ArtifactManifest]]:
+    """Compare every file of each input with its digest. This needs no code of the step."""
+    verified = {}
     for name, ref in task.inputs.items():
         try:
-            paths[name], manifests[name] = stores[task.input_stores[name]].read(ref)
+            verified[name] = FileArtifactStore(task.input_stores[name], ContractRegistry()).verify(
+                ref
+            )
         except ValueError as error:
             raise _InputCorrupt(name, str(error)) from error
-    return paths, manifests
+    return verified
+
+
+def _check_contracts(
+    task: StepTask,
+    inputs: Mapping[str, tuple[Path, ArtifactManifest]],
+    contracts: ContractRegistry,
+) -> None:
+    for name, (path, manifest) in inputs.items():
+        try:
+            contracts.validate(path, manifest)
+        except (OSError, ValueError) as error:
+            problem = f"Unverified artifact at {task.inputs[name].path}: {error}"
+            raise _InputCorrupt(name, problem) from error
 
 
 def _untraced_files(task: StepTask) -> tuple[str, ...]:
     counted = {(task.base_dir / name).resolve() for name in task.files}
     inventory = SourceInventory(task.base_dir)
     loaded = {module_file(module) for module in inventory.modules.values()}
-    return tuple(
-        sorted(
-            str(path)
-            for path in loaded
-            if path is not None and path not in counted and inventory.is_user_source(path)
-        )
-    )
+    untraced = {
+        path
+        for path in loaded
+        if path is not None and path not in counted and inventory.is_user_source(path)
+    }
+    if task.sent is None:
+        return tuple(sorted(map(str, untraced)))
+    # The image digest covers every module that Forge did not send.
+    folder = task.sent.folder
+    sent = (path.relative_to(folder) for path in untraced if path.is_relative_to(folder))
+    return tuple(sorted(path.as_posix() for path in sent))
 
 
 def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractRegistry]:
@@ -150,7 +218,11 @@ def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractReg
             source.document, base_dir=task.base_dir, _code_dependencies=source.code_dependencies
         )
     (step,) = pipeline.steps
-    inventory = SourceInventory(task.base_dir)
+    inventory = (
+        SourceInventory(task.base_dir)
+        if task.sent is None
+        else _SentInventory(task.base_dir, str(task.operation["code_sha256"]))
+    )
     step.inputs = {**task.inputs, **source.arguments}
     step._dataset_checks = source.dataset_checks
     if source.training:
@@ -166,26 +238,29 @@ def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractReg
 
 def run_step(task: StepTask) -> StepReport:
     _check_files(task)
+    if task.sent is not None:
+        _check_modules(task, task.sent)
+        # Loading the step runs code of the user, and a worker checks the inputs before that.
+        inputs = _verify_inputs(task)
     operation, bound, contracts = _build_step(task)
     _check_plan(task, operation, bound)
-
-    roots = {task.output_store, *task.input_stores.values()}
-    stores = {root: FileArtifactStore(root, contracts) for root in roots}
-    paths, manifests = _read_inputs(task, stores)
+    if task.sent is None:
+        inputs = _verify_inputs(task)
+    _check_contracts(task, inputs, contracts)
     context = TaskContext(
         workdir=task.workdir,
-        inputs=paths,
+        inputs={name: path for name, (path, _) in inputs.items()},
         input_refs=task.inputs,
-        input_manifests=manifests,
+        input_manifests={name: manifest for name, (_, manifest) in inputs.items()},
         semantic_parameters=bound.semantic,
         log=lambda message: print(message, flush=True),
         # The wrapper stops the whole process group, so the step has nothing to check.
         check_cancelled=lambda: None,
     )
     drafts = operation.execute(context, bound.value)
-    _read_inputs(task, stores)
+    _verify_inputs(task)
     publish_task_outputs(
-        stores[task.output_store],
+        FileArtifactStore(task.output_store, contracts),
         operation,
         drafts,
         workdir=task.workdir,
@@ -200,7 +275,14 @@ def run_step(task: StepTask) -> StepReport:
 
 def main(task_file: Path, report_file: Path) -> int:
     task = StepTask.model_validate_json(task_file.read_bytes())
-    sys.path[:] = task.import_path
+    if task.sent is None:
+        sys.path[:] = task.import_path
+    else:
+        # The Python processes that the step starts have to find the sent files too.
+        path = filter(None, (*task.import_path, os.environ.get("PYTHONPATH")))
+        os.environ["PYTHONPATH"] = os.pathsep.join(path)
+        sys.path[:0] = task.import_path
+        os.chdir(task.base_dir)
     try:
         report = run_step(task)
     except BaseException as error:  # noqa: BLE001 - this process ends here and reports the reason

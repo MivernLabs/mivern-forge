@@ -5,7 +5,6 @@ from __future__ import annotations
 import codecs
 import fcntl
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -28,7 +27,7 @@ from mivern_forge.compute.acceptance import (
     retry_class,
 )
 from mivern_forge.compute.inventory import GPU, GPUAllocator
-from mivern_forge.compute.local import LocalJob, LocalLaunch, local_job
+from mivern_forge.compute.local import LocalJob, LocalLaunch, free_port, local_job
 from mivern_forge.compute.records import (
     AttemptIdentity,
     ComputeRequest,
@@ -149,9 +148,7 @@ class LocalCompute:
         with self._ports_lock:
             port = None
             while port is None or port in self._ports:
-                with socket.socket() as probe:
-                    probe.bind(("127.0.0.1", 0))
-                    port = int(probe.getsockname()[1])
+                port = free_port()
             self._ports.add(port)
         try:
             yield port

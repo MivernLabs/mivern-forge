@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 from mivern_forge.compute.records import (
     AttemptIdentity,
@@ -17,10 +17,16 @@ from mivern_forge.compute.records import (
     Receipt,
     RecordRead,
     RetryClass,
+    decode_record,
     read_record,
 )
 from mivern_forge.pipeline.artifacts import Producer, digest
 from mivern_forge.pipeline.operations import Port
+
+if TYPE_CHECKING:
+    from mivern_forge.compute.remote import FileLocation
+
+ReadableRecord = TypeVar("ReadableRecord", Receipt, Outcome)
 
 
 @dataclass(frozen=True)
@@ -31,31 +37,73 @@ class ReceiptAcceptance:
     reason: str | None = None
 
 
-def _file_size_matches(path: Path, size: int) -> bool:
-    """Expect a path below a resolved root, so that any symlink on it changes the path."""
-    info = path.lstat()
-    return stat.S_ISREG(info.st_mode) and info.st_size == size and path.resolve() == path
+FileSize = Callable[[str], int | None]
+_NO_ANSWER = "The file location did not answer"
+
+
+def local_file_size(root: Path) -> FileSize:
+    """Return the size of a regular file by its path from ``root``, or None for anything else."""
+    root = root.resolve()
+
+    def size(name: str) -> int | None:
+        path = root / name
+        try:
+            info = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        # The root is resolved, so any symlink on the way changes the path.
+        return info.st_size if stat.S_ISREG(info.st_mode) and path.resolve() == path else None
+
+    return size
+
+
+def _read(
+    files: Path | FileLocation, path: str, model: type[ReadableRecord]
+) -> RecordRead[ReadableRecord]:
+    if isinstance(files, Path):
+        return read_record(files / path, model)
+    # The serial Modal worker loads this module and has no use for the remote interfaces.
+    from mivern_forge.compute.remote import ProviderUnavailable
+
+    try:
+        content = files.read(path)
+    except ProviderUnavailable:
+        return RecordRead("unknown", reason=_NO_ANSWER)
+    return RecordRead("not-written") if content is None else decode_record(content, model)
 
 
 def accept_receipt(
-    root: Path,
+    files: Path | FileLocation,
     attempt: AttemptIdentity,
     request: ComputeRequest,
     *,
     outputs: Mapping[str, Port],
     producer: Producer,
 ) -> ReceiptAcceptance:
-    read = read_record(root / attempt.directory / "receipt.json", Receipt)
+    """Check the receipt of one generation in a local folder or in a file location."""
+    read = _read(files, f"{attempt.directory}/receipt.json", Receipt)
     if read.record is None:
         state: Literal["not-written", "unknown"] = (
             "not-written" if read.state == "not-written" else "unknown"
         )
         return ReceiptAcceptance(state, 1, reason=read.reason)
-    return verify_receipt(root, attempt, request, read.record, outputs=outputs, producer=producer)
+    if isinstance(files, Path):
+        file_size = local_file_size(files)
+    else:
+        from mivern_forge.compute.remote import ProviderUnavailable
+
+        try:
+            # The wrapper uploads the receipt last, so a list from before it can miss output files.
+            file_size = files.list(attempt.directory).get
+        except ProviderUnavailable:
+            return ReceiptAcceptance("unknown", 6, reason=_NO_ANSWER)
+    return verify_receipt(
+        file_size, attempt, request, read.record, outputs=outputs, producer=producer
+    )
 
 
 def verify_receipt(
-    root: Path,
+    file_size: FileSize,
     attempt: AttemptIdentity,
     request: ComputeRequest,
     receipt: Receipt,
@@ -104,15 +152,13 @@ def verify_receipt(
         return ReceiptAcceptance("receipt-invalid", 5, reason="Code, image or device differs")
 
     try:
-        directory = root.resolve() / attempt.directory
         for name, output in receipt.outputs.items():
-            output_dir = directory / "outputs" / name
-            if not _file_size_matches(output_dir / "artifact.json", len(output.manifest.encode())):
+            if file_size(f"{output.ref.path}/artifact.json") != len(output.manifest.encode()):
                 return ReceiptAcceptance(
                     "unknown", 6, reason=f"Manifest for {name} is missing or has the wrong size"
                 )
             for item in output.manifest.payloads:
-                if not _file_size_matches(output_dir / "payload" / item.path, item.size_bytes):
+                if file_size(f"{output.ref.path}/payload/{item.path}") != item.size_bytes:
                     return ReceiptAcceptance(
                         "unknown", 6, reason=f"Payload for {name} is missing or has the wrong size"
                     )
@@ -122,8 +168,8 @@ def verify_receipt(
     return ReceiptAcceptance("accepted", receipt=receipt)
 
 
-def read_outcome(root: Path, attempt: AttemptIdentity) -> RecordRead[Outcome]:
-    read = read_record(root / attempt.directory / "outcome.json", Outcome)
+def read_outcome(files: Path | FileLocation, attempt: AttemptIdentity) -> RecordRead[Outcome]:
+    read = _read(files, f"{attempt.directory}/outcome.json", Outcome)
     if read.record is None:
         return read
     if AttemptIdentity.model_validate(read.record.model_dump()) != attempt:

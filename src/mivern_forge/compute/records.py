@@ -235,17 +235,21 @@ class RecordRead(Generic[RecordModel]):
 
 
 def read_record(path: Path, model: type[RecordModel]) -> RecordRead[RecordModel]:
-    """Check the wire record before decoding it into the current schema."""
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             return RecordRead("unknown", reason="The record path is not a regular file")
-        raw: object = json.loads(path.read_bytes())
-    except (FileNotFoundError, UnicodeError, ValueError, RecursionError):
+        content = path.read_bytes()
+    except FileNotFoundError:
         return RecordRead("not-written")
     except OSError:
         return RecordRead("unknown", reason="Cannot read the record")
+    return decode_record(content, model)
 
+
+def decode_record(content: bytes, model: type[RecordModel]) -> RecordRead[RecordModel]:
+    """Check the wire record before decoding it into the current schema."""
     try:
+        raw: object = json.loads(content)
         if model is StartMarker:
             body = raw
         else:
@@ -268,12 +272,16 @@ def read_record(path: Path, model: type[RecordModel]) -> RecordRead[RecordModel]
         return RecordRead("unknown", reason="The record does not match its schema")
 
 
+def encode_record(record: ComputeRequest | Receipt | Outcome | StartMarker) -> bytes:
+    body = record.model_dump(mode="json", by_alias=True)
+    wire = body if isinstance(record, StartMarker) else {"body": body, "sha256": digest(body)}
+    return canonical_bytes(wire)
+
+
 def write_record(
     path: Path, record: ComputeRequest | Receipt | Outcome | StartMarker, *, claim: bool = False
 ) -> None:
-    body = record.model_dump(mode="json", by_alias=True)
-    wire = body if isinstance(record, StartMarker) else {"body": body, "sha256": digest(body)}
-    write_atomic(path, canonical_bytes(wire), claim=claim)
+    write_atomic(path, encode_record(record), claim=claim)
 
 
 def write_atomic(path: Path, content: bytes, *, claim: bool = False) -> None:

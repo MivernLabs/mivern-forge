@@ -284,17 +284,22 @@ Three checks make some of these cases visible.
 
 ### Files sent to a worker
 
-This section is Proposed.
+This section is Done
+([remote_job.py, lines 31 to 85](../../src/mivern_forge/compute/remote_job.py#L31-L85),
+[test_remote_worker.py](../../tests/test_remote_worker.py)). Forge does not submit remote steps yet.
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
 folder that holds them all, they keep their places. The folders in which Forge found the modules go
-first on the worker's import path, in the order in which Forge searched them.
+first on the worker's import path, in the order in which Forge searched them. Forge also sends the
+files that hold the registry, the adapters and the operation of the step.
 
 - The job holds the SHA-256 of each file sent. The wrapper checks them before step code runs. It
   does not compute the code digest again, so the image may have another Python version than the
   Forge machine.
 - The wrapper also checks that each module name leads to the file that was sent. If an installed
   module of the same name wins, the attempt fails with `code-failure` before step code runs.
+- Forge does not follow the imports of a registry. A helper of a registered operation has to be in
+  `code_dependencies` of the step, or the import fails on the worker.
 - A helper that Forge could not see is absent on the worker. The import fails, or it finds an
   installed module of that name in the image. The step may then do something else than on the Forge
   machine, but a saved result still matches its key, because the image digest covers that module.

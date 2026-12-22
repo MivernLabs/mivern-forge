@@ -1,0 +1,371 @@
+"""Run one start of a remote attempt on a worker, and save what it leaves."""
+
+from __future__ import annotations
+
+import os
+import select
+import shutil
+import sys
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import mivern_forge
+from mivern_forge.compute.acceptance import accept_receipt
+from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
+from mivern_forge.compute.local import (
+    LiveProcessesError,
+    LocalLaunch,
+    ProcessGroup,
+    StepEnding,
+    collect_receipt,
+    failed_outcome,
+    free_port,
+    invalid_outputs,
+    process_group,
+    step_environment,
+)
+from mivern_forge.compute.records import (
+    AttemptRecord,
+    Device,
+    Receipt,
+    StartMarker,
+    encode_record,
+)
+from mivern_forge.compute.remote import (
+    CODE_FOLDER,
+    Content,
+    ProviderUnavailable,
+    RemoteTask,
+    StartMarkers,
+    WorkerFiles,
+)
+from mivern_forge.compute.steps import generations
+from mivern_forge.pipeline.artifacts import ArtifactManifest, file_digest
+
+Clock = Callable[[], datetime]
+# The seconds before each try to save a record and read it back.
+_RECORD_WAITS = (0, 1, 5)
+
+
+class AttemptFailed(RuntimeError):
+    """This start left no receipt. Its outcome record says why, if the worker could save one."""
+
+
+def run_attempt(
+    task_json: str,
+    files: WorkerFiles,
+    markers: StartMarkers,
+    provider_job_id: str,
+    *,
+    clock: Clock,
+    environment: Mapping[str, str],
+) -> None:
+    """Run one start of an attempt. Return only if the attempt has a receipt that can be read.
+
+    The provider calls this on every start, in a process that imports Forge from the job's folder.
+    ``environment`` is what the step process inherits, so the provider leaves its own credentials
+    out of it.
+    """
+    task = RemoteTask.model_validate_json(task_json)
+    with TemporaryDirectory(prefix="forge-", ignore_cleanup_errors=True) as folder:
+        # Forge compares paths of loaded modules, which are resolved, with paths below this folder.
+        scratch = Path(folder).resolve()
+        _Start(task, files, markers, provider_job_id, clock, environment, scratch).run()
+
+
+class _Start:
+    """One generation of an attempt."""
+
+    def __init__(
+        self,
+        task: RemoteTask,
+        files: WorkerFiles,
+        markers: StartMarkers,
+        provider_job_id: str,
+        clock: Clock,
+        environment: Mapping[str, str],
+        scratch: Path,
+    ) -> None:
+        self.task = task
+        self.files = files
+        self.markers = markers
+        self.provider_job_id = provider_job_id
+        self.clock = clock
+        self.environment = environment
+        self.scratch = scratch
+        # The outputs before the upload. Paths below it are the same as in the file location.
+        self.store = scratch / "store"
+        self.workdir = scratch / "step"
+        self.started = clock()
+        self.attempt = task.attempt.model_copy(update={"generation": uuid.uuid4().hex[:12]})
+        request = task.request
+        self.device = Device(
+            device_type=request.device_type or "cpu",
+            count=request.gpus_per_node,
+            world_size=request.world_size,
+        )
+        self.launch = LocalLaunch(
+            attempt=self.attempt,
+            request=request,
+            producer=task.producer,
+            outputs=task.outputs,
+            command=(
+                sys.executable,
+                "-u",  # The log then keeps what a killed step printed.
+                "-P",  # Forge sets the import path, and the current folder is not on it.
+                "-m",
+                "mivern_forge.compute.worker",
+                str(scratch / "task.json"),
+                str(scratch / "report.json"),
+            ),
+            cwd=self.workdir,
+            device=self.device,
+            main_port=free_port(),
+            report=scratch / "report.json",
+        )
+
+    def run(self) -> None:
+        receipt = None
+        try:
+            self.files.reload()
+            if self._has_receipt():
+                return
+            ending = self._claim() or self._run_step()
+            if ending.outcome is None:
+                ending, receipt = self._save_outputs(ending)
+        except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
+            ending = StepEnding("infrastructure-failure", f"The worker failed. {error!r}")
+        except BaseException:
+            # The provider takes the worker away, and the step process has ended already.
+            message = "The provider stopped the worker"
+            with suppress(Exception):
+                self._save_outcome(StepEnding("infrastructure-failure", message))
+            raise
+        if receipt is None:
+            problem = AttemptFailed(f"{ending.outcome}. {ending.message}")
+            try:
+                self._save_outcome(ending)
+            except Exception as error:
+                raise problem from error
+            raise problem
+        # A failure from here on leaves no outcome, because the receipt can exist already.
+        self._save_record("receipt.json", encode_record(receipt))
+
+    def _has_receipt(self) -> bool:
+        """Say whether another start left a receipt that Forge would accept."""
+        mount, key = self.files.mount, self.attempt.execution_key
+        for directory in generations(mount, key):
+            generation = directory.name.removeprefix("gen-")
+            found = accept_receipt(
+                mount,
+                self.attempt.model_copy(update={"generation": generation}),
+                self.task.request,
+                outputs=self.task.outputs,
+                producer=self.task.producer,
+            )
+            if found.state == "accepted":
+                return True
+        return False
+
+    def _claim(self) -> StepEnding | None:
+        """Add or read the start marker. Return an ending if this start may not run the step."""
+        limits = self.task.limits
+        mine = StartMarker(
+            run_id=self.attempt.run_id,
+            step=self.attempt.step,
+            result_key=self.attempt.result_key,
+            generation=self.attempt.generation,
+            started_at=self.started,
+            provider_job_id=self.provider_job_id,
+        )
+        try:
+            marker = self.markers.claim(self.attempt.execution_key, mine)
+        except ProviderUnavailable:
+            marker = None
+        if marker is None:
+            return StepEnding("infrastructure-failure", "Cannot read the start marker")
+        if marker.started_at > limits.start_by:
+            return StepEnding("infrastructure-failure", "The first start came after max_queue_time")
+        if marker.generation != self.attempt.generation and not self.task.replay_safe:
+            message = "The provider started the step again, and the step is not replay-safe"
+            return StepEnding("replay-refused", message)
+        self.stop_time = limits.stop_time(marker.started_at)
+        return None
+
+    def _seconds_left(self) -> float:
+        return (self.stop_time - self.clock()).total_seconds()
+
+    def _run_step(self) -> StepEnding:
+        if self._seconds_left() <= 0:
+            return StepEnding("timed-out", "The step had no time left at this start")
+        gpus: tuple[GPU, ...] = ()
+        if self.device.count:
+            machine = probe_machine(self.scratch)
+            gpus = visible_gpus(machine.gpus, self.environment.get("CUDA_VISIBLE_DEVICES"))
+            if (problem := self._check_device(gpus)) is not None:
+                return StepEnding("infrastructure-failure", problem)
+        if (problem := self._copy_code()) is not None:
+            return StepEnding("code-failure", problem)
+        if (missing := self._missing_input()) is not None:
+            message = f"The worker cannot see all files of input {missing}"
+            return StepEnding("infrastructure-failure", message)
+
+        directory = self.store / self.attempt.directory
+        directory.mkdir(parents=True)
+        self.workdir.mkdir()
+        self._write_task()
+        environment = step_environment(self.launch, self.environment, gpus)
+        search = (str(_forge_folder()), environment.get("PYTHONPATH"))
+        environment["PYTHONPATH"] = os.pathsep.join(filter(None, search))
+        ending = None
+        try:
+            with process_group(self.launch, directory, environment) as group:
+                ending = self._follow(group)
+        except LiveProcessesError:
+            # What is left ends with the worker. Until then it can still change the outputs.
+            if ending is None or ending.outcome is None:
+                raise
+        return ending
+
+    def _follow(self, group: ProcessGroup) -> StepEnding:
+        left = self._seconds_left()
+        if left > 0:
+            group.start()
+            if select.select((group.report,), (), (), left)[0]:
+                return group.ending()
+        return StepEnding("timed-out", "The step reached its time limit")
+
+    def _check_device(self, gpus: tuple[GPU, ...]) -> str | None:
+        found = sorted({gpu.device_type or gpu.name for gpu in gpus})
+        if found == [self.device.device_type] and len(gpus) == self.device.count:
+            return None
+        planned = self.device
+        self.device = Device(
+            device_type=", ".join(found) or "cpu", count=len(gpus), world_size=max(1, len(gpus))
+        )
+        return (
+            f"The worker has {self.device.count} x {self.device.device_type}, and the plan has "
+            f"{planned.count} x {planned.device_type}"
+        )
+
+    def _copy_code(self) -> str | None:
+        """Copy the sent code to local disk and check every sent file. Name one that differs."""
+        job = _forge_folder().parent
+        for name, expected in self.task.files.items():
+            path = job / name
+            try:
+                if name.startswith(f"{CODE_FOLDER}/"):
+                    path = self.scratch / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(job / name, path)
+                matches = file_digest(path)[0] == expected
+            except FileNotFoundError:
+                matches = False
+            if not matches:
+                return f"The worker did not get the file {name} that the plan has"
+        return None
+
+    def _missing_input(self) -> str | None:
+        """Name an input with a file that is absent. An upload can show up late on a worker.
+
+        ``input-corrupt`` would make Forge discard the saved result for good, so only a file that is
+        there and has other content may give it.
+        """
+        for name, ref in self.task.inputs.items():
+            folder = self.files.mount / ref.path
+            try:
+                manifest = ArtifactManifest.model_validate_json(
+                    (folder / "artifact.json").read_bytes()
+                )
+            except FileNotFoundError:
+                return name
+            except ValueError:
+                continue  # The step process compares the digest and reports the mismatch.
+            if not all((folder / "payload" / item.path).exists() for item in manifest.payloads):
+                return name
+        return None
+
+    def _write_task(self) -> None:
+        # The worker module loads the whole library, and only a start that runs the step needs it.
+        from mivern_forge.compute.worker import SentCode, StepTask
+
+        task, code = self.task, self.scratch / CODE_FOLDER
+        base_dir = (code / task.base_dir).resolve()
+        base_dir.mkdir(parents=True, exist_ok=True)
+        dependencies = tuple(code / path for path in task.source.code_dependencies)
+        step = StepTask(
+            attempt=self.attempt,
+            source=task.source.model_copy(update={"code_dependencies": dependencies}),
+            base_dir=base_dir,
+            import_path=tuple(str((code / path).resolve()) for path in task.import_path),
+            files=task.counted,
+            operation=task.operation,
+            semantic_parameters=task.semantic_parameters,
+            producer=task.producer,
+            inputs=task.inputs,
+            input_stores=dict.fromkeys(task.inputs, self.files.mount),
+            output_store=self.store,
+            workdir=self.workdir,
+            sent=SentCode(folder=code, modules=task.modules),
+        )
+        (self.scratch / "task.json").write_text(step.model_dump_json(), encoding="utf-8")
+
+    def _save_outputs(self, ending: StepEnding) -> tuple[StepEnding, Receipt | None]:
+        """Upload the files that a finished step left, and describe them in a receipt."""
+        try:
+            receipt = collect_receipt(self.store, self.launch, self._fields())
+        except (OSError, ValueError, RuntimeError):
+            return invalid_outputs(ending), None
+        outputs: dict[str, Content] = {}
+        for output in receipt.outputs.values():
+            names = (f"payload/{item.path}" for item in output.manifest.payloads)
+            for name in ("artifact.json", *names):
+                path = f"{output.ref.path}/{name}"
+                outputs[path] = self.store / path
+        try:
+            self.files.upload({**outputs, **self._log()})
+        except ValueError as error:
+            message = f"The provider refused the output files. {error}"
+            return StepEnding("code-failure", message), None
+        return ending, receipt.model_copy(update={"finished_at": self.clock()})
+
+    def _log(self) -> dict[str, Content]:
+        path = f"{self.attempt.directory}/log.txt"
+        return {path: self.store / path} if (self.store / path).is_file() else {}
+
+    def _fields(self) -> AttemptRecord:
+        return AttemptRecord(
+            **self.attempt.model_dump(),
+            device=self.device,
+            started_at=self.started,
+            finished_at=self.clock(),
+            forge_version=self.task.forge_version,
+        )
+
+    def _save_outcome(self, ending: StepEnding) -> None:
+        if log := self._log():
+            with suppress(Exception):  # A missing log fails nothing.
+                self.files.upload(log)
+        outcome = failed_outcome(self.launch, self._fields(), ending)
+        self._save_record("outcome.json", encode_record(outcome))
+
+    def _save_record(self, name: str, content: bytes) -> None:
+        """Upload a record and read it back. An upload that got no answer can have worked."""
+        path = f"{self.attempt.directory}/{name}"
+        for wait in _RECORD_WAITS:
+            time.sleep(wait)
+            with suppress(ProviderUnavailable, FileExistsError):
+                self.files.upload({path: content})
+            with suppress(ProviderUnavailable):
+                if self.files.read(path) == content:
+                    return
+        raise ProviderUnavailable(f"Cannot confirm that {path} was saved")
+
+
+def _forge_folder() -> Path:
+    return Path(mivern_forge.__file__).resolve().parents[1]

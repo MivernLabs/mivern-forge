@@ -1,6 +1,7 @@
 # Compute contract
 
-This page is a specification. [Local compute](#local-compute) is Done. The rest is not built yet,
+This page is a specification. [Local compute](#local-compute) and
+[The wrapper on a worker](#the-wrapper-on-a-worker) are Done. The rest is not built yet,
 except where a statement is labelled Done. It defines what a compute adapter must provide so that
 Forge can place one step on a machine, watch it, stop it and collect its result. It implements the
 decisions recorded in [issue #10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps
@@ -536,6 +537,42 @@ source and docs, and nobody has run them.
 
 A dry run cannot prove that a file is absent. A phase 3b live probe lists the credential files on
 a node, and `check` rejects a cloud until that probe passes.
+
+## The wrapper on a worker
+
+This section is Done on a fake backend
+([test_remote_worker.py](../../tests/test_remote_worker.py)). No provider uses it yet.
+
+[remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
+provider. The provider calls the wrapper on every start
+([remote_worker.py, lines 59 to 78](../../src/mivern_forge/compute/remote_worker.py#L59-L78)).
+The wrapper follows the steps of
+[G9](guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
+
+1. It checks the GPUs, the SHA-256 of each sent file, and that no file of an input is missing.
+2. It starts the step in its own process group with the code of the local wrapper. That process
+   checks the module names and the digest of each input before it loads step code. It checks the
+   inputs again after the step.
+3. It uploads the output files with the log, and then the receipt alone. It reads the receipt back.
+   It tries the receipt or the outcome up to three times and the output files once, so an adapter
+   has to try an upload again after a short failure of the provider.
+
+A start that cannot confirm its receipt ends with an error and writes no outcome, because the
+receipt can be there. If the provider interrupts the wrapper before that, the wrapper tries to save
+an `infrastructure-failure` outcome.
+
+The step process sees these variables and no others.
+
+| Variables | Source |
+| --- | --- |
+| Those of the container | The provider passes them to the wrapper and leaves out its own credentials. |
+| `PYTHONPATH` | The folders of the sent code, then the sent Forge package, then the value of the image. |
+| `CUDA_VISIBLE_DEVICES`, `FORGE_EXECUTION_KEY` | The wrapper. |
+| The variables under [Topology handoff](#topology-handoff) | The wrapper. |
+
+Forge refuses to build a job that holds a path in the workspace, or the value of `HF_TOKEN` or
+`HUGGING_FACE_HUB_TOKEN` on the Forge machine
+([remote_job.py, lines 225 to 252](../../src/mivern_forge/compute/remote_job.py#L225-L252)).
 
 ## Mapping summary
 

@@ -1,0 +1,252 @@
+"""Describe one attempt for a remote worker, with the files that it needs."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from importlib.metadata import version
+from pathlib import Path
+
+from pydantic import JsonValue
+
+import mivern_forge
+from mivern_forge.compute.records import StepSource
+from mivern_forge.compute.remote import (
+    CODE_FOLDER,
+    FORGE_FOLDER,
+    AttemptLimits,
+    Content,
+    RemoteJob,
+    RemoteTask,
+)
+from mivern_forge.compute.steps import StepLaunch
+from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.identity_imports import ImportSources
+
+_TOKEN_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+
+
+def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Path) -> RemoteJob:
+    """Build the job of one attempt.
+
+    The path of each input of ``launch`` is its folder in the file location of the job. Raise
+    ValueError if a source file changed after planning, or if the job would hold a path of the
+    workspace or a token for the Hugging Face Hub.
+    """
+    base = launch.compute.base_dir.resolve()
+    operation = launch.step.operation
+    trace = operation.trace
+    counted = {} if trace is None else {file.path: file.source_sha256 for file in trace.files}
+    source = launch.compute.source
+    imports = ImportSources(_step_folder(source, base), SourceInventory(base), loaded=True)
+    code = {(base / name).resolve() for name in counted}
+    code.update((base / path).resolve() for path in source.code_dependencies)
+    code.update(_referenced_files(source.document, base, imports))
+    found = _module_folders(code, imports)
+    folders = list(dict.fromkeys(folder for folder, _, _ in found))
+    root = Path(os.path.commonpath([base, *folders, *(path.parent for path in code)]))
+
+    files: dict[str, Content] = {f"{CODE_FOLDER}/{_place(path, root)}": path for path in code}
+    files.update(_forge_files())
+    contents = {name: _read(content) for name, content in files.items()}
+    digests = {name: hashlib.sha256(content).hexdigest() for name, content in contents.items()}
+    for name, expected in counted.items():
+        if digests[f"{CODE_FOLDER}/{_place((base / name).resolve(), root)}"] != expected:
+            raise ValueError(f"{name} changed after planning. Start the run again")
+
+    task = RemoteTask(
+        attempt=launch.attempt,
+        request=launch.request,
+        limits=limits,
+        replay_safe=operation.replay_safe,
+        producer=launch.producer,
+        outputs=operation.outputs,
+        operation=operation.identity(),
+        semantic_parameters=launch.step.parameters.semantic,
+        source=_portable_source(source, base, root),
+        inputs=dict(launch.inputs),
+        files=digests,
+        base_dir=_place(base, root),
+        counted=counted,
+        import_path=tuple(_place(folder, root) for folder in folders),
+        modules={name: _place(path, root) for _, name, path in found},
+        forge_version=version("mivern-forge"),
+    )
+    _refuse_workspace(task, code, base, workspace.resolve())
+    _refuse_tokens(task, contents)
+    return RemoteJob(
+        execution_key=launch.attempt.execution_key,
+        task=task.model_dump_json(),
+        request=task.request,
+        limits=limits,
+        files=files,
+    )
+
+
+def _read(content: Content) -> bytes:
+    return content if isinstance(content, bytes) else content.read_bytes()
+
+
+def _place(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _references(document: Mapping[str, JsonValue]) -> Iterator[dict[str, JsonValue]]:
+    """Return each object of a step document that can name Python code under ``python``."""
+    for group in ("adapters", "steps"):
+        entries = document.get(group)
+        assert isinstance(entries, dict)
+        for entry in entries.values():
+            assert isinstance(entry, dict)
+            yield entry
+            if isinstance(operation := entry.get("operation"), dict):
+                yield operation
+
+
+def _locations(document: Mapping[str, JsonValue]) -> Iterator[str]:
+    """Return the file or module of each Python reference in a step document."""
+    values = [document.get("registry"), *(entry.get("python") for entry in _references(document))]
+    for value in values:
+        if isinstance(value, str):
+            yield value.rpartition(":")[0]
+
+
+def _step_folder(source: StepSource, base: Path) -> Path | None:
+    """Return a file in the folder that Python searches first for the imports of the step."""
+    for location in _locations(source.document):
+        if location.endswith(".py"):
+            return (base / location).resolve()
+    return None
+
+
+def _referenced_files(
+    document: Mapping[str, JsonValue], base: Path, imports: ImportSources
+) -> Iterator[Path]:
+    for location in _locations(document):
+        if location.endswith(".py"):
+            yield (base / location).resolve()
+        else:
+            yield from (path for _, path in imports.reached(location))
+
+
+def _module_folders(code: set[Path], imports: ImportSources) -> list[tuple[Path, str, Path]]:
+    """Return each module that leads to a sent file, with the folder in which Python finds it.
+
+    The folders are in the order in which Python searches them. The folder of a package that the
+    finder of an editable installation knows comes last.
+    """
+    search = list(dict.fromkeys(Path(entry).resolve() for entry in imports.search_path))
+    python = sorted(path for path in code if path.suffix == ".py")
+    packages = [_package_folder(path) for path in python if (path.parent / "__init__.py").is_file()]
+    found = []
+    names: set[str] = set()
+    for folder in dict.fromkeys((*search, *packages)):
+        for path in python:
+            if not path.is_relative_to(folder):
+                continue
+            parts = path.relative_to(folder).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            name = ".".join(parts)
+            if name in names or not parts or not all(part.isidentifier() for part in parts):
+                continue
+            if imports.file(name) == path:
+                names.add(name)
+                found.append((folder, name, path))
+    return found
+
+
+def _package_folder(path: Path) -> Path:
+    folder = path.parent
+    while (folder / "__init__.py").is_file():
+        folder = folder.parent
+    return folder
+
+
+def _portable_source(source: StepSource, base: Path, root: Path) -> StepSource:
+    """Replace the paths of this machine. References start at the base, and files at the root."""
+
+    def relative(path: str) -> str:
+        return "./" + Path(os.path.relpath((base / path).resolve(), base)).as_posix()
+
+    def reference(value: JsonValue) -> JsonValue:
+        location, _, name = str(value).rpartition(":")
+        return f"{relative(location)}:{name}" if location.endswith(".py") else value
+
+    document = StepSource.model_validate_json(source.model_dump_json()).document  # A deep copy.
+    if document.get("registry") is not None:
+        document["registry"] = reference(document["registry"])
+    for entry in _references(document):
+        if entry.get("python") is not None:
+            entry["python"] = reference(entry["python"])
+        if isinstance(listed := entry.get("code_dependencies"), list):
+            entry["code_dependencies"] = [relative(str(path)) for path in listed]
+    return source.model_copy(
+        update={
+            "document": document,
+            "code_dependencies": tuple(
+                Path(_place((base / path).resolve(), root)) for path in source.code_dependencies
+            ),
+        }
+    )
+
+
+def _forge_files() -> dict[str, Content]:
+    """Return this Forge in the form of an installed package, which the worker's image lacks."""
+    package = Path(mivern_forge.__file__).resolve().parent
+    files: dict[str, Content] = {
+        f"{package.name}/{path.relative_to(package).as_posix()}": path
+        for path in sorted(package.rglob("*"))
+        if path.suffix in (".py", ".typed") and path.is_file()
+    }
+    # Python finds the version here, and Forge tells its own files from those of the user.
+    name = f"{package.name}-{version('mivern-forge')}.dist-info"
+    metadata = f"Metadata-Version: 2.1\nName: mivern-forge\nVersion: {version('mivern-forge')}\n"
+    files[f"{name}/METADATA"] = metadata.encode()
+    files[f"{name}/RECORD"] = "".join(f"{path},,\n" for path in files).encode()
+    return {f"{FORGE_FOLDER}/{path}": content for path, content in files.items()}
+
+
+def _texts(value: JsonValue, place: str) -> Iterator[tuple[str, str]]:
+    """Return every text in a JSON value with its place."""
+    if isinstance(value, str):
+        yield place, value
+    elif isinstance(value, dict):
+        for name, item in value.items():
+            yield place, name
+            yield from _texts(item, f"{place}.{name}")
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item, place)
+
+
+def _refuse_workspace(task: RemoteTask, code: set[Path], base: Path, workspace: Path) -> None:
+    # A project can be its own workspace. Its source files then lie in the workspace.
+    if not base.is_relative_to(workspace):
+        for path in sorted(code):
+            if path.is_relative_to(workspace):
+                raise ValueError(f"Forge does not send {path}, because it is in the workspace")
+    end = re.compile(re.escape(str(workspace)) + r"(?![\w.-])")
+    for place, text in _texts(task.model_dump(mode="json"), task.attempt.step):
+        if end.search(text):
+            raise ValueError(
+                f"{place} holds a path in the workspace {workspace}, which a remote worker cannot "
+                "reach. Pass the file as an input"
+            )
+
+
+def _refuse_tokens(task: RemoteTask, contents: Mapping[str, bytes]) -> None:
+    texts: Sequence[tuple[str, str]] = list(_texts(task.model_dump(mode="json"), task.attempt.step))
+    for variable in _TOKEN_VARIABLES:
+        token = os.environ.get(variable, "").strip()
+        if not token:
+            continue
+        places = [place for place, text in texts if token in text]
+        places += [name for name, content in contents.items() if token.encode() in content]
+        if places:
+            raise ValueError(
+                f"{places[0]} holds the value of {variable}. Forge does not send a token to a "
+                "remote worker. Remove it from the step"
+            )

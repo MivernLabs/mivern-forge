@@ -43,6 +43,10 @@ For a local step with a compute request, G1, G2, G3, G4, G11 and G14 are Done
 ([test_compute_steps.py](../../tests/test_compute_steps.py)).
 G8 is Done for local runs ([test_step_retry.py](../../tests/test_step_retry.py)).
 
+For a remote step, the worker's side of G4, G9, G11, G13 and G14 is Done on the fake backend
+([test_remote_worker.py](../../tests/test_remote_worker.py)). Forge does not submit remote steps
+yet.
+
 | Decision | Where it is recorded |
 | --- | --- |
 | Q4, Q5, Q6 as revised to local state, Q9, Q13, default 6 (checkpoints go to local disk before upload), default 9 (no Forge server), the restart rule, the code and image rule, and the roadmap phases | [Issue #9](https://github.com/MivernLabs/mivern-forge/issues/9). |
@@ -305,6 +309,9 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 - In a consumer or a copy, a mismatch marks the producer's result corrupt and fails the run. The
   wrapper runs no step code and reports `input-corrupt`, or Forge finds the mismatch when a copy
   arrives. Forge never offers that result again.
+- A worker that cannot see a file of an input reports an `infrastructure-failure` instead, and runs
+  no step code. The upload can still show up, so this does not mark the producer's result corrupt.
+  This is Done ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L273-L291)).
 - On resume, `forge run --resume` runs a replay-safe producer again in the same run, as today,
   and then its consumer. A producer that is not replay-safe needs `forge retry` (G8).
 
@@ -335,7 +342,7 @@ Planned by the code and image rule. The transfer mechanism is Proposed.
 
 The environment identity of a local callable step covers Python and every package installed where
 planning runs
-([identity_environment.py, lines 229 to 238](../../src/mivern_forge/pipeline/identity_environment.py#L229-L238)).
+([identity_environment.py, lines 236 to 245](../../src/mivern_forge/pipeline/identity_environment.py#L236-L245)).
 [Environment](identity.md#environment) says what takes its place for a step in an image.
 
 ### G5. Deduplication without leases
