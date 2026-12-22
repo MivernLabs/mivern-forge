@@ -169,6 +169,8 @@ class SavedAttempt:
     in_process: bool
     identity: str | None
     has_result: bool
+    # Why Forge cannot tell how the attempt ended, if it cannot.
+    problem: str | None
 
 
 @dataclass(frozen=True)
@@ -286,6 +288,19 @@ def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: in
         "SELECT attempt_id FROM results WHERE result_id=?", (result_id,)
     ).fetchone()[0]
     _succeed_attempt(db, made_by)
+    _settle_unknown(db, run_id, step)
+
+
+def _settle_unknown(db: sqlite3.Connection, run_id: str, step: str) -> None:
+    """Close the ended attempts of a step that Forge could not settle.
+
+    The step has a newer attempt or a result, so a late receipt has no effect any more.
+    """
+    db.execute(
+        "UPDATE attempts SET status='failed',updated_at=? WHERE run_id=? AND step=? "
+        "AND status='unknown' AND ended_at IS NOT NULL",
+        (now(), run_id, step),
+    )
 
 
 def _succeed_attempt(db: sqlite3.Connection, attempt_id: str | None) -> None:
@@ -358,21 +373,10 @@ class StateStore:
         details: Mapping[str, JsonValue] | None = None,
     ) -> None:
         """Save a new run. A run that exists keeps what its first start saved."""
+        self.check_plan(run_id, plan_key)
+        if self.has_run(run_id):
+            return
         with self.connection(write=True) as db:
-            old = db.execute(
-                "SELECT plan_key, identity_version, status, plan_json, details_json "
-                "FROM runs LEFT JOIN run_details USING (run_id) WHERE run_id=?",
-                (run_id,),
-            ).fetchone()
-            if old is not None and old["plan_key"] != plan_key:
-                if old["identity_version"] < IDENTITY_VERSION:
-                    if has_callable_steps(json.loads(old["plan_json"])):
-                        raise ValueError(self._older_keys(run_id, old))
-                raise PlanChanged(
-                    "Run ID already belongs to a different semantic plan; use a new run ID"
-                )
-            if old is not None:
-                return
             created_at = now()
             db.execute(
                 "INSERT INTO runs (run_id,plan_key,plan_json,status,updated_at,"
@@ -400,6 +404,21 @@ class StateStore:
                 "INSERT INTO tasks (run_id,name,status) VALUES (?,?,'pending')",
                 [(run_id, name) for name in steps],
             )
+
+    def check_plan(self, run_id: str, plan_key: str) -> None:
+        """Refuse another plan than the run started with. A new run accepts any plan."""
+        with self.connection() as db:
+            old = db.execute(
+                "SELECT plan_key, identity_version, status, plan_json, details_json "
+                "FROM runs LEFT JOIN run_details USING (run_id) WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if old is None or old["plan_key"] == plan_key:
+            return
+        if old["identity_version"] < IDENTITY_VERSION:
+            if has_callable_steps(json.loads(old["plan_json"])):
+                raise ValueError(self._older_keys(run_id, old))
+        raise PlanChanged("Run ID already belongs to a different semantic plan; use a new run ID")
 
     def _older_keys(self, run_id: str, run: sqlite3.Row) -> str:
         """Say why a run with version 1 keys cannot go on, and what the user can do instead."""
@@ -611,7 +630,7 @@ class StateStore:
                 {"run": run_id, "step": step, "key": task_key},
             ).fetchall()
             attempts = db.execute(
-                "SELECT attempt_id, step, adapter, identity_json, EXISTS (SELECT 1 FROM results "
+                "SELECT attempt_id, step, adapter, identity_json, status, error, EXISTS (SELECT 1 FROM results "
                 "WHERE results.attempt_id = attempts.attempt_id) AS has_result "
                 "FROM attempts JOIN locations USING (location_id) WHERE attempts.task_key=? "
                 "AND attempt_id IN (SELECT attempt_id FROM tasks WHERE run_id=?) "
@@ -632,6 +651,7 @@ class StateStore:
                     row["adapter"] == IN_PROCESS,
                     row["identity_json"],
                     bool(row["has_result"]),
+                    row["error"] if row["status"] == "unknown" else None,
                 )
                 for row in attempts
             ],
@@ -659,18 +679,9 @@ class StateStore:
         request: Mapping[str, JsonValue] | None = None,
         cause: AttemptCause | None = None,
     ) -> None:
-        """Save a new attempt. Without a cause it is the first one, or a resume.
-
-        An approved attempt replaces an earlier one whose end Forge could not settle. A late
-        receipt of that one then has no effect.
-        """
+        """Save a new attempt. Without a cause it is the first one, or a resume."""
         with self.connection(write=True) as db:
-            if cause == "approved":
-                db.execute(
-                    "UPDATE attempts SET status='failed',updated_at=? WHERE run_id=? AND step=? "
-                    "AND status='unknown' AND ended_at IS NOT NULL",
-                    (now(), run_id, step),
-                )
+            _settle_unknown(db, run_id, step)
             db.execute(
                 "INSERT OR IGNORE INTO locations (kind,identity_json) VALUES ('local',?)",
                 (store_identity,),

@@ -72,19 +72,21 @@ class PipelineCancelled(ValueError):
     pass
 
 
-class ReplayRefused(ValueError):
-    """A step that is not replay-safe started before and has no result that Forge can use."""
+class ApprovalNeeded(ValueError):
+    """Only the user can say whether a step may run again. ``Pipeline.retry`` approves it."""
 
-    def __init__(self, run_id: str, step: str) -> None:
-        super().__init__(
-            f"Step {step}: No verified output/checkpoint; operation does not permit replay"
-        )
+    def __init__(self, run_id: str, step: str, message: str) -> None:
+        super().__init__(message)
         self.run_id = run_id
         self.step = step
 
 
-class UnsettledStep(ValueError):
-    """The last attempt of a step ended, and only the user can say whether to repeat it."""
+class ReplayRefused(ApprovalNeeded):
+    """A step that is not replay-safe started before and has no result that Forge can use."""
+
+
+class UnsettledStep(ApprovalNeeded):
+    """The last attempt of a step ended, and Forge cannot tell whether the step finished."""
 
 
 class _InfrastructureFailure(ValueError):
@@ -250,8 +252,12 @@ class LocalRunner:
                 self.state.mark_unknown(attempt.run_id, attempt.step, attempt.attempt_id, problem)
                 unknown.add(attempt.attempt_id)
                 continue
-            end = recovered_end(store, attempt)
             run_id, step = attempt.run_id, attempt.step
+            if attempt.group is not None and self._store_is_away(attempt.identity):
+                problem = f"The artifact store {store} is not available"
+                self.state.mark_unknown(run_id, step, attempt.attempt_id, problem, ended=True)
+                continue
+            end = recovered_end(store, attempt)
             if end.receipt is not None:
                 self._accept_receipt(
                     run_id,
@@ -295,17 +301,22 @@ class LocalRunner:
         self._refuse_live(run_id)
         for attempt in self.state.open_attempts(ADAPTER):
             if attempt.run_id == run_id:
-                raise ValueError(
-                    f"Step {attempt.step} finished, but Forge cannot use its files, so run "
-                    f"{run_id} cannot go on. {attempt.error}. Restore the files, approve another "
-                    f"attempt with forge retry {run_id} {attempt.step}, or use a new run ID"
-                )
+                raise self._unsettled(run_id, attempt.step, attempt.error)
 
-    def _check_retry(self, run_id: str, retry: StepRetry) -> None:
-        """Refuse a retry of a step that has a result, or that never started."""
+    def _unsettled(self, run_id: str, step: str, problem: str | None) -> UnsettledStep:
+        return UnsettledStep(
+            run_id,
+            step,
+            f"Step {step} ended, but Forge cannot use its files, so run {run_id} cannot go on. "
+            f"{problem}. Restore the files, approve another attempt, or use a new run ID",
+        )
+
+    def _check_retry(self, run_id: str, retry: StepRetry, plan: CompiledPlan) -> None:
+        """Refuse a retry with a changed plan, or of a step that has a result."""
         tasks = {task["name"] for task in self.state.status(run_id)["tasks"]}
         if retry.step not in tasks:
             raise ValueError(f"Run {run_id} has no step {retry.step}")
+        self.state.check_plan(run_id, plan.key)
         unchecked = self._check_held_results(run_id)
         task = self.state.task(run_id, retry.step)
         if task["result_id"] is not None and task["result_id"] not in unchecked:
@@ -313,28 +324,27 @@ class LocalRunner:
                 f"Step {retry.step} already has a result in run {run_id}, so there is nothing to "
                 "retry"
             )
-        if task["task_key"] is None:
-            raise ValueError(
-                f"Step {retry.step} has not started in run {run_id}, so there is nothing to "
-                "retry. Resume the run instead"
-            )
 
     def _check_confirmed(self, run_id: str, retry: StepRetry) -> None:
-        """Ask for a confirmation if the step finished and Forge cannot use its files."""
+        """Ask for a confirmation if Forge cannot use the files of the last attempt."""
         for attempt in self.state.open_attempts(ADAPTER):
             if (attempt.run_id, attempt.step) != (run_id, retry.step):
                 continue
+            if attempt.identity is not None and self._store_is_away(attempt.identity):
+                raise self._store_away(retry.step, attempt.identity)
             path = unreadable_path(self.open_store(attempt.identity).root, attempt.attempt_id)
             if path is not None:
                 raise ValueError(
-                    f"Step {retry.step} finished, and Forge cannot read {path}. Make it readable, "
+                    f"Step {retry.step} ended, and Forge cannot read {path}. Make it readable, "
                     "then try again"
                 )
             if not retry.confirmed:
                 raise UnsettledStep(
-                    f"Step {retry.step} finished, but Forge cannot use its files. "
+                    run_id,
+                    retry.step,
+                    f"Step {retry.step} ended, but Forge cannot use its files. "
                     f"{attempt.error}. A new attempt repeats its work, and Forge then ignores the "
-                    f"earlier attempt {attempt.attempt_id}"
+                    f"earlier attempt {attempt.attempt_id}",
                 )
 
     def _settle_cancels(self, *, active: str | None = None) -> bool:
@@ -535,6 +545,7 @@ class LocalRunner:
             if approved and attempt.identity is not None and self._store_is_away(attempt.identity):
                 raise self._store_away(step.name, attempt.identity)
             store = self.open_store(attempt.identity)
+            given_up = approved and attempt.step == step.name
             receipt = None
             try:
                 if attempt.in_process:
@@ -547,15 +558,17 @@ class LocalRunner:
                         store.root, attempt, step, run_id=run_id, result_key=task_key, inputs=inputs
                     )
                     if receipt is None:
-                        continue
+                        if attempt.problem is None or given_up:
+                            continue
+                        raise UnreadableReceipt(attempt.problem)
                     refs = {name: output.ref for name, output in receipt.outputs.items()}
                 verify_task_outputs(store, step.operation, task_key, inputs, refs)
             except ValueError:
                 continue
-            except UnreadableReceipt:
-                if approved and attempt.step == step.name:
+            except UnreadableReceipt as error:
+                if given_up:
                     continue
-                raise
+                raise self._unsettled(run_id, attempt.step, str(error)) from error
             event = ("reused", "verified owned attempt")
             accepted = self._accept(
                 run_id,
@@ -569,7 +582,10 @@ class LocalRunner:
             )
             return accepted, {}
         if own.started and not step.operation.replay_safe and not approved:
-            raise ReplayRefused(run_id, step.name)
+            message = (
+                f"Step {step.name}: No verified output/checkpoint; operation does not permit replay"
+            )
+            raise ReplayRefused(run_id, step.name, message)
 
         # A step without an own result takes one of another run now, or runs.
         for problem in step.problems:
@@ -713,6 +729,7 @@ class LocalRunner:
                 retries = self.state.automatic_attempts(run_id, step.name)
                 if not step.operation.replay_safe or retries >= MAX_INFRASTRUCTURE_RETRIES:
                     raise
+                self._check_cancelled(run_id, check_cancelled)
                 message = f"Retry {retries + 1} of {MAX_INFRASTRUCTURE_RETRIES}. {error}"
                 self.state.event(run_id, step.name, "retrying", message)
                 if log is not None:
@@ -1045,7 +1062,7 @@ class LocalRunner:
             self.state.initialize()
             if retry is not None:
                 # A receipt that the recovery finds completes the step, and the run goes on.
-                self._check_retry(run_id, retry)
+                self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
             self._settle_cancels()
             if resume:

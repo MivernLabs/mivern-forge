@@ -16,12 +16,12 @@ from forge_state_fixture import Numbers, number
 from forge_state_fixture import numbers as numbers_spec
 from test_compute_steps import Project
 
-from mivern_forge import Compute, Pipeline, Step, Workspace
+from mivern_forge import Compute, Pipeline, ReplayRefused, Step, UnsettledStep, Workspace
 from mivern_forge.adapters.execution import LocalExecutor
 from mivern_forge.adapters.execution.base import ExecutionAdapter
 from mivern_forge.cli import main
 from mivern_forge.compute.recovery import Recovery
-from mivern_forge.compute.steps import LocalCompute
+from mivern_forge.compute.steps import AttemptEnd, LocalCompute
 from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.state import StateStore
@@ -162,7 +162,8 @@ def test_retry_refuses_a_step_that_it_cannot_help(project: Project) -> None:
     assert "No local pipeline state exists" in _retry(project, code=1)
     project.run("one", code=1)
     assert "Run one has no step other" in _retry(project, "other", code=1)
-    assert "Step last has not started in run one" in _retry(project, "last", code=1)
+    # The step that the named one needs is blocked, so Forge names that one.
+    assert "forge retry one fit" in _retry(project, "last", code=1)
     assert len(_attempts(project.workspace)) == 1
 
 
@@ -176,7 +177,7 @@ def test_two_blocked_steps_do_not_stop_each_other(tmp_path: Path) -> None:
         pipeline.run(runs, run_id="one")
     for name in ("a", "b"):
         (tmp_path / name).touch()
-    with pytest.raises(runner.ReplayRefused, match="Step a"):
+    with pytest.raises(ReplayRefused, match="Step a"):
         pipeline.retry("b", runs, run_id="one")
     assert _causes(runs, "b")[-1] == ("approved", "succeeded")
     assert pipeline.retry("a", runs, run_id="one").status == "succeeded"
@@ -293,7 +294,7 @@ def test_cancel_stops_the_automatic_attempts(
     monkeypatch.setattr(LocalCompute, "run", fail_first)
     pipeline = _python_pipeline(tmp_path / "file", compute=Compute(), replay_safe=True)
     assert pipeline.run(tmp_path / "runs", run_id="one").status == "cancelled"
-    assert not list(tmp_path.glob("runs/artifacts/attempts/*/start.json"))
+    assert _causes(tmp_path / "runs") == [("first", "failed")]
 
 
 def test_crash_after_the_approval_gives_no_second_attempt(project: Project) -> None:
@@ -371,8 +372,9 @@ def _lose_the_output(project: Project) -> tuple[Path, Path]:
 def test_step_that_finished_without_its_files_needs_a_confirmation(project: Project) -> None:
     payload, away = _lose_the_output(project)
     error = _retry(project, code=1)
-    assert "Step fit finished, but Forge cannot use its files" in error and "Add --yes" in error
-    assert "forge retry one fit" in project.run("one", code=1)
+    assert "Step fit ended, but Forge cannot use its files" in error and "Add --yes" in error
+    command = f"forge retry one fit --workspace {project.workspace}"
+    assert command in project.run("one", code=1)
     _retry(project, "fit", "--yes")
     causes = [("first", "failed"), ("approved", "succeeded")]
     assert _causes(project.workspace) == causes
@@ -422,7 +424,7 @@ def test_changed_output_of_a_finished_step_needs_an_approval(
     (payload,) = path.iterdir()
     payload.chmod(0o644)
     payload.write_text(payload.read_text().replace("3", "4"))
-    with pytest.raises(runner.ReplayRefused):
+    with pytest.raises(ReplayRefused):
         pipeline.run(runs, run_id="one")
     assert pipeline.retry("fit", runs, run_id="one")["fit"].value == 3
     assert _causes(runs) == [("first", "succeeded"), ("approved", "succeeded")]
@@ -516,7 +518,7 @@ def test_new_input_does_not_approve_a_step_that_failed(tmp_path: Path) -> None:
     result = Workspace(runs).run("one").steps["data"].result
     assert result is not None
     _change(file, runs / "artifacts" / result.outputs["result"].path / "payload", "b")
-    with pytest.raises(runner.ReplayRefused, match="Step fit"):
+    with pytest.raises(ReplayRefused, match="Step fit"):
         pipeline.retry("data", runs, run_id="one")
     finished = pipeline.retry("fit", runs, run_id="one")
     assert finished["fit"].value == "b"
@@ -540,3 +542,107 @@ def test_retry_of_a_step_that_took_an_equal_result(tmp_path: Path, concurrency: 
     )
     assert operations.calls == {1: 2}
     assert _causes(tmp_path, "b") == [("approved", "succeeded")]
+
+
+def _unsettled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Step, store: Path | None = None
+) -> tuple[Callable[..., Any], Path]:
+    """Stop Forge after the step finished, and take a file of its output away."""
+    pipeline = Pipeline("x", [step])
+    spec, registry = pipeline._compile(SourceInventory(pipeline.base_dir))
+    artifacts = FileArtifactStore(store, registry.contracts) if store else None
+
+    def run(run_id: str = "one", **options: Any) -> Any:
+        local = runner.LocalRunner(tmp_path / "runs", registry, artifacts)
+        return local.run_spec(spec, base_dir=pipeline.base_dir, run_id=run_id, **options)
+
+    def interrupt(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(runner, "read_end", interrupt)
+        run()
+    root = store or tmp_path / "runs/artifacts"
+    (payload,) = root.glob("attempts/*/gen-*/outputs/*/payload/*")
+    return run, payload
+
+
+def test_result_of_another_run_settles_the_old_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step = Step("fit", hello, compute=Compute(), cache="reuse")
+    run, payload = _unsettled(tmp_path, monkeypatch, step)
+    away = payload.rename(tmp_path / "away")
+    assert run("two")["status"] == "succeeded"
+    retry = runner.StepRetry("fit", confirmed=True)
+    assert run(retry=retry)["status"] == "succeeded"
+    before = Workspace(tmp_path / "runs").run("one").steps["fit"].result
+    away.rename(payload)
+    assert run()["status"] == "succeeded"
+    assert Workspace(tmp_path / "runs").run("one").steps["fit"].result == before
+    assert _causes(tmp_path / "runs") == [("first", "failed")]
+
+
+def test_finished_step_waits_for_its_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    disk = tmp_path / "disk"
+    step = Step("fit", hello, compute=Compute(), replay_safe=True)
+    run, _ = _unsettled(tmp_path, monkeypatch, step, disk)
+    away = disk.rename(tmp_path / "away")
+    with pytest.raises(UnsettledStep, match="The artifact store .* is not available"):
+        run()
+    with pytest.raises(ValueError, match="Forge cannot read the artifact store"):
+        run(retry=runner.StepRetry("fit", confirmed=True))
+    away.rename(disk)
+    assert run(resume=True)["status"] == "succeeded"
+    assert _causes(tmp_path / "runs") == [("first", "succeeded")]
+
+
+def test_retry_repeats_no_other_step_that_forge_cannot_settle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "file"
+    other = Step("other", numbers, compute=Compute(), replay_safe=True)
+    fit = Step("fit", total, inputs={"values": [1], "file": str(file)})
+    pipeline = Pipeline("x", [fit, other])
+    runs = tmp_path / "runs"
+    with pytest.raises(ValueError, match="The file is not there"):
+        pipeline.run(runs, run_id="one")
+    file.touch()
+    unknown = AttemptEnd(None, "unknown", "The record needs a newer Forge version")
+    with monkeypatch.context() as patch, pytest.raises(ValueError, match="newer Forge"):
+        patch.setattr(runner, "read_end", lambda *_, **__: unknown)
+        pipeline.retry("fit", runs, run_id="one")
+    monkeypatch.setattr(runner, "recovered_end", lambda *_: unknown)
+    monkeypatch.setattr(runner, "accepted_receipt", lambda *_, **__: None)
+    result = Workspace(runs).run("one").steps["fit"].result
+    assert result is not None
+    (runs / "artifacts" / result.outputs["result"].path / "payload/value.json").unlink()
+    with pytest.raises(UnsettledStep, match="Step other ended") as caught:
+        pipeline.retry("fit", runs, run_id="one")
+    assert (caught.value.run_id, caught.value.step) == ("one", "other")
+    assert _causes(runs, "fit")[-1] == ("approved", "succeeded")
+    assert [status for _, status in _causes(runs, "other")] == ["unknown"]
+
+
+def test_changed_pipeline_is_refused_before_the_question(project: Project) -> None:
+    _lose_the_output(project)
+    file = project.root / "pipeline.yaml"
+    file.write_text(file.read_text().replace("numbers:", "numbers:\n    cache: reuse"))
+    assert "The pipeline changed since run one started" in _retry(project, code=1)
+
+
+def test_retry_names_a_step_that_waited_for_an_equal_one(tmp_path: Path) -> None:
+    def fail(value: int, context: object) -> None:
+        if not (tmp_path / "ready").exists():
+            raise ValueError("Not ready")
+
+    operations = Numbers(fail)
+    local = runner.LocalRunner(tmp_path / "runs", operations.registry)
+    spec = numbers_spec(a=number(1, once=True), b=number(1, once=True))
+    with pytest.raises(ValueError, match="Not ready"):
+        local.run_spec(spec, base_dir=tmp_path, run_id="one")
+    (tmp_path / "ready").touch()
+    # Step b never started, but it is the same work as step a.
+    retry = runner.StepRetry("b")
+    status = local.run_spec(spec, base_dir=tmp_path, run_id="one", retry=retry)["status"]
+    assert status == "succeeded" and operations.calls == {1: 2}

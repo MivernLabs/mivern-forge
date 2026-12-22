@@ -109,7 +109,6 @@ Forge refuses `forge retry` in these cases:
 - The compiled plan changed since the run started.
 - `RUN` does not exist in the workspace, or `STEP` is not in `RUN`.
 - `STEP` already has a verified result in `RUN`.
-- `STEP` never started in `RUN`. Use `forge run --resume` instead.
 - A process of an earlier attempt in `RUN` can still be alive.
 - The artifact store that holds an earlier attempt or result of `STEP` is not available.
 - An earlier attempt of `STEP` finished, and Forge has no permission to read one of its files.
@@ -239,12 +238,11 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: Only a local run can retry a step` | Running `forge retry` on a pipeline with a non-local executor such as Modal. |
 | `forge: Run <id> has no step <step>` | Passing a step name that is not in the saved run to `forge retry`. |
 | `forge: Step <step> already has a result in run <id>, so there is nothing to retry` | Running `forge retry` on a step that already has a verified result. |
-| `forge: Step <step> has not started in run <id>, so there is nothing to retry. Resume the run instead` | Running `forge retry` on a step that never started in the run. |
 | `forge: Forge cannot tell whether an earlier process of step <step> still runs, so run <id> cannot go on. <error>. Stop the process, then try again` | Running `forge run`, `forge retry`, or `forge cancel` while a process of an earlier attempt can still be alive. |
 | `forge: Step <step>: Forge cannot read the artifact store <folder>, which can hold a result of the step. Make it available, then try again` | Running `forge retry` while the artifact store for an earlier attempt or result of the step is not available. |
-| `forge: Step <step> finished, but Forge cannot use its files, so run <id> cannot go on. <error>. Restore the files, approve another attempt with forge retry <id> <step>, or use a new run ID` | Resuming a local run whose earlier attempt finished without usable output files. |
-| `forge: Step <step> finished, but Forge cannot use its files. <error>. A new attempt repeats its work, and Forge then ignores the earlier attempt <attempt-id>. Add --yes to confirm it` | Running `forge retry` without `--yes` and without a terminal when an earlier attempt finished without usable files. |
-| `forge: Step <step> finished, and Forge cannot read <path>. Make it readable, then try again` | Running `forge retry` when a file of the earlier attempt exists and Forge has no permission to read it. |
+| `forge: Step <step> ended, but Forge cannot use its files, so run <id> cannot go on. <error>. Restore the files, approve another attempt, or use a new run ID` followed by the `forge retry` command | Resuming a local run whose earlier attempt finished without usable output files. |
+| `forge: Step <step> ended, but Forge cannot use its files. <error>. A new attempt repeats its work, and Forge then ignores the earlier attempt <attempt-id>. Add --yes to confirm it` | Running `forge retry` without `--yes` and without a terminal when an earlier attempt finished without usable files. |
+| `forge: Step <step> ended, and Forge cannot read <path>. Make it readable, then try again` | Running `forge retry` when a file of the earlier attempt exists and Forge has no permission to read it. |
 | `forge: Nothing was started` | Answering anything other than `y` or `yes` at the `forge retry` confirmation prompt. |
 | `forge: An older Forge is running in this workspace, ...` | Running `forge cancel` while an older Forge runs in a workspace that is not converted yet. |
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
