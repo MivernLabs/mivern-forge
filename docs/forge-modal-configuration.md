@@ -186,7 +186,7 @@ publication/verification and separate shutdown evidence.
 
 Results are remote references: `.path` and `.value` cannot be opened on the laptop.
 A later worker consumer verifies bodies again. Reading an old verification receipt
-does not perform a fresh body verification. Modal SDK 1.5.5 may commit mounted writes
+does not perform a fresh body verification. Modal SDK 1.7.0 may commit mounted writes
 during teardown independently of Forge's uncertainty latch; visible orphan bytes
 are not success. Recovery requires selected references, producer quiescence and
 fresh verification. See [the provider boundary](forge-modal.md).

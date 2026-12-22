@@ -17,7 +17,7 @@ The base package supports Python and YAML pipeline authoring, planning, local ex
 | --- | --- | --- |
 | `pandas` | `Pandas >=3,<4`, `PyArrow >=24,<25` | `PandasAdapter` (`read_csv`, `read_parquet`, `concat`), DataFrame artifact codec, `ParquetAdapter` (`read_shards`, `SourceShard`), and sharded Parquet table codec (`TableExport`, `DatasetInput`). |
 | `sentence-transformers` | Everything in `pandas`, plus `Sentence Transformers >=5.6,<6`, `Datasets >=5,<6`, `Accelerate >=1.14,<2` | `SentenceTransformersAdapter` (`train`, `fine_tune`), `TrainingRequest` execution with `SentenceTransformersTrainConfig`, and local model export verification. |
-| `modal` | `Modal SDK 1.5.5` | Hosted Modal execution with a reviewed container image and existing Modal Volume v1. |
+| `modal` | `Modal SDK 1.7.0` | Hosted Modal execution with a reviewed container image and existing Modal Volume v1. |
 
 ## Install command
 
