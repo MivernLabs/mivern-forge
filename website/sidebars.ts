@@ -62,6 +62,7 @@ const sidebars: SidebarsConfig = {
         'docs/design/guarantees',
         'docs/design/compute-contract',
         'docs/design/state-format',
+        'docs/design/identity',
       ],
     },
     {

@@ -47,8 +47,6 @@ Phase 2 extends the artifact store and migrates existing SQLite workspaces once.
 the local compute adapter and then remote compute on Modal. Phase 3b adds SkyPilot. Issue #9 lists
 the phases.
 
-One choice on this page is still open. OQ-G1 asks whether `replay_safe` stays in the result key.
-
 ## Forge today
 
 This section is Done. It records the behavior that the guarantees change or keep.
@@ -106,7 +104,7 @@ The terms are Proposed unless the row cites a decision.
 | Term | Meaning | Status |
 | --- | --- | --- |
 | State | The workspace's SQLite file. Only the Forge process that holds the workspace lock writes it, except for a cancel request. | Planned (Q6 as revised). The file and the lock are Done ([state.py, lines 18 to 30](../../src/mivern_forge/pipeline/state.py#L18-L30)). |
-| Result key | The identity used for reuse. For a step with no compute request it is today's task key, byte for byte. For a step with a compute request, more settings enter the digest (G4). | Planned (Q3, Q4). The digest rule is Proposed. |
+| Result key | The identity used for reuse. For a registered operation with no compute request it is today's task key, byte for byte. A callable step gets a new code and environment part ([identity version 2](identity.md)). A compute request adds more settings to the digest (G4). | Planned (Q3, Q4). The digest rule is Proposed. |
 | Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 171](../../src/mivern_forge/pipeline/runner.py#L171)). |
 | Execution key | The attempt's random ID. Forge saves it before submit and names the provider job from it. A random ID keeps two workspaces from finding each other's jobs. | Planned (Q4) for the split from the result key. The random ID is Proposed. |
 | Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. | Proposed |
@@ -309,12 +307,12 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 
 | Part | Content |
 | --- | --- |
-| Promise | The result key covers code, environment, semantic parameters, input identities and the trainer-visible compute settings, which are world size, device type and precision. It excludes provider, region, instance type, file location, execution key, provider job ID and any checkpoint used for resume. A step without a compute request keeps today's task key byte for byte. |
+| Promise | The result key covers code, environment, semantic parameters, input identities and the trainer-visible compute settings, which are world size, device type and precision. It excludes provider, region, instance type, file location, execution key, provider job ID and any checkpoint used for resume. A registered operation without a compute request keeps today's task key byte for byte. A callable step gets new keys once, with [identity version 2](identity.md). |
 | Decision | Q3 for the settings, Q4 for the two identities, the code and image rule in issue #9, and the project rule to keep historical compatibility fixtures intact. |
-| Mechanism | The compute settings enter the digest only when the step has a compute request, and the image digest only when that step runs in an image. The rules below say how code reaches the worker. Before step code runs, the wrapper checks the device it received and the digest of the code it is about to run. Whether `replay_safe` stays in the key is OQ-G1. |
+| Mechanism | The compute settings enter the digest only when the step has a compute request, and the image digest only when that step runs in an image. The rules below say how code reaches the worker. Before step code runs, the wrapper checks the device it received and the digest of each source file it is about to run. From identity version 2 on, the `replay_safe` of a callable step is in the plan key and not in the result key. |
 | Covers | Reuse across providers in one workspace. A provider that substitutes a different GPU model. A worker that holds other code than Forge planned. |
 | Does not cover | Numerical differences between two instance types with the same device type. Q3 accepts them. |
-| Test | `test_g4_placement_does_not_change_result_key`. Phase 2, local workspace, checks that the compatibility fixture keeps its task key. Phase 3a, fake backend. One step planned for two placements with the same image must give one result key. Changing world size, device type or precision must change it. A wrong GPU model and a wrong code digest must each stop the wrapper before step code runs. Two image digests must give two keys. Phase 3a, local adapter. Leaving out `device_type` and naming the GPU that the machine has must give one key. A mixed machine must fail at plan time without the field. A local step and the same step in an image must give two keys. |
+| Test | `test_g4_placement_does_not_change_result_key`. Phase 2, local workspace, checks that the compatibility fixture keeps its task key. Phase 3a, fake backend. One step planned for two placements with the same image must give one result key. Changing world size, device type or precision must change it. A wrong GPU model and a wrong source file must each stop the wrapper before step code runs. Two image digests must give two keys. Phase 3a, local adapter. Leaving out `device_type` and naming the GPU that the machine has must give one key. A mixed machine must fail at plan time without the field. A local step and the same step in an image must give two keys. |
 
 Planned by the code and image rule. The transfer mechanism is Proposed.
 
@@ -322,9 +320,10 @@ Planned by the code and image rule. The transfer mechanism is Proposed.
   identity already hashes. The image holds packages only, so a code edit needs no rebuild.
 - The image digest stands for the worker's packages, CUDA and system libraries. A rebuilt image
   therefore reruns the steps that use it. One digest still gives reuse across providers. A local
-  step uses no image and keeps today's environment identity.
-- A helper module that the step did not declare is missing on a remote worker, so the step fails
-  there. A local step still finds it on the Forge machine, as today.
+  step uses no image. [Identity version 2](identity.md#environment) defines its environment part.
+- Those files include the helper modules that Forge finds by reading the step's imports.
+  [Files sent to a worker](identity.md#files-sent-to-a-worker) says what happens to a helper that
+  Forge does not find.
 - On Modal, added local files reach the container "as it starts up rather than introducing a new
   Image layer" ([Modal images](https://modal.com/docs/guide/images)).
 - A remote worker still never sees the run's code snapshot. It gets only the step's own files.
@@ -332,7 +331,8 @@ Planned by the code and image rule. The transfer mechanism is Proposed.
 Today's environment identity hashes the Python version and the named packages installed where
 planning runs
 ([operations.py, lines 120 to 126](../../src/mivern_forge/pipeline/operations.py#L120-L126)).
-Whether the image digest replaces that part for remote steps belongs to identity version 2.
+[Environment](identity.md#environment) says what takes its place in version 2, on the Forge
+machine and in an image.
 
 ### G5. Deduplication without leases
 
@@ -568,22 +568,3 @@ above that name a phase 3a fake backend or a Modal dry run.
 | Migration | `test_workspace_migration` | Local workspace | Not applicable | Not applicable |
 
 "Covered by" means that the earlier test covers every backend.
-
-## Open questions
-
-### OQ-G1. Should `replay_safe` stay in the result key
-
-This question belongs to the identity version 2 item in phase 0. The flag of a callable step is
-part of its semantic parameters today
-([authoring.py, line 245](../../src/mivern_forge/pipeline/authoring.py#L245)), and a registered
-operation's identity leaves it out
-([operations.py, lines 65 to 72](../../src/mivern_forge/pipeline/operations.py#L65-L72)). A user
-who marks a callable step replay-safe therefore loses reuse of its earlier results.
-
-| Option | Effect |
-| --- | --- |
-| A. Keep it in the result key. | No identity change. Turning on replay costs a full rerun. Callables and registered operations stay inconsistent. |
-| B. Move it out of the result key and keep it in the plan key, from identity version 2 on. | Replay policy still changes the plan and needs a new run ID. Callables match registered operations. New keys do not match old cache rows of callable steps, so those become misses. Old runs and the historical fixture keep version 1 keys. |
-
-Recommendation. Option B, because replay policy does not change what the step computes. This
-needs the owner's approval because it changes a persisted identity.

@@ -149,9 +149,10 @@ compute request goes through a local adapter, which phase 3a builds before the M
   GPUs are free. Forge does not coordinate two workspaces on one machine. To split the GPUs
   between them, set `CUDA_VISIBLE_DEVICES` for each, which the adapter respects.
 - Two steps that run at the same time get different values of `FORGE_MAIN_PORT`.
-- `image` does not apply. The step runs in the current Python environment, and the result key uses
-  today's environment identity. A local result and a result from an image therefore have
-  different keys.
+- `image` does not apply. The step runs in the current Python environment, and the result key of a
+  callable step covers the packages installed there. A registered operation keeps its own
+  environment digest ([Environment](identity.md#environment)). A local result and a result from an
+  image have different keys.
 - `max_duration` is optional, because nothing bills. `max_queue_time`, `placement` and
   `preemptible` do not apply.
 - Files stay in the workspace, so nothing is uploaded.
@@ -382,7 +383,7 @@ the first rule that applies gives the class.
 | Outcome | Examples | Forge rule |
 | --- | --- | --- |
 | `infrastructure-failure` | Preemption, node loss, container crash outside step code, provisioning failure, no capacity, a first start after `start_by`, controller failure, wrong device received. | A new attempt, up to `max_infrastructure_retries`, default 2. A provider restart of the same attempt follows G9. |
-| `code-failure` | The step raised an exception, the trainer exited non-zero, setup or prechecks failed, or the code digest is wrong. | No automatic retry. `max_code_retries` defaults to 0. |
+| `code-failure` | The step raised an exception, the trainer exited non-zero, setup or prechecks failed, or a source file does not match its digest. | No automatic retry. `max_code_retries` defaults to 0. |
 | `timed-out` | Step work reached the stop time, or the second limit ended a hung wrapper. | No automatic retry. |
 | `replay-refused` | A provider restarted a step that is not replay-safe. | No automatic retry. |
 | `cancelled` | The user cancelled the run, or another step failed it. | No automatic retry. |
