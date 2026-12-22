@@ -58,7 +58,11 @@ const sidebars: SidebarsConfig = {
     {
       type: 'category',
       label: 'Design',
-      items: ['docs/design/guarantees', 'docs/design/compute-contract'],
+      items: [
+        'docs/design/guarantees',
+        'docs/design/compute-contract',
+        'docs/design/state-format',
+      ],
     },
     {
       type: 'category',

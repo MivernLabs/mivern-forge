@@ -148,7 +148,7 @@ can match files on a Volume to a run. It has one entry per declared output, with
 identity that downstream result keys need
 ([artifacts.py, lines 58 to 79](../../src/mivern_forge/pipeline/artifacts.py#L58-L79)) and each
 file's size and SHA-256. It also names the device that ran and carries a digest of its own
-content. The state and receipt format item in phase 0 owns the exact format.
+content. The [state and receipt format](state-format.md#receipt) lists every field.
 
 ### Where hashing happens
 

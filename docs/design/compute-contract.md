@@ -294,11 +294,12 @@ Forge is not running.
 
 Planned by the issue #10 defaults and by Q4. Field names and layout are Proposed. Forge's own
 records are rows in local state. The worker's records are files in the attempt directory, and
-each carries a digest of its own content (G14).
+each carries a digest of its own content (G14). The [state and receipt format](state-format.md)
+defines the tables and files.
 
 | Record | Where | Written by and when | Fields and purpose |
 | --- | --- | --- | --- |
-| Attempt | State | Forge, before submit. | `execution_key`, `run_id`, `step_name`, `result_key`, `provider`, `request_digest`, `file_location` with the Volume ID, `start_by`, `deadline`, `created_at`. |
+| Attempt | State | Forge, before submit. | `execution_key`, `run_id`, `step_name`, `result_key`, `adapter`, the whole request, the file location with the Volume ID, `start_by`, `deadline`, `created_at`. |
 | Provider IDs | State, on the attempt row | Forge, each one as soon as the provider returns it, before any wait (G6). | Modal app ID, then function call ID. SkyPilot launch request ID, then managed job ID. |
 | Start marker | A `modal.Dict` entry on Modal. Set in phase 3b on SkyPilot. | The wrapper, before step code. Only the first start adds it. | Generation ID, start time, function call ID, run ID, step name and result key. It detects a restart (G9), finds a Modal job (G7) and fixes the stop time (G11). |
 | Receipt | Attempt directory | The wrapper, last. | One entry per declared output with its artifact identity, sizes and SHA-256 digests, and the device that ran. Forge accepts the result from it (G1). |
