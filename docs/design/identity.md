@@ -141,8 +141,8 @@ For a step in an image, a module outside the user's own source is one of the ima
 digest covers it. The key is therefore the same whether or not the Forge machine has the package,
 and the step can take a saved result either way.
 
-An installed package with the same name as one of the user's modules is an exception. Forge looks for
-a module in the order of Python on the Forge machine, as for a local step. If the package comes
+An installed package with the same name as one of the user's modules is an exception. Forge looks
+for a module in the order of Python on the Forge machine, as for a local step. If the package comes
 first there, Forge neither counts nor sends the user's module, and the step uses the module of the
 image. The key then differs from the key on a machine without the package. A saved result still
 matches its key.
