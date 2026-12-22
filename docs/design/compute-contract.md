@@ -93,8 +93,8 @@ workspace and environment. On SkyPilot it needs the same API server.
 Planned by the authoring rule in issue #10. A step says what compute it needs. A separate profile
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
-profile. The step fields and Modal profile file are Done. Python planning accepts the profile through
-[`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L560) or
+profile. The step fields and Modal profile file are Done. Python planning accepts the profile
+through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L560) or
 [`compile_pipeline_spec`](../../src/mivern_forge/pipeline/planning.py#L219). The
 [profile loader](../../src/mivern_forge/compute/profile.py#L39) checks the YAML and rejects
 unknown fields. The SkyPilot profile and the `--profile` flag are Planned.
@@ -119,7 +119,7 @@ Two profiles, each in its own file:
 provider: modal
 volume: my-forge-files
 environment: main
-image: registry.example/train@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+image: ghcr.io/me/train@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 placement: {region: us-east}
 preemptible: true
 max_queue_time: 1h
@@ -129,11 +129,11 @@ max_queue_time: 1h
 # skypilot.yaml. Phase 3b adds the file location key (OQ-C3).
 provider: skypilot
 placement: {provider: aws, region: us-east-1}
-image: registry.example/train@sha256:...
+image: ghcr.io/me/train@sha256:...
 ```
 
-The planned command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing rule
-stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.md)).
+The planned command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing
+rule stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.md)).
 
 - `gpus` sets `gpus_per_node` in the request below. The other step fields keep the names in that
   table.
@@ -251,9 +251,9 @@ names.
   run on an H200", and `gpu=H100!` avoids that. Modal may also run an `A100` request on an 80 GB
   A100 ([Modal GPUs](https://modal.com/docs/guide/gpu)). The Modal adapter therefore requests
   `H100!` and the sized A100 names. Live allocation of the requested model is `unverified`.
-- Proposed. A fallback list must keep every Q3 setting. A list that keeps the count and changes the model,
-  such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two separate
-  requests.
+- Proposed. A fallback list must keep every Q3 setting. A list that keeps the count and changes
+  the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
+  separate requests.
 - Planned. The worker reads the device it received before it runs step code. A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
