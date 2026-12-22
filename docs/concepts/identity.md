@@ -44,7 +44,7 @@ Within a run, each step receives a `task_key` derived from its operation identit
 
 Renaming a callable step changes its `task_key`, because Forge synthesizes the operation name from the step name (`python.<digest>@1`).
 
-For a step with a compute request, the device type, GPU count, and precision are part of the result key, so a result from an `h100` is not reused on an `a100-80gb`. `cpu`, `memory`, `local_disk`, and `max_duration` are outside both the result key and the plan key, so you can change them and keep saved results, or raise a limit and resume the same run if the step has `replay_safe=True`. A step without `compute` keeps its existing key, and adding `compute` gives it a different key.
+For a step with a compute request, the device type, GPU count, and precision are part of the result key, so a result from an `h100` is not reused on an `a100-80gb`. `cpu`, `memory`, `local_disk`, and `max_duration` are outside both the result key and the plan key, so you can change them and keep saved results, raise a limit and resume the same run if the step has `replay_safe=True`, or approve one more attempt with `forge retry` or `Pipeline.retry`. A step without `compute` keeps its existing key, and adding `compute` gives it a different key.
 
 ## Callable code identity
 

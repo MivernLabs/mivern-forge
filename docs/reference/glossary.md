@@ -54,7 +54,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Reattach | Reconnecting to an existing run or owned hosted execution. Locally, Forge reuses owned outputs that verify, and can use the shared cache or replay a step when verification fails and policy allows. |
 | Receipt | Accepted terminal evidence for a hosted Modal phase. |
 | Recipe | Training hyperparameters and objective settings passed inside a `TrainingRequest`. |
-| Replay | Running a fresh attempt for a step whose earlier owned attempt did not produce verified outputs, permitted only when `replay_safe` is true. |
+| Replay | Running a fresh attempt for a step whose earlier owned attempt did not produce verified outputs. Automatic retries and `--resume` permit replay only when `replay_safe` is true; `forge retry` and `Pipeline.retry` approve one more attempt of a named step even when `replay_safe` is false. |
 | Resolver (`Resolve`) | Callable inside `DatasetBinding.fields` that inspects `DatasetDescription` and returns a role-to-column mapping. |
 | Resume | Explicit continuation (`resume=True` or `--resume`) of a `failed`, `cancelled`, or `cancelling` local run. |
 | Role | Consumer-facing semantic field name (such as `query` or `positive`) mapped to a physical column. |

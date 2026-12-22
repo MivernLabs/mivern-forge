@@ -53,7 +53,7 @@ Both fields accept any positive integer, and Forge has no upper cap. A lower val
 
 Forge checks limits once, after the step returns and before it writes to the store. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](../concepts/identity.md#plan-keys), which has two effects:
 
-- You can raise a limit and resume the failed run under the same run ID, if the step permits replay.
+- You can raise a limit and continue the failed run under the same run ID with `--resume` when the step permits replay, or with `forge retry` or `Pipeline.retry`.
 - Lowering a limit does not reject an artifact that an earlier run already published. Forge verifies and reuses it.
 
 Publication needs free disk space for a second copy of the output. Forge also reads the whole output again each time it verifies it.
@@ -107,9 +107,10 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 - `forge cancel` works on local runs only. Forge has no public `Pipeline.cancel()` method.
 - Forge looks for requests of other runs between steps, so a long step delays them.
 - For a step without a compute request, step code stops on cancellation only when it calls `current_task_context().check_cancelled()`. A step with a compute request and the processes it started end at once without help from step code.
-- A cancelled local `forge run` exits `3` and reports `"status": "cancelled"` on stdout.
-- Ctrl-C interrupts a local `forge run`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The run and its unfinished steps then show as `interrupted` in the run catalog. Python callers of `Pipeline.run()` receive `KeyboardInterrupt`.
+- A cancelled local `forge run` or `forge retry` exits `3` and reports `"status": "cancelled"` on stdout.
+- Ctrl-C interrupts a local `forge run` or `forge retry`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The run and its unfinished steps then show as `interrupted` in the run catalog. Python callers of `Pipeline.run()` and `Pipeline.retry()` receive `KeyboardInterrupt`.
 - In parallel local runs, Forge stops scheduling steps and ends active steps with a compute request along with their child processes. For active steps without a compute request, Forge signals them through `current_task_context().check_cancelled()` and waits for their worker threads to exit. An in-process step that blocks or ignores the interruption can delay exit, because Forge cannot forcibly stop in-process Python threads, and those steps must stop and reap any subprocesses they start.
 - A run also shows as `interrupted` when its controller was killed. In a workspace that is not converted yet, runs from Forge versions without `active-run` show the saved status.
 - Forge reads and hashes every result that a run already has when you resume it or attach to it again. The time grows with the size of the saved files.
-- On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.
+- Forge automatically starts a new attempt only for a step with a compute request and `replay_safe=True` after an infrastructure failure (the machine or a Forge helper process failed, not the step code). Each step gets at most 2 automatic attempts in one run, and this limit has no setting. Failures of the step code (including a step killed by a signal, such as out-of-memory), timeouts, and cancellations get no automatic attempt.
+- On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Use `forge retry` or `Pipeline.retry` to approve one more attempt of one step in a local run without changing the plan. `forge retry` and `Pipeline.retry` work for local runs only. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.

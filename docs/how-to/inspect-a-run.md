@@ -163,7 +163,7 @@ The command exits with status `1` and ends with an error of this form:
 ValueError: Unverified artifact at attempts/<attempt-id>/result: Artifact payload digest/size mismatch: value.json
 ```
 
-If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: Step summary: No verified output/checkpoint; operation does not permit replay`. Leave files under `artifacts/` unmodified. Start a run with a new `run_id` or a fresh workspace to regenerate the output and recover.
+If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: Step summary: No verified output/checkpoint; operation does not permit replay` (and the CLI prints a second line naming `forge retry`). Leave files under `artifacts/` unmodified. Run `forge retry` (or call `Pipeline.retry`) to repeat the step in the same run, or start a run with a new `run_id` or a fresh workspace to start over.
 
 ## Common errors
 

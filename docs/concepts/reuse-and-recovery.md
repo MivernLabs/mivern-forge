@@ -28,7 +28,7 @@ Forge does not mark a result when it cannot tell what happened to its files. Exa
 
 The workspace's own `artifacts/` folder is not such a store. If you delete it, its results are missing. If `artifacts` is a link to a folder that is gone, Forge treats it like an unmounted disk.
 
-A run can also hold a result that is not available. If the step permits replay, Forge runs it again or takes a result of another run. The old result stays valid until Forge accepts the new one. A step with `replay_safe=False` does not run again while the store is away, and the run fails. The same holds if the files of its result fail their check, also when that result came from another run.
+A run can also hold a result that is not available. If the step permits replay, Forge runs it again or takes a result of another run. The old result stays valid until Forge accepts the new one. A step with `replay_safe=False` does not run again while the store is away, and both `forge run` and `forge retry` fail until the store is available. If the files of its result fail their check in an available store, also when that result came from another run, `forge run` fails and `forge retry` can approve one more attempt.
 
 A plan can have a `cache="reuse"` step and a `cache="never"` step with the same registered operation and parameters. The `cache="reuse"` step then does not take results of other runs, because both steps can share one result inside the run.
 
@@ -51,7 +51,9 @@ A plain callable step can opt in with `replay_safe=True`. For adapter methods, F
 
 ## What happens on a failed step
 
-When a step fails on a local run, Forge records the run as `failed` in `control.sqlite` and propagates the exception.
+When a step with a compute request and `replay_safe=True` ends with an infrastructure failure (the machine or a Forge helper process failed, not the step code), Forge starts a new attempt automatically and records a `retrying` event in `forge logs`. Forge allows at most 2 automatic attempts for one step in one run, and this limit has no setting. A failure of the step code, a timeout, or a cancel gets no automatic attempt. A step killed by a signal, for example when it runs out of memory, counts as a failure of the step code.
+
+When a step still fails on a local run, Forge records the run as `failed` in `control.sqlite` and propagates the exception.
 
 If you run the same workspace and `run_id` again without `resume=True` or `--resume`, Forge refuses to continue and raises:
 
@@ -73,19 +75,21 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 Step <step>: No verified output/checkpoint; operation does not permit replay
 ```
 
-Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. To recover from a failed non-replay-safe step, use a new `run_id` in the same workspace. (If you also set `replay_safe=True` on a callable step, that changes the `plan_key`, which also requires a new `run_id`. Steps that already succeeded can still be reused.) Under the new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
+Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. On the CLI, Forge prints a second line naming the `forge retry` command for that step.
+
+To continue the same run when repeating the step is safe, run `forge retry RUN STEP` (or call `Pipeline.retry` in Python). That approves one more attempt of that step, keeps the results the run already holds, runs that step and the steps it needs first, and then continues with the remaining steps. Another step that needs approval stops the run afterward with its own message and needs its own `forge retry`. This also holds for a failed step whose input changed because you retried an earlier step. You can also start over with a new `run_id` in the same workspace. (Setting `replay_safe=True` on a callable step changes the `plan_key`, which requires a new `run_id`.) Under a new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
 
 If `replay_safe` is `True`, Forge can reuse a verified shared cache hit (when `cache="reuse"`) or create a fresh attempt.
 
 ## Interrupting a run with Ctrl-C
 
-Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and its unfinished steps stay `running` in `control.sqlite`. `forge status` shows them as `interrupted`, because no controller drives the run. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `Step <step>: No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
+Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and its unfinished steps stay `running` in `control.sqlite`. `forge status` shows them as `interrupted`, because no controller drives the run. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `Step <step>: No verified output/checkpoint; operation does not permit replay`. Run `forge retry RUN STEP` (or call `Pipeline.retry`) to continue the run when repeating that step is safe, or use a new `run_id` to start over.
 
-For a step with a compute request, Ctrl-C also ends the step and the processes it started without help from step code. If Forge was killed before it could clean up, the next `forge run` in that workspace ends leftover step processes first. A step that had finished before that keeps its result. A step that had failed for its own reason stays failed, and the run needs `--resume` to try it again. If Forge cannot tell whether a process belongs to the step, the attempt becomes `unknown`, its GPUs stay reserved, Forge prints the process IDs, and the run does not go on. If the step had finished but one of its output files is missing, the attempt becomes `unknown` too. The run goes on once you restore the file, and `forge cancel` still ends it. A process that leaves its process group, for example with `setsid`, escapes this cleanup.
+For a step with a compute request, Ctrl-C also ends the step and the processes it started without help from step code. If Forge was killed before it could clean up, the next `forge run` or `forge retry` in that workspace ends leftover step processes first. A step that had finished before that keeps its result. A step that had failed for its own reason stays failed, and the run needs `--resume` or `forge retry` to try it again. If Forge cannot tell whether a process belongs to the step, the attempt becomes `unknown`, its GPUs stay reserved, Forge prints the process IDs, and neither `forge run` nor `forge retry` goes on until the process stops. If the step had finished but one of its output files is missing, the attempt becomes `unknown` too. You can restore the file so the run goes on, approve another attempt with `forge retry RUN STEP` (Forge prompts on a terminal, requires `--yes` without a terminal, and raises `UnsettledStep` in Python unless `confirmed=True`), end the run with `forge cancel`, or start over with a new `run_id`. A process that leaves its process group, for example with `setsid`, escapes this cleanup.
 
 ## Reattaching to a completed run
 
-Reattaching to a `succeeded` local run does not require `resume=True` or `--resume`. Call `pipeline.run(workspace, run_id=...)` or `forge run` with the same workspace, `run_id`, and semantic plan. Forge checks every owned output on disk and reuses the outputs that verify. If verification fails (for example, after a payload file is corrupted or deleted), Forge can use the shared cache or replay the step when policy allows. Otherwise Forge rejects the reattach.
+Reattaching to a `succeeded` local run does not require `resume=True` or `--resume`. Call `pipeline.run(workspace, run_id=...)` or `forge run` with the same workspace, `run_id`, and semantic plan. Forge checks every owned output on disk and reuses the outputs that verify. If verification fails (for example, after a payload file is corrupted or deleted), Forge can use the shared cache or replay the step when policy allows. Otherwise Forge rejects the reattach, and you can approve one more attempt with `forge retry RUN STEP` or `Pipeline.retry`.
 
 ## Cancellation and current limits
 

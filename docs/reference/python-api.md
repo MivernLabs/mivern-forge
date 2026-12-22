@@ -130,6 +130,31 @@ Pipeline.run(
 
 Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Raises `ValueError` for invalid local run IDs, plan mismatches, missing resume state, disallowed replays, or `resume=True` on Modal. Operation failures propagate their original exception.
 
+#### `Pipeline.retry`
+
+```python
+Pipeline.retry(
+    step: Step | str,
+    workspace: str | Path = ".forge",
+    *,
+    executor: ExecutionAdapter | None = None,
+    run_id: str | None = None,
+    confirmed: bool = False,
+) -> PipelineResult
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `step` | `Step \| str` | Required | Step object or step name in the pipeline to approve for one more attempt. |
+| `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
+| `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Must resolve to `LocalExecutor`. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
+| `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
+| `confirmed` | `bool` | `False` | Confirms repeating a step that finished without usable output files. When `False`, Forge raises `UnsettledStep` instead of repeating that step. |
+
+Returns `PipelineResult`. Approves one more attempt of `step` in an existing local run, including when `replay_safe` is `False`, and resumes the remaining steps. Results that the run already holds stay accepted. Forge runs `step` and the steps it needs first. Another step that needs approval stops the run afterward with `ReplayRefused` (a `ValueError` subclass from `mivern_forge.pipeline.runner`) and needs its own `Pipeline.retry` call.
+
+Raises `UnsettledStep` (a `ValueError` subclass from `mivern_forge.pipeline.runner`) when an earlier attempt of `step` finished without usable files and `confirmed` is `False`. Restore the files, or call `Pipeline.retry` again with `confirmed=True` so Forge repeats the work and ignores the earlier attempt. Raises `ValueError` for a non-local executor, a missing workspace or run, a changed plan, an unknown step, a step that already has a verified result, a step that never started, an earlier process that can still be alive, or an unavailable artifact store. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Operation failures propagate their original exception.
+
 #### `Pipeline.to_document`
 
 ```python
