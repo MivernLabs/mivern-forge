@@ -42,7 +42,8 @@ package versions that changed. If provenance is missing, Forge reports that gap.
 `explain --json` returns the run ID and step status, the current and previous task
 keys, `parts`, `previous_parts`, `changed_parts`, and any available differences
 in `source_files`, `packages`, or `python`. The `decision` and `reason` fields
-describe what the saved execution records establish. Forge uses `null` for
+describe what the saved execution records establish. A step that ran and was then kept
+by `--resume` has the decision `ran`. Forge uses `null` for
 missing details or when there is no comparison run. An empty list of file or
 package changes means the recorded values match.
 
@@ -91,8 +92,8 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 
 The preview describes a new run with a fresh run ID. For each step it reports
 `status` as `reuses`, `runs` or `depends`, a `reason`, the `task_key` when Forge can
-compute it, and an `upstream` list of the steps that must run before Forge can
-compute that key. This field is outside the compiled plan, so it does not affect the plan key.
+compute it, and an `upstream` list of the producers whose outputs Forge does not
+know yet. This field is outside the compiled plan, so it does not affect the plan key.
 
 | Reason | Meaning |
 | --- | --- |
@@ -100,7 +101,7 @@ compute that key. This field is outside the compiled plan, so it does not affect
 | `cache_never` | The step has `cache: never`. |
 | `no_saved_result` | The workspace has no reusable result for the step's key. |
 | `invalid_result` | The saved result failed verification. |
-| `upstream_runs` | A step in `upstream` has to run first, so the status is `depends` and the key is unset. Forge reuses this step if those steps make the same outputs again and a saved result exists. |
+| `upstream_runs` | The steps in `upstream`, or steps before them, have to run first, so the status is `depends` and the key is unset. Forge reuses this step if their outputs come out the same and a saved result exists. |
 
 An ordering dependency alone does not prevent verification during planning. When
 the workspace has no saved state, no step shows `reuses`. Planning verifies
