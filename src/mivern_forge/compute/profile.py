@@ -28,6 +28,13 @@ class ModalProfile(ComputeRecord, extra="forbid"):
     preemptible: bool = True
     max_queue_time: Duration = 3600.0
 
+    @field_validator("environment")
+    @classmethod
+    def environment_name(cls, value: str | None) -> str | None:
+        if value is not None and value.lower().startswith("en-"):
+            raise ValueError("Write an environment name. Modal keeps the en- prefix for its IDs")
+        return value
+
     @field_validator("volume", "registry_secret")
     @classmethod
     def object_name(cls, value: str | None) -> str | None:
@@ -54,12 +61,11 @@ def load_profile(path: str | Path) -> ModalProfile:
             message = detail["msg"]
             if detail["type"] == "extra_forbidden":
                 message = "Remove this unknown field"
-            elif field == "image":
-                message = "Write a registry image pinned with @sha256: and 64 lowercase hex digits"
-            elif (
-                field in {"volume", "environment", "registry_secret"}
-                and detail["type"] != "value_error"
-            ):
+            elif detail["type"] == "string_pattern_mismatch":
                 message = "Write the Modal name using up to 64 letters, digits, dots, _ or -"
+                if field == "environment":
+                    message += ", with a letter or digit first"
+            elif detail["type"] == "value_error":
+                message = message.removeprefix("Value error, ")
             problems.append(f"  {field}: {message}")
         raise ValueError(f"{path}: invalid Modal profile\n" + "\n".join(problems)) from error

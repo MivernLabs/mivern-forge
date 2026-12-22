@@ -202,16 +202,18 @@ def _plan_compute(
             else check_modal_request(source.request, profile)
         )
         if check.request is None:
-            problems.extend(
-                f"  {name}  {'gpus' if field == 'gpus_per_node' else field}: {reason}"
-                for field, reason in check.reasons
-            )
+            for setting, reason in check.reasons:
+                # A setting of the profile is one problem, however many steps it stops.
+                step = "" if setting.startswith("profile.") else f"{name}  "
+                shown = "gpus" if setting == "gpus_per_node" else setting
+                problems.append(f"  {step}{shown}: {reason}")
         else:
             planned[name] = PlannedCompute(check.request, check, source.step, base_dir, target)
     if problems:
         label = "This machine" if profile is None else "Modal"
         raise ValueError(
-            f"{label} cannot meet the compute request of each step:\n" + "\n".join(problems)
+            f"{label} cannot meet the compute request of each step:\n"
+            + "\n".join(dict.fromkeys(problems))
         )
     return planned
 
@@ -288,8 +290,8 @@ def compile_pipeline_spec(
                     else None,
                 ),
             )
-            if compute.request.gpus_per_node and not operation.replay_safe:
-                notes = ("A Modal GPU preemption may end this step with replay-refused.",)
+            if compute.request.preemptible and not operation.replay_safe:
+                notes = ("A Modal preemption may end this step with replay-refused.",)
         needs = tuple(sorted(dependencies[name]))
         steps.append(PlannedStep(name, step, operation, bound, needs, compute=compute, notes=notes))
         snapshots[name] = {

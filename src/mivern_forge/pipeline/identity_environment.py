@@ -237,14 +237,18 @@ class SourceInventory:
             ),
         )
 
-    def image_environment(self, image: str, *, operation_sha256: str | None = None) -> str:
-        """Identify the pinned image and the Forge package sent with the step."""
+    @cached_property
+    def _forge_entry(self) -> list[str | None]:
         package = self._packages.get(_FORGE)
         if package is None:
             raise ValueError("Install mivern-forge before planning a step in an image")
+        return [package.name, package.version, _origin(package)]
+
+    def image_environment(self, image: str, *, operation_sha256: str | None = None) -> str:
+        """Identify the pinned image and the Forge package sent with the step."""
         parts: dict[str, object] = {
             "image": image.rsplit("@", 1)[1],
-            "forge": [package.name, package.version, _origin(package)],
+            "forge": self._forge_entry,
         }
         if operation_sha256 is not None:
             parts["operation"] = operation_sha256

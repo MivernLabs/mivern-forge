@@ -8,7 +8,7 @@ import sysconfig
 from collections.abc import Callable
 from functools import partial
 from importlib import import_module
-from importlib.machinery import ModuleSpec
+from importlib.machinery import EXTENSION_SUFFIXES, ModuleSpec
 from importlib.util import spec_from_file_location
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType
@@ -707,6 +707,48 @@ def test_identity_missing_imports(project: Path) -> None:
     before = trace().code_sha256
     write(project, {"trace_absent.py": "N = 1\n"})
     assert trace().code_sha256 != before
+
+
+@pytest.mark.parametrize("form", ["module", "extension"])
+def test_g4_controller_packages_do_not_change_a_step_in_an_image(project: Path, form: str) -> None:
+    own = project / "own"
+    write(
+        own,
+        {
+            "step.py": "def step():\n import trace_gpu\n import trace_own\n",
+            "trace_own.py": "import trace_gpu\ndef unused(x: trace_gpu.Tensor): pass\n",
+        },
+    )
+    site = project / "site"
+    site.mkdir()
+
+    def trace(*search: Path, image: bool = True) -> CodeTrace:
+        return trace_code(
+            step(own),
+            base_dir=own,
+            execution="image" if image else "new-process",
+            inventory=SourceInventory(own, search_path=[str(own), *map(str, search)]),
+        )
+
+    absent = trace()
+    assert absent.reusable
+    assert not trace(image=False).reusable
+    installed = {
+        "module": "trace_gpu.py",
+        "extension": f"trace_gpu{EXTENSION_SUFFIXES[0]}",
+    }[form]
+    distribution(site, "trace_gpu", "1", record=f"{installed},,\n")
+    present = trace(site)
+    assert present.reusable
+    assert present.code_sha256 == absent.code_sha256
+
+    # The user's own file decides, also next to an installed module of the same name.
+    write(own, {"trace_gpu.py": "N = 1\n"})
+    first = trace(site)
+    assert first.reusable
+    assert first.code_sha256 == trace().code_sha256 != absent.code_sha256
+    write(own, {"trace_gpu.py": "N = 2\n"})
+    assert trace(site).code_sha256 != first.code_sha256
 
 
 def test_identity_dynamic_code_process_warning(project: Path) -> None:

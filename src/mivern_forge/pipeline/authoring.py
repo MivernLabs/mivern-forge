@@ -165,7 +165,7 @@ def _call_operation(
     base_dir: Path,
     inventory: SourceInventory,
     *,
-    check_local_packages: bool = True,
+    in_image: bool = False,
 ) -> Operation:
     function = step.operation
     if isinstance(function, Operation):
@@ -197,13 +197,17 @@ def _call_operation(
     traced = step._traced or function
     listed = tuple(step.code_dependencies)
 
+    # The process that runs a step with a compute request loads the files again.
+    execution: Literal["in-process", "new-process", "image"] = (
+        "in-process" if step.compute is None else "image" if in_image else "new-process"
+    )
+
     def trace() -> CodeTrace:
         return trace_code(
             traced,
             base_dir=base_dir,
             code_dependencies=listed,
-            # The process that runs a step with a compute request loads the files again.
-            execution="in-process" if step.compute is None else "new-process",
+            execution=execution,
             inventory=inventory,
         )
 
@@ -219,7 +223,7 @@ def _call_operation(
         packages = (*packages, "pandas", "pyarrow")
     if result_kind == "table" or "table" in input_kinds.values():
         packages = (*packages, "pyarrow")
-    if check_local_packages:
+    if not in_image:
         inventory.require(("mivern-forge", *packages))
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
@@ -511,15 +515,11 @@ class Pipeline:
                                 break
                         else:
                             raise ValueError("Callable input requires a supported value codec")
-                    check_local_packages = step.compute is None or (
-                        step.compute.image is None and profile is None
+                    in_image = step.compute is not None and (
+                        step.compute.image is not None or profile is not None
                     )
                     operation = _call_operation(
-                        step,
-                        kinds,
-                        self.base_dir,
-                        inventory,
-                        check_local_packages=check_local_packages,
+                        step, kinds, self.base_dir, inventory, in_image=in_image
                     )
                     registry.register(operation)
                 operations[step] = operation
