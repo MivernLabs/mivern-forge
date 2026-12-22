@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import shlex
+import signal
 import subprocess
 import sys
 import textwrap
@@ -11,6 +14,7 @@ import pytest
 import yaml
 
 from mivern_forge.config import load_pipeline
+from mivern_forge.pipeline.state import StateStore
 
 
 def _write_pipeline(tmp_path: Path, **updates: object) -> Path:
@@ -407,7 +411,148 @@ def test_cli_plan_run_and_error_have_machine_readable_stdout(tmp_path: Path) -> 
         text=True,
         check=False,
     )
-    assert process.returncode != 0
+    assert process.returncode == 1
     assert process.stdout == ""
     assert "forge:" in process.stderr
     assert "Traceback" not in process.stderr
+
+
+@pytest.mark.parametrize(
+    ("concurrency", "run_id", "replay_safe", "cancel"),
+    [
+        pytest.param(1, None, True, False, id="serial-default-id"),
+        pytest.param(2, "named", False, False, id="parallel-replay-refused"),
+        pytest.param(2, "named", True, False, id="parallel-replay-safe"),
+        pytest.param(1, "named", True, True, id="cancelled"),
+    ],
+)
+def test_cli_stops_a_running_pipeline(
+    tmp_path: Path, concurrency: int, run_id: str | None, replay_safe: bool, cancel: bool
+) -> None:
+    (tmp_path / "operations.py").write_text(
+        textwrap.dedent(
+            """\
+            import os
+            from mivern_forge.adapters.base import current_task_context
+
+            def prepare() -> int:
+                return 4
+
+            def wait_for_stop(value: int, name: str) -> int:
+                ready = os.environ.get("FORGE_TEST_READY_FD")
+                if ready is not None:
+                    try:
+                        os.write(int(ready), b"r")
+                        while True:
+                            current_task_context().check_cancelled()
+                    finally:
+                        print(f"Cleaned up {name}", flush=True)
+                return value + 1
+            """
+        ),
+        encoding="utf-8",
+    )
+    workers = [f"worker{i}" for i in range(concurrency)]
+    path = _write_pipeline(
+        tmp_path,
+        executor={"type": "local", "concurrency": concurrency},
+        steps={
+            "prepare": {"operation": {"python": "./operations.py:prepare"}},
+            **{
+                worker: {
+                    "operation": {"python": "./operations.py:wait_for_stop"},
+                    "inputs": {"value": "step://prepare/result", "name": worker},
+                    "replay_safe": replay_safe,
+                }
+                for worker in workers
+            },
+        },
+    ).rename(tmp_path / "pipeline's file.yaml")
+    workspace = tmp_path / "run workspace"
+    command = [
+        sys.executable,
+        "-m",
+        "mivern_forge",
+        "run",
+        path.name,
+        "--workspace",
+        workspace.name,
+    ]
+    if run_id is not None:
+        command.extend(["--run-id", run_id])
+    actual_run_id = run_id or load_pipeline(path).plan(workspace).default_run_id
+    state = StateStore(workspace)
+    read_fd, write_fd = os.pipe()
+    try:
+        with subprocess.Popen(
+            command,
+            cwd=tmp_path,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            pass_fds=(write_fd,),
+            env=dict(os.environ, FORGE_TEST_READY_FD=str(write_fd)),
+        ) as process:
+            try:
+                for _ in workers:
+                    assert select.select([read_fd], [], [], 10)[0], "Step did not signal readiness"
+                    assert os.read(read_fd, 1) == b"r"
+                if cancel:
+                    state.cancel(actual_run_id)
+                else:
+                    process.send_signal(signal.SIGINT)
+                stdout, stderr = process.communicate(timeout=10)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate(timeout=10)
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+    assert "Traceback" not in stderr
+    assert all(f"Cleaned up {name}" in stderr for name in workers)
+    assert state.task(actual_run_id, "prepare")["status"] == "succeeded"
+    if cancel:
+        assert process.returncode == 3, stderr
+        assert len(stdout.splitlines()) == 1
+        result = json.loads(stdout)
+        assert result["run_id"] == actual_run_id
+        assert result["status"] == "cancelled"
+        assert set(result["outputs"]) == {"prepare"}
+        assert state.status(actual_run_id)["status"] == "cancelled"
+        return
+
+    assert process.returncode == 130, stderr
+    assert stdout == ""
+    assert state.status(actual_run_id)["status"] == "running"
+    assert all(state.task(actual_run_id, name)["status"] == "running" for name in workers)
+    assert f"Run {actual_run_id} interrupted" in stderr
+    resume_line = next(line for line in stderr.splitlines() if line.startswith("forge run "))
+    resume_command = shlex.split(resume_line)
+    assert resume_command == [
+        "forge",
+        "run",
+        str(path),
+        "--workspace",
+        str(workspace),
+        "--run-id",
+        actual_run_id,
+        "--resume",
+    ]
+    result_process = subprocess.run(
+        [sys.executable, "-m", "mivern_forge", *resume_command[1:]],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    if replay_safe:
+        assert "refuse to replay" not in stderr
+        assert result_process.returncode == 0, result_process.stderr
+        assert json.loads(result_process.stdout)["status"] == "succeeded"
+    else:
+        assert "refuse to replay" in stderr
+        assert all(name in stderr for name in workers)
+        assert result_process.returncode == 1
+        assert "operation does not permit replay" in result_process.stderr

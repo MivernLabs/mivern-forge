@@ -154,16 +154,18 @@ printf 'interrupt\n' > ready.txt
 forge run retry.yaml --workspace interrupt-runs --run-id first
 ```
 
-The fixture sends `SIGINT` to itself during `double`. The CLI has no `cancel` command. In serial local execution, the process stops on `SIGINT` and prints a traceback ending in `KeyboardInterrupt` on stderr, and the shell reports exit status `130`. Both the run and the `double` task remain in status `running` in `interrupt-runs/control.sqlite`.
+The fixture sends `SIGINT` to itself during `double`. The command exits `130` without a traceback. It prints `forge: Run first interrupted. To resume:` and a command with absolute paths on stderr. The run and the `double` task remain `running` in `interrupt-runs/control.sqlite`.
 
-Replace `ready.txt` with `ready` and run the same command without `--resume`:
+Replace `ready.txt` with `ready` and paste the resume command Forge printed. From the example directory, the following command does the same thing:
 
 ```bash
 printf 'ready\n' > ready.txt
-forge run retry.yaml --workspace interrupt-runs --run-id first
+forge run retry.yaml --workspace interrupt-runs --run-id first --resume
 ```
 
 Forge replays the replay-safe `double` step, writes `Doubling input` on stderr, and writes `12` to `interrupt-runs/artifacts/<path>/payload/value.json`.
+
+If an interrupted step is not replay-safe, Forge names it in the interruption message and warns that resume will refuse to replay it without verified outputs or a checkpoint. Use a new run ID when starting over is safe.
 
 ## Common errors
 

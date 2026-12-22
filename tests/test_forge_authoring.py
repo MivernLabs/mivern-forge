@@ -73,6 +73,18 @@ def test_plain_functions_values_needs_and_result_access(tmp_path: Path) -> None:
         _ = result[report].value
 
 
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_python_run_propagates_keyboard_interrupt(tmp_path: Path, concurrency: int) -> None:
+    def stop() -> int:
+        raise KeyboardInterrupt("stop from Python")
+
+    pipeline = Pipeline("interrupt", [Step("stop", stop)], base_dir=tmp_path)
+    with pytest.raises(KeyboardInterrupt) as raised:
+        pipeline.run(tmp_path / "runs", executor=LocalExecutor(concurrency=concurrency))
+    assert type(raised.value) is KeyboardInterrupt
+    assert raised.value.args == ("stop from Python",)
+
+
 def test_planning_has_no_filesystem_side_effects(tmp_path: Path) -> None:
     workspace = tmp_path / "not-created"
     pipeline = Pipeline("numbers", [Step("one", add, {"left": 1})])

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import uuid
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Lock
 from typing import Any
@@ -31,6 +33,13 @@ from mivern_forge.pipeline.verification import StepCompletion, verify_task_outpu
 
 class PipelineCancelled(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class LocalRunInterruption:
+    workspace: Path
+    run_id: str
+    non_replay_safe_steps: tuple[str, ...] | None
 
 
 class LocalRunner:
@@ -359,6 +368,21 @@ class LocalRunner:
                             )
                         )
                 self._check_cancelled(run_id, check_cancelled)
+            except KeyboardInterrupt as interrupt:
+                non_replay_safe = {
+                    step.name for step in plan.steps if not step.operation.replay_safe
+                }
+                try:
+                    blocked = tuple(
+                        task["name"]
+                        for task in self.state.status(run_id)["tasks"]
+                        if task["status"] == "running" and task["name"] in non_replay_safe
+                    )
+                except (OSError, ValueError, sqlite3.Error):
+                    blocked = None
+                # Keep the original KeyboardInterrupt for Python callers and leave state intact.
+                vars(interrupt)["forge_run"] = LocalRunInterruption(self.workspace, run_id, blocked)
+                raise
             except PipelineCancelled:
                 self.state.set_run_status(run_id, "cancelled")
                 self.state.event(run_id, None, "cancelled")
@@ -387,12 +411,19 @@ class LocalRunner:
         pending = list(plan.steps)
         active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
 
-        def check_worker_cancelled() -> None:
-            if stop.is_set():
-                raise PipelineCancelled("Another pipeline task stopped the run")
+        def check_external_cancelled() -> None:
             if check_cancelled is not None:
                 with cancellation_lock:
                     check_cancelled()
+
+        def check_worker_cancelled() -> None:
+            if stop.is_set():
+                with failure_lock:
+                    if isinstance(failure, KeyboardInterrupt):
+                        # Leave this attempt running so the reader can show it as interrupted.
+                        raise KeyboardInterrupt
+                raise PipelineCancelled("Another pipeline task stopped the run")
+            check_external_cancelled()
 
         def log_message(message: str) -> None:
             if log is not None:
@@ -432,13 +463,13 @@ class LocalRunner:
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
             try:
                 while pending or active:
-                    self._check_cancelled(run_id, check_worker_cancelled)
+                    self._check_cancelled(run_id, check_external_cancelled)
                     for step in tuple(pending):
                         if len(active) >= self.concurrency or stop.is_set():
                             break
                         if not all(name in outputs for name in step.dependencies):
                             continue
-                        self._check_cancelled(run_id, check_worker_cancelled)
+                        self._check_cancelled(run_id, check_external_cancelled)
                         active[executor.submit(execute, step, inputs_for(step))] = step
                         pending.remove(step)
 
@@ -465,7 +496,10 @@ class LocalRunner:
                             )
                         outputs[step.name] = verified
             except BaseException as error:
-                stop.set()
+                with failure_lock:
+                    if isinstance(error, KeyboardInterrupt):
+                        failure = error
+                    stop.set()
                 for future in active:
                     future.cancel()
                 # Executor shutdown joins all workers before _run_plan records a

@@ -50,7 +50,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resu
 | `--workspace WORKSPACE` | Option | `.forge` | Workspace directory for local state, locks, work directories, and artifacts (or local Modal controller state). |
 | `--allow-modal` | Boolean flag | Off | Authorizes hosted execution for the exact built-in Modal profile, declaration, run ID, and future deadline. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
 | `--run-id RUN_ID` | Option | Omitted | Logical run ID within the workspace. Locally, omitting it uses the plan's default run ID (`run-<first 24 hex chars of plan_key>`). On built-in Modal, omitting it derives the ID from the declaration (without `deadline`) and the worker `profile.paths.base_dir`, while passing `--run-id custom` selects its own hosted job. |
-| `--resume` | Boolean flag | Off | Explicitly permits resuming a `failed`, `cancelled`, or `cancelling` local run. Rejected on Modal. |
+| `--resume` | Boolean flag | Off | Explicitly resumes a local run after failure, cancellation, or interruption. Rejected on Modal. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
 ### Run JSON output and artifact paths
@@ -81,11 +81,13 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Help succeeded, `forge plan` succeeded, `forge run` succeeded (`"status": "succeeded"`), or a local `forge run` stopped on cancellation (`"status": "cancelled"`). |
+| `0` | Help, `forge plan`, or `forge run` succeeded. A successful run reports `"status": "succeeded"`. |
 | `1` | Caught errors (`OSError`, `ValueError`, `RuntimeError`) or unhandled ordinary exceptions during loading, planning, validation, execution, resume, Modal authorization, or result serialization. |
 | `2` | CLI usage error (such as a missing subcommand or missing `pipeline` path). |
+| `3` | A local run stopped on cancellation. Stdout still contains one JSON line with `"status": "cancelled"`. |
+| `130` | Ctrl-C interrupted `forge run`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
 
-A cancelled local run exits `0` with valid JSON on stdout and `"status": "cancelled"`. Callers and scripts must inspect the `status` field instead of checking the exit code alone.
+If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
 
 When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including terminal hosted Modal failures), it prints `forge: <error>` to stderr, prints nothing to stdout, and exits `1`. Unhandled ordinary exceptions (such as `TypeError` from missing callable arguments) print a Python traceback to stderr, print nothing to stdout, and exit `1`.
 
