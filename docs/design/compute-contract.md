@@ -545,17 +545,20 @@ This section is Done on a fake backend
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py, lines 59 to 78](../../src/mivern_forge/compute/remote_worker.py#L59-L78)).
+([remote_worker.py, lines 58 to 77](../../src/mivern_forge/compute/remote_worker.py#L58-L77)).
 The wrapper follows the steps of
 [G9](guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 
-1. It checks the GPUs, the SHA-256 of each sent file, and that no file of an input is missing.
+1. It checks the GPUs and the SHA-256 of each sent file.
 2. It starts the step in its own process group with the code of the local wrapper. That process
    checks the module names and the digest of each input before it loads step code. It checks the
-   inputs again after the step.
-3. It uploads the output files with the log, and then the receipt alone. It reads the receipt back.
-   It tries the receipt or the outcome up to three times and the output files once, so an adapter
-   has to try an upload again after a short failure of the provider.
+   inputs again after the step. A missing or unreadable input is an `infrastructure-failure`, and a
+   changed one is `input-corrupt`.
+3. It uploads the output files, then the log, then the receipt alone. It tries the output files and
+   the receipt or outcome up to three times each. After an upload without an answer, it compares the
+   files that were saved with its own and uploads only the others. A log that it cannot save fails
+   nothing.
+4. It reads the receipt back.
 
 A start that cannot confirm its receipt ends with an error and writes no outcome, because the
 receipt can be there. If the provider interrupts the wrapper before that, the wrapper tries to save
