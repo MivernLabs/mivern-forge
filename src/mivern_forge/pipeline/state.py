@@ -27,6 +27,8 @@ IDENTITY_VERSION = 2
 
 # The adapter of an attempt that ran in the Forge process itself.
 IN_PROCESS = "in-process"
+# Why an attempt that is not the first one or a resume exists.
+AttemptCause = Literal["automatic", "approved"]
 
 FINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
@@ -221,6 +223,10 @@ class SavedInput:
     result_id: int | None
 
 
+class PlanChanged(ValueError):
+    """The plan of a run differs from the plan that it started with."""
+
+
 def _add_event(
     db: sqlite3.Connection,
     run_id: str,
@@ -362,7 +368,7 @@ class StateStore:
                 if old["identity_version"] < IDENTITY_VERSION:
                     if has_callable_steps(json.loads(old["plan_json"])):
                         raise ValueError(self._older_keys(run_id, old))
-                raise ValueError(
+                raise PlanChanged(
                     "Run ID already belongs to a different semantic plan; use a new run ID"
                 )
             if old is not None:
@@ -626,6 +632,24 @@ class StateStore:
             started=bool(results or attempts),
         )
 
+    def attempted(self, run_id: str, step: str) -> bool:
+        """Say whether the step ever started in the run, or took a result."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT EXISTS (SELECT 1 FROM attempts WHERE run_id=:run AND step=:step) "
+                "OR EXISTS (SELECT 1 FROM results WHERE run_id=:run AND step=:step)",
+                {"run": run_id, "step": step},
+            ).fetchone()
+        return bool(row[0])
+
+    def automatic_attempts(self, run_id: str, step: str) -> int:
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT COUNT(*) FROM attempts WHERE run_id=? AND step=? AND cause='automatic'",
+                (run_id, step),
+            ).fetchone()
+        return int(row[0])
+
     def start_attempt(
         self,
         run_id: str,
@@ -637,8 +661,20 @@ class StateStore:
         store_identity: str,
         adapter: str = IN_PROCESS,
         request: Mapping[str, JsonValue] | None = None,
+        cause: AttemptCause | None = None,
     ) -> None:
+        """Save a new attempt. Without a cause it is the first one, or a resume.
+
+        An approved attempt replaces an earlier one whose end Forge could not settle. A late
+        receipt of that one then has no effect.
+        """
         with self.connection(write=True) as db:
+            if cause == "approved":
+                db.execute(
+                    "UPDATE attempts SET status='failed',updated_at=? WHERE run_id=? AND step=? "
+                    "AND status='unknown' AND ended_at IS NOT NULL",
+                    (now(), run_id, step),
+                )
             db.execute(
                 "INSERT OR IGNORE INTO locations (kind,identity_json) VALUES ('local',?)",
                 (store_identity,),
@@ -660,14 +696,16 @@ class StateStore:
                 "INSERT INTO attempts (attempt_id,run_id,step,task_key,status,created_at,"
                 "updated_at,cause,inputs_json,adapter,location_id,request_json) "
                 "VALUES (:attempt,:run,:step,:key,'running',:now,:now,"
-                "CASE WHEN EXISTS (SELECT 1 FROM attempts WHERE run_id=:run AND step=:step) "
-                "THEN 'resume' ELSE 'first' END,:inputs,:adapter,:location,:request)",
+                "COALESCE(:cause, CASE WHEN EXISTS "
+                "(SELECT 1 FROM attempts WHERE run_id=:run AND step=:step) "
+                "THEN 'resume' ELSE 'first' END),:inputs,:adapter,:location,:request)",
                 {
                     "attempt": attempt_id,
                     "run": run_id,
                     "step": step,
                     "key": task_key,
                     "now": started_at,
+                    "cause": cause,
                     "inputs": json.dumps(saved_inputs, sort_keys=True),
                     "location": location_id,
                     "adapter": adapter,

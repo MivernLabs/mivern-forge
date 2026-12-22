@@ -448,10 +448,14 @@ def test_resume_refuses_unsafe_replay(example: Callable[[str], Path]) -> None:
     )
     (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
     blocked = run(folder, *command, "--run-id", "first", "--resume", expected_exit=1)
-    assert (
-        blocked.stderr
-        == "forge: Step double: No verified output/checkpoint; operation does not permit replay\n"
+    retry = "forge retry first double --workspace blocked-runs"
+    assert blocked.stderr == (
+        "forge: Step double: No verified output/checkpoint; operation does not permit replay\n"
+        f"forge: If it is safe to run the step again, approve one more attempt with: {retry}\n"
     )
+    retried = run(folder, *FORGE, *retry.split()[1:])
+    assert retried.stderr.splitlines() == ["Doubling input"]
+    assert json_output(folder, "blocked-runs", retried.stdout, "double") == 12
     new_run = run(folder, *command, "--run-id", "second")
     assert new_run.stderr.splitlines() == ["Preparing input", "Doubling input"]
     assert json_output(folder, "blocked-runs", new_run.stdout, "double") == 12
@@ -592,6 +596,8 @@ show_result(result)
         assert reattached.stdout == ""
         assert reattached.stderr == (
             "forge: Step summary: No verified output/checkpoint; operation does not permit replay\n"
+            "forge: If it is safe to run the step again, approve one more attempt with: "
+            f"forge retry first summary --workspace {workspace}\n"
         )
         new_run = run(folder, *command, "second")
         assert json_output(folder, workspace, new_run.stdout, "summary") == {"rows": 3}

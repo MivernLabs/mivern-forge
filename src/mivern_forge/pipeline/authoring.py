@@ -44,7 +44,7 @@ from mivern_forge.pipeline.planning import (
     StepSpec,
     compile_pipeline_spec,
 )
-from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.runner import LocalRunner, StepRetry
 from mivern_forge.pipeline.state import IDENTITY_VERSION
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
@@ -561,6 +561,39 @@ class Pipeline:
         run_id: str | None = None,
         resume: bool = False,
     ) -> PipelineResult:
+        selected = self._select_executor(executor)
+        return selected.run(self, workspace=workspace, run_id=run_id, resume=resume)
+
+    def retry(
+        self,
+        step: Step | str,
+        workspace: str | Path = ".forge",
+        *,
+        executor: ExecutionAdapter | None = None,
+        run_id: str | None = None,
+        confirmed: bool = False,
+    ) -> PipelineResult:
+        """Approve one more attempt of a step in a local run, and resume the run.
+
+        The step can be one that is not replay-safe. Results that the run has stay accepted.
+        UnsettledStep means that the step finished, but Forge cannot use its files. Restore the
+        files, or pass ``confirmed=True`` to repeat the work.
+        """
+        from mivern_forge.adapters.execution import LocalExecutor
+
+        selected = self._select_executor(executor)
+        if not isinstance(selected, LocalExecutor):
+            raise ValueError("Only a local run can retry a step")
+        name = step.name if isinstance(step, Step) else step
+        return self._run_local(
+            workspace,
+            concurrency=selected.concurrency,
+            run_id=run_id,
+            resume=True,
+            retry=StepRetry(name, confirmed),
+        )
+
+    def _select_executor(self, executor: ExecutionAdapter | None) -> ExecutionAdapter:
         from mivern_forge.adapters.execution import LocalExecutor
 
         step = _LOADING_STEP.get()
@@ -569,11 +602,16 @@ class Pipeline:
                 f"The file of step {step} runs a pipeline while a new process loads it. Put that "
                 'call under if __name__ == "__main__":'
             )
-        selected = executor or self.executor or LocalExecutor()
-        return selected.run(self, workspace=workspace, run_id=run_id, resume=resume)
+        return executor or self.executor or LocalExecutor()
 
     def _run_local(
-        self, workspace: str | Path, *, concurrency: int, run_id: str | None, resume: bool
+        self,
+        workspace: str | Path,
+        *,
+        concurrency: int,
+        run_id: str | None,
+        resume: bool,
+        retry: StepRetry | None = None,
     ) -> PipelineResult:
         from mivern_forge.pipeline.provenance import collect_provenance
 
@@ -600,6 +638,7 @@ class Pipeline:
             run_id=run_id,
             resume=resume,
             on_step_completed=completed.append,
+            retry=retry,
         )
         # A reused result can be in another store than the one this run writes to. The status comes
         # from before the run let go of the workspace, so it names the store of these outputs.
