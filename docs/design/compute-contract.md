@@ -70,7 +70,8 @@ owns the graph and the state. The adapter owns one provider.
 
 Every operation is bounded by a timeout and reports `unknown` when the provider does not answer.
 No operation submits work on its own. Before any of them is used to judge an attempt, Forge
-applies the order of checks in the guarantees, so an accepted result or a whole receipt wins.
+applies the order of checks in the guarantees. An accepted result, or a receipt that Forge can
+accept, wins.
 
 The adapter also reads and writes one file location for its provider. OQ-C3 decides the SkyPilot
 calls.
@@ -271,10 +272,13 @@ The second limit matters only when the wrapper itself hangs. The two providers d
 
 - On Modal the function timeout is fixed at submit. A wrapper that hangs after a restart can let
   the trainer run for up to `max_duration` plus the margin, counted from that restart. Forge
-  accepts this and adds no watchdog (the hung-wrapper rule in issue #10).
+  accepts this and adds no watchdog (the hung-wrapper rule in issue #10). Modal's own overshoot of
+  a few seconds comes on top.
 - On SkyPilot, `timeout` signals only the wrapper and its own group, so the trainer's group can
   survive it. The job then ends, and SkyPilot releases the machine. That this stops the trainer is
-  `unverified`. Phase 3b must show it in a live test, or make the shell kill the trainer's group.
+  `unverified`. A phase 3b live test must show, with Forge off, that the wrapper and the trainer
+  are both gone by the stop time plus the margin. If they are not, the shell must kill the
+  trainer's group itself.
 
 Forge limits step work, not every provider charge. These can still bill after the deadline while
 Forge is not running.
@@ -356,12 +360,13 @@ Planned by the issue #10 defaults and G10.
 
 Planned by the issue #10 defaults, which separate infrastructure and code failures. The other
 classes and the defaults are Proposed. Forge reads the outcome only after the order of checks
-finds no receipt. Any automatic new attempt also needs a replay-safe step (G8). An attempt that
-ended with neither a receipt nor an outcome is classed as follows.
+finds no receipt that it can accept. Any automatic new attempt also needs a replay-safe step (G8).
+The first rule that applies gives the class.
 
-- A SkyPilot status that the status table ties to a class keeps that class.
 - If Forge cancelled the job at its deadline, or the provider reports a timeout, it is `timed-out`.
 - If the user cancelled the job, or Forge cancelled it because the run failed, it is `cancelled`.
+- If there is an outcome record, the newest one gives the class.
+- A SkyPilot status that the status table ties to a class keeps that class.
 - If the provider no longer holds the call's result, the step is `unknown`.
 - If the provider reports success, the step is `unknown` (see the order of checks).
 - SkyPilot reports no timeouts. There, it is `timed-out` if its stop time had passed when Forge
