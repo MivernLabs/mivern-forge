@@ -80,7 +80,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 315 to 335](../../src/mivern_forge/pipeline/runner.py#L315-L335)). Forge marks
+([runner.py, lines 318 to 338](../../src/mivern_forge/pipeline/runner.py#L318-L338)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -88,7 +88,7 @@ cancel cannot turn its run into a success.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 761](../../src/mivern_forge/pipeline/runner.py#L761)).
+([runner.py, line 763](../../src/mivern_forge/pipeline/runner.py#L763)).
 
 | Column | Meaning |
 | --- | --- |
@@ -153,7 +153,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 276 to 281](../../src/mivern_forge/pipeline/runner.py#L276-L281)). Each local store
+([runner.py, lines 279 to 284](../../src/mivern_forge/pipeline/runner.py#L279-L284)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -216,7 +216,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 531 to 541](../../src/mivern_forge/pipeline/state.py#L531-L541)).
+  ([state.py, lines 533 to 543](../../src/mivern_forge/pipeline/state.py#L533-L543)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
