@@ -9,6 +9,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeVar
 
+from mivern_forge.compute.images import image_digest
 from mivern_forge.compute.records import (
     AttemptIdentity,
     ComputeRequest,
@@ -147,7 +148,7 @@ def verify_receipt(
         (request.gpus_per_node and request.device_type is None)
         or receipt.device != expected_device
         or receipt.code_sha256 != producer.code_sha256
-        or receipt.image != request.image
+        or receipt.image != (None if request.image is None else image_digest(request.image))
     ):
         return ReceiptAcceptance("receipt-invalid", 5, reason="Code, image or device differs")
 

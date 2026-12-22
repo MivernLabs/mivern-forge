@@ -29,7 +29,8 @@ from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes, digest
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.planning import PlannedStep, compile_pipeline_spec
 
-IMAGE = "sha256:" + "a" * 64
+DIGEST = "sha256:" + "a" * 64
+IMAGE = f"registry.example/trainer@{DIGEST}"
 _STEPS = """
 import json
 import os
@@ -327,7 +328,7 @@ def test_step_on_a_worker(project: Project) -> None:
     folder = f"attempts/{launch.attempt.execution_key}/gen-{receipt.generation}"
     log = project.files.read(f"{folder}/log.txt")
     assert log is not None and b"step output" in log
-    assert (receipt.image, receipt.code_sha256) == (IMAGE, launch.producer.code_sha256)
+    assert (receipt.image, receipt.code_sha256) == (DIGEST, launch.producer.code_sha256)
     assert receipt.forge_version == version("mivern-forge") and receipt.untraced_files == ()
 
     second = project.launch(
@@ -713,6 +714,9 @@ def test_receipt_checks(project: Project) -> None:
     assert check_body(outputs={}) == ("receipt-invalid", 3)
     assert check_body(outputs={"result": output | {"manifest": manifest}}) == ("receipt-invalid", 4)
     assert check_body(image="sha256:" + "b" * 64) == ("receipt-invalid", 5)
+    request = launch.request.model_copy(update={"image": f"mirror.example/copy@{DIGEST}"})
+    mirror = replace(launch, compute=replace(launch.compute, request=request))
+    assert project.accept(mirror, attempt).state == "accepted"
     record.write_bytes(whole[:-1])
     assert check() == ("not-written", 1)
     record.write_bytes(whole)

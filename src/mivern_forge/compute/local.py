@@ -22,6 +22,7 @@ from typing import IO, BinaryIO
 from pydantic import Field
 
 from mivern_forge.compute.acceptance import local_file_size, verify_receipt
+from mivern_forge.compute.images import image_digest
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.records import (
     AttemptIdentity,
@@ -426,10 +427,11 @@ def collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> R
             ),
             manifest=manifest,
         )
+    image = launch.request.image
     receipt = Receipt(
         **fields.model_dump(),
         code_sha256=launch.producer.code_sha256,
-        image=launch.request.image,
+        image=None if image is None else image_digest(image),
         outputs=outputs,
         untraced_files=_read_report(launch).untraced_files,
     )

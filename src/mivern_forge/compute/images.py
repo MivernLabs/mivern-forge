@@ -13,3 +13,8 @@ def _pinned(image: str) -> str:
 
 
 PinnedImage = Annotated[str, AfterValidator(_pinned)]
+
+
+def image_digest(image: str) -> str:
+    """Return what identifies a pinned image. A mirror has another name for the same image."""
+    return image.rpartition("@")[2]

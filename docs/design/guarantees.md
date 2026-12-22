@@ -343,7 +343,7 @@ Planned by the code and image rule. The transfer mechanism is Proposed.
 
 The environment identity of a local callable step covers Python and every package installed where
 planning runs
-([identity_environment.py, lines 236 to 245](../../src/mivern_forge/pipeline/identity_environment.py#L236-L245)).
+([identity_environment.py, lines 237 to 246](../../src/mivern_forge/pipeline/identity_environment.py#L237-L246)).
 [Environment](identity.md#environment) says what takes its place for a step in an image.
 
 ### G5. Deduplication without leases

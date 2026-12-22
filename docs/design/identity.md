@@ -233,8 +233,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 501 to
-  531](../../src/mivern_forge/pipeline/identity_code.py#L501-L531)). The code digest took the place
+  ([identity_code.py, lines 503 to
+  533](../../src/mivern_forge/pipeline/identity_code.py#L503-L533)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
@@ -350,7 +350,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 `image`, the `sha256:…` digest from the selected image reference, and `forge`, the Forge entry
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
-the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L247),
+the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L255),
 [planning.py](../../src/mivern_forge/pipeline/planning.py#L284))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror

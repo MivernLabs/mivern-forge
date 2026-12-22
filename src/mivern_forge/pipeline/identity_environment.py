@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+from mivern_forge.compute.images import image_digest
 from mivern_forge.pipeline.artifacts import digest
 
 if TYPE_CHECKING:
@@ -254,7 +255,7 @@ class SourceInventory:
     def image_environment(self, image: str, *, operation_sha256: str | None = None) -> str:
         """Identify the pinned image and the Forge package sent with the step."""
         parts: dict[str, object] = {
-            "image": image.rsplit("@", 1)[1],
+            "image": image_digest(image),
             "forge": self._forge_entry,
         }
         if operation_sha256 is not None:
