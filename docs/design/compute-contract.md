@@ -52,7 +52,7 @@ This section is Done.
   ([_modal_contracts.py, lines 51 to 56](../../src/mivern_forge/execution/_modal_contracts.py#L51-L56),
   [_modal_sdk.py, line 205](../../src/mivern_forge/execution/_modal_sdk.py#L205)).
 - The worker image must be a digest-pinned registry reference
-  ([images.py, line 7](../../src/mivern_forge/compute/images.py#L15)).
+  ([images.py, line 15](../../src/mivern_forge/compute/images.py#L15)).
 - A search of `src/` and `pyproject.toml` for `skypilot` finds nothing, so Forge has no SkyPilot
   code or dependency today.
 

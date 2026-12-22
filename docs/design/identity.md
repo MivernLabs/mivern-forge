@@ -141,6 +141,12 @@ For a step in an image, a module outside the user's own source is one of the ima
 digest covers it. The key is therefore the same whether or not the Forge machine has the package,
 and the step can take a saved result either way.
 
+An installed package with the same name as one of the user's modules is an exception. Forge looks for
+a module in the order of Python on the Forge machine, as for a local step. If the package comes
+first there, Forge neither counts nor sends the user's module, and the step uses the module of the
+image. The key then differs from the key on a machine without the package. A saved result still
+matches its key.
+
 A Python file is the user's own source in these two cases.
 
 - It is outside the standard library and outside every installed package.
@@ -227,8 +233,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 564 to
-  575](../../src/mivern_forge/pipeline/identity_code.py#L564-L575)). The code digest took the place
+  ([identity_code.py, lines 501 to
+  531](../../src/mivern_forge/pipeline/identity_code.py#L501-L531)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
