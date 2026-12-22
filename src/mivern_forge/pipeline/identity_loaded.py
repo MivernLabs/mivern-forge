@@ -32,7 +32,10 @@ def _process(pid: int) -> _Process:
         fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
         # The boot time in /proc/stat has whole seconds only.
         boot = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-        started = boot + int(fields[19]) * 10**9 // os.sysconf("SC_CLK_TCK")
+        # Linux rounds the start down to a clock tick, often 10 ms. Take the end of the tick, so
+        # that a file saved just before the start is not newer. Python needs longer than a tick to
+        # start, so it cannot have loaded a file that changed within it.
+        started = boot + (int(fields[19]) + 1) * 10**9 // os.sysconf("SC_CLK_TCK")
         return _Process(int(fields[1]), started, (process / "cmdline").read_bytes())
     if sys.platform == "darwin":
         # ps prints whole seconds only, so read struct proc_bsdinfo from sys/proc_info.h.
@@ -54,7 +57,7 @@ def _process(pid: int) -> _Process:
 
 @lru_cache(maxsize=1)
 def process_started_ns() -> int | None:
-    """Return a lower bound for the start time of the original Python process."""
+    """Return the start time of the original Python process."""
     try:
         process = _process(_IMPORT_PID)
     except (OSError, ValueError, IndexError):
