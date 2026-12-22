@@ -8,7 +8,7 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -24,6 +24,18 @@ from mivern_forge.pipeline.artifacts import (
     file_digest,
     relative_path,
 )
+
+
+def failure_reason(error: BaseException) -> Literal["corrupt", "missing", "unreadable"]:
+    """Say why an artifact did not verify. ``unreadable`` proves nothing about its files."""
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, (FileNotFoundError, NotADirectoryError)):
+            return "missing"
+        if isinstance(cause, OSError):
+            return "unreadable"
+        cause = cause.__cause__
+    return "corrupt"
 
 
 class PublicationLimits(Record):
@@ -151,6 +163,8 @@ class FileArtifactStore:
     def _payload(root: Path, path: str) -> Path:
         relative_path(path)
         target = root / path
+        if not os.path.lexists(target):
+            raise ValueError(f"Invalid artifact payload: {path}") from FileNotFoundError(target)
         if (
             target.is_symlink()
             or not target.is_file()
@@ -160,6 +174,16 @@ class FileArtifactStore:
         return target
 
     def read(self, ref: ArtifactRef) -> tuple[Path, ArtifactManifest]:
+        """Verify the digests and the contract of an artifact."""
+        payload_root, manifest = self.verify(ref)
+        try:
+            self.contracts.validate(payload_root, manifest)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Unverified artifact at {ref.path}: {error}") from error
+        return payload_root, manifest
+
+    def verify(self, ref: ArtifactRef) -> tuple[Path, ArtifactManifest]:
+        """Verify the digests only. This also works for a contract that is not registered."""
         self._reload()
         directory = self._directory(ref.path)
         manifest_path = directory / "artifact.json"
@@ -177,7 +201,6 @@ class FileArtifactStore:
                 target = self._payload(payload_root, item.path)
                 if file_digest(target) != (item.sha256, item.size_bytes):
                     raise ValueError(f"Artifact payload digest/size mismatch: {item.path}")
-            self.contracts.validate(payload_root, manifest)
             return payload_root, manifest
         except (OSError, ValueError) as error:
             raise ValueError(f"Unverified artifact at {ref.path}: {error}") from error

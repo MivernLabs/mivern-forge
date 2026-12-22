@@ -234,7 +234,8 @@ def test_parallel_missing_letters_argument(example: Callable[[str], Path]) -> No
 def assert_prepared_sentences(workspace: Path) -> None:
     with closing(sqlite3.connect(workspace / "control.sqlite")) as database:
         prepared_task = database.execute(
-            "SELECT status, outputs_json FROM tasks WHERE name='counts.dataset.prepare.0'"
+            "SELECT status, outputs_json FROM tasks JOIN results USING (result_id) "
+            "WHERE name='counts.dataset.prepare.0'"
         ).fetchone()
     assert prepared_task is not None
     status, outputs = prepared_task

@@ -39,7 +39,8 @@ A run is one logical execution of a compiled plan inside a workspace, identified
 
 Inside a local workspace, Forge creates these top-level locations:
 
-- `control.sqlite` stores runs, tasks, attempts, shared cache entries, and events.
+- `control.sqlite` stores runs, tasks, attempts, accepted results, and events.
+- `control.v1.sqlite` is a copy of the state from before an upgrade. It exists only in a workspace that an older Forge made. See [Upgrade a workspace](#upgrade-a-workspace).
 - `controller.lock` holds a nonblocking exclusive POSIX file lock so only one local controller manages the workspace at a time.
 - `active-run` names the run that a controller drives. The controller keeps it locked, so `forge status` can tell a live run from an interrupted one.
 - `code-snapshots/<tree>-<sha256>.tar` stores the tracked files of the Git repository that a run started from. See [What Forge records about a run](#what-forge-records-about-a-run).
@@ -47,6 +48,10 @@ Inside a local workspace, Forge creates these top-level locations:
 - `artifacts/attempts/<attempt-id>/<port>/` stores each verified output's `artifact.json` manifest and `payload/` directory.
 
 Each step inside a run maps to a task record keyed by its semantic task key. If Forge executes the step, it creates a new attempt with a unique attempt ID and a private work directory.
+
+When an attempt finishes, Forge verifies its files and accepts them as the step's result in one database transaction. A run accepts one valid result per task key. Two registered-operation steps with the same task key in one run execute once and share that result, also with `cache="never"`.
+
+If a runner uses an artifact store outside the workspace, the result records the full path of that store. A later run finds the files there, whichever store it writes to.
 
 ## What Forge records about a run
 
@@ -63,6 +68,14 @@ The record is for you to read. It does not change plan keys, step reuse or resul
 
 Forge does not delete archives. You can delete `code-snapshots/` when you no longer need the code of old runs.
 
+## Upgrade a workspace
+
+The first `forge run`, `forge cancel` or `Pipeline.run()` of a newer Forge converts a workspace that an older Forge made. It copies the old state to `control.v1.sqlite`, converts the state in one transaction, and prints one line on stderr that names the copy. If the conversion stops halfway, the old state stays in place and the next command tries again. Artifact files and keys do not change.
+
+The line also lists the unfinished runs with Python function steps. These cannot go on in the newer Forge. Start a new run, or finish them with the older Forge on the copy.
+
+An older Forge refuses a converted workspace. To go back, replace `control.sqlite` with the copy. The copy has no run from after the upgrade. `forge runs`, `forge show`, `forge status` and `forge logs` read both formats and never convert a workspace.
+
 ## Run states
 
 A local run moves through explicit states in `control.sqlite`:
@@ -73,10 +86,17 @@ A local run moves through explicit states in `control.sqlite`:
 | `running` | Execution is in progress. |
 | `cancelling` | A cancellation request is recorded and Forge is waiting for a cooperative check. |
 | `succeeded` | Every step produced verified outputs. |
-| `cancelled` | Forge observed a cancellation request before completion. Earlier verified step outputs can remain recorded. |
+| `cancelled` | Forge observed a cancellation request before every step had a result. Earlier results stay accepted. |
 | `failed` | A step raised an unhandled exception, or Forge stopped the run on a replay refusal or validation error. |
 
-Forge has no public API to request local cancellation. Step code that calls `current_task_context().check_cancelled()` stops at those checks when a cancellation is recorded.
+`forge status` can also show two states that Forge works out when it reads a run:
+
+| State | Meaning |
+| --- | --- |
+| `interrupted` | The run is not finished, and no controller drives it. |
+| `invalid` | The run or step finished, but a later check found its saved files changed or missing. |
+
+`forge cancel RUN` requests a cancellation. Step code that calls `current_task_context().check_cancelled()` stops at those checks. See [Cancellation](reuse-and-recovery.md#cancellation-and-current-limits).
 
 ## Related pages
 

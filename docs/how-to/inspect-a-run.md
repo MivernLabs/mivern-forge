@@ -87,8 +87,8 @@ forge logs first --workspace cli-runs --step summary
 ```
 
 `forge runs` lists the most recently registered runs first. `forge status`
-displays `interrupted` if the controller stopped while the run was still active.
-Runs created by an older Forge show their saved status. To inspect the same state
+displays `interrupted` if the controller stopped while the run was still active,
+and `invalid` if a later check found changed or missing files. To inspect the same state
 from Python, open the workspace by path.
 
 ```python

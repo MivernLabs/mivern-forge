@@ -12,10 +12,12 @@ from select import select
 
 import pytest
 from forge_number_fixture import FIXTURES, Baseline
+from forge_state_fixture import VERSION_1_RUNS, version_1_workspace
 from pydantic import ValidationError
 
 from mivern_forge import Pipeline, Step, Workspace
 from mivern_forge.pipeline.state import StateStore
+from mivern_forge.pipeline.state_schema import prepare_state
 
 _PROJECT = Path(__file__).resolve().parents[1]
 
@@ -76,9 +78,16 @@ with controller_lock(Path(sys.argv[1])):
 """
 
 
-def test_read_interface_versions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 2])
+def test_read_interface_versions(tmp_path: Path, version: int) -> None:
     baseline = _historical_state(tmp_path)
     control = tmp_path / "control.sqlite"
+    if version == 2:
+        prepare_state(control)
+        (tmp_path / "control.v1.sqlite").unlink()
+        # A rollback does not restore the content of unused pages. Leave none.
+        with closing(sqlite3.connect(control)) as db:
+            db.execute("VACUUM")
     original = control.read_bytes()
     workspace = Workspace(tmp_path)
     (summary,) = workspace.runs()
@@ -87,7 +96,7 @@ def test_read_interface_versions(tmp_path: Path) -> None:
         None,
         "succeeded",
     )
-    assert summary.identity_version is None
+    assert summary.identity_version == (None if version == 1 else 1)
     with pytest.raises(ValidationError, match="frozen"):
         summary.__setattr__("status", "failed")
 
@@ -102,7 +111,7 @@ def test_read_interface_versions(tmp_path: Path) -> None:
     assert attempt.attempt_id == step.attempt_id
     assert attempt.request is None
     assert step.result is not None
-    assert step.result.result_id is None
+    assert step.result.result_id == (None if version == 1 else 1)
     reused = workspace.reusable(baseline.task_key)
     assert reused is not None
     assert reused.outputs == step.result.outputs
@@ -233,11 +242,13 @@ def test_interrupted_run_is_visible(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert [run.run_id for run in workspace.runs(limit=1, pipeline="example")] == ["live"]
     assert [run.run_id for run in workspace.runs(before="live")] == ["stopped"]
 
-    with _paused_process(_OLD_CONTROLLER, *args) as process:
-        assert (path / "active-run").read_text() == "live"
+    path = version_1_workspace(tmp_path / "version-1")
+    (path / "active-run").write_text("interrupted")
+    workspace = Workspace(path)
+    with _paused_process(_OLD_CONTROLLER, str(path)) as process:
         assert workspace.run("legacy").status == "running"
         assert workspace.run("legacy").steps["pause"].status == "running"
-        assert workspace.run("stopped").status == "interrupted"
+        assert workspace.run("interrupted").status == "interrupted"
         _finish(process)
     assert workspace.run("legacy").status == "succeeded"
 
@@ -256,17 +267,27 @@ def test_active_run_marker_rejects_a_symlink(tmp_path: Path) -> None:
 
 
 def test_version_1_accepts_new_tables(tmp_path: Path) -> None:
-    baseline = _historical_state(tmp_path)
-    before = Workspace(tmp_path).run(baseline.run_id)
-    Pipeline("registered", [Step("value", _value)], base_dir=_PROJECT).run(tmp_path, run_id="new")
-    with _paused_process(_OLD_CONTROLLER, str(tmp_path)) as process:
+    path = version_1_workspace(tmp_path / "version-1")
+    before = Workspace(path).run("executed")
+    with _paused_process(_OLD_CONTROLLER, str(path)) as process:
         _finish(process)
-    workspace = Workspace(tmp_path)
-    assert workspace.run(baseline.run_id) == before
-    assert [record.run_id for record in workspace.runs()] == ["legacy", "new", baseline.run_id]
-    assert workspace.run("new").pipeline == "registered"
+    workspace = Workspace(path)
+    assert workspace.run("executed") == before
+    assert [run.run_id for run in workspace.runs()] == ["legacy", *reversed(VERSION_1_RUNS)]
+    assert workspace.run("executed").pipeline == "numbers"
     assert workspace.run("legacy").pipeline is None
 
+    prepare_state(path / "control.sqlite")
+    refused = subprocess.run(
+        [sys.executable, "-c", _OLD_CONTROLLER, str(path)], capture_output=True, text=True
+    )
+    assert refused.returncode == 1
+    assert refused.stderr.endswith("AssertionError\n")
+
+
+def test_run_details_and_filters(tmp_path: Path) -> None:
+    Pipeline("registered", [Step("value", _value)], base_dir=_PROJECT).run(tmp_path, run_id="new")
+    workspace = Workspace(tmp_path)
     state = StateStore(tmp_path)
     state.register(
         "details",

@@ -5,14 +5,22 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote
 
 from pydantic import JsonValue
+
+from mivern_forge.pipeline.state_schema import STATE_VERSION, prepare_state
+
+# The identity scheme that makes the plan key and the result keys of a new run.
+IDENTITY_VERSION = 1
+
+FINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
 
 def now() -> str:
@@ -67,9 +75,137 @@ def active_run_id(workspace: Path) -> str | None:
     return None
 
 
+def state_version(db: sqlite3.Connection) -> int:
+    return int(db.execute("PRAGMA user_version").fetchone()[0])
+
+
+def reusable_rows(db: sqlite3.Connection, task_key: str) -> Iterator[sqlite3.Row]:
+    """Read the results that a run may take from other runs, newest first."""
+    yield from db.execute(
+        "SELECT results.*, identity_json FROM results JOIN locations USING (location_id) "
+        "WHERE task_key=? AND reusable=1 AND invalid_at IS NULL ORDER BY result_id DESC",
+        (task_key,),
+    )
+
+
 def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
-    row = db.execute("SELECT outputs_json FROM cache WHERE task_key=?", (task_key,)).fetchone()
-    return str(row[0]) if row else None
+    if state_version(db) == 1:
+        row = db.execute("SELECT outputs_json FROM cache WHERE task_key=?", (task_key,)).fetchone()
+    else:
+        row = next(reusable_rows(db, task_key), None)
+    return str(row["outputs_json"]) if row else None
+
+
+def _task_rows(db: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
+    """Read the steps of a run. A result with an invalid mark reads as no result."""
+    if state_version(db) == 1:
+        query = """
+            SELECT run_id, name, task_key, status, attempt_id, outputs_json,
+                   NULL AS result_id, NULL AS location_id, NULL AS identity_json
+            FROM tasks WHERE run_id=? ORDER BY name
+        """
+    else:
+        query = """
+            SELECT tasks.run_id, name, tasks.task_key, status, tasks.attempt_id, outputs_json,
+                   results.result_id, location_id, identity_json
+            FROM tasks
+            LEFT JOIN results ON results.result_id = tasks.result_id AND invalid_at IS NULL
+            LEFT JOIN locations USING (location_id)
+            WHERE tasks.run_id=? ORDER BY name
+        """
+    return [dict(row) for row in db.execute(query, (run_id,))]
+
+
+@dataclass(frozen=True)
+class SavedResult:
+    """A result without an invalid mark. ``identity`` is empty if its store is not known."""
+
+    result_id: int
+    step: str | None
+    migrated: bool
+    identity: str | None
+    outputs: dict[str, Any]
+
+
+def _saved_result(row: sqlite3.Row) -> SavedResult:
+    return SavedResult(
+        result_id=row["result_id"],
+        step=row["step"],
+        migrated=bool(row["migrated"]),
+        identity=row["identity_json"],
+        outputs=json.loads(row["outputs_json"]),
+    )
+
+
+@dataclass(frozen=True)
+class SavedAttempt:
+    attempt_id: str
+    step: str
+    identity: str | None
+    has_result: bool
+
+
+@dataclass(frozen=True)
+class SavedInput:
+    """Where an input comes from. An external input has no result and no location of its own."""
+
+    artifact: dict[str, Any]
+    location_id: int | None
+    result_id: int | None
+
+
+def _add_event(
+    db: sqlite3.Connection,
+    run_id: str,
+    step: str | None,
+    event: str,
+    detail: str = "",
+    attempt_id: str | None = None,
+) -> None:
+    db.execute(
+        "INSERT INTO events (run_id,step,event,detail,created_at,attempt_id) VALUES (?,?,?,?,?,?)",
+        (run_id, step, event, detail, now(), attempt_id),
+    )
+
+
+def _end_attempts(db: sqlite3.Connection, run_id: str, status: str) -> None:
+    """End what a stopped Forge process left running. Its steps ended with that process."""
+    db.execute(
+        "UPDATE attempts SET status=:status, updated_at=:now, ended_at=:now, "
+        "error=COALESCE(error, 'The Forge process stopped before the step finished') "
+        "WHERE run_id=:run AND status='running'",
+        {"status": status, "now": now(), "run": run_id},
+    )
+    db.execute(
+        "UPDATE tasks SET status=? WHERE run_id=? AND status='running'",
+        (status, run_id),
+    )
+
+
+def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: int) -> None:
+    """Point the step at its result. The attempt is empty if another step or run made it."""
+    db.execute(
+        """
+        UPDATE tasks SET status='succeeded', result_id=:result,
+            task_key=(SELECT task_key FROM results WHERE result_id=:result),
+            attempt_id=(SELECT attempts.attempt_id FROM results JOIN attempts USING (attempt_id)
+                        WHERE result_id=:result AND attempts.run_id=:run AND attempts.step=:step)
+        WHERE run_id=:run AND name=:step
+        """,
+        {"result": result_id, "run": run_id, "step": step},
+    )
+    made_by = db.execute(
+        "SELECT attempt_id FROM results WHERE result_id=?", (result_id,)
+    ).fetchone()[0]
+    _succeed_attempt(db, made_by)
+
+
+def _succeed_attempt(db: sqlite3.Connection, attempt_id: str | None) -> None:
+    db.execute(
+        "UPDATE attempts SET status='succeeded', updated_at=:now, "
+        "ended_at=COALESCE(ended_at, :now) WHERE attempt_id=:attempt AND status!='succeeded'",
+        {"now": now(), "attempt": attempt_id},
+    )
 
 
 class StateStore:
@@ -77,66 +213,42 @@ class StateStore:
         self.workspace = Path(workspace).resolve()
         self.path = self.workspace / "control.sqlite"
 
+    def _open(self, mode: str) -> sqlite3.Connection:
+        if not self.path.is_file():
+            raise ValueError("No local pipeline state exists in this workspace")
+        uri = f"file:{quote(str(self.path))}?mode={mode}"
+        # Without an isolation level, only the statements of this class start a transaction.
+        db = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        return db
+
     @contextmanager
     def connection(
         self, *, write: bool = False, snapshot: bool = False
     ) -> Iterator[sqlite3.Connection]:
-        if not self.path.is_file():
-            raise ValueError("No local pipeline state exists in this workspace")
-        uri = f"file:{quote(str(self.path))}?mode={'rw' if write else 'ro'}"
-        db = sqlite3.connect(uri, uri=True, timeout=5)
-        db.row_factory = sqlite3.Row
-        try:
-            if snapshot:
+        """Read version 1 or 2, or change version 2 in one transaction."""
+        with closing(self._open("rw" if write else "ro")) as db:
+            if write:
+                db.execute("PRAGMA foreign_keys=ON")
+                # Take the write lock before the first read. A cancel request can then not
+                # arrive between a read and the change that depends on it.
+                db.execute("BEGIN IMMEDIATE")
+            elif snapshot:
                 db.execute("BEGIN")
-            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+            if state_version(db) not in ({STATE_VERSION} if write else {1, STATE_VERSION}):
                 raise ValueError("Unsupported pipeline state version")
             with db:
                 yield db
-        finally:
-            db.close()
+
+    def recover_journal(self) -> None:
+        """Let SQLite roll back what a killed process left. The caller holds the workspace lock."""
+        with closing(self._open("rw")) as db:
+            db.execute("SELECT 1 FROM runs LIMIT 1").fetchone()
 
     def initialize(self) -> None:
+        """Create the state or convert it from version 1. The caller holds the workspace lock."""
         self.workspace.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db:
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in {0, 1}:
-                raise ValueError("Unsupported pipeline state version")
-            if (
-                version == 0
-                and db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchone()
-            ):
-                raise ValueError("Refusing an unrelated SQLite database")
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS runs (
-                    run_id TEXT PRIMARY KEY, plan_key TEXT NOT NULL, plan_json TEXT NOT NULL,
-                    status TEXT NOT NULL, cancel_requested INTEGER NOT NULL DEFAULT 0,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS tasks (
-                    run_id TEXT NOT NULL, name TEXT NOT NULL, task_key TEXT,
-                    status TEXT NOT NULL, attempt_id TEXT, outputs_json TEXT,
-                    PRIMARY KEY (run_id, name)
-                );
-                CREATE TABLE IF NOT EXISTS attempts (
-                    attempt_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, step TEXT NOT NULL,
-                    task_key TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
-                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS cache (
-                    task_key TEXT PRIMARY KEY, outputs_json TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS events (
-                    sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
-                    step TEXT, event TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS run_details (
-                    run_id TEXT PRIMARY KEY, pipeline TEXT NOT NULL,
-                    source_json TEXT NOT NULL, details_json TEXT NOT NULL,
-                    FOREIGN KEY (run_id) REFERENCES runs (run_id)
-                );
-                PRAGMA user_version=1;
-            """)
+        prepare_state(self.path)
 
     def register(
         self,
@@ -155,9 +267,18 @@ class StateStore:
                 raise ValueError(
                     "Run ID already belongs to a different semantic plan; use a new run ID"
                 )
+            created_at = now()
             db.execute(
-                "INSERT OR IGNORE INTO runs VALUES (?, ?, ?, 'pending', 0, ?)",
-                (run_id, plan_key, json.dumps(plan, sort_keys=True), now()),
+                "INSERT OR IGNORE INTO runs (run_id,plan_key,plan_json,status,updated_at,"
+                "created_at,identity_version) VALUES (?,?,?,'pending',?,?,?)",
+                (
+                    run_id,
+                    plan_key,
+                    json.dumps(plan, sort_keys=True),
+                    created_at,
+                    created_at,
+                    IDENTITY_VERSION,
+                ),
             )
             db.execute(
                 "INSERT OR IGNORE INTO run_details (run_id,pipeline,source_json,details_json) "
@@ -180,43 +301,94 @@ class StateStore:
         return row is not None
 
     def status(self, run_id: str) -> dict[str, Any]:
-        with self.connection() as db:
+        with self.connection(snapshot=True) as db:
             run = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
             if run is None:
                 raise ValueError(f"Unknown pipeline run: {run_id}")
-            tasks = [
-                dict(row)
-                for row in db.execute("SELECT * FROM tasks WHERE run_id=? ORDER BY name", (run_id,))
-            ]
-        for row in tasks:
-            row["outputs"] = json.loads(row.pop("outputs_json") or "{}")
+            rows = _task_rows(db, run_id)
+        tasks = [
+            {key: row[key] for key in ("run_id", "name", "task_key", "status", "attempt_id")}
+            | {"outputs": json.loads(row["outputs_json"] or "{}")}
+            for row in rows
+        ]
         return {key: run[key] for key in ("run_id", "plan_key", "status", "cancel_requested")} | {
             "tasks": tasks
         }
 
     def task(self, run_id: str, name: str) -> dict[str, Any]:
-        with self.connection() as db:
-            row = db.execute(
-                "SELECT * FROM tasks WHERE run_id=? AND name=?", (run_id, name)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"Unknown pipeline task: {name}")
-            return dict(row)
+        with self.connection(snapshot=True) as db:
+            for row in _task_rows(db, run_id):
+                if row["name"] == name:
+                    return row
+        raise ValueError(f"Unknown pipeline task: {name}")
 
-    def set_run_status(self, run_id: str, status: str, *, clear_cancel: bool = False) -> None:
+    def begin_run(self, run_id: str) -> None:
+        """Start or continue a run. A request that arrived after its last end has no effect."""
         with self.connection(write=True) as db:
+            _end_attempts(db, run_id, "failed")
             db.execute(
-                "UPDATE runs SET status=?, updated_at=?, cancel_requested="
-                "CASE WHEN ? THEN 0 ELSE cancel_requested END WHERE run_id=?",
-                (status, now(), clear_cancel, run_id),
+                "UPDATE runs SET status='running', updated_at=?, cancel_requested="
+                f"CASE WHEN status IN {FINAL_STATUSES} THEN 0 ELSE cancel_requested END "
+                "WHERE run_id=?",
+                (now(), run_id),
             )
 
-    def event(self, run_id: str, step: str | None, event: str, detail: str = "") -> None:
+    def mark_cancelling(self, run_id: str) -> None:
         with self.connection(write=True) as db:
             db.execute(
-                "INSERT INTO events(run_id,step,event,detail,created_at) VALUES (?,?,?,?,?)",
-                (run_id, step, event, detail, now()),
+                "UPDATE runs SET status='cancelling', updated_at=? "
+                "WHERE run_id=? AND status='running'",
+                (now(), run_id),
             )
+
+    def finish_run(
+        self,
+        run_id: str,
+        *,
+        cancelled: bool = False,
+        error: str | None = None,
+        unchecked: Collection[int] = (),
+    ) -> str:
+        """Set and return the final status. ``unchecked`` names results that Forge could not check.
+
+        An invalid result means that its step is not complete, even if the run already used it.
+        """
+        with self.connection(write=True) as db:
+            results = db.execute(
+                "SELECT results.result_id FROM tasks LEFT JOIN results "
+                "ON results.result_id = tasks.result_id AND invalid_at IS NULL "
+                "WHERE tasks.run_id=?",
+                (run_id,),
+            ).fetchall()
+            complete = all(row[0] is not None and row[0] not in unchecked for row in results)
+            requested = db.execute(
+                "SELECT cancel_requested FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()[0]
+            if complete and error is None:
+                status = "succeeded"
+                db.execute("UPDATE tasks SET status='succeeded' WHERE run_id=?", (run_id,))
+            elif not complete and (cancelled or requested):
+                status = "cancelled"
+            else:
+                status = "failed"
+            _end_attempts(db, run_id, "cancelled" if status == "cancelled" else "failed")
+            db.execute(
+                "UPDATE runs SET status=?, updated_at=? WHERE run_id=?", (status, now(), run_id)
+            )
+            _add_event(db, run_id, None, status, error or "")
+            return status
+
+    def event(
+        self,
+        run_id: str,
+        step: str | None,
+        event: str,
+        detail: str = "",
+        *,
+        attempt_id: str | None = None,
+    ) -> None:
+        with self.connection(write=True) as db:
+            _add_event(db, run_id, step, event, detail, attempt_id)
 
     def logs(self, run_id: str, limit: int = 100) -> list[dict[str, Any]]:
         self.status(run_id)
@@ -225,23 +397,24 @@ class StateStore:
         with self.connection() as db:
             rows = list(
                 db.execute(
-                    "SELECT * FROM events WHERE run_id=? ORDER BY sequence DESC LIMIT ?",
+                    "SELECT sequence, run_id, step, event, detail, created_at FROM events "
+                    "WHERE run_id=? ORDER BY sequence DESC LIMIT ?",
                     (run_id, limit),
                 )
             )
         return [dict(row) for row in reversed(rows)]
 
-    def cancel(self, run_id: str) -> dict[str, Any]:
+    def cancel(self, run_id: str) -> None:
+        """Request a cancel. The process that holds the workspace lock acts on it."""
         self.status(run_id)
         with self.connection(write=True) as db:
-            db.execute(
-                "UPDATE runs SET cancel_requested=1, status="
-                "CASE WHEN status='running' THEN 'cancelling' ELSE 'cancelled' END, updated_at=? "
-                "WHERE run_id=? AND status!='succeeded'",
+            requested = db.execute(
+                "UPDATE runs SET cancel_requested=1, updated_at=? WHERE run_id=? "
+                f"AND cancel_requested=0 AND status NOT IN {FINAL_STATUSES}",
                 (now(), run_id),
             )
-        self.event(run_id, None, "cancel-requested")
-        return self.status(run_id)
+            if requested.rowcount:
+                _add_event(db, run_id, None, "cancel-requested")
 
     def cancelled(self, run_id: str) -> bool:
         with self.connection() as db:
@@ -251,63 +424,236 @@ class StateStore:
                 ).fetchone()[0]
             )
 
+    def pending_cancels(self) -> list[str]:
+        """List the unfinished runs with a cancel request."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT run_id FROM runs WHERE cancel_requested=1 "
+                f"AND status NOT IN {FINAL_STATUSES} ORDER BY rowid"
+            )
+            return [row[0] for row in rows]
+
     def cached(self, task_key: str) -> dict[str, Any] | None:
         with self.connection() as db:
             outputs = cached_outputs(db, task_key)
             return json.loads(outputs) if outputs is not None else None
 
-    def invalidate(self, task_key: str) -> None:
-        with self.connection(write=True) as db:
-            db.execute("DELETE FROM cache WHERE task_key=?", (task_key,))
+    def reusable_results(self, task_key: str) -> list[SavedResult]:
+        with self.connection() as db:
+            return [_saved_result(row) for row in reusable_rows(db, task_key)]
 
-    def start_attempt(self, run_id: str, name: str, task_key: str, attempt_id: str) -> None:
-        with self.connection(write=True) as db:
-            db.execute(
-                "INSERT INTO attempts VALUES (?,?,?,?,'running',NULL,?,?)",
-                (attempt_id, run_id, name, task_key, now(), now()),
+    def held_results(self, run_id: str) -> list[SavedResult]:
+        """Read each valid result that a step of the run points at."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT results.*, identity_json FROM results JOIN locations USING (location_id) "
+                "WHERE invalid_at IS NULL "
+                "AND result_id IN (SELECT result_id FROM tasks WHERE run_id=?) ORDER BY result_id",
+                (run_id,),
             )
-            db.execute(
-                "UPDATE tasks SET task_key=?,status='running',attempt_id=?,outputs_json=NULL "
-                "WHERE run_id=? AND name=?",
-                (task_key, attempt_id, run_id, name),
-            )
+            return [_saved_result(row) for row in rows]
 
-    def finish_task(
+    def run_results(self, run_id: str, step: str, task_key: str) -> list[SavedResult]:
+        """Read the valid results that may complete a step without other runs, its own first.
+
+        A migrated row that came from another run completes only the steps that point at it.
+        """
+        with self.connection() as db:
+            rows = db.execute(
+                """
+                SELECT results.*, identity_json,
+                       result_id IS (SELECT result_id FROM tasks WHERE run_id=:run AND name=:step)
+                           AS held
+                FROM results JOIN locations USING (location_id)
+                WHERE task_key=:key AND invalid_at IS NULL
+                  AND (held OR (run_id=:run AND (migrated=0 OR origin_id IS NULL)))
+                ORDER BY held DESC, result_id DESC
+                """,
+                {"run": run_id, "step": step, "key": task_key},
+            )
+            return [_saved_result(row) for row in rows]
+
+    def current_attempts(self, run_id: str, task_key: str) -> list[SavedAttempt]:
+        """Read the current attempt of each step of the run that has this result key."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT attempt_id, step, identity_json, EXISTS (SELECT 1 FROM results "
+                "WHERE results.attempt_id = attempts.attempt_id) AS has_result "
+                "FROM attempts JOIN locations USING (location_id) WHERE attempts.task_key=? "
+                "AND attempt_id IN (SELECT attempt_id FROM tasks WHERE run_id=?) "
+                "ORDER BY attempts.rowid DESC",
+                (task_key, run_id),
+            )
+            return [
+                SavedAttempt(
+                    row["attempt_id"], row["step"], row["identity_json"], bool(row["has_result"])
+                )
+                for row in rows
+            ]
+
+    def start_attempt(
         self,
         run_id: str,
-        name: str,
+        step: str,
         task_key: str,
-        outputs: dict[str, Any],
+        attempt_id: str,
         *,
-        cache: bool,
-        attempt_id: str | None = None,
+        inputs: Mapping[str, SavedInput],
+        store_identity: str,
     ) -> None:
-        encoded = json.dumps(outputs, sort_keys=True)
         with self.connection(write=True) as db:
             db.execute(
-                "UPDATE tasks SET task_key=?,status='succeeded',outputs_json=?,attempt_id=? "
-                "WHERE run_id=? AND name=?",
-                (task_key, encoded, attempt_id, run_id, name),
+                "INSERT OR IGNORE INTO locations (kind,identity_json) VALUES ('local',?)",
+                (store_identity,),
             )
-            if attempt_id:
-                db.execute(
-                    "UPDATE attempts SET status='succeeded',updated_at=? WHERE attempt_id=?",
-                    (now(), attempt_id),
-                )
-            if cache:
-                db.execute("INSERT OR REPLACE INTO cache VALUES (?,?)", (task_key, encoded))
+            location_id = db.execute(
+                "SELECT location_id FROM locations WHERE kind='local' AND identity_json=?",
+                (store_identity,),
+            ).fetchone()[0]
+            saved_inputs = {
+                name: {
+                    "artifact": item.artifact,
+                    "location_id": item.location_id or location_id,
+                    "result_id": item.result_id,
+                }
+                for name, item in inputs.items()
+            }
+            started_at = now()
+            db.execute(
+                "INSERT INTO attempts (attempt_id,run_id,step,task_key,status,created_at,"
+                "updated_at,cause,inputs_json,adapter,location_id) "
+                "VALUES (:attempt,:run,:step,:key,'running',:now,:now,"
+                "CASE WHEN EXISTS (SELECT 1 FROM attempts WHERE run_id=:run AND step=:step) "
+                "THEN 'resume' ELSE 'first' END,:inputs,'in-process',:location)",
+                {
+                    "attempt": attempt_id,
+                    "run": run_id,
+                    "step": step,
+                    "key": task_key,
+                    "now": started_at,
+                    "inputs": json.dumps(saved_inputs, sort_keys=True),
+                    "location": location_id,
+                },
+            )
+            db.execute(
+                "UPDATE tasks SET task_key=?,status='running',attempt_id=?,result_id=NULL "
+                "WHERE run_id=? AND name=?",
+                (task_key, attempt_id, run_id, step),
+            )
+            _add_event(db, run_id, step, "started", attempt_id, attempt_id)
 
-    def fail_task(self, run_id: str, name: str, error: str, *, cancelled: bool = False) -> None:
+    def accept_attempt(
+        self,
+        run_id: str,
+        step: str,
+        attempt_id: str,
+        outputs: Mapping[str, Any],
+        *,
+        reusable: bool,
+        event: tuple[str, str],
+    ) -> dict[str, Any]:
+        """Accept what an attempt made, or return the result that the run already has.
+
+        Migrated rows do not count here. The runner checks them before it starts an attempt.
+        """
+        with self.connection(write=True) as db:
+            attempt = db.execute(
+                "SELECT * FROM attempts WHERE attempt_id=?", (attempt_id,)
+            ).fetchone()
+            existing = db.execute(
+                "SELECT result_id FROM results WHERE run_id=? AND task_key=? "
+                "AND invalid_at IS NULL AND migrated=0",
+                (run_id, attempt["task_key"]),
+            ).fetchone()
+            if existing is not None:
+                result_id = existing[0]
+            else:
+                result_id = db.execute(
+                    "INSERT INTO results (run_id,step,task_key,attempt_id,location_id,"
+                    "outputs_json,reusable,accepted_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        run_id,
+                        attempt["step"],
+                        attempt["task_key"],
+                        attempt_id,
+                        attempt["location_id"],
+                        json.dumps(outputs, sort_keys=True),
+                        reusable,
+                        now(),
+                    ),
+                ).lastrowid
+            _succeed_attempt(db, attempt_id)
+            _complete_task(db, run_id, step, result_id)
+            _add_event(db, run_id, step, *event, attempt_id)
+            row = db.execute(
+                "SELECT outputs_json FROM results WHERE result_id=?", (result_id,)
+            ).fetchone()
+            return dict(json.loads(row[0]))
+
+    def accept_held(self, run_id: str, step: str, result_id: int, detail: str) -> None:
+        """Complete a step with a result that this run already has."""
+        with self.connection(write=True) as db:
+            _complete_task(db, run_id, step, result_id)
+            _add_event(db, run_id, step, "reused", detail)
+
+    def accept_reused(self, run_id: str, step: str, origin_id: int, detail: str) -> None:
+        """Complete a step with an executed result of another run."""
+        with self.connection(write=True) as db:
+            result = db.execute(
+                "INSERT INTO results (run_id,step,task_key,origin_id,location_id,outputs_json,"
+                "accepted_at) SELECT ?,?,task_key,result_id,location_id,outputs_json,? "
+                "FROM results WHERE result_id=?",
+                (run_id, step, now(), origin_id),
+            )
+            assert result.lastrowid is not None
+            _complete_task(db, run_id, step, result.lastrowid)
+            _add_event(db, run_id, step, "reused", detail)
+
+    def mark_invalid(
+        self,
+        result_id: int,
+        reason: str,
+        *,
+        run_id: str,
+        step: str | None,
+        detail: str,
+        everywhere: bool = True,
+    ) -> None:
+        """Mark a result, and with ``everywhere`` the executed result and all that reuse it."""
+        with self.connection(write=True) as db:
+            db.execute(
+                """
+                WITH executed AS (
+                    SELECT COALESCE(origin_id, result_id) AS id FROM results WHERE result_id=:result
+                )
+                UPDATE results SET invalid_at=:now, invalid_reason=:reason
+                WHERE invalid_at IS NULL AND (result_id=:result OR (:everywhere AND (
+                    result_id IN (SELECT id FROM executed)
+                    OR origin_id IN (SELECT id FROM executed))))
+                """,
+                {
+                    "result": result_id,
+                    "now": now(),
+                    "reason": reason,
+                    "everywhere": everywhere,
+                },
+            )
+            _add_event(db, run_id, step, "invalidated", detail)
+
+    def fail_attempt(
+        self, run_id: str, step: str, attempt_id: str, error: str, *, cancelled: bool = False
+    ) -> None:
+        """End an attempt without a result. It changes nothing if its result was accepted."""
         status = "cancelled" if cancelled else "failed"
         with self.connection(write=True) as db:
-            row = db.execute(
-                "SELECT attempt_id FROM tasks WHERE run_id=? AND name=?", (run_id, name)
-            ).fetchone()
+            ended_at = now()
             db.execute(
-                "UPDATE tasks SET status=? WHERE run_id=? AND name=?", (status, run_id, name)
+                "UPDATE attempts SET status=?,error=?,updated_at=?,ended_at=? "
+                "WHERE attempt_id=? AND status='running'",
+                (status, error, ended_at, ended_at, attempt_id),
             )
-            if row and row[0]:
-                db.execute(
-                    "UPDATE attempts SET status=?,error=?,updated_at=? WHERE attempt_id=?",
-                    (status, error, now(), row[0]),
-                )
+            db.execute(
+                "UPDATE tasks SET status=? WHERE run_id=? AND name=? AND attempt_id=? "
+                "AND result_id IS NULL",
+                (status, run_id, step, attempt_id),
+            )

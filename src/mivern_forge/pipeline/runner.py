@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -13,7 +14,7 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from mivern_forge.pipeline.artifacts import ArtifactRef
+from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.checkpoint_publication import (
     AttemptCheckpointPublisher,
     CheckpointLimits,
@@ -27,8 +28,13 @@ from mivern_forge.pipeline.planning import (
     compile_pipeline_spec,
     step_reference,
 )
-from mivern_forge.pipeline.state import StateStore, controller_lock
-from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.state import (
+    ControllerBusy,
+    SavedInput,
+    StateStore,
+    controller_lock,
+)
+from mivern_forge.pipeline.storage import FileArtifactStore, failure_reason
 from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 from mivern_forge.pipeline.verification import StepCompletion, verify_task_outputs
 
@@ -42,6 +48,33 @@ class LocalRunInterruption:
     workspace: Path
     run_id: str
     non_replay_safe_steps: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
+class _InputSource:
+    """An input with its accepted result. Without a result it is in the runner's own store."""
+
+    ref: ArtifactRef
+    producer: str | None
+    task: Mapping[str, Any]
+
+    @property
+    def result_id(self) -> int | None:
+        return self.task.get("result_id")
+
+    @property
+    def location_id(self) -> int | None:
+        return self.task.get("location_id")
+
+    @property
+    def identity(self) -> str | None:
+        return self.task.get("identity_json")
+
+
+def _task_key(step: PlannedStep, inputs: Mapping[str, ArtifactRef]) -> str:
+    return semantic_task_key(
+        OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
+    )
 
 
 class LocalRunner:
@@ -86,18 +119,136 @@ class LocalRunner:
         self, run_id: str, check_cancelled: Callable[[], None] | None = None
     ) -> None:
         if self.state.cancelled(run_id):
+            self.state.mark_cancelling(run_id)
             raise PipelineCancelled("Pipeline cancellation requested")
         if check_cancelled is not None:
             check_cancelled()
 
-    def _verified_outputs(
+    def cancel(self, run_id: str) -> str:
+        """Request a cancel, wait until the run has its final status and return that status.
+
+        If no other process holds the workspace, this call acts on the request itself. Do not
+        call it from step code, because the run cannot end while the step waits for it.
+        """
+        if not self.state.path.is_file():
+            raise ValueError("No local pipeline state exists in this workspace")
+        # A free workspace may need the conversion, or a rollback after a killed process.
+        self._try_settle_cancels()
+        self.state.cancel(run_id)
+        while run_id in self.state.pending_cancels():
+            if not self._try_settle_cancels():
+                time.sleep(0.2)
+        return str(self.state.status(run_id)["status"])
+
+    def _try_settle_cancels(self) -> bool:
+        try:
+            with controller_lock(self.workspace):
+                self.state.initialize()
+                self._settle_cancels()
+        except ControllerBusy:
+            return False
+        return True
+
+    def _settle_cancels(self, *, active: str | None = None) -> None:
+        """Act on the cancel requests of the runs that no process drives.
+
+        The caller holds the workspace lock, so the in-process steps of these runs have ended.
+        """
+        for run_id in self.state.pending_cancels():
+            if run_id != active:
+                unchecked = self._check_held_results(run_id)
+                self.state.finish_run(run_id, cancelled=True, unchecked=unchecked)
+
+    @property
+    def _store_identity(self) -> str:
+        default = self.workspace / "artifacts"
+        path = "artifacts" if self.store.root == default.resolve() else str(self.store.root)
+        return json.dumps({"path": path})
+
+    def _store(self, identity: str | None) -> FileArtifactStore:
+        """Open the store of a saved result. Without an identity it is this runner's store."""
+        if identity is None or identity == self._store_identity:
+            return self.store
+        path = self.workspace / json.loads(identity)["path"]
+        return FileArtifactStore(path, self.registry.contracts)
+
+    def output_store(self, run_id: str, step: str) -> FileArtifactStore:
+        """Return the store that holds the accepted outputs of a step."""
+        return self._store(self.state.task(run_id, step)["identity_json"])
+
+    def _reject(
         self,
-        values: dict[str, Any],
-        step: PlannedStep,
-        task_key: str,
-        inputs: dict[str, ArtifactRef],
-    ) -> dict[str, ArtifactRef]:
-        return verify_task_outputs(self.store, step.operation, task_key, inputs, values)
+        run_id: str,
+        step: str | None,
+        error: ValueError,
+        *,
+        result_id: int,
+        identity: str | None,
+    ) -> bool:
+        """Mark a result whose files failed their check. Return False if that proved nothing.
+
+        A file that is missing from a store without an identity can be in another store. The
+        folder of a store can be on a disk that is not mounted. A file that cannot be read can be
+        intact.
+        """
+        reason = failure_reason(error)
+        if reason == "unreadable":
+            return False
+        if reason == "missing" and (identity is None or not self._store(identity).root.is_dir()):
+            return False
+        self.state.mark_invalid(result_id, reason, run_id=run_id, step=step, detail=str(error))
+        return True
+
+    def _check_held_results(self, run_id: str) -> set[int]:
+        """Check the digests of the results that a run holds, and mark those that fail.
+
+        Return the results that this check could not settle. They do not complete a step.
+        """
+        unchecked = set()
+        for result in self.state.held_results(run_id):
+            store = self._store(result.identity)
+            try:
+                for value in result.outputs.values():
+                    store.verify(ArtifactRef.model_validate(value))
+            except ValueError as error:
+                if not self._reject(
+                    run_id,
+                    result.step,
+                    error,
+                    result_id=result.result_id,
+                    identity=result.identity,
+                ):
+                    unchecked.add(result.result_id)
+        return unchecked
+
+    def _sources(
+        self, run_id: str, step: PlannedStep, inputs: Mapping[str, ArtifactRef]
+    ) -> dict[str, _InputSource]:
+        """Find the store of each input, and the accepted result if a step made it."""
+        sources = {}
+        for name, ref in inputs.items():
+            value = step.spec.inputs[name]
+            producer = step_reference(value)[0] if isinstance(value, str) else None
+            sources[name] = _InputSource(
+                ref, producer, self.state.task(run_id, producer) if producer else {}
+            )
+        return sources
+
+    def _read_input(self, run_id: str, source: _InputSource) -> tuple[Path, ArtifactManifest]:
+        """Check an input. A failure marks the result it came from, so no run gets it again."""
+        store = self._store(source.identity)
+        try:
+            return store.read(source.ref)
+        except ValueError as error:
+            if source.result_id is not None:
+                self._reject(
+                    run_id,
+                    source.producer,
+                    error,
+                    result_id=source.result_id,
+                    identity=source.identity,
+                )
+            raise
 
     def verified_step_outputs(
         self,
@@ -109,19 +260,122 @@ class LocalRunner:
 
         This does not recover partial attempts, execute operations or change local state.
         """
-        task_key = semantic_task_key(
-            OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
-        )
+        task_key = _task_key(step, inputs)
         task = self.state.task(run_id, step.name)
-        if task["status"] != "succeeded":
+        if task["status"] != "succeeded" or task["outputs_json"] is None:
             raise ValueError("Pipeline task has not succeeded")
         if task["task_key"] != task_key:
             raise ValueError("Pipeline task does not match the expected semantic task key")
-        for ref in inputs.values():
-            self.store.read(ref)
-        return self._verified_outputs(
-            json.loads(task["outputs_json"] or "{}"), step, task_key, inputs
+        for source in self._sources(run_id, step, inputs).values():
+            self._store(source.identity).read(source.ref)
+        return verify_task_outputs(
+            self._store(task["identity_json"]),
+            step.operation,
+            task_key,
+            inputs,
+            json.loads(task["outputs_json"]),
         )
+
+    def _saved_outputs(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        inputs: dict[str, ArtifactRef],
+        task_key: str,
+    ) -> dict[str, ArtifactRef] | None:
+        """Complete the step with a saved result, or return None if it has to run."""
+        unavailable: dict[int, ValueError] = {}
+        for result in self.state.run_results(run_id, step.name, task_key):
+            store = self._store(result.identity)
+            try:
+                refs = verify_task_outputs(store, step.operation, task_key, inputs, result.outputs)
+            except ValueError as error:
+                if self._reject(
+                    run_id,
+                    step.name,
+                    error,
+                    result_id=result.result_id,
+                    identity=result.identity,
+                ):
+                    continue
+                if failure_reason(error) == "unreadable":
+                    raise
+                if not result.migrated:
+                    unavailable[result.result_id] = error
+                continue
+            self.state.accept_held(run_id, step.name, result.result_id, "verified owned attempt")
+            return refs
+
+        attempts = self.state.current_attempts(run_id, task_key)
+        for attempt in attempts:
+            if attempt.has_result:
+                continue
+            store = self._store(attempt.identity)
+            try:
+                refs = {
+                    name: store.recover(attempt.attempt_id, name) for name in step.operation.outputs
+                }
+                verify_task_outputs(store, step.operation, task_key, inputs, refs)
+            except ValueError:
+                continue
+            return self._accept(
+                run_id, step, attempt.attempt_id, refs, ("reused", "verified owned attempt")
+            )
+        if attempts and not step.operation.replay_safe:
+            raise ValueError("No verified output/checkpoint; operation does not permit replay")
+
+        for result_id, problem in unavailable.items():
+            # The store of this row is not available, and the step may get a new result. This row
+            # has to make room for it. The rows of other runs stay valid.
+            self.state.mark_invalid(
+                result_id,
+                "missing",
+                run_id=run_id,
+                step=step.name,
+                detail=str(problem),
+                everywhere=False,
+            )
+
+        if step.reuses_other_runs:
+            for result in self.state.reusable_results(task_key):
+                store = self._store(result.identity)
+                try:
+                    refs = verify_task_outputs(
+                        store, step.operation, task_key, inputs, result.outputs
+                    )
+                except ValueError as error:
+                    if not self._reject(
+                        run_id,
+                        step.name,
+                        error,
+                        result_id=result.result_id,
+                        identity=result.identity,
+                    ):
+                        self.state.event(run_id, step.name, "skipped", str(error))
+                    continue
+                self.state.accept_reused(
+                    run_id, step.name, result.result_id, "verified shared cache"
+                )
+                return refs
+        return None
+
+    def _accept(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        attempt_id: str,
+        refs: Mapping[str, ArtifactRef],
+        event: tuple[str, str],
+    ) -> dict[str, ArtifactRef]:
+        accepted = self.state.accept_attempt(
+            run_id,
+            step.name,
+            attempt_id,
+            {name: ref.model_dump(mode="json") for name, ref in refs.items()},
+            reusable=step.cache == "reuse",
+            event=event,
+        )
+        return {name: ArtifactRef.model_validate(value) for name, value in accepted.items()}
 
     def _step(
         self,
@@ -132,68 +386,37 @@ class LocalRunner:
         check_cancelled: Callable[[], None] | None = None,
         log: Callable[[str], None] | None = None,
     ) -> dict[str, ArtifactRef]:
-        for ref in inputs.values():
-            self.store.read(ref)
-        task_key = semantic_task_key(
-            OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
-        )
-        old = self.state.task(run_id, step.name)
-        if old["task_key"] == task_key:
-            candidates = json.loads(old["outputs_json"] or "{}")
-            if old["attempt_id"] and not candidates:
-                try:
-                    candidates = {
-                        name: self.store.recover(old["attempt_id"], name).model_dump(mode="json")
-                        for name in step.operation.outputs
-                    }
-                except ValueError:
-                    candidates = {}
-            if candidates:
-                try:
-                    refs = self._verified_outputs(candidates, step, task_key, inputs)
-                except ValueError as error:
-                    self.state.event(run_id, step.name, "invalidated", str(error))
-                else:
-                    self.state.finish_task(
-                        run_id,
-                        step.name,
-                        task_key,
-                        candidates,
-                        cache=step.cache == "reuse",
-                        attempt_id=old["attempt_id"],
-                    )
-                    self.state.event(run_id, step.name, "reused", "verified owned attempt")
-                    return refs
-            if old["attempt_id"] and not step.operation.replay_safe:
-                raise ValueError("No verified output/checkpoint; operation does not permit replay")
-
-        if step.cache == "reuse":
-            cached = self.state.cached(task_key)
-            if cached is not None:
-                try:
-                    refs = self._verified_outputs(cached, step, task_key, inputs)
-                except ValueError:
-                    self.state.invalidate(task_key)
-                    self.state.event(
-                        run_id, step.name, "invalidated", "shared cache failed verification"
-                    )
-                else:
-                    self.state.finish_task(run_id, step.name, task_key, cached, cache=True)
-                    self.state.event(run_id, step.name, "reused", "verified shared cache")
-                    return refs
+        sources = self._sources(run_id, step, inputs)
+        for source in sources.values():
+            self._read_input(run_id, source)
+        task_key = _task_key(step, inputs)
+        saved = self._saved_outputs(run_id, step, inputs, task_key)
+        if saved is not None:
+            return saved
 
         attempt = uuid.uuid4().hex
-        self.state.start_attempt(run_id, step.name, task_key, attempt)
-        self.state.event(run_id, step.name, "started", attempt)
+        self.state.start_attempt(
+            run_id,
+            step.name,
+            task_key,
+            attempt,
+            inputs={
+                name: SavedInput(
+                    source.ref.model_dump(mode="json"), source.location_id, source.result_id
+                )
+                for name, source in sources.items()
+            },
+            store_identity=self._store_identity,
+        )
         workdir = self.workspace / "work" / attempt
         try:
             workdir.mkdir(parents=True, exist_ok=False)
             manifests, paths = {}, {}
-            for name, ref in inputs.items():
-                paths[name], manifests[name] = self.store.read(ref)
+            for name, source in sources.items():
+                paths[name], manifests[name] = self._read_input(run_id, source)
 
             def log_message(message: str) -> None:
-                self.state.event(run_id, step.name, "log", message)
+                self.state.event(run_id, step.name, "log", message, attempt_id=attempt)
                 if log is not None:
                     log(message)
 
@@ -222,8 +445,9 @@ class LocalRunner:
             context.check_cancelled()
             if set(drafts) != set(step.operation.outputs):
                 raise ValueError("Operation returned an incomplete or undeclared output set")
-            for ref in inputs.values():
-                self.store.read(ref)  # Consumers must leave immutable inputs unchanged.
+            for source in sources.values():
+                # Consumers must leave immutable inputs unchanged.
+                self._read_input(run_id, source)
             refs = {}
             for name, draft in drafts.items():
                 port = step.operation.outputs[name]
@@ -237,16 +461,15 @@ class LocalRunner:
                     attempt,
                     name,
                 )
-            values = {name: ref.model_dump(mode="json") for name, ref in refs.items()}
-            self._verified_outputs(values, step, task_key, inputs)
-            self.state.finish_task(
-                run_id, step.name, task_key, values, cache=step.cache == "reuse", attempt_id=attempt
-            )
-            self.state.event(run_id, step.name, "succeeded", attempt)
-            return refs
+            verify_task_outputs(self.store, step.operation, task_key, inputs, refs)
+            return self._accept(run_id, step, attempt, refs, ("succeeded", attempt))
         except Exception as error:
-            self.state.fail_task(
-                run_id, step.name, str(error), cancelled=isinstance(error, PipelineCancelled)
+            self.state.fail_attempt(
+                run_id,
+                step.name,
+                attempt,
+                str(error),
+                cancelled=isinstance(error, PipelineCancelled),
             )
             raise
 
@@ -332,6 +555,7 @@ class LocalRunner:
         assert plan.pipeline is not None  # Local compilation always names the pipeline.
         with controller_lock(self.workspace, run_id=run_id):
             self.state.initialize()
+            self._settle_cancels()
             if resume:
                 self.state.status(run_id)
             details = None
@@ -350,9 +574,11 @@ class LocalRunner:
             status = self.state.status(run_id)
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
                 raise ValueError("Run needs an explicit pipeline resume")
-            self.state.set_run_status(run_id, "running", clear_cancel=resume)
+            self.state.begin_run(run_id)
             outputs: dict[str, dict[str, ArtifactRef]] = {}
+            unchecked: set[int] = set()
             try:
+                unchecked = self._check_held_results(run_id)
                 serial_steps = plan.steps
                 if self.concurrency > 1:
                     self._run_parallel(
@@ -364,6 +590,7 @@ class LocalRunner:
                     )
                     serial_steps = ()
                 for step in serial_steps:
+                    self._settle_cancels(active=run_id)
                     self._check_cancelled(run_id, check_cancelled)
                     inputs = {}
                     for name, value in step.spec.inputs.items():
@@ -380,11 +607,7 @@ class LocalRunner:
                         on_step_completed(
                             StepCompletion(
                                 step=step.name,
-                                task_key=semantic_task_key(
-                                    OperationIdentity.from_operation(step.operation),
-                                    step.parameters.semantic,
-                                    inputs,
-                                ),
+                                task_key=_task_key(step, inputs),
                                 outputs=completed,
                             )
                         )
@@ -397,7 +620,9 @@ class LocalRunner:
                     blocked = tuple(
                         task["name"]
                         for task in self.state.status(run_id)["tasks"]
-                        if task["status"] == "running" and task["name"] in non_replay_safe
+                        if task["attempt_id"] is not None
+                        and not task["outputs"]
+                        and task["name"] in non_replay_safe
                     )
                 except (OSError, ValueError, sqlite3.Error):
                     blocked = None
@@ -405,15 +630,13 @@ class LocalRunner:
                 vars(interrupt)["forge_run"] = LocalRunInterruption(self.workspace, run_id, blocked)
                 raise
             except PipelineCancelled:
-                self.state.set_run_status(run_id, "cancelled")
-                self.state.event(run_id, None, "cancelled")
+                self.state.finish_run(run_id, cancelled=True, unchecked=unchecked)
             except Exception as error:
-                self.state.set_run_status(run_id, "failed")
-                self.state.event(run_id, None, "failed", str(error))
+                self.state.finish_run(run_id, error=str(error), unchecked=unchecked)
                 raise
             else:
-                self.state.set_run_status(run_id, "succeeded")
-                self.state.event(run_id, None, "succeeded")
+                if self.state.finish_run(run_id) != "succeeded":
+                    raise ValueError("A result that the run used failed a later check")
             return self.state.status(run_id)
 
     def _run_parallel(
@@ -431,6 +654,7 @@ class LocalRunner:
         outputs: dict[str, dict[str, ArtifactRef]] = {}
         pending = list(plan.steps)
         active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
+        owned_keys: dict[str, str] = {}
 
         def check_external_cancelled() -> None:
             if check_cancelled is not None:
@@ -484,14 +708,20 @@ class LocalRunner:
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
             try:
                 while pending or active:
+                    self._settle_cancels(active=run_id)
                     self._check_cancelled(run_id, check_external_cancelled)
                     for step in tuple(pending):
                         if len(active) >= self.concurrency or stop.is_set():
                             break
                         if not all(name in outputs for name in step.dependencies):
                             continue
+                        inputs = inputs_for(step)
+                        task_key = _task_key(step, inputs)
+                        if task_key in owned_keys.values():
+                            continue  # An equal step is running. This one takes its result.
                         self._check_cancelled(run_id, check_external_cancelled)
-                        active[executor.submit(execute, step, inputs_for(step))] = step
+                        owned_keys[step.name] = task_key
+                        active[executor.submit(execute, step, inputs)] = step
                         pending.remove(step)
 
                     completed, _ = wait(active, return_when=FIRST_COMPLETED)
@@ -501,17 +731,14 @@ class LocalRunner:
                     for future in completed:
                         step = active.pop(future)
                         future.result()
+                        del owned_keys[step.name]
                         inputs = inputs_for(step)
                         verified = self.verified_step_outputs(run_id, step, inputs)
                         if on_step_completed is not None:
                             on_step_completed(
                                 StepCompletion(
                                     step=step.name,
-                                    task_key=semantic_task_key(
-                                        OperationIdentity.from_operation(step.operation),
-                                        step.parameters.semantic,
-                                        inputs,
-                                    ),
+                                    task_key=_task_key(step, inputs),
                                     outputs=dict(verified),
                                 )
                             )

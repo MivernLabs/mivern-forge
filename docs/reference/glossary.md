@@ -26,6 +26,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | File code digest (`code_sha256`) | SHA-256 digest over ordered, length-prefixed whole-file bytes of a callable's source files, `code_dependencies`, and built-in Forge modules. |
 | File or directory export (`FileExport`, `DirectoryExport`) | One closed file or directory that a step publishes and a downstream step receives as a path. |
 | Group | Mapped or default `group` column of nonblank strings or integers checked by `disjoint_groups` so no group appears in more than one split. |
+| Invalid | Displayed state of a finished run or step whose saved files changed or went missing. |
 | Invocation | One hosted phase request (plan, execute, or verify) tracked with an owned job binding and receipt. |
 | Kind | Nonempty artifact category label paired with a versioned contract on a port or manifest. |
 | Launch authority | Explicit caller permission (such as `--allow-modal`) bound to an exact declaration, Modal profile, logical run ID, and future deadline. |
@@ -61,7 +62,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Run ID (`run_id`) | Name selecting a run within a workspace. Defaults locally to `run-` plus the first 24 hex characters of `plan_key`. |
 | Running | State of a run or task currently executing. |
 | Shard | One Parquet file fragment inside a sharded table dataset (`SourceShard`). |
-| Shared cache | Workspace-wide lookup of verified artifacts by `task_key` across run IDs when a step uses `cache="reuse"`. |
+| Shared cache | Saved results of `cache="reuse"` steps that other runs in the workspace can take by `task_key`. |
 | Snapshot | Canonical JSON representation of a compiled plan hashed to produce `plan_key`. |
 | Split | Named data partition stored in a mapped or default `split` column of nonblank strings and checked by `required_splits` and `disjoint_groups`. |
 | Step | Named graph node combining an operation, inputs, ordering dependencies, and caching and replay policies. |

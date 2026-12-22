@@ -19,8 +19,10 @@ from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExec
 from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.config import load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
+from mivern_forge.pipeline.artifacts import ContractRegistry
+from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
-from mivern_forge.pipeline.runner import LocalRunInterruption
+from mivern_forge.pipeline.runner import LocalRunInterruption, LocalRunner
 from mivern_forge.preview import preview_reuse
 from mivern_forge.workspace import RunRecord, Workspace
 
@@ -168,6 +170,23 @@ def _inspect(arguments: argparse.Namespace) -> None:
     print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 
+def _cancel(workspace: str, run_id: str) -> int:
+    # A cancel checks digests only, so it needs no operations and no contracts.
+    runner = LocalRunner(workspace, OperationRegistry(ContractRegistry()))
+    try:
+        print(f"{run_id}  {runner.cancel(run_id)}")
+    except KeyboardInterrupt:
+        print(
+            f"forge: Stopped waiting. A cancel request for run {run_id} stays in the workspace.",
+            file=sys.stderr,
+        )
+        return 130
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(f"forge: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="forge", description="Plan, run and inspect Forge pipelines"
@@ -211,7 +230,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "explain":
             command.add_argument("step")
             command.add_argument("--against", metavar="RUN")
+    command = commands.add_parser("cancel", help="Cancel a run and wait until it has ended")
+    command.add_argument("run")
+    command.add_argument("--workspace", default=".forge")
     arguments = parser.parse_args(argv)
+    if arguments.command == "cancel":
+        return _cancel(arguments.workspace, arguments.run)
     if arguments.command in {"runs", "show", "status", "logs", "explain"}:
         try:
             _inspect(arguments)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -52,6 +52,8 @@ class PlannedStep:
     operation: Operation
     parameters: BoundParameters
     dependencies: tuple[str, ...]
+    # Whether the step may take a saved result of another run.
+    reuses_other_runs: bool = False
 
     @property
     def cache(self) -> Literal["reuse", "never"]:
@@ -150,6 +152,21 @@ def compile_pipeline_spec(
             "needs": sorted(dependencies[name]),
             "cache": step.cache or operation.default_cache,
         }
+    # A step that never reuses can share a result key with a step that does, and equal keys share
+    # one result in a run. Such a step must not get files of another run that way.
+    never = {
+        (step.operation.name, digest(step.parameters.semantic))
+        for step in steps
+        if step.cache == "never"
+    }
+    steps = [
+        replace(
+            step,
+            reuses_other_runs=step.cache == "reuse"
+            and (step.operation.name, digest(step.parameters.semantic)) not in never,
+        )
+        for step in steps
+    ]
     snapshot = {"apiVersion": spec.apiVersion, "steps": snapshots}
     digest(snapshot)  # Reject non-JSON/nonfinite semantic parameters during planning.
     return CompiledPlan(tuple(steps), snapshot, pipeline=spec.name)

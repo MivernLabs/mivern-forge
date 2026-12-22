@@ -188,6 +188,7 @@ def authored_worker_key(
         "pipeline/planning.py",
         "pipeline/runner.py",
         "pipeline/state.py",
+        "pipeline/state_schema.py",
         "pipeline/storage.py",
         "pipeline/tasks.py",
         "pipeline/values.py",
