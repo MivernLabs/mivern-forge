@@ -1,17 +1,17 @@
 # Installation
 
-Install Mivern Forge from a local checkout with `uv`. The base package requires Python 3.11 or later and depends directly on only Pydantic (`>=2.13.4`) and PyYAML (`>=6.0.3`).
+Install Mivern Forge from a local checkout with `uv`. The base package requires Python 3.11 or later and depends directly on Pydantic and PyYAML. See [Optional extras](../reference/extras.md) for exact version constraints.
 
 ## Supported platforms
 
-Forge documents macOS and Linux as local hosts. Local state control imports Python's `fcntl` module and acquires nonblocking exclusive `flock` locks alongside SQLite, so native Windows is not supported.
+Forge supports macOS and Linux for local runs. Forge does not support native Windows. See [Limits](../reference/limits.md) for local platform requirements.
 
 ## Prerequisites
 
-Before you install Forge, set up `uv` and clone the repository:
+Set up `uv` and clone the repository first:
 
 1. Install `uv` by following the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
-2. Clone the Forge repository and change into it. The repository is private, so cloning it requires access:
+2. Clone the Forge repository and change into it. The repository is private, so cloning requires access:
 
 ```bash
 git clone https://github.com/MivernLabs/mivern-forge.git
@@ -22,7 +22,7 @@ Every later command in these guides starts from this folder, the Forge package r
 
 ## Install the base package
 
-From the Forge package root, create a virtual environment with Python 3.11 or later:
+From the Forge package root, create a virtual environment and install Forge:
 
 ```bash
 uv venv --python 3.11 .venv
@@ -30,7 +30,11 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python .
 source .venv/bin/activate
 ```
 
-The `--exclude-newer '7 days'` flag skips package releases newer than seven days. It requires a `uv` version that accepts durations. `uv` 0.11.25 and 0.13.13 both accept these commands.
+What each flag changes:
+
+- `--python 3.11` selects Python 3.11 for the `.venv` environment.
+- `--exclude-newer '7 days'` skips package releases newer than seven days. It requires a `uv` version that accepts durations (`uv` 0.11.25 and 0.13.13 accept it).
+- `--python .venv/bin/python` installs Forge and its dependencies into `.venv`.
 
 The `uv`-managed environment does not include `pip`, so run package installs with `uv pip`.
 
@@ -44,25 +48,25 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[EXTRA]'
 
 Replace `EXTRA` with one or more comma-separated extra names:
 
-| Extra | What it installs | What it enables |
-| --- | --- | --- |
-| `pandas` | Pandas (`>=3,<4`), PyArrow (`>=24,<25`) | `PandasAdapter`, `ParquetAdapter`, DataFrame and sharded table artifact codecs |
-| `sentence-transformers` | `pandas` extra, Sentence Transformers (`>=5.6,<6`), Datasets (`>=5,<6`), Accelerate (`>=1.14,<2`) | `SentenceTransformersAdapter` for local training |
-| `modal` | Modal SDK (`1.5.5`) | Hosted Modal execution with a reviewed image and existing Volume v1 |
+| Extra | What it enables |
+| --- | --- |
+| `pandas` | `PandasAdapter`, `ParquetAdapter`, DataFrame and sharded table artifacts |
+| `sentence-transformers` | Everything in `pandas`, plus `SentenceTransformersAdapter` for local training |
+| `modal` | Hosted Modal execution with a reviewed image and existing Volume v1 |
 
-The `sentence-transformers` extra does not download model weights. You prepare local model files in a separate step, as shown in [Train and evaluate a model](tutorial-train-and-evaluate.md).
+The `sentence-transformers` extra installs only Python packages and does not download model weights. You prepare local model files separately in [Train and evaluate a model](tutorial-train-and-evaluate.md).
 
-See [Extras](../reference/extras.md) for full details.
+See [Optional extras](../reference/extras.md) for exact package names and version ranges.
 
 ## Verify the installation
 
-Check that the `forge` command is available in your active environment:
+Check that the `forge` command works in your active environment:
 
 ```bash
 forge --help
 ```
 
-Forge prints its usage summary to stdout and exits with status `0`:
+`--help` prints the CLI usage summary to stdout and exits with status `0`:
 
 ```text
 usage: forge [-h] {run,plan} ...
@@ -76,13 +80,13 @@ options:
   -h, --help  show this help message and exit
 ```
 
-You can invoke the same CLI entry point as a Python module:
+You can also run the same CLI entry point as a Python module with `-m mivern_forge`:
 
 ```bash
 python -m mivern_forge --help
 ```
 
-The CLI has no `--version` flag.
+The CLI has no `--version` flag. See [CLI reference](../reference/cli.md) for all commands and flags.
 
 ## Next steps
 

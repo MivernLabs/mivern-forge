@@ -6,7 +6,7 @@ This quickstart requires only the base Forge installation from [Installation](in
 
 ## Step 1. Inspect the step functions
 
-Forge hashes the source files of the Python functions you pass to a step. Put your step functions in a normal `.py` file, such as [`examples/getting-started/quickstart_steps.py`](../../examples/getting-started/quickstart_steps.py):
+Forge tracks the source files of the Python functions you pass to a step. Put your step functions in a `.py` file, such as [`examples/getting-started/quickstart_steps.py`](../../examples/getting-started/quickstart_steps.py):
 
 ```python title="examples/getting-started/quickstart_steps.py"
 def add(left: int, right: int) -> int:
@@ -19,11 +19,11 @@ def double(value: int) -> int:
     return value * 2
 ```
 
-Each function uses explicit keyword-compatible parameters and returns a JSON-compatible value (`int`). The `print` calls show when a function body actually runs.
+Each function uses explicit keyword-compatible parameters and returns a JSON-compatible value (`int`). The `print` calls show when a function body runs.
 
 ## Step 2. Build the pipeline script
 
-Now look at [`examples/getting-started/quickstart.py`](../../examples/getting-started/quickstart.py), which connects `add` and `double` into a `Pipeline` and runs it twice:
+Open [`examples/getting-started/quickstart.py`](../../examples/getting-started/quickstart.py). It connects `add` and `double` into a `Pipeline` and runs it twice:
 
 ```python title="examples/getting-started/quickstart.py"
 from pathlib import Path
@@ -51,25 +51,27 @@ if __name__ == "__main__":
     main()
 ```
 
-Here is what each line does:
+What each argument changes:
 
-1. `Step("sum", add, ...)` binds literal inputs `left=2` and `right=3` to `add`. Setting `cache="reuse"` lets Forge share verified outputs across run IDs in the same workspace. Setting `replay_safe=True` permits Forge to rerun the step if an earlier attempt failed without verified outputs.
-2. `Step("doubled", double, inputs={"value": summed.output}, ...)` passes `summed.output` as the `value` argument to `double`. That reference creates a data dependency so `sum` always runs before `doubled`.
-3. `Pipeline("quickstart", [summed, doubled], base_dir=Path(__file__).parent)` assembles the graph and sets the declaring base directory to the script's folder.
-4. `pipeline.run("python-runs", run_id="first")` runs the pipeline and writes state and artifacts into the local `python-runs` workspace.
-5. `first[doubled].value` verifies the artifact manifest and payload digest on disk, then decodes the JSON value (`10`).
-6. `pipeline.run("python-runs", run_id="second")` executes the same plan under a new run ID in the same workspace.
+- `inputs={"left": 2, "right": 3}` binds literal arguments to `add`.
+- `inputs={"value": summed.output}` passes the output of `sum` to `double`, so `sum` always runs before `doubled`.
+- `cache="reuse"` lets Forge share verified outputs across run IDs in the same workspace. Without it, plain Python steps default to `cache="never"`.
+- `replay_safe=True` allows Forge to rerun the step if an earlier attempt failed without verified outputs. Without it, plain Python steps default to `replay_safe=False`.
+- `base_dir=Path(__file__).parent` anchors relative adapter paths to the script's folder instead of the current working directory.
+- `"python-runs"` stores run state and outputs in `python-runs` instead of the default `.forge` workspace.
+- `run_id="first"` and `run_id="second"` name two separate runs inside `python-runs` instead of using Forge's default generated run ID.
+- `first[doubled].value` verifies the stored output on disk and decodes the JSON value (`10`).
 
 ## Step 3. Run the script
 
-From the Forge package root, with your virtual environment active, change to `examples/getting-started` and run `quickstart.py`:
+From the Forge package root with your virtual environment active, change into `examples/getting-started` and run `quickstart.py`. This script takes no command-line flags because `quickstart.py` passes its workspace and run IDs in Python:
 
 ```bash
 cd examples/getting-started
 python quickstart.py
 ```
 
-On a fresh workspace, you see:
+On a fresh workspace, stdout prints:
 
 ```text
 Running add
@@ -78,9 +80,9 @@ First run 10
 Second run 10
 ```
 
-Both `Running add` and `Running double` appear only once. During the `"first"` run, Forge executes both functions, writes their outputs as verified artifacts under `python-runs/artifacts/`, and records them in `python-runs/control.sqlite`. During the `"second"` run, Forge computes the same task keys, verifies the stored artifacts on disk, and returns `10` without calling `add` or `double` again.
+Both `Running add` and `Running double` print once. During `first`, Forge runs both functions and saves their verified outputs inside `python-runs`. During `second`, Forge matches the code and inputs, verifies the saved outputs on disk, and returns `10` without calling `add` or `double` again.
 
-If you run `python quickstart.py` a second time without deleting `python-runs`, Forge reattaches to both `"first"` and `"second"` runs, verifies their stored outputs, and prints only:
+If you run `python quickstart.py` again without deleting `python-runs`, Forge reattaches to both completed runs, verifies their saved outputs, and prints only:
 
 ```text
 First run 10
@@ -89,15 +91,14 @@ Second run 10
 
 Delete `python-runs` to start fresh.
 
-## What is inside the workspace
+## Learn more about workspace files and caching
 
-After the run, `python-runs` contains:
+Forge stores run state and verified outputs inside `python-runs`. Read these pages for the workspace layout and reuse rules:
 
-- `control.sqlite` for run records, task states, attempts, shared cache entries, and events.
-- `controller.lock` to prevent two local controllers from modifying the workspace at the same time.
-- `work/<attempt-id>/` for task working directories.
-- `artifacts/attempts/<attempt-id>/result/artifact.json` and `payload/` for each step's verified output.
+- [Pipelines, steps, and runs](../concepts/pipelines-steps-runs.md) for the workspace directory layout.
+- [Artifacts](../concepts/artifacts.md) for how Forge stores and verifies step outputs.
+- [Identity](../concepts/identity.md) and [Reuse and recovery](../concepts/reuse-and-recovery.md) for how Forge decides what to reuse.
 
 ## Next steps
 
-Run the exact same pipeline from YAML with the CLI in [Quickstart with YAML](quickstart-yaml.md), or move straight to a machine-learning workflow in [Train and evaluate a model](tutorial-train-and-evaluate.md).
+Run the same pipeline from YAML and the CLI in [Quickstart with YAML](quickstart-yaml.md), or move to a machine-learning workflow in [Train and evaluate a model](tutorial-train-and-evaluate.md).

@@ -76,9 +76,15 @@ def main() -> None:
     parser.add_argument(
         "--model", required=True, type=Path, help="Path to the prepared MiniLM model"
     )
-    parser.add_argument("--workspace", default="tutorial-runs", type=Path)
+    parser.add_argument(
+        "--workspace",
+        default="tutorial-runs",
+        type=Path,
+        help="Directory for run state and outputs",
+    )
+    parser.add_argument("--run-id", help="Run ID within the workspace")
     args = parser.parse_args()
-    result = make_pipeline(args.model).run(args.workspace)
+    result = make_pipeline(args.model).run(args.workspace, run_id=args.run_id)
     print(json.dumps({"status": result.status, "evaluation": result["evaluation"].value}))
 
 

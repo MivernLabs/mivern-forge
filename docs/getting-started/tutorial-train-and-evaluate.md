@@ -1,8 +1,8 @@
 # Train and evaluate a model
 
-In this tutorial, you prepare a pinned local embedding model and run [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py). The pipeline reads CSV files with `PandasAdapter`, cleans and binds the training data with `DatasetBinding` and `Preparation`, fine-tunes the model on CPU with `SentenceTransformersAdapter`, and evaluates retrieval on a small held-out benchmark.
+In this tutorial, you prepare a local embedding model and run [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py). The pipeline reads CSV files with `PandasAdapter`, cleans and binds the training data with `DatasetBinding` and `Preparation`, fine-tunes the model on CPU with `SentenceTransformersAdapter`, and evaluates retrieval on a small held-out benchmark.
 
-This tutorial downloads a model once and trains for one optimizer step on four synthetic pairs, then evaluates on two queries. The printed hit rate demonstrates that the pipeline runs end to end and is not a model quality result.
+This tutorial downloads a model once, trains for one optimizer step on four synthetic pairs, and evaluates on two queries. The printed hit rate shows that the pipeline runs end to end and does not measure model quality.
 
 ## Prerequisites
 
@@ -12,24 +12,29 @@ Complete [Installation](installation.md), then install the `sentence-transformer
 uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[sentence-transformers]'
 ```
 
-## Step 1. Prepare the pinned local model
+## Step 1. Prepare a local model
 
-`SentenceTransformersAdapter` requires an existing local model directory and never downloads weights from the network. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](../../examples/learning/minilm-smoke/prepare_model.py) to fetch and verify `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0) at revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` (11 files, 91,578,415 bytes).
+`SentenceTransformersAdapter` requires an existing local model directory and never downloads weights from the network. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](../../examples/learning/minilm-smoke/prepare_model.py) to fetch and verify a pinned copy of `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). See [`examples/learning/minilm-smoke/README.md`](../../examples/learning/minilm-smoke/README.md) for the pinned revision and file inventory.
 
-From the Forge package root, choose a new absolute directory whose parent exists and download the model:
+From the Forge package root, pick a new absolute directory whose parent exists and download the model:
 
 ```bash
 MODEL_DIR="$PWD/.venv/minilm-model"
 python examples/learning/minilm-smoke/prepare_model.py --destination "$MODEL_DIR" --download
 ```
 
-The first run requires network access, at least 512 MiB of free disk space, and must finish within 120 seconds. The helper downloads only the 11 locked files, verifies every file's byte length and SHA-256 digest, and never overwrites an existing destination. If the download fails, delete `$MODEL_DIR` before retrying.
+What each flag changes:
+
+- `--destination "$MODEL_DIR"` sets the target folder for the model files instead of the script's default folder.
+- `--download` permits the one-time public download. Without `--download`, the script only checks an existing folder.
+
+The first download needs network access and at least 512 MiB of free disk space. The script stops with an error if the download takes longer than 120 seconds. It checks every downloaded file and never overwrites an existing folder. If the download fails, delete `$MODEL_DIR` before trying again.
 
 ## Step 2. Inspect the CSV inputs
 
 The tutorial uses two small CSV files in `examples/getting-started/`.
 
-[`examples/getting-started/train.csv`](../../examples/getting-started/train.csv) has `question` and `paraphrase` columns, with leading and trailing spaces in the questions:
+[`examples/getting-started/train.csv`](../../examples/getting-started/train.csv) has `question` and `paraphrase` columns, with extra spaces around the questions:
 
 ```csv title="examples/getting-started/train.csv"
 question,paraphrase
@@ -49,7 +54,7 @@ What does a library card let me do?,You can borrow books from the library.
 
 ## Step 3. Walk through `tutorial.py`
 
-Read through the excerpts from [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py) before running the script, or open the full file directly.
+Read the excerpts from [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py) before running the script, or open the full file.
 
 ### Imports and preparation function
 
@@ -74,7 +79,7 @@ def strip_questions(dataset: pd.DataFrame) -> pd.DataFrame:
 
 ### Evaluation function
 
-The `evaluate` step receives a `ModelExport` from training and the benchmark `DataFrame`. It loads the exported model offline from `model.path`, encodes the benchmark queries and documents on CPU, checks that all dot-product scores are finite, and returns `queries` and `hit_rate_at_1` as JSON. Hit rate at rank 1 is the fraction of benchmark queries whose highest-scoring document is its paired positive document:
+The `evaluate` step receives a `ModelExport` from training and the benchmark `DataFrame`. It loads the exported model offline from `model.path` and encodes the benchmark queries and documents on CPU. It then checks that all dot-product scores are finite and returns `queries` and `hit_rate_at_1` as JSON. Hit rate at rank 1 is the fraction of benchmark queries whose top-scoring document is its paired positive document:
 
 ```python title="examples/getting-started/tutorial.py (excerpt)"
 def evaluate(model: ModelExport, benchmark: pd.DataFrame) -> dict[str, int | float]:
@@ -139,17 +144,17 @@ def make_pipeline(model: Path) -> Pipeline:
     )
 ```
 
-Notice how each part works:
+How each piece behaves:
 
-- `tables.read_csv` fingerprints the exact bytes of `train.csv` and `benchmark.csv` during planning and defaults to `cache="reuse"` and `replay_safe=True`.
-- `DatasetBinding` runs `strip_questions` as a `Preparation` step, then maps the physical columns `question` and `paraphrase` to the semantic roles `query` and `positive` that the `mnrl` objective requires.
-- When Forge compiles the pipeline, it adds the generated steps `training.dataset.prepare.0` and `training.dataset.validate` ahead of `training`.
-- `TrainingRequest` pairs `prepared_pairs` with the training recipe (`objective="mnrl"`, `batch_size=4`, `max_steps=1`). Before training starts, Forge validates every row against the `mnrl` requirements.
-- `evaluation` declares `packages=("sentence-transformers", "torch", "numpy")` so those installed library versions become part of the step's environment identity.
+- `tables.read_csv` records the exact contents of `train.csv` and `benchmark.csv` during planning and defaults to `cache="reuse"` and `replay_safe=True`.
+- `DatasetBinding` runs `strip_questions` as a `Preparation` step, then maps the physical columns `question` and `paraphrase` to the semantic roles `query` and `positive` that `mnrl` requires.
+- When Forge compiles the pipeline, it inserts `training.dataset.prepare.0` and `training.dataset.validate` ahead of `training`. The generated validation step defaults to `cache="reuse"` and `replay_safe=True`.
+- `TrainingRequest` pairs `prepared_pairs` with the training recipe (`objective="mnrl"`, `batch_size=4`, `max_steps=1`). Forge validates every row before training starts. `SentenceTransformersAdapter.train` defaults to `cache="never"` and `replay_safe=False`.
+- `evaluation` declares `packages=("sentence-transformers", "torch", "numpy")` so those installed package versions become part of its environment identity.
 
 ### Run and read results
 
-`main` parses `--model` and `--workspace` (default `tutorial-runs`), runs the pipeline, and prints a JSON report containing `result.status` and the decoded `evaluation` output:
+`main` parses `--model`, `--workspace`, and `--run-id`, runs the pipeline, and prints a JSON report with `result.status` and the decoded `evaluation` output:
 
 ```python title="examples/getting-started/tutorial.py (excerpt)"
 def main() -> None:
@@ -157,9 +162,15 @@ def main() -> None:
     parser.add_argument(
         "--model", required=True, type=Path, help="Path to the prepared MiniLM model"
     )
-    parser.add_argument("--workspace", default="tutorial-runs", type=Path)
+    parser.add_argument(
+        "--workspace",
+        default="tutorial-runs",
+        type=Path,
+        help="Directory for run state and outputs",
+    )
+    parser.add_argument("--run-id", help="Run ID within the workspace")
     args = parser.parse_args()
-    result = make_pipeline(args.model).run(args.workspace)
+    result = make_pipeline(args.model).run(args.workspace, run_id=args.run_id)
     print(json.dumps({"status": result.status, "evaluation": result["evaluation"].value}))
 
 
@@ -167,18 +178,26 @@ if __name__ == "__main__":
     main()
 ```
 
-Read the complete script in [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py).
+Read the full file in [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py).
 
 ## Step 4. Run the tutorial offline on CPU
 
-From the Forge package root, run the command in the same shell that set `$MODEL_DIR` (or replace `"$MODEL_DIR"` with the absolute path to the model directory). Change to `examples/getting-started` and run `tutorial.py` with offline environment variables and single-threaded CPU settings:
+From the Forge package root, run this command in the same shell that set `$MODEL_DIR` (or replace `"$MODEL_DIR"` with the absolute path to your model folder). Change into `examples/getting-started` and run `tutorial.py`:
 
 ```bash
 cd examples/getting-started
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
   TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python tutorial.py --model "$MODEL_DIR"
+  python tutorial.py --model "$MODEL_DIR" --run-id first
 ```
+
+What the environment variables and flags change:
+
+- `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and `HF_DATASETS_OFFLINE=1` keep Hugging Face libraries offline.
+- `TOKENIZERS_PARALLELISM=false`, `OMP_NUM_THREADS=1`, and `MKL_NUM_THREADS=1` keep CPU tokenization and math single-threaded.
+- `--model "$MODEL_DIR"` passes the prepared local model directory to `SentenceTransformersAdapter`.
+- `--workspace` (omitted here) defaults to `tutorial-runs`.
+- `--run-id first` names this run `first` inside the workspace. If you omit `--run-id`, Forge derives a default run ID from the compiled plan. See [Identity](../concepts/identity.md).
 
 Library training logs can precede the final line on stdout. Example output at the end of stdout:
 
@@ -187,25 +206,41 @@ Library training logs can precede the final line on stdout. Example output at th
 {"status": "succeeded", "evaluation": {"hit_rate_at_1": 1.0, "queries": 2}}
 ```
 
-The final JSON line confirms `"status": "succeeded"`, `"queries": 2`, and `"hit_rate_at_1": 1.0`. Because this run trained for one step on four synthetic pairs and evaluated two pairs, treat the score only as verification that the pipeline executed cleanly.
+The final JSON line confirms `"status": "succeeded"`, `"queries": 2`, and `"hit_rate_at_1": 1.0`. Because this run trained for one step on four synthetic pairs and evaluated two pairs, treat the score only as proof that the pipeline finished.
 
-## Step 5. Reattach and recover
+## Step 5. Recover from an interrupted run
 
-Because `tutorial.py` omits `run_id`, Forge derives the default run ID from the plan key (`run-<first 24 hex chars>`). From `examples/getting-started`, rerun the same command in the same workspace:
+If you press Ctrl-C during `training`, rerunning with the same `--run-id first` fails with `No verified output/checkpoint; operation does not permit replay`. If `training` raises an error instead, the rerun fails with `Run needs an explicit pipeline resume`, and a resume would then stop on the same replay rule. `SentenceTransformersAdapter.train` defaults to `replay_safe=False` and disables training checkpoints, so Forge refuses to replay an unfinished training step under the same run ID.
+
+To continue in the same workspace without repeating finished data steps, pass a new `--run-id`:
 
 ```bash
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
   TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python tutorial.py --model "$MODEL_DIR"
+  python tutorial.py --model "$MODEL_DIR" --run-id second
 ```
 
-Forge reattaches to the completed run in `tutorial-runs`, verifies all outputs, and prints the JSON report without training again.
+When run `first` stops during `training`, run `second` reuses these four steps from the shared cache in `tutorial-runs` (all four finished before `training` and use `cache="reuse"`):
 
-The `training` step is not replay-safe. If training fails or you press Ctrl-C during training, rerunning the same command fails because Forge refuses to replay an unverified training step under the same run ID. Start again with a new workspace, such as `--workspace tutorial-runs-2`, or delete `tutorial-runs`.
+- `benchmark` (reads `benchmark.csv`)
+- `pairs` (reads `train.csv`)
+- `training.dataset.prepare.0` (runs `strip_questions`)
+- `training.dataset.validate` (validates the dataset binding)
+
+Run `second` runs these two steps:
+
+- `training` (did not finish, and `SentenceTransformersAdapter.train` defaults to `cache="never"`)
+- `evaluation` (waits for `training` and has not run yet)
+
+Once run `second` finishes, running the same `--run-id second` command again reattaches to that completed run, verifies all six outputs including `training` and `evaluation`, and prints the JSON report without running any step again.
+
+If you start a third run with `--run-id third` in the same workspace after `second` finishes, Forge still reuses the four data and validation steps from the shared cache and runs `training` again because `SentenceTransformersAdapter.train` uses `cache="never"`.
+
+See [Reuse and recovery](../concepts/reuse-and-recovery.md) for the full cache, replay, and interruption rules.
 
 ## Next steps
 
-Read the concept guides to understand how Forge verifies and reuses work:
+Read the concept guides to see how Forge verifies and reuses work:
 
 - [Pipelines, steps, and runs](../concepts/pipelines-steps-runs.md)
 - [Artifacts](../concepts/artifacts.md)
