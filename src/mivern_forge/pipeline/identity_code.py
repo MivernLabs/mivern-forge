@@ -170,7 +170,7 @@ def trace_code(
     base_dir: Path,
     code_dependencies: Sequence[Path] = (),
     starting_files: Sequence[Path] = (),
-    execution: Literal["in-process", "new-process"] = "in-process",
+    execution: Literal["in-process", "new-process", "image"] = "in-process",
     inventory: SourceInventory | None = None,
 ) -> CodeTrace:
     """Read callable source and imports. Compare loaded code for in-process steps.
@@ -191,7 +191,7 @@ def trace_code(
     in_process = execution == "in-process"
     trace = _Trace(
         base_dir,
-        ImportSources(home, inventory, loaded=True),
+        ImportSources(home, inventory, loaded=True, in_image=execution == "image"),
         listed,
         declared,
         in_process=in_process,
@@ -224,7 +224,7 @@ class _Trace:
         # A step can run a listed file as a script, in a new process and with the folder of the
         # script first on the import path. Forge cannot tell, so it follows both ways.
         self.scripts = [
-            ImportSources(path, imports.inventory, loaded=False)
+            ImportSources(path, imports.inventory, loaded=False, in_image=imports.in_image)
             for path in sorted(self.listed)
             if path.suffix == ".py" and not (path.parent / "__init__.py").is_file()
         ]
@@ -416,6 +416,8 @@ class _Trace:
         if relative or not self.imports.exists(binding.name):
             # A module of the standard library can be missing on this platform.
             known = binding.name.partition(".")[0] in sys.stdlib_module_names
+            # The image digest covers every module that the user's own source does not hold.
+            known |= self.imports.in_image and not relative and not hits
             if not (binding.member or binding.optional or known or self.listed):
                 self.no_reuse.add(
                     f"{self.relative(path)}:{binding.line} imports {binding.name!r}, which Forge cannot "

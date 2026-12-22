@@ -43,7 +43,10 @@ _PRECISIONS: Mapping[str, frozenset[str]] = {
     "t4": frozenset(("fp32", "fp16")),
     **{
         name: frozenset(("fp32", "fp16", "bf16", "tf32"))
-        for name in ("a10", "a10g", "a100-40gb", "a100-80gb", "l4", "l40", "l40s", "h100", "h200")
+        for name in (
+            *("a10", "a10g", "a100-40gb", "a100-80gb", "l4", "l40", "l40s", "h100", "h200"),
+            *("b200", "b300", "rtx-pro-6000"),
+        )
     },
 }
 
@@ -59,6 +62,8 @@ def parse_nvidia_smi(output: str) -> tuple[GPU, ...]:
         family, *variant = re.split(r"[- ]", model)
         if family == "a100":
             family = next((f"a100-{size}" for size in variant if size in ("40gb", "80gb")), family)
+        elif family == "rtx":
+            family = "-".join((family, *variant[:2]))
         device_type = family if family != "cpu" and family in _PRECISIONS else None
         devices.append(GPU(int(index), uuid, name, device_type))
     if len({gpu.index for gpu in devices}) != len(devices) or len(

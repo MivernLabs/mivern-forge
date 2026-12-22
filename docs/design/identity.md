@@ -1,18 +1,18 @@
 # Identity version 2
 
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
-local step are Done, with and without a compute request. Every new local run uses them and saves
-`identity_version` 2
-([authoring.py, lines 161 to 312](../../src/mivern_forge/pipeline/authoring.py#L161-L312)). The
-rules for images and remote workers are Proposed and come with phase 3a. The labels and terms are
-explained in [How to read this page](guarantees.md#how-to-read-this-page) and
+local step are Done, with and without a compute request, and so are the keys that Forge plans for a
+step in an image. Every new local run uses them and saves `identity_version` 2
+([authoring.py, lines 162 to 320](../../src/mivern_forge/pipeline/authoring.py#L162-L320)). The
+rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
+in [How to read this page](guarantees.md#how-to-read-this-page) and
 [Terms](guarantees.md#terms).
 
-The owner decided five rules behind the page. Three of them are Done. The installed packages stand
+The owner decided five rules behind the page. Four of them are Done. The installed packages stand
 for the environment of a local step, `replay_safe` leaves the result key, and the trainer-visible
-compute settings enter it while placement does not (Q3). Two are Planned and come from issue #9 and
-issue #10. The image digest enters it for a step that runs in an image. Forge sends a step's own
-source files to a remote worker.
+compute settings enter it while placement does not (Q3). The image digest enters it for a step that
+runs in an image. The fifth is Planned and comes from issue #9. Forge sends a step's own source
+files to a remote worker.
 
 ## What version 1 missed
 
@@ -28,7 +28,7 @@ Version 1 made the keys of every run up to commit `7fb442d`.
 
 ## What the user sees
 
-The column for a step in an image is Proposed.
+Planning the keys in both columns is Done. Running a step in an image is Planned.
 
 | Change | Local step | Step in an image |
 | --- | --- | --- |
@@ -92,12 +92,12 @@ shows what version 2 puts in each part.
   226](../../src/mivern_forge/pipeline/lowering.py#L226)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 103 to 109](../../src/mivern_forge/pipeline/planning.py#L103-L109)).
+  lines 113 to 119](../../src/mivern_forge/pipeline/planning.py#L113-L119)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 249 to 269](../../src/mivern_forge/pipeline/planning.py#L249-L269)). A plan that has only registered
+lines 276 to 310](../../src/mivern_forge/pipeline/planning.py#L276-L310)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Code
@@ -136,6 +136,10 @@ If Forge finds no such module, it may still exist while the step runs, for examp
 changes `sys.path`. The step then takes and offers no saved result until `code_dependencies` lists a
 file. Two kinds of missing module do not matter: one of the standard library, such as `winreg`, and
 one imported in a `try` block that handles `ImportError`.
+
+For a step in an image, a module outside the user's own source is one of the image, and the image
+digest covers it. The key is therefore the same whether or not the Forge machine has the package,
+and the step can take a saved result either way.
 
 A Python file is the user's own source in these two cases.
 
@@ -223,8 +227,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 562 to
-  573](../../src/mivern_forge/pipeline/identity_code.py#L562-L573)). The code digest took the place
+  ([identity_code.py, lines 564 to
+  575](../../src/mivern_forge/pipeline/identity_code.py#L564-L575)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
@@ -333,8 +337,8 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 `image`, the `sha256:…` digest from the selected image reference, and `forge`, the Forge entry
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
-the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L240),
-[planning.py](../../src/mivern_forge/pipeline/planning.py#L282))
+the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L247),
+[planning.py](../../src/mivern_forge/pipeline/planning.py#L284))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
@@ -378,5 +382,5 @@ in a new process.
 | `test_identity_environment` | A package change, a changed editable library, a changed Git commit and `-O` each change the key. A changed lockfile alone does not. An edit to an unused function in the user's own editable package does not. | 2 |
 | `test_identity_replay_safe` | Changing `replay_safe` on a callable step keeps the result key and changes the plan key. | 2 |
 | `test_identity_untraced_files` | A local compute step that loads a file Forge did not see completes, and another run does not reuse its result. | 3a |
-| `test_identity_image` | Two image digests give two keys, for a callable step and for a registered operation. A package change on the Forge machine does not change the key of a callable step in an image. An installed module that hides a sent one stops the attempt. | 3a |
+| `test_identity_image` | Two image digests give two keys, for a callable step and for a registered operation. A package change on the Forge machine does not change the key of a callable step in an image. Both parts are Done, in `test_g4_placement_does_not_change_result_key` and `test_g4_controller_packages_do_not_change_a_step_in_an_image`. An installed module that hides a sent one stops the attempt. | 3a |
 | `test_g4_placement_does_not_change_result_key` | See [G4](guarantees.md#g4-result-identity-excludes-placement-and-execution). | 2, then 3a |

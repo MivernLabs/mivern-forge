@@ -13,10 +13,21 @@ from mivern_forge.pipeline.identity_environment import SourceInventory, module_f
 
 
 class ImportSources:
-    """Find modules as Python does in this process, or in a new one if not `loaded`."""
+    """Find modules as Python does in this process, or in a new one if not `loaded`.
 
-    def __init__(self, home: Path | None, inventory: SourceInventory, *, loaded: bool) -> None:
+    With `in_image`, the answers do not depend on the packages of the machine that plans the step.
+    """
+
+    def __init__(
+        self,
+        home: Path | None,
+        inventory: SourceInventory,
+        *,
+        loaded: bool,
+        in_image: bool = False,
+    ) -> None:
         self.inventory = inventory
+        self.in_image = in_image
         self.modules: Mapping[str, ModuleType] = inventory.modules if loaded else {}
         # Python does not search the folder of a module that it imported from a package.
         packaged = (
@@ -95,7 +106,8 @@ class ImportSources:
         path = Path(spec.origin).resolve()
         if self.file(name) is None and self.inventory.is_user_source(path):
             return "could not read Python source for"
-        if self._has_search_conflict(name):
+        # The worker checks that each module comes from the file that Forge sent.
+        if not self.in_image and self._has_search_conflict(name):
             return "found conflicting import locations for"
         return None
 
@@ -119,7 +131,15 @@ class ImportSources:
         if path is not None:
             return not self.inventory.is_user_source(path)
         spec = self._spec(name)
-        return spec is not None and spec.origin in {"built-in", "frozen"}
+        if spec is not None and spec.origin in {"built-in", "frozen"}:
+            return True
+        if not self.in_image:
+            return False
+        if spec is None:
+            return not self.reached(name)
+        # An installed extension module or namespace package has no Python file.
+        places = [spec.origin] if spec.origin else spec.submodule_search_locations or ()
+        return not any(self.inventory.is_user_source(Path(place).resolve()) for place in places)
 
     def inferred_package(self, path: Path) -> str | None:
         """Return the package under which an import reached the file."""
