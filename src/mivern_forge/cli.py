@@ -20,10 +20,17 @@ from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.config import load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
+from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.planning import CompiledPlan
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
-from mivern_forge.pipeline.runner import LocalRunInterruption, LocalRunner
+from mivern_forge.pipeline.runner import (
+    LocalRunInterruption,
+    LocalRunner,
+    ReplayRefused,
+    UnsettledStep,
+)
+from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
 from mivern_forge.workspace import RunRecord, Workspace
 
@@ -228,6 +235,51 @@ def _cancel(workspace: str, run_id: str) -> int:
     return 0
 
 
+def _saved_pipeline(workspace: str, run_id: str) -> Path:
+    """Return the pipeline file that the run started from."""
+    path = (Workspace(workspace).run(run_id).source or {}).get("pipeline")
+    if path is None:
+        raise ValueError(
+            f"Run {run_id} did not start from a pipeline file. Pass the file with --pipeline, or "
+            "call Pipeline.retry in the Python program that defines the pipeline"
+        )
+    if not Path(path).is_file():
+        raise ValueError(
+            f"The pipeline file {path} of run {run_id} does not exist. Pass its new path with "
+            "--pipeline"
+        )
+    return Path(path)
+
+
+def _retry(pipeline: Pipeline, arguments: argparse.Namespace) -> PipelineResult:
+    def retry(confirmed: bool) -> PipelineResult:
+        return pipeline.retry(
+            arguments.step, arguments.workspace, run_id=arguments.run, confirmed=confirmed
+        )
+
+    try:
+        return retry(arguments.yes)
+    except PlanChanged as error:
+        raise ValueError(
+            f"The pipeline changed since run {arguments.run} started, so this run cannot go on "
+            "with it. Undo the change, or start a new run"
+        ) from error
+    except UnsettledStep as error:
+        if not sys.stdin.isatty():
+            raise ValueError(f"{error}. Add --yes to confirm it") from error
+        print(f"forge: {error}.", file=sys.stderr)
+        print("Run the step again? [y/N] ", end="", file=sys.stderr, flush=True)
+        if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
+            raise ValueError("Nothing was started") from error
+    # The state can be different after the wait, so this checks everything again.
+    return retry(True)
+
+
+def _retry_command(refused: ReplayRefused, workspace: str) -> str:
+    options = [] if workspace == ".forge" else ["--workspace", workspace]
+    return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="forge", description="Plan, run and inspect Forge pipelines"
@@ -271,6 +323,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "explain":
             command.add_argument("step")
             command.add_argument("--against", metavar="RUN")
+    command = commands.add_parser(
+        "retry", help="Approve one more attempt of a step, and resume its local run"
+    )
+    command.add_argument("run")
+    command.add_argument("step")
+    command.add_argument("--workspace", default=".forge")
+    command.add_argument(
+        "--pipeline", help="Path to the YAML pipeline (default: the file that the run started from)"
+    )
+    command.add_argument(
+        "--yes",
+        action="store_true",
+        help="Repeat the step without a question if it finished and its files are not usable",
+    )
     command = commands.add_parser("cancel", help="Cancel a run and wait until it has ended")
     command.add_argument("run")
     command.add_argument("--workspace", default=".forge")
@@ -291,11 +357,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     exit_code = 0
     workspace = ".forge" if arguments.workspace is None else arguments.workspace
     try:
-        if arguments.command == "run":
-            pipeline_path = Path(arguments.pipeline).absolute()
+        pipeline_path = Path(
+            arguments.pipeline or _saved_pipeline(workspace, arguments.run)
+        ).absolute()
         with contextlib.redirect_stdout(sys.stderr):
-            pipeline = load_pipeline(arguments.pipeline)
-            if arguments.allow_modal:
+            pipeline = load_pipeline(pipeline_path)
+            if arguments.command != "retry" and arguments.allow_modal:
                 if not isinstance(pipeline.executor, ConfiguredModalExecutor):
                     raise ValueError("--allow-modal requires a built-in Modal profile")
                 pipeline.executor.authorize_launch(
@@ -322,11 +389,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                         name: step.model_dump(mode="json") for name, step in preview.items()
                     }
             else:
-                run_result = pipeline.run(
-                    workspace=workspace,
-                    run_id=arguments.run_id,
-                    resume=arguments.resume,
-                )
+                if arguments.command == "retry":
+                    run_result = _retry(pipeline, arguments)
+                else:
+                    run_result = pipeline.run(
+                        workspace=workspace,
+                        run_id=arguments.run_id,
+                        resume=arguments.resume,
+                    )
                 result = run_result.as_dict()
                 if run_result.status == "cancelled" and isinstance(
                     pipeline.executor, LocalExecutor
@@ -335,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return exit_code
     except KeyboardInterrupt as error:
-        if arguments.command != "run":
+        if arguments.command == "plan":
             raise
         interruption = getattr(error, "forge_run", None)
         if isinstance(interruption, LocalRunInterruption):
@@ -357,7 +427,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 steps = ", ".join(interruption.non_replay_safe_steps)
                 print(
                     f"forge: Resume will refuse to replay non-replay-safe steps without verified "
-                    f"outputs or checkpoints ({steps}).",
+                    f"outputs or checkpoints ({steps}). forge retry approves one more attempt of "
+                    "a step.",
                     file=sys.stderr,
                 )
             elif interruption.non_replay_safe_steps is None:
@@ -370,6 +441,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         print(f"forge: {error}", file=sys.stderr)
+        if isinstance(error, ReplayRefused):
+            print(
+                "forge: If it is safe to run the step again, approve one more attempt with: "
+                f"{_retry_command(error, workspace)}",
+                file=sys.stderr,
+            )
         return 1
 
 

@@ -298,7 +298,8 @@ def accepted_receipt(
         if accepted.state == "unknown":
             raise UnreadableReceipt(
                 f"Step {step.name}: an earlier attempt finished, but Forge cannot use its receipt. "
-                f"{accepted.reason}. Restore the files in {directory}, or use a new run ID"
+                f"{accepted.reason}. Restore the files in {directory}, approve another attempt with "
+                f"forge retry {run_id} {saved.step}, or use a new run ID"
             )
         if accepted.receipt is not None:
             return accepted.receipt

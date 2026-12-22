@@ -1,0 +1,443 @@
+"""New attempts of a step, started by Forge itself or approved with ``forge retry``."""
+
+from __future__ import annotations
+
+import io
+import json
+import signal
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_compute_steps import Project
+
+from mivern_forge import Compute, Pipeline, Step, Workspace
+from mivern_forge.adapters.execution import LocalExecutor
+from mivern_forge.adapters.execution.base import ExecutionAdapter
+from mivern_forge.cli import main
+from mivern_forge.compute.recovery import Recovery
+from mivern_forge.compute.steps import LocalCompute
+from mivern_forge.pipeline import runner
+from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.state import StateStore
+from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.workspace import AttemptRecord
+
+_STEPS = """
+import os
+import signal
+import time
+from pathlib import Path
+
+
+def numbers() -> list[int]:
+    return [1, 2]
+
+
+def total(values: list[int], folder: str, name: str = "x") -> int:
+    with Path(folder, f"{name}.calls").open("a") as calls:
+        calls.write("call ")
+    if not Path(folder, f"{name}.ready").exists():
+        raise ValueError(f"{name} is not ready")
+    return sum(values)
+
+
+def crash(values: list[int], folder: str, times: int) -> int:
+    calls = Path(folder, "crash.calls")
+    count = len(calls.read_text()) if calls.exists() else 0
+    calls.write_text("x" * (count + 1))
+    if count < times:
+        os.kill(os.getppid(), signal.SIGKILL)  # The process that reports how the step ended.
+        time.sleep(60)
+    return sum(values)
+
+
+def wait(values: list[int], folder: str) -> int:
+    Path(folder, f"{os.getpid()}.ready").touch()
+    while not Path(folder, "go").exists():
+        time.sleep(0.02)
+    return sum(values)
+"""
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    project = Project(tmp_path)
+    project.write("steps.py", _STEPS)
+    return project
+
+
+def _pipeline(project: Project, operation: str = "total", **step: Any) -> None:
+    inputs = {"values": "step://numbers/result", "folder": str(project.shared)}
+    inputs |= step.pop("inputs", {})
+    project.pipeline(
+        {
+            "numbers": {"operation": "numbers"},
+            "fit": {"operation": operation, "inputs": inputs} | step,
+        }
+    )
+
+
+def _retry(project: Project, step: str = "fit", *options: str, code: int = 0) -> str:
+    command = ("-m", "mivern_forge", "retry", "one", step, "--workspace", str(project.workspace))
+    return project.python(*command, *options, code=code)[1]
+
+
+def _attempts(workspace: Path, step: str = "fit") -> tuple[AttemptRecord, ...]:
+    return Workspace(workspace).run("one").steps[step].attempts
+
+
+def _causes(workspace: Path, step: str = "fit") -> list[tuple[str | None, str]]:
+    return [(attempt.cause, attempt.status) for attempt in _attempts(workspace, step)]
+
+
+@pytest.mark.parametrize(
+    ("crashes", "replay_safe", "causes"),
+    [
+        (1, True, [("first", "failed"), ("automatic", "succeeded")]),
+        (9, True, [("first", "failed"), ("automatic", "failed"), ("automatic", "failed")]),
+        (1, False, [("first", "failed")]),
+    ],
+)
+def test_g8_replay_rules(
+    project: Project, crashes: int, replay_safe: bool, causes: list[tuple[str, str]]
+) -> None:
+    _pipeline(
+        project, "crash", inputs={"times": crashes}, compute={"cpu": 1}, replay_safe=replay_safe
+    )
+    succeeds = causes[-1][1] == "succeeded"
+    error = project.run("one", code=0 if succeeds else 1)
+    assert _causes(project.workspace) == causes
+    assert _attempts(project.workspace)[0].outcome_class == "infrastructure-failure"
+    assert _causes(project.workspace, "numbers") == [("first", "succeeded")]
+    events = [event.event for event in Workspace(project.workspace).logs("one")]
+    assert events.count("retrying") == len(causes) - 1
+    if succeeds:
+        assert project.value("one", "fit") == 3
+        return
+    assert "The local group leader exited without a status" in error
+    # The limit holds for the whole run, so a resume starts one attempt.
+    if replay_safe:
+        project.run("one", "--resume", code=1)
+        assert _causes(project.workspace) == [*causes, ("resume", "failed")]
+    else:
+        _retry(project)
+        assert _causes(project.workspace) == [*causes, ("approved", "succeeded")]
+
+
+@pytest.mark.parametrize("compute", [{"compute": {"cpu": 1}}, {}])
+def test_failure_of_the_step_itself_needs_an_approval(
+    project: Project, compute: dict[str, Any]
+) -> None:
+    _pipeline(project, replay_safe=False, **compute)
+    assert "x is not ready" in project.run("one", code=1)
+    (project.shared / "x.ready").touch()
+    error = project.run("one", "--resume", code=1)
+    command = f"forge retry one fit --workspace {project.workspace}"
+    assert "does not permit replay" in error and command in error
+    _retry(project)
+    assert project.record("one").status == "succeeded"
+    assert _causes(project.workspace) == [("first", "failed"), ("approved", "succeeded")]
+    assert _causes(project.workspace, "numbers") == [("first", "succeeded")]
+    assert "already has a result in run one" in _retry(project, code=1)
+    assert len(_attempts(project.workspace)) == 2
+
+
+def test_failure_of_a_replay_safe_step_itself_gets_no_automatic_attempt(project: Project) -> None:
+    _pipeline(project, replay_safe=True, compute={"cpu": 1})
+    project.run("one", code=1)
+    assert _causes(project.workspace) == [("first", "failed")]
+
+
+def test_retry_refuses_a_step_that_it_cannot_help(project: Project) -> None:
+    _pipeline(project)
+    document = yaml.safe_load((project.root / "pipeline.yaml").read_text())
+    document["steps"]["last"] = {"operation": {"python": "./steps.py:numbers"}, "needs": ["fit"]}
+    project.write("pipeline.yaml", yaml.safe_dump(document))
+    assert "No local pipeline state exists" in _retry(project, code=1)
+    project.run("one", code=1)
+    assert "Run one has no step other" in _retry(project, "other", code=1)
+    assert "Step last has not started in run one" in _retry(project, "last", code=1)
+    assert len(_attempts(project.workspace)) == 1
+
+
+def test_two_blocked_steps_do_not_stop_each_other(tmp_path: Path) -> None:
+    def blocked(name: str) -> Step:
+        return Step(name, _ready_value, inputs={"folder": str(tmp_path), "name": name})
+
+    pipeline = Pipeline("x", [blocked("a"), blocked("b")], executor=LocalExecutor(2))
+    runs = tmp_path / "runs"
+    with pytest.raises(ValueError, match="is not ready"):
+        pipeline.run(runs, run_id="one")
+    for name in ("a", "b"):
+        (tmp_path / name).touch()
+    with pytest.raises(runner.ReplayRefused, match="Step a"):
+        pipeline.retry("b", runs, run_id="one")
+    assert _causes(runs, "b")[-1] == ("approved", "succeeded")
+    assert pipeline.retry("a", runs, run_id="one").status == "succeeded"
+    assert [len(_attempts(runs, name)) for name in ("a", "b")] == [2, 2]
+
+
+def _ready_value(folder: str, name: str) -> str:
+    if not Path(folder, name).exists():
+        # Both steps start before one of them fails.
+        Path(folder, f"{name}.started").touch()
+        while len(list(Path(folder).glob("*.started"))) < 2:
+            pass
+        raise ValueError(f"{name} is not ready")
+    return name
+
+
+def test_retry_finds_the_pipeline(project: Project) -> None:
+    _pipeline(project)
+    project.run("one", code=1)
+    (project.shared / "x.ready").touch()
+    file = project.root / "pipeline.yaml"
+    original = file.read_text()
+    file.write_text(original.replace("numbers:", "numbers:\n    cache: reuse"))
+    assert "The pipeline changed since run one started" in _retry(project, code=1)
+    file.write_text(original)
+    moved = file.rename(project.root / "moved.yaml")
+    assert "does not exist. Pass its new path with --pipeline" in _retry(project, code=1)
+    assert len(_attempts(project.workspace)) == 1
+    _retry(project, "fit", "--pipeline", str(moved))
+    assert project.record("one").status == "succeeded"
+
+
+def numbers() -> list[int]:
+    return [1, 2]
+
+
+def total(values: list[int], file: str) -> int:
+    if not Path(file).exists():
+        raise ValueError("The file is not there")
+    return sum(values)
+
+
+def _python_pipeline(file: Path, **step: Any) -> Pipeline:
+    data = Step("numbers", numbers)
+    inputs = {"values": data.output, "file": str(file)}
+    return Pipeline("x", [data, Step("fit", total, inputs=inputs, **step)])
+
+
+def test_python_pipeline_retries_a_step(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file, runs = tmp_path / "file", tmp_path / "runs"
+    pipeline = _python_pipeline(file)
+    with pytest.raises(ValueError, match="The file is not there"):
+        pipeline.run(runs, run_id="one")
+    file.touch()
+    assert main(["retry", "one", "fit", "--workspace", str(runs)]) == 1
+    assert "call Pipeline.retry" in capsys.readouterr().err
+    result = pipeline.retry("fit", runs, run_id="one")
+    assert result["fit"].value == 3 and result["numbers"].value == [1, 2]
+
+    class Other(ExecutionAdapter):
+        def run(self, *_: Any, **__: Any) -> Any:
+            raise AssertionError("This executor cannot retry")
+
+    with pytest.raises(ValueError, match="Only a local run can retry a step"):
+        pipeline.retry("fit", runs, executor=Other(), run_id="one")
+
+
+def test_infrastructure_failure_before_the_step_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, failures = LocalCompute.run, [OSError("No process is left"), TimeoutError("Too slow")]
+
+    def fail_first(self: LocalCompute, *args: Any, **kwargs: Any) -> None:
+        if failures:
+            raise failures.pop(0)
+        run(self, *args, **kwargs)
+
+    monkeypatch.setattr(LocalCompute, "run", fail_first)
+    (tmp_path / "file").touch()
+    pipeline = _python_pipeline(tmp_path / "file", compute=Compute(), replay_safe=True)
+    assert pipeline.run(tmp_path / "runs", run_id="one").status == "succeeded"
+    assert [cause for cause, _ in _causes(tmp_path / "runs")] == ["first", "automatic", "automatic"]
+
+
+def test_error_of_the_caller_is_no_infrastructure_failure(tmp_path: Path) -> None:
+    (tmp_path / "file").touch()
+    pipeline = _python_pipeline(tmp_path / "file", compute=Compute(), replay_safe=True)
+    spec, registry = pipeline._compile(SourceInventory(pipeline.base_dir))
+    local = runner.LocalRunner(tmp_path / "runs", registry)
+
+    def check() -> None:
+        if StateStore(tmp_path / "runs").attempted("one", "fit"):
+            raise OSError("The caller lost its connection")
+
+    with pytest.raises(OSError, match="lost its connection"):
+        local.run_spec(spec, base_dir=pipeline.base_dir, run_id="one", check_cancelled=check)
+    (attempt,) = _attempts(tmp_path / "runs")
+    assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
+    assert Workspace(tmp_path / "runs").run("one").status == "failed"
+
+
+def test_cancel_stops_the_automatic_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, calls = LocalCompute.run, []
+
+    def fail_first(self: LocalCompute, *args: Any, **kwargs: Any) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            StateStore(tmp_path / "runs").cancel("one")
+            raise OSError("No process is left")
+        run(self, *args, **kwargs)
+
+    monkeypatch.setattr(LocalCompute, "run", fail_first)
+    pipeline = _python_pipeline(tmp_path / "file", compute=Compute(), replay_safe=True)
+    assert pipeline.run(tmp_path / "runs", run_id="one").status == "cancelled"
+    assert not list(tmp_path.glob("runs/artifacts/attempts/*/start.json"))
+
+
+def test_crash_after_the_approval_gives_no_second_attempt(project: Project) -> None:
+    _pipeline(project, "wait", compute={"cpu": 1})
+    command = ("-m", "mivern_forge", "retry", "one", "fit", "--workspace", str(project.workspace))
+    for arguments in (project.command("one"), command):
+        with project.start(*arguments) as forge:
+            project.ready()
+            forge.send_signal(signal.SIGKILL)
+            forge.communicate()
+        for ready in project.shared.glob("*.ready"):
+            ready.unlink()
+    (project.shared / "go").touch()
+    assert "does not permit replay" in project.run("one", code=1)
+    assert _causes(project.workspace) == [("first", "failed"), ("approved", "failed")]
+    _retry(project)
+    assert project.value("one", "fit") == 3
+
+
+def test_retry_waits_for_a_process_of_the_old_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    file, runs = tmp_path / "file", tmp_path / "runs"
+    file.touch()
+    pipeline = _python_pipeline(file, compute=Compute())
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(LocalCompute, "run", interrupt)
+        pipeline.run(runs, run_id="one")
+    unknown = Recovery("unknown", (12,), "Cannot verify process identity or environment")
+    with monkeypatch.context() as patch, pytest.raises(ValueError, match="Process IDs: 12"):
+        patch.setattr(runner, "recover_attempt", lambda *_: unknown)
+        pipeline.retry("fit", runs, run_id="one", confirmed=True)
+    assert len(_attempts(runs)) == 1
+    assert pipeline.retry("fit", runs, run_id="one").status == "succeeded"
+
+
+class _Answer(io.StringIO):
+    """A terminal whose user does something before the answer."""
+
+    def __init__(self, text: str, before: Callable[[], object] = lambda: None) -> None:
+        super().__init__(text)
+        self._before = before
+
+    def isatty(self) -> bool:
+        return True
+
+    def readline(self, size: int = -1, /) -> str:  # type: ignore[override]  # as in StringIO
+        self._before()
+        return super().readline(size)
+
+
+def _lose_the_output(project: Project) -> tuple[Path, Path]:
+    """Kill Forge after a step finished, and move the output file of the step away."""
+    (project.shared / "x.ready").touch()
+    _pipeline(project, compute={"cpu": 1})
+    project.write(
+        "driver.py",
+        "import os, signal, sys\n"
+        "from mivern_forge.cli import main\n"
+        "from mivern_forge.pipeline import runner\n"
+        "runner.read_end = lambda *_, **__: os.kill(os.getpid(), signal.SIGKILL)\n"
+        "main(sys.argv[1:])\n",
+    )
+    project.python("driver.py", *project.command("one")[2:], code=-signal.SIGKILL)
+    folder = (
+        project.workspace / "artifacts" / "attempts" / _attempts(project.workspace)[0].attempt_id
+    )
+    (payload,) = folder.glob("gen-*/outputs/*/payload/*")
+    return payload, payload.rename(project.shared / "away")
+
+
+def test_step_that_finished_without_its_files_needs_a_confirmation(project: Project) -> None:
+    payload, away = _lose_the_output(project)
+    error = _retry(project, code=1)
+    assert "Step fit finished, but Forge cannot use its files" in error and "Add --yes" in error
+    assert "forge retry one fit" in project.run("one", code=1)
+    _retry(project, "fit", "--yes")
+    causes = [("first", "failed"), ("approved", "succeeded")]
+    assert _causes(project.workspace) == causes
+    # The old attempt is settled, so its files do not count any more.
+    away.rename(payload)
+    accepted = project.record("one").steps["fit"].result
+    project.run("one")
+    assert project.record("one").steps["fit"].result == accepted
+    assert _causes(project.workspace) == causes
+
+
+@pytest.mark.parametrize(
+    ("answer", "restore", "code", "attempts"),
+    [("n\n", False, 1, 1), ("", False, 1, 1), ("y\n", False, 0, 2), ("y\n", True, 0, 1)],
+)
+def test_forge_retry_asks_and_then_checks_again(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: str,
+    restore: bool,
+    code: int,
+    attempts: int,
+) -> None:
+    payload, away = _lose_the_output(project)
+    before = (lambda: away.rename(payload)) if restore else (lambda: None)
+    monkeypatch.setattr(sys, "stdin", _Answer(answer, before))
+    monkeypatch.chdir(project.root)
+    assert main(["retry", "one", "fit", "--workspace", str(project.workspace)]) == code
+    out, err = capsys.readouterr()
+    assert "Run the step again? [y/N]" in err
+    assert len(_attempts(project.workspace)) == attempts
+    if code:
+        assert "Nothing was started" in err
+    else:
+        assert json.loads(out)["status"] == "succeeded"
+
+
+@pytest.mark.parametrize("compute", [{"compute": Compute()}, {}])
+def test_changed_output_of_a_finished_step_needs_an_approval(
+    tmp_path: Path, compute: dict[str, Any]
+) -> None:
+    file, runs = tmp_path / "file", tmp_path / "runs"
+    file.touch()
+    pipeline = _python_pipeline(file, **compute)
+    path = pipeline.run(runs, run_id="one")["fit"].path
+    (payload,) = path.iterdir()
+    payload.chmod(0o644)
+    payload.write_text(payload.read_text().replace("3", "4"))
+    with pytest.raises(runner.ReplayRefused):
+        pipeline.run(runs, run_id="one")
+    assert pipeline.retry("fit", runs, run_id="one")["fit"].value == 3
+    assert _causes(runs) == [("first", "succeeded"), ("approved", "succeeded")]
+
+
+def test_retry_needs_the_store_of_the_earlier_work(tmp_path: Path) -> None:
+    file, runs, disk = tmp_path / "file", tmp_path / "runs", tmp_path / "disk"
+    file.touch()
+    pipeline = _python_pipeline(file)
+    spec, registry = pipeline._compile(SourceInventory(pipeline.base_dir))
+    runner.LocalRunner(runs, registry, FileArtifactStore(disk, registry.contracts)).run_spec(
+        spec, base_dir=pipeline.base_dir, run_id="one"
+    )
+    away = disk.rename(tmp_path / "away")
+    # The first step is on the same disk, so it needs an approval before the second one can.
+    with pytest.raises(ValueError, match="Step numbers: Forge cannot read the artifact store"):
+        pipeline.retry("numbers", runs, run_id="one")
+    away.rename(disk)
+    assert pipeline.run(runs, run_id="one", resume=True).status == "succeeded"
+    assert len(_attempts(runs, "numbers")) == 1

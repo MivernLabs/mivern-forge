@@ -516,7 +516,7 @@ def test_step_with_a_missing_output_file_waits_for_it(project: Project) -> None:
     _kill_forge_before_it_reads_the_end(project, operation="numbers", replay_safe=True)
     (payload,) = project.workspace.glob("artifacts/attempts/*/gen-*/outputs/*/payload/*")
     away = payload.rename(project.shared / "away")
-    assert "Restore the files, or use a new run ID" in project.run("one", code=1)
+    assert "Restore the files, approve another attempt with" in project.run("one", code=1)
     assert project.attempt("one", "step").status == "unknown"
     assert project.reservations() == {}
     # No process is alive, so a cancel has nothing to wait for.

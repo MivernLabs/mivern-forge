@@ -26,6 +26,7 @@ from mivern_forge.pipeline.operations import (
 )
 from mivern_forge.pipeline.planning import PipelineSpec, PlannedStep, StepSpec
 from mivern_forge.pipeline.runner import LocalRunner, _InputSource
+from mivern_forge.pipeline.state import AttemptCause
 from mivern_forge.pipeline.verification import StepCompletion, verify_task_outputs
 
 
@@ -180,12 +181,19 @@ def test_observer_reverifies_returned_outputs_even_with_step_override(tmp_path: 
             step: PlannedStep,
             sources: Mapping[str, _InputSource],
             *,
+            cause: AttemptCause | None,
             replaced: Mapping[int, str],
             check_cancelled: Callable[[], None] | None = None,
             log: Callable[[str], None] | None = None,
         ) -> dict[str, ArtifactRef]:
             refs = super()._execute(
-                run_id, step, sources, replaced=replaced, check_cancelled=check_cancelled, log=log
+                run_id,
+                step,
+                sources,
+                cause=cause,
+                replaced=replaced,
+                check_cancelled=check_cancelled,
+                log=log,
             )
             ref = refs["dataset"]
             payload = self.store.root / ref.path / "payload/data.json"

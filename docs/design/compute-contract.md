@@ -379,12 +379,12 @@ Planned by the issue #10 defaults and G10.
 ## Retry classes
 
 Planned by the issue #10 defaults, which separate infrastructure and code failures. The other
-classes and the defaults are Proposed. A local step gets its class today, but Forge does not start
-a new attempt by itself yet. Forge reads the outcome only after the order of checks
-finds no receipt that it can accept. Any automatic new attempt also needs a replay-safe step (G8).
-If a receipt has an unknown version, or fails check 6 under [Receipt](state-format.md#receipt)
-because a file is missing or has the wrong size, the step is `unknown` and gets no class. Otherwise
-the first rule that applies gives the class.
+classes and the defaults are Proposed. For local steps the classes, the automatic new attempts and
+`forge retry` are Done ([test_step_retry.py](../../tests/test_step_retry.py)). Forge reads the
+outcome only after the order of checks finds no receipt that it can accept. Any automatic new
+attempt also needs a replay-safe step (G8). If a receipt has an unknown version, or fails check 6
+under [Receipt](state-format.md#receipt) because a file is missing or has the wrong size, the step
+is `unknown` and gets no class. Otherwise the first rule that applies gives the class.
 
 - If Forge cancelled the job at its deadline, or the provider reports a timeout, it is `timed-out`.
 - If the user cancelled the job, or Forge cancelled it because the run failed, it is `cancelled`.
@@ -401,7 +401,7 @@ the first rule that applies gives the class.
 
 | Outcome | Examples | Forge rule |
 | --- | --- | --- |
-| `infrastructure-failure` | Preemption, node loss, container crash outside step code, provisioning failure, no capacity, a first start after `start_by`, controller failure, wrong device received. | A new attempt, up to `max_infrastructure_retries`, default 2. A provider restart of the same attempt follows G9. |
+| `infrastructure-failure` | Preemption, node loss, container crash outside step code, provisioning failure, no capacity, a first start after `start_by`, controller failure, wrong device received. | A new attempt, up to `max_infrastructure_retries` for one step in one run, which is 2. A provider restart of the same attempt follows G9. |
 | `code-failure` | The step raised an exception, the trainer exited non-zero, setup or prechecks failed, or a source file does not match its digest. | No automatic retry. `max_code_retries` defaults to 0. |
 | `timed-out` | Step work reached the stop time, or the second limit ended a hung wrapper. | No automatic retry. |
 | `replay-refused` | A provider restarted a step that is not replay-safe. | No automatic retry. |
