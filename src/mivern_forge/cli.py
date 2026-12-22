@@ -25,9 +25,9 @@ from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.planning import CompiledPlan
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.runner import (
+    ApprovalNeeded,
     LocalRunInterruption,
     LocalRunner,
-    ReplayRefused,
     UnsettledStep,
 )
 from mivern_forge.pipeline.state import PlanChanged
@@ -265,6 +265,8 @@ def _retry(pipeline: Pipeline, arguments: argparse.Namespace) -> PipelineResult:
             "with it. Undo the change, or start a new run"
         ) from error
     except UnsettledStep as error:
+        if error.step != arguments.step:
+            raise  # Another step of the run needs its own approval.
         if not sys.stdin.isatty():
             raise ValueError(f"{error}. Add --yes to confirm it") from error
         print(f"forge: {error}.", file=sys.stderr)
@@ -275,7 +277,7 @@ def _retry(pipeline: Pipeline, arguments: argparse.Namespace) -> PipelineResult:
     return retry(True)
 
 
-def _retry_command(refused: ReplayRefused, workspace: str) -> str:
+def _retry_command(refused: ApprovalNeeded, workspace: str) -> str:
     options = [] if workspace == ".forge" else ["--workspace", workspace]
     return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
 
@@ -441,7 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         print(f"forge: {error}", file=sys.stderr)
-        if isinstance(error, ReplayRefused):
+        if isinstance(error, ApprovalNeeded):
             print(
                 "forge: If it is safe to run the step again, approve one more attempt with: "
                 f"{_retry_command(error, workspace)}",
