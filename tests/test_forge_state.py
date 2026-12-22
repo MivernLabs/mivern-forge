@@ -34,6 +34,7 @@ from mivern_forge.pipeline.state import ControllerBusy, controller_lock
 from mivern_forge.pipeline.state_schema import prepare_state
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.verification import StepCompletion
+from mivern_forge.preview import preview_reuse
 from mivern_forge.workspace import ResultRecord, RunRecord
 
 TESTS = Path(__file__).resolve().parent
@@ -701,6 +702,52 @@ def test_g5_duplicate_steps_submit_once(tmp_path: Path, concurrency: int) -> Non
     assert steps.calls == {1: 1, 2: 1, 3: 1}
     results = {_result(tmp_path, "run", name).result_id for name in ("a", "b", "needs")}
     assert len(results) == 1
+
+
+def _check_preview(runner: LocalRunner, spec: PipelineSpec, run_id: str) -> dict[str, str]:
+    """Compare what the preview says with what a new run does."""
+    plan = compile_pipeline_spec(spec, runner.workspace, runner.registry, runner.store)
+    before = _dump(runner.state.path)
+    preview = preview_reuse(plan, runner)
+    assert _dump(runner.state.path) == before
+    assert run_numbers(runner, spec, run_id) == "succeeded"
+    workspace = Workspace(runner.workspace)
+    for name, step in preview.items():
+        events = {event.event for event in workspace.logs(run_id, step=name)}
+        assert ("reused" if step.status == "reuses" else "started") in events
+    return {name: step.reason for name, step in preview.items()}
+
+
+def test_preview_matches_the_run(tmp_path: Path) -> None:
+    steps = Numbers()
+    runner = _runner(tmp_path, steps)
+    one = numbers(a=number(1))
+    never = numbers(a=number(1, cache="never"), b=number(1, needs="a"))
+    run_numbers(runner, one, "first")
+    assert _check_preview(runner, never, "never") == {"a": "cache_never", "b": "equal_step"}
+    both = numbers(a=number(1), b=number(1))
+    assert set(_check_preview(runner, both, "both").values()) == {"verified_saved_result"}
+
+    # The newest result is damaged, and an older one in another store is not.
+    other = _runner(tmp_path, steps, store="other")
+    _change(tmp_path, "UPDATE results SET reusable=0")
+    run_numbers(other, one, "other")
+    _change(tmp_path, "UPDATE results SET reusable=0")
+    run_numbers(runner, one, "newest")
+    _change(
+        tmp_path, "UPDATE results SET reusable=1 WHERE run_id IN ('other', 'newest') AND step='a'"
+    )
+    _damage(tmp_path, "newest", "a")
+    assert _check_preview(runner, one, "older") == {"a": "verified_saved_result"}
+    _damage(tmp_path, "other", "a", store="other")
+    assert _check_preview(runner, one, "none") == {"a": "invalid_result"}
+
+
+def test_preview_reads_version_1(tmp_path: Path) -> None:
+    path = version_1_workspace(tmp_path / "version-1")
+    spec = numbers(a=number(1), b=number(99))
+    reasons = _check_preview(_runner(path, Numbers()), spec, "new")
+    assert reasons == {"a": "verified_saved_result", "b": "no_saved_result"}
 
 
 _KILLED_IN_STEP = """

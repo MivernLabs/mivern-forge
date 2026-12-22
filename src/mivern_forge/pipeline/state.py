@@ -137,6 +137,12 @@ def _saved_result(row: sqlite3.Row) -> SavedResult:
     )
 
 
+def _version_1_result(outputs: str) -> SavedResult:
+    return SavedResult(
+        result_id=0, step=None, migrated=True, identity=None, outputs=json.loads(outputs)
+    )
+
+
 @dataclass(frozen=True)
 class SavedAttempt:
     attempt_id: str
@@ -439,7 +445,11 @@ class StateStore:
             return json.loads(outputs) if outputs is not None else None
 
     def reusable_results(self, task_key: str) -> list[SavedResult]:
-        with self.connection() as db:
+        with self.connection(snapshot=True) as db:
+            if state_version(db) == 1:
+                # Planning reads a workspace before the next run converts it.
+                outputs = cached_outputs(db, task_key)
+                return [] if outputs is None else [_version_1_result(outputs)]
             return [_saved_result(row) for row in reusable_rows(db, task_key)]
 
     def held_results(self, run_id: str) -> list[SavedResult]:

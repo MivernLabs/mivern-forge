@@ -85,6 +85,10 @@ class PipelineFiles:
     def execute(self, *args: str) -> int:
         return main([*args, "--workspace", str(self.workspace)])
 
+    def stop_offering(self, task_key: str) -> None:
+        with StateStore(self.workspace).connection(write=True) as db:
+            db.execute("UPDATE results SET reusable=0 WHERE task_key=?", (task_key,))
+
     def run(self, run_id: str, output: pytest.CaptureFixture[str]) -> None:
         assert self.execute("run", str(self.path), "--run-id", run_id) == 0
         assert json.loads(output.readouterr().out)["status"] == "succeeded"
@@ -303,7 +307,7 @@ def test_run_decision(
         ref = first.result.outputs["result"]
         (files.workspace / "artifacts" / ref.path / "payload" / "value.json").write_text("0")
     if case == "evicted":
-        StateStore(files.workspace).invalidate(first.task_key)
+        files.stop_offering(first.task_key)
     if case == "policy_change":
         files.declare(cache="never")
 
@@ -329,7 +333,7 @@ def test_step_after_a_rerun_depends_on_its_output(
     source = Workspace(files.workspace).run("first").steps["source"]
     assert source.task_key is not None
     if same_output:
-        StateStore(files.workspace).invalidate(source.task_key)
+        files.stop_offering(source.task_key)
     else:
         files.write_source(7)
     preview = files.preview(capsys)

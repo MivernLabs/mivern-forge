@@ -1,14 +1,10 @@
 """Preview saved result reuse for a new local run."""
 
-from pathlib import Path
 from typing import Literal
 
-from pydantic import ValidationError
-
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
-from mivern_forge.pipeline.planning import CompiledPlan, step_reference
-from mivern_forge.pipeline.state import StateStore
-from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
+from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 from mivern_forge.pipeline.verification import verify_task_outputs
 from mivern_forge.workspace import Workspace
@@ -24,25 +20,42 @@ class StepPreview(Record):
 
     status: Literal["reuses", "runs", "depends"]
     reason: Literal[
-        "verified_saved_result", "cache_never", "upstream_runs", "no_saved_result", "invalid_result"
+        "verified_saved_result",
+        "equal_step",
+        "cache_never",
+        "upstream_runs",
+        "no_saved_result",
+        "invalid_result",
     ]
     task_key: str | None = None
     upstream: tuple[str, ...] = ()
 
 
-def preview_reuse(
-    plan: CompiledPlan, store: FileArtifactStore, workspace: str | Path
-) -> dict[str, StepPreview]:
+def _saved_outputs(
+    runner: LocalRunner, step: PlannedStep, task_key: str, inputs: dict[str, ArtifactRef]
+) -> tuple[bool, dict[str, ArtifactRef] | None]:
+    """Return whether other runs offer a result, and the outputs of the first that verifies."""
+    saved = runner.state.reusable_results(task_key)
+    for result in saved:
+        try:
+            return True, verify_task_outputs(
+                runner.open_store(result.identity), step.operation, task_key, inputs, result.outputs
+            )
+        except ValueError:
+            continue
+    return bool(saved), None
+
+
+def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
     """Verify existing results in dependency order without executing steps or invalidating entries."""
-    try:
-        StateStore(workspace).path.stat()
-    except FileNotFoundError:
-        catalog = None
-    else:
-        catalog = Workspace(workspace)
+    has_state = runner.state.path.exists()
+    if has_state:
+        # A read through the catalog rolls back what a killed process left.
+        Workspace(runner.workspace).runs(limit=1)
 
     results: dict[str, StepPreview] = {}
     outputs: dict[str, dict[str, ArtifactRef]] = {}
+    running: set[str] = set()
     for step in plan.steps:
         inputs: dict[str, ArtifactRef] = {}
         upstream: set[str] = set()
@@ -66,33 +79,25 @@ def preview_reuse(
         task_key = semantic_task_key(
             OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
         )
-        if step.cache == "never":
-            results[step.name] = StepPreview(status="runs", reason="cache_never", task_key=task_key)
-            continue
-
-        try:
-            candidate = catalog.reusable(task_key) if catalog is not None else None
-        except ValidationError:
+        if task_key in running:
             results[step.name] = StepPreview(
-                status="runs", reason="invalid_result", task_key=task_key
+                status="reuses", reason="equal_step", task_key=task_key
             )
             continue
-        if candidate is None:
-            results[step.name] = StepPreview(
-                status="runs", reason="no_saved_result", task_key=task_key
-            )
-            continue
-
-        try:
-            outputs[step.name] = verify_task_outputs(
-                store, step.operation, task_key, inputs, candidate.outputs
-            )
-        except ValueError:
-            results[step.name] = StepPreview(
-                status="runs", reason="invalid_result", task_key=task_key
-            )
-        else:
+        offered, verified = False, None
+        if has_state and step.reuses_other_runs:
+            offered, verified = _saved_outputs(runner, step, task_key, inputs)
+        if verified is not None:
+            outputs[step.name] = verified
             results[step.name] = StepPreview(
                 status="reuses", reason="verified_saved_result", task_key=task_key
             )
+            continue
+        running.add(task_key)
+        reason: Literal["cache_never", "invalid_result", "no_saved_result"]
+        if not step.reuses_other_runs:
+            reason = "cache_never"
+        else:
+            reason = "invalid_result" if offered else "no_saved_result"
+        results[step.name] = StepPreview(status="runs", reason=reason, task_key=task_key)
     return results
