@@ -470,12 +470,15 @@ def failed_outcome(launch: LocalLaunch, fields: AttemptRecord, ending: StepEndin
     assert ending.outcome is not None
     # Only a command that ran to its end has an exit code. Its report says why it failed.
     report = StepReport() if ending.exit_code is None else _read_report(launch)
+    outcome_class = ending.outcome
+    if report.input is not None:
+        outcome_class = "infrastructure-failure" if report.input_unavailable else "input-corrupt"
     return Outcome(
         **fields.model_dump(),
-        outcome_class=ending.outcome if report.input is None else "input-corrupt",
+        outcome_class=outcome_class,
         message=report.message or ending.message,
         exit_code=ending.exit_code,
-        input=report.input,
+        input=None if report.input_unavailable else report.input,
     )
 
 

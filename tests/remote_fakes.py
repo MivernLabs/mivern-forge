@@ -61,6 +61,10 @@ class Control(ComputeRecord):
     delays: dict[str, float | None] = {}
     # Keep only half of each uploaded file whose path ends like this.
     truncate: str | None = None
+    # Save all or the first half of the files of each upload of a worker, and lose the answer.
+    lose_upload_answer: Literal["all", "half"] | None = None
+    # A file in the mount of a worker that gives an error to its reader, by the end of its path.
+    unreadable: str | None = None
     # Refuse to upload each file whose path ends like this.
     refuse: str | None = None
     settle_seconds: float | None = 0
@@ -172,8 +176,9 @@ class FakeFiles:
     def download(self, path: str, target: Path) -> None:
         for name, file in _visible(self._root, _answer(self._root, "download")).items():
             if name.startswith(f"{path}/"):
-                (target / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(file, target / name)
+                copy = target / name.removeprefix(f"{path}/")
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, copy)
 
 
 class FakeProvider:
@@ -208,7 +213,7 @@ class FakeProvider:
         for name, content in job.files.items():
             target = folder / "files" / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content if isinstance(content, bytes) else content.read_bytes())
+            target.write_bytes(content)
         (folder / "requests").mkdir()
         (folder / "containers").mkdir()
         (folder / "task.json").write_text(job.task, encoding="utf-8")
@@ -242,7 +247,7 @@ class FakeProvider:
 
     def status(self, ids: Mapping[str, str], cancel_requested: bool) -> JobStatus:
         control = _answer(self.root, "status")
-        folder = self._folder(ids)
+        folder = self._folder(ids) if cancel_requested or CALL_KIND in ids else None
         if folder is None:
             if cancel_requested:
                 return JobStatus("cancelled", "The app has no job")
@@ -355,9 +360,16 @@ class _WorkerFiles:
                 shutil.copyfile(file, target)
         for path in (self.mount, *self.mount.rglob("*")):
             path.chmod(0o555 if path.is_dir() else 0o444)
+            if control.unreadable is not None and path.name.endswith(control.unreadable):
+                path.chmod(0)
 
     def upload(self, files: Mapping[str, Content]) -> None:
-        _upload(self._root, _answer(self._root, "worker-upload"), files, False)
+        control = _answer(self._root, "worker-upload")
+        if control.lose_upload_answer == "half":
+            files = dict(list(files.items())[: (len(files) + 1) // 2])
+        _upload(self._root, control, files, False)
+        if control.lose_upload_answer is not None:
+            raise ProviderUnavailable("The answer to the upload is lost")
 
     def read(self, path: str) -> bytes | None:
         # A worker sees its own uploads at once. The delays are for other machines.

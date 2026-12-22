@@ -81,7 +81,7 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
         task=task.model_dump_json(),
         request=task.request,
         limits=limits,
-        files=files,
+        files=contents,  # Not the paths, because a file can change after the checks above.
     )
 
 
@@ -227,7 +227,10 @@ def _refuse_workspace(task: RemoteTask, code: set[Path], base: Path, workspace: 
     if not base.is_relative_to(workspace):
         for path in sorted(code):
             if path.is_relative_to(workspace):
-                raise ValueError(f"Forge does not send {path}, because it is in the workspace")
+                raise ValueError(
+                    f"Forge does not send {path}, because it is in the workspace. Move it to the "
+                    "folder of the project"
+                )
     end = re.compile(re.escape(str(workspace)) + r"(?![\w.-])")
     for place, text in _texts(task.model_dump(mode="json"), task.attempt.step):
         if end.search(text):

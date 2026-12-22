@@ -5,6 +5,7 @@ from __future__ import annotations
 import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeVar
 
@@ -90,13 +91,12 @@ def accept_receipt(
     if isinstance(files, Path):
         file_size = local_file_size(files)
     else:
-        from mivern_forge.compute.remote import ProviderUnavailable
+        # The wrapper uploads the receipt last, so a list from before it can miss output files.
+        sizes = cache(lambda: files.list(attempt.directory))
 
-        try:
-            # The wrapper uploads the receipt last, so a list from before it can miss output files.
-            file_size = files.list(attempt.directory).get
-        except ProviderUnavailable:
-            return ReceiptAcceptance("unknown", 6, reason=_NO_ANSWER)
+        def file_size(name: str) -> int | None:
+            return sizes().get(name)
+
     return verify_receipt(
         file_size, attempt, request, read.record, outputs=outputs, producer=producer
     )

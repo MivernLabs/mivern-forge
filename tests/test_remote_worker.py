@@ -41,10 +41,27 @@ from pathlib import Path
 
 from helper import add
 
+from mivern_forge import FileExport
+
+print("step file loads")
+
 
 def numbers() -> list[int]:
     print("step output")
     return [1, 2]
+
+
+def save() -> FileExport:
+    from mivern_forge.adapters.base import current_task_context
+
+    path = Path(current_task_context().workdir, "saved.txt")
+    path.write_text("1")
+    return FileExport(path)
+
+
+def mark_file(values: Path) -> int:
+    print("step code runs")
+    return 0
 
 
 def total(values: list[int], extra: int = 1) -> int:
@@ -159,19 +176,19 @@ class Project:
     def children(self) -> list[int]:
         return [int(path.read_text()) for path in self.shared.glob("*.ran")]
 
-    def reader(self, name: str, **inputs: object) -> PlannedStep:
-        """Plan a step that reads the output of ``numbers``."""
-        first: dict[str, object] = {"operation": {"python": "./steps.py:numbers"}, "compute": {}}
+    def reader(self, name: str, source: str = "numbers", **inputs: object) -> PlannedStep:
+        """Plan a step that reads the output of another one."""
+        first: dict[str, object] = {"operation": {"python": f"./steps.py:{source}"}, "compute": {}}
         step: dict[str, object] = {
             "operation": {"python": f"./steps.py:{name}"},
-            "inputs": {"values": "step://numbers/result", **inputs},
+            "inputs": {"values": f"step://{source}/result", **inputs},
             "compute": {},
         }
-        return self.plan({"numbers": first, name: step})
+        return self.plan({source: first, name: step})
 
-    def input(self) -> tuple[Receipt, StepLaunch]:
-        """Run ``numbers`` on the provider, which saves an input for ``reader``."""
-        launch = self.launch(self.step("numbers"))
+    def input(self, source: str = "numbers") -> tuple[Receipt, StepLaunch]:
+        """Run a step on the provider, which saves an input for ``reader``."""
+        launch = self.launch(self.step(source))
         return self.run(launch), launch
 
     def gpus(self, *models: str) -> None:
@@ -600,11 +617,10 @@ def test_g13_job_holds_no_token_and_no_workspace_path(
     monkeypatch.setenv("HF_TOKEN", token)
     step = project.step("look", inputs={"folder": "data"})
     job = project.build(project.launch(step))
-    content = {
-        name: value if isinstance(value, bytes) else value.read_bytes()
-        for name, value in job.files.items()
-    }
-    assert not any(token.encode() in value for value in (job.task.encode(), *content.values()))
+    # The job keeps what Forge checked, whatever happens to the files after that.
+    project.write("steps.py", f"{_STEPS}\nKEY = '{token}'\n")
+    assert not any(token.encode() in value for value in (job.task.encode(), *job.files.values()))
+    project.write("steps.py", _STEPS)
     for path in (project.workspace, project.root):
         assert str(path) not in job.task
 
@@ -724,31 +740,47 @@ def test_receipt_checks(project: Project) -> None:
     assert check() == ("accepted", None)
 
 
-@pytest.mark.parametrize("problem", ["changed", "manifest", "missing", "changed-by-step"])
+@pytest.mark.parametrize(
+    "problem", ["changed", "manifest", "extra-file", "missing", "unreadable", "changed-by-step"]
+)
 def test_input_that_differs_from_its_digest(project: Project, problem: str) -> None:
-    receipt, _ = project.input()
+    # Only the contract of a file rejects another file next to it.
+    source = "save" if problem == "extra-file" else "numbers"
+    receipt, _ = project.input(source)
     ref = receipt.outputs["result"].ref
     folder = project.provider.root / "volume" / ref.path
     (payload,) = (folder / "payload").iterdir()
     if problem == "changed":
         payload.write_text("[1,3]")
     elif problem == "manifest":
-        (folder / "artifact.json").write_text("{}")
+        # A whole manifest that names a file which does not exist.
+        manifest = json.loads((folder / "artifact.json").read_bytes())
+        manifest["payloads"][0]["path"] = "other.json"
+        (folder / "artifact.json").write_text(json.dumps(manifest))
+    elif problem == "extra-file":
+        (folder / "payload/extra.txt").write_text("1")
+    elif problem == "unreadable":
+        project.provider.change(unreadable=payload.name)
     elif problem == "missing":
         project.provider.change(delays={payload.name: None})
-    step = project.reader("change_input" if problem == "changed-by-step" else "mark")
+    reader = {"changed-by-step": "change_input", "extra-file": "mark_file"}.get(problem, "mark")
+    step = project.reader(reader, source)
     launch = project.launch(step, {"values": ref})
     assert not project.provider.wait(project.submit(launch)).succeeded
     (outcome,) = project.outcomes(launch)
     assert project.receipts(launch) == []
-    if problem == "missing":
-        # The upload can still show up, so this must not discard the saved result.
+    if problem in ("missing", "unreadable"):
+        # Neither proves that the file is damaged, so this must not discard the saved result.
         assert outcome.outcome_class == "infrastructure-failure" and "values" in outcome.message
+        assert outcome.input is None
     else:
         assert (outcome.outcome_class, outcome.input) == ("input-corrupt", "values")
     if problem != "changed-by-step":
         log = f"attempts/{launch.attempt.execution_key}/gen-{outcome.generation}/log.txt"
-        assert b"step code runs" not in (project.files.read(log) or b"")
+        printed = project.files.read(log) or b""
+        assert b"step code runs" not in printed
+        # The check of a contract needs the registry, which the file of the step can hold.
+        assert (b"step file loads" in printed) is (problem == "extra-file")
 
 
 def test_step_that_fails(project: Project) -> None:
@@ -766,10 +798,33 @@ def test_outputs_that_cannot_be_saved(project: Project) -> None:
     launch = project.launch(project.step("numbers"))
     project.provider.wait(project.submit(launch))
     assert project.classes(launch) == ["code-failure"]
+    project.provider.change(refuse="log.txt")
+    project.run(project.launch(project.step("numbers")))
     project.provider.change(refuse=None, silent=("worker-upload",))
     launch = project.launch(project.step("numbers"))
     assert not project.provider.wait(project.submit(launch)).succeeded
     assert project.attempts(launch) == []
+
+
+@pytest.mark.parametrize("saved", ["all", "half"])
+def test_lost_answer_to_an_upload_keeps_the_result(project: Project, saved: str) -> None:
+    project.provider.change(lose_upload_answer=saved)
+    launch = project.launch(project.step("look", inputs={"folder": str(project.shared)}))
+    project.run(launch)
+    assert project.ran() == 1 and project.outcomes(launch) == []
+
+
+def test_download_gives_the_content_of_a_folder(project: Project, tmp_path: Path) -> None:
+    receipt, _ = project.input()
+    path = receipt.outputs["result"].ref.path
+    project.files.download(path, tmp_path / "copy")
+    found = {
+        file.relative_to(tmp_path / "copy").as_posix()
+        for file in (tmp_path / "copy").rglob("*")
+        if file.is_file()
+    }
+    assert found == {name.removeprefix(f"{path}/") for name in project.files.list(path)}
+    assert "artifact.json" in found
 
 
 def test_files_and_import_path_of_a_job(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -983,7 +1038,9 @@ def test_fake_provider_follows_a_job_of_another_process(project: Project) -> Non
 
     other = FakeProvider(provider.root)
     (call,) = other.jobs(key)
-    assert other.lookup(key) == () and other.status(ids, False).status == "queued"
+    assert other.lookup(key) == () and other.status({CALL_KIND: call}, False).status == "queued"
+    # The ID of the app alone does not name the job.
+    assert other.status(ids, False).status == "unknown"
     provider.change(hold_start=False)
     until(lambda: project.ran() == 1)
     assert other.lookup(key) == (call,)
