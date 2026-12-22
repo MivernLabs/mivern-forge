@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
@@ -135,6 +136,7 @@ class Transport:
     ) -> subprocess.CompletedProcess[bytes]:
         assert list(command) == [
             sys.executable,
+            "-P",
             "-m",
             "modal",
             "container",
@@ -190,11 +192,15 @@ def project(tmp_path: Path) -> Iterator[Project]:
         case.provider.close()
 
 
-def _job(project: Project, *, gpu: bool = False) -> RemoteJob:
-    request = {"gpus_per_node": 2, "device_type": "h100"} if gpu else {"device_type": "cpu"}
+def _job(project: Project, *, gpu: bool = False, sized: bool = True) -> RemoteJob:
+    request: dict[str, object] = {"device_type": "cpu"}
+    if gpu:
+        request = {"gpus_per_node": 2, "device_type": "h100"}
+    if sized:
+        request |= {"cpu": 2.5, "memory": 512, "local_disk": 3}
     project.write("train_job.py", "def train() -> int:\n    return 1\n")
     step = project.step("train", "train_job.py")
-    launch = project.launch(step, cpu=2.5, memory=512, local_disk=3, **request)
+    launch = project.launch(step, None, **request)
     launch = replace(launch, attempt=launch.attempt.model_copy(update={"execution_key": KEY}))
     return project.build(launch, margin=30)
 
@@ -249,8 +255,9 @@ def _bind_submission(transport: Transport) -> None:
 
 @pytest.mark.parametrize("ending", ["saved", "lost", "interrupted", "near_deadline"])
 def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending: str) -> None:
+    import modal
     from modal._serialization import deserialize_data_format, serialize
-    from modal.exception import ServiceError
+    from modal.exception import ConnectionError
     from modal_proto import api_pb2 as a
 
     _bind_submission(transport)
@@ -319,7 +326,7 @@ def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending
         assert not kwargs
         if ending == "lost":
             transport.marker = serialize(_marker().model_dump_json())
-            raise ServiceError("the call was accepted but the reply was lost")
+            raise ConnectionError("the call was accepted but the reply was lost")
         return a.FunctionMapResponse(
             function_call_id=CALL, pipelined_inputs=[a.FunctionPutInputsResponseItem()]
         )
@@ -327,7 +334,8 @@ def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending
     transport.bind("FunctionCreate", define)
     transport.bind("FunctionMap", spawn)
     if ending == "lost":
-        with pytest.raises(ProviderUnavailable):
+        # With its output on, the SDK swallows a lost connection of a detached app.
+        with modal.enable_output(), pytest.raises(ProviderUnavailable):
             provider.submit(job, save_id)
         assert ids == {APP_KIND: APP}
         assert ModalProvider(PROFILE).lookup(KEY) == (CALL,)
@@ -352,7 +360,37 @@ def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending
         path == "/root/forge_modal_entrypoint.py" or path.startswith("/forge-job/")
         for path in transport.mounted
     )
+    transport.app_state = a.APP_STATE_DETACHED
     assert ModalProvider(PROFILE).status(ids, False).status == "queued"
+
+
+def test_request_without_sizes_leaves_them_to_modal(transport: Transport, project: Project) -> None:
+    from modal.exception import ServiceError
+    from modal_proto import api_pb2 as a
+
+    _bind_submission(transport)
+    secrets: list[str] = []
+
+    def secret(request: api.SecretGetOrCreateRequest) -> api.SecretGetOrCreateResponse:
+        secrets.append(request.deployment_name)
+        keys = ["REGISTRY_PASSWORD", "REGISTRY_USERNAME"]
+        return a.SecretGetOrCreateResponse(
+            secret_id="st-registry", metadata=a.SecretMetadata(name="registry", keys=keys)
+        )
+
+    def define(request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+        resources = request.function.resources
+        assert (resources.milli_cpu, resources.memory_mb, resources.ephemeral_disk_mb) == (0, 0, 0)
+        assert not request.function.scheduler_placement.regions
+        assert not request.function.secret_ids
+        raise ServiceError("stop here")
+
+    transport.bind("SecretGetOrCreate", secret)
+    transport.bind("FunctionCreate", define)
+    profile = PROFILE.model_copy(update={"placement": None, "registry_secret": "registry"})
+    with pytest.raises(ProviderUnavailable):
+        ModalProvider(profile).submit(_job(project, sized=False), lambda kind, value: None)
+    assert secrets == ["registry"] and "FunctionCreate" in transport.events
 
 
 def _marker() -> StartMarker:
@@ -406,9 +444,59 @@ def test_lost_connection_is_no_failure(transport: Transport, kind: str) -> None:
         ModalProvider(PROFILE).status({APP_KIND: APP}, True)
 
 
+@pytest.mark.parametrize(
+    "error", [ImportError("no module"), OSError("no space"), RuntimeError("crash loop"), None]
+)
+def test_container_that_fails_at_its_start(transport: Transport, error: Exception | None) -> None:
+    from modal._serialization import serialize
+    from modal_proto import api_pb2 as a
+
+    status = a.GenericResult.GENERIC_STATUS_INTERNAL_FAILURE
+    if error is not None:
+        status = a.GenericResult.GENERIC_STATUS_FAILURE
+    data = b"" if error is None else serialize(error)
+    result = a.GenericResult(status=status, exception="failed", data=data)
+    transport.response = a.FunctionGetOutputsResponse(
+        outputs=[a.FunctionGetOutputsItem(result=result)]
+    )
+    found = ModalProvider(PROFILE).status({APP_KIND: APP, CALL_KIND: CALL}, False)
+    assert (found.status, found.succeeded) == ("exited", False)
+
+
+def test_refused_login_is_no_ending(transport: Transport) -> None:
+    from modal.exception import AuthError
+
+    def refuse(request: object) -> None:
+        raise AuthError("the token is not valid")
+
+    transport.bind("FunctionGetOutputs", refuse)
+    with pytest.raises(AuthError):
+        ModalProvider(PROFILE).status({APP_KIND: APP, CALL_KIND: CALL}, False)
+
+
+def test_app_that_stopped_without_an_output(transport: Transport) -> None:
+    from modal.exception import NotFoundError
+
+    provider, ids = ModalProvider(PROFILE), {APP_KIND: APP, CALL_KIND: CALL}
+    transport.containers = 1
+    assert provider.status(ids, False).status == "running"
+    transport.containers = 0
+    found = provider.status(ids, False)
+    assert (found.status, found.succeeded) == ("exited", False)
+    assert "AppStop" not in transport.events
+
+    def missing(request: object) -> None:
+        raise NotFoundError("no such app")
+
+    transport.bind("AppGetOrCreate", missing)
+    provider.cancel(ids)
+    assert provider.status(ids, True).status == "unknown"
+
+
 def test_g9_provider_restart_follows_replay_rule(transport: Transport) -> None:
     from mivern_forge.compute.modal import _ModalStartMarkers
 
+    transport.app_state = transport.api.APP_STATE_DETACHED
     first = _marker()
     assert _ModalStartMarkers("training", create=True).claim(KEY, first) == first
     second = first.model_copy(
@@ -455,8 +543,14 @@ def test_g11_attempt_limits(transport: Transport, ending: str) -> None:
     transport.containers = 0
     assert provider.status(ids, False).status == "running"
     assert "AppStop" in transport.events
-    transport.app_state = a.APP_STATE_STOPPED
     transport.events.clear()
+    # The app stops only after the adapter asks for it.
+    transport.app_state = a.APP_STATE_DETACHED
+
+    def stop(request: api.AppStopRequest) -> None:
+        transport.app_state = a.APP_STATE_STOPPED
+
+    transport.bind("AppStop", stop)
     result = provider.status(ids, False)
     assert result.status == ("timed_out" if ending == "timeout" else "exited")
     assert result.result_lost == (ending == "expired")
@@ -482,7 +576,7 @@ def test_g11_attempt_limits(transport: Transport, ending: str) -> None:
 
 def test_g13_worker_access_confined(transport: Transport) -> None:
     import modal
-    from modal.exception import AlreadyExistsError, InvalidError
+    from modal.exception import AlreadyExistsError, ConflictError, ExecutionError, InvalidError
     from modal_proto import api_pb2 as a
 
     from mivern_forge.compute.modal import _ModalWorkerFiles
@@ -521,21 +615,25 @@ def test_g13_worker_access_confined(transport: Transport) -> None:
         failure = error
         with pytest.raises(FileExistsError):
             files.upload({"attempts/key/gen-first/log.txt": b"hello"})
+    for unsaved in (ExecutionError("status 502"), ConflictError("aborted")):
+        failure = unsaved
+        with pytest.raises(ProviderUnavailable):
+            files.upload({"attempts/key/gen-first/log.txt": b"hello"})
     failure = InvalidError("file exceeds limit")
     with pytest.raises(ValueError, match="file exceeds limit"):
         files.upload({"attempts/key/gen-first/log.txt": b"hello"})
-    assert seen == ["attempts/key/gen-first/log.txt"] * 4
+    assert seen == ["attempts/key/gen-first/log.txt"] * 6
 
 
 def test_volume_identity_and_listing(transport: Transport, tmp_path: Path) -> None:
-    from modal.exception import NotFoundError
+    from modal.exception import ExecutionError, NotFoundError
     from modal_proto import api_pb2 as a
 
     volume = ModalProvider(PROFILE).files
     assert volume.settle_seconds == 30
     assert volume.identity == {
         "environment": "training",
-        "name": "files",
+        "volume": "files",
         "id": VOLUME,
         "root": "/",
     }
@@ -570,6 +668,36 @@ def test_volume_identity_and_listing(transport: Transport, tmp_path: Path) -> No
     volume.download("outputs", tmp_path / "target")
     assert [file.name for file in (tmp_path / "target").iterdir()] == ["empty"]
     assert (tmp_path / "target/empty").read_bytes() == b""
+
+    def broken(request: api.VolumeGetFile2Request) -> api.VolumeGetFile2Response:
+        raise ExecutionError("Request failed with status 502")
+
+    async def no_network(
+        request: api.VolumeListFiles2Request,
+    ) -> AsyncIterator[api.VolumeListFiles2Response]:
+        raise socket.gaierror("cannot resolve the name")
+        yield
+
+    transport.bind("VolumeGetFile2", broken)
+    with pytest.raises(ProviderUnavailable):
+        volume.read("outputs/empty")
+    with pytest.raises(ProviderUnavailable):
+        volume.download("outputs", tmp_path / "again")
+    transport.stub.VolumeListFiles2 = SimpleNamespace(unary_stream=no_network)
+    with pytest.raises(ProviderUnavailable):
+        volume.list("outputs")
+
+
+def test_download_stays_in_its_folder(
+    transport: Transport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = ModalProvider(PROFILE).files
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "target").mkdir()
+    (tmp_path / "target/folder").symlink_to(tmp_path / "elsewhere")
+    monkeypatch.setattr(volume, "list", lambda path: {f"{path}/folder/file": 1})
+    with pytest.raises(ValueError, match="leaves"):
+        volume.download("outputs", tmp_path / "target")
 
 
 @pytest.mark.parametrize("version", [None, 1])
@@ -608,6 +736,10 @@ def test_g13_worker_bootstrap_filters_step_environment(
     monkeypatch.setattr(sys, "path", sys.path.copy())
     monkeypatch.setenv("MODAL_TEST_CREDENTIAL", "synthetic")
     monkeypatch.setenv("TRAINER_SETTING", "from the image")
+    # A function with allow_pickle=False turns the setting off in its container.
+    monkeypatch.setenv("MODAL_ALLOW_PICKLE", "0")
+    first = _marker()
+    second = first.model_copy(update={"generation": "second"})
     seen = []
 
     def capture(
@@ -625,6 +757,8 @@ def test_g13_worker_bootstrap_filters_step_environment(
         assert environment["TRAINER_SETTING"] == "from the image"
         assert not any(name.startswith("MODAL_") for name in environment)
         assert clock().tzinfo is UTC
+        assert markers.claim(KEY, first) == first
+        assert markers.claim(KEY, second) == first
         seen.append(call_id)
 
     monkeypatch.setattr(remote_worker, "run_attempt", capture)
@@ -634,4 +768,3 @@ def test_g13_worker_bootstrap_filters_step_environment(
     finally:
         reset()
     assert seen == [CALL]
-    assert transport.events == []
