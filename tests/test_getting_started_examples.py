@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pandas as pd
 import pytest
@@ -15,6 +16,7 @@ from test_forge_minilm_composed import _inject_evaluation
 from test_forge_training_request import _inject_training, _model
 
 from mivern_forge import Pipeline
+from mivern_forge.pipeline.state import StateStore
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/getting-started"
@@ -113,7 +115,7 @@ def test_yaml_quickstart(tmp_path: Path) -> None:
     assert json.loads((payload / "payload/value.json").read_text()) == 10
 
 
-def test_tutorial_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _load_offline_tutorial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     def deny_network(*args: object, **kwargs: object) -> None:
         raise AssertionError("The MiniLM tutorial must stay offline")
 
@@ -128,6 +130,11 @@ def test_tutorial_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     tutorial = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, tutorial)
     spec.loader.exec_module(tutorial)
+    return tutorial
+
+
+def test_tutorial_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tutorial = _load_offline_tutorial(tmp_path, monkeypatch)
 
     pairs = pd.read_csv(tmp_path / "train.csv")
     prepared: pd.DataFrame = tutorial.strip_questions(pairs)
@@ -157,6 +164,96 @@ def test_tutorial_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         "anchor": "How do I tune a guitar?",
         "positive": "Adjust the strings until they match the target notes.",
     }
+
+
+def test_tutorial_interrupted_run_reuses_steps_under_new_run_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tutorial = _load_offline_tutorial(tmp_path, monkeypatch)
+    _inject_training(monkeypatch)
+    _inject_evaluation(monkeypatch)
+
+    trainer_class = sys.modules["sentence_transformers"].__dict__["SentenceTransformerTrainer"]
+    original_train = trainer_class.train
+    train_calls = 0
+
+    def interrupt_once(self: object, *, resume_from_checkpoint: bool) -> None:
+        nonlocal train_calls
+        train_calls += 1
+        if train_calls == 1:
+            raise KeyboardInterrupt("Simulated Ctrl-C during training")
+        original_train(self, resume_from_checkpoint=resume_from_checkpoint)
+
+    monkeypatch.setattr(trainer_class, "train", interrupt_once)
+
+    model = _model(tmp_path)
+    workspace = tmp_path / "tutorial-runs"
+    base_args = ["tutorial.py", "--model", str(model), "--workspace", str(workspace)]
+
+    monkeypatch.setattr(sys, "argv", [*base_args, "--run-id", "first"])
+    with pytest.raises(KeyboardInterrupt, match="Simulated Ctrl-C"):
+        tutorial.main()
+    assert train_calls == 1
+
+    store = StateStore(workspace)
+    first_status = store.status("first")
+    assert first_status["status"] == "running"
+    first_tasks = {task["name"]: task for task in first_status["tasks"]}
+    reusable = (
+        "benchmark",
+        "pairs",
+        "training.dataset.prepare.0",
+        "training.dataset.validate",
+    )
+    for name in reusable:
+        assert first_tasks[name]["status"] == "succeeded"
+        assert first_tasks[name]["attempt_id"] is not None
+    assert first_tasks["training"]["status"] == "running"
+    assert first_tasks["training"]["attempt_id"] is not None
+    assert first_tasks["evaluation"]["status"] == "pending"
+
+    with pytest.raises(ValueError, match="does not permit replay"):
+        tutorial.main()
+    assert train_calls == 1
+    assert store.status("first")["status"] == "failed"
+
+    monkeypatch.setattr(sys, "argv", [*base_args, "--run-id", "second"])
+    tutorial.main()
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "status": "succeeded",
+        "evaluation": {"queries": 2, "hit_rate_at_1": 1.0},
+    }
+    assert captured.err == ""
+    assert train_calls == 2
+
+    second_status = store.status("second")
+    assert second_status["status"] == "succeeded"
+    second_tasks = {task["name"]: task for task in second_status["tasks"]}
+    second_logs = store.logs("second")
+    reused_steps = {
+        entry["step"]
+        for entry in second_logs
+        if entry["event"] == "reused" and entry["detail"] == "verified shared cache"
+    }
+    started_steps = {entry["step"] for entry in second_logs if entry["event"] == "started"}
+    assert reused_steps == set(reusable)
+    assert started_steps == {"training", "evaluation"}
+    for name in reusable:
+        assert second_tasks[name]["attempt_id"] is None
+        assert second_tasks[name]["outputs"] == first_tasks[name]["outputs"]
+    assert second_tasks["training"]["attempt_id"] is not None
+    assert second_tasks["training"]["attempt_id"] != first_tasks["training"]["attempt_id"]
+    assert second_tasks["evaluation"]["attempt_id"] is not None
+
+    tutorial.main()
+    reattached = capsys.readouterr()
+    assert json.loads(reattached.out) == {
+        "status": "succeeded",
+        "evaluation": {"queries": 2, "hit_rate_at_1": 1.0},
+    }
+    assert reattached.err == ""
+    assert train_calls == 2
 
 
 @pytest.mark.skipif(
