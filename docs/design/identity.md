@@ -156,7 +156,8 @@ with three exceptions.
 1. A plain function that no counted code names, in any of the files.
 2. The body of `if TYPE_CHECKING:`, if the file imports that name from `typing` and binds it nowhere
    else. `typing.TYPE_CHECKING` and another name for either one work too. An `else` branch counts.
-3. The body of `if __name__ == "__main__":`, unless Python runs that file as the script.
+3. The body of `if __name__ == "__main__":`, unless Python runs that file as the script. For a step
+   with a compute request it never counts, because the step's own process does not run it.
 
 The first exception needs exact terms, because it decides the key.
 
@@ -185,7 +186,8 @@ Two effects are worth knowing.
   file that the step does not import avoids that.
 - When a pipeline is started with `python pipeline.py`, the code under the main guard can change
   what the steps in that file see. It counts, and it usually names most of the file. Steps in a file
-  of their own avoid that, and the quickstart is written that way.
+  of their own avoid that, and the quickstart is written that way. A step with a compute request
+  avoids it too.
 
 ### How the digest is formed
 

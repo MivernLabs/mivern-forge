@@ -15,6 +15,7 @@ This page lists the current size bounds, platform constraints, and execution lim
 | Component | Limit |
 | --- | --- |
 | Callable JSON artifact | Canonical serialized JSON is capped at 1 MiB. Arbitrary Python objects are not pickled. |
+| Set inputs and default values | Forge sorts the items of a set, so its order does not change the result key. It cannot sort a value in which a set holds dataclasses or Pydantic models. A step with such a value reuses no result of an earlier Python process, and with a compute request it stops before its code runs. Use a list instead. |
 | Pipeline result (`PipelineResult.as_dict()`) | Canonical serialized JSON of the whole result (also used by `forge run`) is capped at 1 MiB. |
 | DataFrame artifact | Stored as one `data.parquet` file. Does not apply the sharded table limits. |
 | `FileExport` file | Exactly 1 ordinary file of at most 512 MiB by default. It may be empty. No symlinks. Must be inside the task work directory. |

@@ -188,14 +188,21 @@ def trace_code(
     candidates = [*parents, _function_path(defining), *starting]
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
-    trace = _Trace(base_dir, ImportSources(home, inventory, loaded=True), listed, declared)
+    in_process = execution == "in-process"
+    trace = _Trace(
+        base_dir,
+        ImportSources(home, inventory, loaded=True),
+        listed,
+        declared,
+        in_process=in_process,
+    )
     trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
         trace.enter(path)
 
     trace.settle()
     trace.check_classes()
-    trace.verify(defining, in_process=execution == "in-process")
+    trace.verify(defining, in_process=in_process)
     return trace.result()
 
 
@@ -206,8 +213,11 @@ class _Trace:
         imports: ImportSources,
         listed: Sequence[Path],
         declared: Mapping[str, ModuleType],
+        *,
+        in_process: bool,
     ) -> None:
         self.base = base
+        self.in_process = in_process
         self.declared = declared
         self.imports = imports
         self.listed = set(listed)
@@ -366,7 +376,8 @@ class _Trace:
             tree,
             package=package,
             sources=self.imports,
-            script=script,
+            # A new process imports the file, so the code under its main guard does not run.
+            script=script and self.in_process,
             listed=path in self.listed,
         )
         self.sources[path] = _Source(syntax, content, ctime_ns, set())

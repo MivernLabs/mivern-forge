@@ -131,7 +131,7 @@ Key GPU behaviors:
 - Omit `device_type` to use the GPU model on the machine. Set `device_type` when the machine has more than one GPU model.
 - Set `precision` to pass its value to the step in `FORGE_PRECISION`. Forge does not change your training code.
 - Inside one workspace, two steps never hold the same GPU at the same time. If every GPU is busy, a ready step waits, `forge logs` records a `waiting` event, and waiting time does not count against `max_duration`.
-- Forge starts one process for the step, not one per GPU. A multi-GPU step starts its own launcher, such as `torchrun` with `--nproc-per-node $FORGE_PROCS_PER_NODE`. Forge also sets `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT` (GPU steps only), `FORGE_WORLD_SIZE`, `FORGE_PROCS_PER_NODE`, `FORGE_NUM_NODES`, and `FORGE_NODE_RANK`.
+- Forge starts one process for the step, not one per GPU. A multi-GPU step starts its own launcher, such as `torchrun` with `--nproc-per-node $FORGE_PROCS_PER_NODE`. Forge also sets `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT`, `FORGE_WORLD_SIZE`, `FORGE_PROCS_PER_NODE`, `FORGE_NUM_NODES`, and `FORGE_NODE_RANK`.
 
 See [Python API reference](../reference/python-api.md#compute) and [YAML schema reference](../reference/yaml-schema.md#stepsnamecompute) for all `Compute` fields, supported GPU models, and allowed precisions.
 
@@ -139,7 +139,7 @@ See [Python API reference](../reference/python-api.md#compute) and [YAML schema 
 
 Forge streams step output live to the terminal and saves it in `log.txt`. If the step fails, the error from `forge run` ends with `The step printed to <path of log.txt>`.
 
-Run `forge show RUN` to see the log path, the failure reason, and an outcome class (`code-failure`, `timed-out`, `out-of-memory`, `infrastructure-failure`, `cancelled`, `input-corrupt`, or `unknown`). Output for a step that passed its time limit:
+Run `forge show RUN` to see the log path, the failure reason, and an outcome class (`code-failure`, `timed-out`, `infrastructure-failure`, `cancelled`, `input-corrupt`, or `receipt-invalid`). Output for a step that passed its time limit:
 
 ```text
 r  slow  failed

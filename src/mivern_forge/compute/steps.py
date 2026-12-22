@@ -85,7 +85,6 @@ def _task_json(launch: StepLaunch, store: Path, workdir: Path) -> str:
 
     operation = launch.step.operation
     files = () if operation.trace is None else operation.trace.files
-    script = getattr(sys.modules["__main__"], "__file__", None)
     return StepTask(
         attempt=launch.attempt,
         source=launch.compute.source,
@@ -93,7 +92,6 @@ def _task_json(launch: StepLaunch, store: Path, workdir: Path) -> str:
         import_path=tuple(
             str(Path(entry).resolve()) if entry == "" else entry for entry in sys.path
         ),
-        script=None if script is None else Path(script).resolve(),
         files={file.path: file.source_sha256 for file in files},
         operation=operation.identity(),
         semantic_parameters=launch.step.parameters.semantic,
@@ -366,17 +364,17 @@ def recover_attempt(store: Path, attempt: OpenAttempt) -> Recovery:
     return Recovery("ended")
 
 
-def recovered_end(store: Path, attempt: OpenAttempt) -> tuple[Path, AttemptEnd]:
-    """Apply the order of checks to an attempt of a stopped Forge process. Name its directory too.
+def recovered_end(store: Path, attempt: OpenAttempt) -> AttemptEnd:
+    """Apply the order of checks to an attempt of a stopped Forge process.
 
     The plan and the request that Forge saved at the start take the place of the current plan.
     """
     directories = generations(store, attempt.attempt_id)
     if not directories:
         message = "The Forge process stopped before the step started"
-        return store, AttemptEnd(None, "infrastructure-failure", message)
+        return AttemptEnd(None, "infrastructure-failure", message)
     operation = attempt.operation
-    return directories[-1], read_end(
+    return read_end(
         store,
         AttemptIdentity(
             run_id=attempt.run_id,

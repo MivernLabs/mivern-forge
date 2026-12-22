@@ -27,7 +27,7 @@ from mivern_forge.pipeline.artifacts import (
 )
 from mivern_forge.pipeline.authoring import loading_step
 from mivern_forge.pipeline.identity_code import CodeTrace
-from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory, module_file
 from mivern_forge.pipeline.lowering import TrainingCall
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext
 from mivern_forge.pipeline.storage import FileArtifactStore
@@ -38,14 +38,13 @@ class StepTask(ComputeRecord):
     """Everything that the plan says about one attempt of a step.
 
     ``files`` has the SHA-256 of each source file that counts for the result key, by its path from
-    ``base_dir``. ``script`` is the file that the planning process ran.
+    ``base_dir``.
     """
 
     attempt: AttemptIdentity
     source: StepSource
     base_dir: Path
     import_path: tuple[str, ...]
-    script: Path | None
     files: dict[str, str]
     operation: dict[str, JsonValue]
     semantic_parameters: dict[str, JsonValue]
@@ -78,11 +77,7 @@ def _check_code(task: StepTask, trace: CodeTrace) -> None:
             "another file or none in its place. Do not change sys.path before the run, and list "
             "helper files in code_dependencies of the step"
         )
-    # Code under the main guard of a script counts only in the process that runs the script.
-    guarded = task.script is not None and any(
-        (task.base_dir / name).resolve() == task.script for name in task.files
-    )
-    if not guarded and trace.code_sha256 != task.operation["code_sha256"]:
+    if trace.code_sha256 != task.operation["code_sha256"]:
         raise ValueError(
             f"The code of step {step} is not the same in a new Python process as in the plan. "
             "Start Python again if you edited a file after it was imported"
@@ -90,10 +85,9 @@ def _check_code(task: StepTask, trace: CodeTrace) -> None:
 
 
 def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) -> None:
-    found, planned = operation.identity(), dict(task.operation)
+    found, planned = operation.identity(), task.operation
     if operation.trace is not None:
         _check_code(task, operation.trace)
-        planned["code_sha256"] = found["code_sha256"]
     if found["environment_sha256"] != planned["environment_sha256"]:
         raise ValueError("The installed packages changed after planning. Start the run again")
     if found != planned:
@@ -122,7 +116,11 @@ def _read_inputs(
 def _untraced_files(task: StepTask) -> tuple[str, ...]:
     counted = {(task.base_dir / name).resolve() for name in task.files}
     inventory = SourceInventory(task.base_dir)
-    loaded = {module_file(module) for module in inventory.modules.values()}
+    # A file that only a YAML reference loads can name a function of another file, which counts.
+    modules = (
+        module for name, module in inventory.modules.items() if not name.startswith(USER_MODULE)
+    )
+    loaded = {module_file(module) for module in modules}
     return tuple(
         sorted(
             str(path)

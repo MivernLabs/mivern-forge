@@ -18,6 +18,7 @@ from pydantic import JsonValue
 from mivern_forge.compute.inventory import GPU
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.records import Receipt
+from mivern_forge.compute.recovery import Recovery
 from mivern_forge.compute.steps import (
     ADAPTER,
     AttemptEnd,
@@ -25,6 +26,7 @@ from mivern_forge.compute.steps import (
     LocalCompute,
     StepLaunch,
     accepted_receipt,
+    generations,
     new_attempt,
     read_end,
     recover_attempt,
@@ -95,8 +97,8 @@ class _InputSource:
         return self.task.get("identity_json")
 
 
-def _failure_message(directory: Path, end: AttemptEnd) -> str:
-    return f"{end.message.rstrip('.')}. The step printed to {directory / 'log.txt'}"
+def _failure_message(directory: Path, message: str) -> str:
+    return f"{message.rstrip('.')}. The step printed to {directory / 'log.txt'}"
 
 
 class LocalRunner:
@@ -170,7 +172,7 @@ class LocalRunner:
             if not self._try_settle_cancels():
                 time.sleep(0.2)
             else:
-                self._refuse_unknown(run_id)
+                self._refuse_live(run_id)
         return str(self.state.status(run_id)["status"])
 
     def _try_settle_cancels(self) -> bool:
@@ -192,10 +194,9 @@ class LocalRunner:
         keeps its GPUs.
         """
         unknown = set()
-        failed: dict[str, str] = {}
         for attempt in self.state.open_attempts(ADAPTER):
             store = self.open_store(attempt.identity).root
-            recovery = recover_attempt(store, attempt)
+            recovery = Recovery("ended") if attempt.ended else recover_attempt(store, attempt)
             if recovery.state == "unknown":
                 problem = recovery.reason or "Processes of the step may still run"
                 if recovery.pids:
@@ -203,44 +204,65 @@ class LocalRunner:
                 self.state.mark_unknown(attempt.run_id, attempt.step, attempt.attempt_id, problem)
                 unknown.add(attempt.attempt_id)
                 continue
-            directory, end = recovered_end(store, attempt)
+            end = recovered_end(store, attempt)
             run_id, step = attempt.run_id, attempt.step
             if end.receipt is not None:
-                reusable = attempt.reusable
                 self._accept_receipt(
-                    run_id, step, attempt.attempt_id, end.receipt, {}, reusable=reusable
+                    run_id,
+                    step,
+                    attempt.attempt_id,
+                    end.receipt,
+                    attempt.replaced,
+                    reusable=attempt.reusable,
                 )
-                continue
-            self._fail_compute(run_id, step, attempt.attempt_id, end)
-            user_cancel = end.failure == "cancelled" and attempt.cancel_reason == "user"
-            if end.failure != "infrastructure-failure" and not user_cancel:
-                failed[run_id] = _failure_message(directory, end)
+            elif end.failure == "unknown":
+                self.state.mark_unknown(run_id, step, attempt.attempt_id, end.message, ended=True)
+            else:
+                self._fail_compute(run_id, step, attempt.attempt_id, end)
         self._compute.release_all_except(unknown)
-        for run_id, error in failed.items():
-            if self.state.status(run_id)["status"] == "running":
-                self.state.finish_run(run_id, error=error)
+
+        failed: dict[str, str] = {}
+        for failure in self.state.failed_attempts(ADAPTER):
+            if failure.run_id in failed:
+                continue
+            directory = generations(self.open_store(failure.identity).root, failure.attempt_id)[-1]
+            error = _failure_message(directory, failure.error)
+            if self.state.finish_run(failure.run_id, error=error) == "failed":
+                failed[failure.run_id] = error
         return failed
 
-    def _refuse_unknown(self, run_id: str) -> None:
+    def _refuse_live(self, run_id: str) -> None:
+        """Refuse to go on while a process of an earlier attempt can still be alive."""
         for attempt in self.state.open_attempts(ADAPTER):
-            if attempt.run_id == run_id:
+            if attempt.run_id == run_id and not attempt.ended:
                 raise ValueError(
                     f"Forge cannot tell whether an earlier process of step {attempt.step} still "
                     f"runs, so run {run_id} cannot go on. {attempt.error}. Stop the process, then "
                     "try again"
                 )
 
+    def _refuse_unknown(self, run_id: str) -> None:
+        """Refuse to start steps while Forge cannot tell how an earlier attempt ended."""
+        self._refuse_live(run_id)
+        for attempt in self.state.open_attempts(ADAPTER):
+            if attempt.run_id == run_id:
+                raise ValueError(
+                    f"Step {attempt.step} finished, but Forge cannot use its files, so run "
+                    f"{run_id} cannot go on. {attempt.error}. Restore the files, or use a new run "
+                    "ID"
+                )
+
     def _settle_cancels(self, *, active: str | None = None) -> bool:
         """Act on the cancel requests of the runs that no process drives.
 
         The caller holds the workspace lock and has recovered the attempts of these runs, so their
-        steps have ended. A run with an unknown attempt waits. Return whether the active run has a
-        request too.
+        steps have ended. A run waits while a process of an attempt can still be alive. Return
+        whether the active run has a request too.
         """
         pending = self.state.pending_cancels()
-        unknown = {attempt.run_id for attempt in self.state.open_attempts(ADAPTER)}
+        live = {a.run_id for a in self.state.open_attempts(ADAPTER) if not a.ended}
         for run_id in pending:
-            if run_id != active and run_id not in unknown:
+            if run_id != active and run_id not in live:
                 unchecked = self._check_held_results(run_id)
                 self.state.finish_run(run_id, cancelled=True, unchecked=unchecked)
         return active in pending
@@ -643,7 +665,11 @@ class LocalRunner:
                 attempt,
                 sources,
                 adapter=ADAPTER,
-                request={**launch.request.model_dump(mode="json"), "reusable": step.reusable},
+                request={
+                    **launch.request.model_dump(mode="json"),
+                    "reusable": step.reusable,
+                    "replaced": {str(result): problem for result, problem in replaced.items()},
+                },
             )
             return self._finish_compute(run_id, launch, gpus, check, replaced)
         except LiveProcessesError as error:
@@ -708,7 +734,7 @@ class LocalRunner:
                 run_id, step.name, attempt, end.receipt, replaced, reusable=step.reusable
             )
         if end.failure == "unknown":
-            self.state.mark_unknown(run_id, step.name, attempt, end.message)
+            self.state.mark_unknown(run_id, step.name, attempt, end.message, ended=True)
             raise ValueError(f"Step {step.name}: {end.message}")
         if cancelled is not None:
             end = replace(end, message=str(cancelled))
@@ -718,7 +744,7 @@ class LocalRunner:
         if end.outcome is not None and end.outcome.input is not None:
             source = self._sources(run_id, step, launch.inputs)[end.outcome.input]
             self._read_input(run_id, source)  # Marks the result that the input came from.
-        raise ValueError(_failure_message(self.store.root / launch.attempt.directory, end))
+        raise ValueError(_failure_message(self.store.root / launch.attempt.directory, end.message))
 
     def _execute(
         self,
@@ -962,12 +988,12 @@ class LocalRunner:
                 vars(interrupt)["forge_run"] = LocalRunInterruption(self.workspace, run_id, blocked)
                 raise
             except PipelineCancelled:
-                self._refuse_unknown(run_id)
+                self._refuse_live(run_id)
                 self.state.finish_run(run_id, cancelled=True, unchecked=unchecked)
             except Exception as error:
                 if self.state.cancelled(run_id):
                     # The request stays open until the processes of every step have ended.
-                    self._refuse_unknown(run_id)
+                    self._refuse_live(run_id)
                 # A cancel request decides the outcome. The error stays in the events.
                 final = self.state.finish_run(run_id, error=str(error), unchecked=unchecked)
                 if final != "cancelled":

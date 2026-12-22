@@ -14,15 +14,19 @@ from typing import Any
 
 import pytest
 import yaml
+from pydantic import JsonValue
 
 from mivern_forge import Compute, Pipeline, Step, Workspace
+from mivern_forge.adapters.base import Adapter
 from mivern_forge.adapters.execution.base import single_worker_document
 from mivern_forge.cli import main
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.recovery import Recovery, live_group
 from mivern_forge.compute.steps import LocalCompute, StepLaunch
 from mivern_forge.pipeline import runner
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.state import StateStore
+from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.workspace import AttemptRecord, RunRecord
 
 _TIMEOUT = 60
@@ -464,6 +468,41 @@ def test_restart_does_not_repeat_a_step_that_failed(project: Project) -> None:
     assert len(project.record("one").steps["step"].attempts) == 2
 
 
+def test_second_crash_does_not_repeat_a_step_that_failed(project: Project) -> None:
+    _kill_forge_before_it_reads_the_end(project, operation="fail", replay_safe=True)
+    driver = (
+        (project.root / "driver.py")
+        .read_text()
+        .replace(
+            "runner.read_end = lambda *_, **__: ",
+            "fail = runner.LocalRunner._fail_compute\n"
+            "runner.LocalRunner._fail_compute = lambda *args: fail(*args) or ",
+        )
+    )
+    project.write("driver.py", driver)
+    project.python("driver.py", *project.command("one")[2:], code=-signal.SIGKILL)
+    assert "The loss is not a number. The step printed to" in project.run("one", code=1)
+    assert project.record("one").status == "failed"
+    assert len(project.record("one").steps["step"].attempts) == 1
+
+
+def test_step_with_a_missing_output_file_waits_for_it(project: Project) -> None:
+    _kill_forge_before_it_reads_the_end(project, operation="numbers", replay_safe=True)
+    (payload,) = project.workspace.glob("artifacts/attempts/*/gen-*/outputs/*/payload/*")
+    away = payload.rename(project.shared / "away")
+    assert "Restore the files, or use a new run ID" in project.run("one", code=1)
+    assert project.attempt("one", "step").status == "unknown"
+    assert project.reservations() == {}
+    # No process is alive, so a cancel has nothing to wait for.
+    project.python("-m", "mivern_forge", "cancel", "one", "--workspace", str(project.workspace))
+    assert project.record("one").status == "cancelled"
+    assert "Restore the files" in project.run("one", "--resume", code=1)
+    away.rename(payload)
+    project.run("one", "--resume")
+    (attempt,) = project.record("one").steps["step"].attempts
+    assert attempt.status == "succeeded"
+
+
 def test_edit_after_planning_stops_only_the_step_that_changed(project: Project) -> None:
     _waiting(project)
     document = yaml.safe_load((project.root / "pipeline.yaml").read_text())
@@ -546,6 +585,8 @@ def test_python_script_defines_the_step(project: Project) -> None:
         project.write("script.py", f"{_SCRIPT}\nif __name__ == '__main__':\n    {main}\n")
         assert project.python("script.py")[0] == "6\n"
     assert project.attempt("one", "count").adapter == "local"
+    # The step process does not run the code under the main guard, so an edit there changes nothing.
+    assert project.record("two").steps["count"].attempts == ()
 
 
 _CASES = """
@@ -695,12 +736,45 @@ if __name__ == "__main__":
     assert "Step value finds second/found.py in a new Python process" in error
 
 
+def test_step_of_a_script_does_not_lose_an_optional_helper(project: Project) -> None:
+    (project.root / "extra").mkdir()
+    project.write("extra/optional.py", "VALUE = 1\n")
+    project.write(
+        "script.py",
+        """
+import sys
+
+from mivern_forge import Compute, Pipeline, Step
+
+try:
+    import optional
+except ImportError:
+    optional = None
+
+
+def value() -> int:
+    return 0 if optional is None else optional.VALUE
+
+
+step = Step("value", value, cache="reuse", compute=Compute())
+if __name__ == "__main__":
+    del sys.path[sys.path.index("extra")]
+    Pipeline("x", [step]).run("runs", run_id="one")
+""",
+    )
+    run = "import runpy, sys; sys.path.insert(0, 'extra'); "
+    run += "runpy.run_path('script.py', run_name='__main__')"
+    error = project.python("-c", run, code=1)[1]
+    assert "The code of step value is not the same in a new Python process" in error
+
+
 def test_yaml_step_gets_the_helpers_and_no_unused_adapter(project: Project) -> None:
     (project.root / "sub").mkdir()
     project.write("late.py", "VALUE = 1\n")
     project.write("sub/late.py", "VALUE = 2\n")
     project.write("sub/work.py", "import late\n\n\ndef value() -> int:\n    return late.VALUE\n")
     project.write("echo.py", "def echo(name: str) -> str:\n    return name\n")
+    project.write("facade.py", "from echo import echo as echo\n")
     project.write(
         "tool.py",
         "from mivern_forge.adapters.base import Adapter\n\n\nclass Tool(Adapter):\n"
@@ -717,7 +791,7 @@ def test_yaml_step_gets_the_helpers_and_no_unused_adapter(project: Project) -> N
             "plain": {**value, "code_dependencies": ["late.py"]},
             "value": {**value, "compute": {}},
             "echo": {
-                "operation": {"python": "./echo.py:echo"},
+                "operation": {"python": "./facade.py:echo"},
                 "inputs": {"name": "data.csv"},
                 "cache": "reuse",
                 "compute": {},
@@ -966,6 +1040,50 @@ def test_cancel_waits_for_a_process_that_forge_cannot_identify(
     assert state.open_attempts("local") == []
 
 
+def test_cancel_during_recovery_waits_for_a_process_of_another_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(*_: Any, **__: Any) -> None:
+        raise LiveProcessesError("Cannot list the saved process group")
+
+    monkeypatch.setattr(LocalCompute, "run", interrupt)
+    with pytest.raises(LiveProcessesError):
+        _sum_pipeline().run(tmp_path, run_id="one")
+    state = StateStore(tmp_path)
+    with state.connection(write=True) as db:
+        db.execute("UPDATE runs SET status='running', cancel_requested=1")
+    assert state.finish_run("one", error="Another step failed") == "running"
+    assert state.pending_cancels() == ["one"]
+    assert main(["cancel", "one", "--workspace", str(tmp_path)]) == 0
+    assert Workspace(tmp_path).run("one").status == "cancelled"
+
+
+def test_receipt_after_a_crash_replaces_a_result_whose_store_is_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step = Step("numbers", make_numbers, compute=Compute(), replay_safe=True)
+    pipeline = Pipeline("x", [step])
+    spec, registry = pipeline._compile(SourceInventory(pipeline.base_dir))
+    disk, workspace = tmp_path / "disk", tmp_path / "runs"
+
+    def run(store: FileArtifactStore | None = None) -> None:
+        local = runner.LocalRunner(workspace, registry, store)
+        local.run_spec(spec, base_dir=pipeline.base_dir, run_id="one")
+
+    def interrupt(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    run(FileArtifactStore(disk, registry.contracts))
+    disk.rename(tmp_path / "away")
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(runner, "read_end", interrupt)
+        run()
+    run()
+    record = Workspace(workspace).run("one").steps["numbers"]
+    assert record.result is not None and len(record.attempts) == 2
+    assert record.result.attempt_id == record.attempts[-1].attempt_id
+
+
 def test_cancel_before_the_step_starts_runs_no_step_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1030,6 +1148,19 @@ def test_function_that_a_new_process_cannot_find_is_refused(tmp_path: Path) -> N
         step = Step("count", function, inputs={"value": 1}, compute=Compute())
         with pytest.raises(ValueError, match="loads it from its file by name"):
             Pipeline("x", [step]).plan(tmp_path)
+
+
+def test_private_adapter_method_is_refused_in_the_plan(tmp_path: Path) -> None:
+    class Tool(Adapter):
+        def configuration(self) -> dict[str, JsonValue]:
+            return {}
+
+        def _hidden(self) -> int:
+            return 1
+
+    step = Step("hidden", Tool()._hidden, compute=Compute())
+    with pytest.raises(ValueError, match="public method"):
+        Pipeline("x", [step]).plan(tmp_path)
 
 
 def test_compute_needs_the_right_values() -> None:

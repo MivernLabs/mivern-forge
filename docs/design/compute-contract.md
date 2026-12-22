@@ -187,6 +187,8 @@ covers remote jobs only.
 The next Forge then applies the [order of checks](guarantees.md#order-of-checks) to each attempt
 that a stopped Forge left. A step that finished keeps its result, also when the next command is a
 cancel. A step that failed for its own reason fails its run, so a plain restart does not repeat it.
+A step whose receipt names a missing file stays `unknown` with free GPUs. A cancel then ends the
+run, because no process is alive.
 
 Forge does not reuse the GPUs or start another attempt until the old processes are gone. A process
 that leaves the group or clears its environment escapes this, and Forge does not look for it.
