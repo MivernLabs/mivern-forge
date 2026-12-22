@@ -34,8 +34,9 @@ This section is Done.
   operations
   ([adapters/execution/base.py, lines 31 to 40](../../src/mivern_forge/adapters/execution/base.py#L31-L40)).
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
-  ([records.py](../../src/mivern_forge/compute/records.py)). It runs on the Forge machine only, as
-  described in [Local compute](#local-compute). The Modal executors refuse such a pipeline.
+  ([records.py](../../src/mivern_forge/compute/records.py)). Forge runs it through
+  [local compute](#local-compute). A separate Modal profile enables offline planning
+  ([planning.py](../../src/mivern_forge/pipeline/planning.py#L219)).
 - Modal limits are CPU, memory and three timeouts, with no GPU field
   ([_modal_contracts.py, lines 79 to 86](../../src/mivern_forge/execution/_modal_contracts.py#L79-L86)).
   The built-in profile rejects any model device other than `cpu`
@@ -51,7 +52,7 @@ This section is Done.
   ([_modal_contracts.py, lines 51 to 56](../../src/mivern_forge/execution/_modal_contracts.py#L51-L56),
   [_modal_sdk.py, line 205](../../src/mivern_forge/execution/_modal_sdk.py#L205)).
 - The worker image must be a digest-pinned registry reference
-  ([modal_profile.py, line 107](../../src/mivern_forge/execution/modal_profile.py#L107)).
+  ([images.py, line 7](../../src/mivern_forge/compute/images.py#L7)).
 - A search of `src/` and `pyproject.toml` for `skypilot` finds nothing, so Forge has no SkyPilot
   code or dependency today.
 
@@ -92,8 +93,11 @@ workspace and environment. On SkyPilot it needs the same API server.
 Planned by the authoring rule in issue #10. A step says what compute it needs. A separate profile
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
-profile. The step fields without a profile are Done. The profile's field names, its file format and
-the `--profile` flag are Proposed.
+profile. The step fields and Modal profile file are Done. Python planning accepts the profile through
+[`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L560) or
+[`compile_pipeline_spec`](../../src/mivern_forge/pipeline/planning.py#L219). The
+[profile loader](../../src/mivern_forge/compute/profile.py#L39) checks the YAML and rejects
+unknown fields. The SkyPilot profile and the `--profile` flag are Planned.
 
 A step in the pipeline:
 
@@ -114,7 +118,11 @@ Two profiles, each in its own file:
 # modal.yaml
 provider: modal
 volume: my-forge-files
-image: registry.example/train@sha256:...
+environment: main
+image: registry.example/train@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+placement: {region: us-east}
+preemptible: true
+max_queue_time: 1h
 ```
 
 ```yaml
@@ -124,12 +132,16 @@ placement: {provider: aws, region: us-east-1}
 image: registry.example/train@sha256:...
 ```
 
-The command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing rule
+The planned command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing rule
 stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.md)).
 
 - `gpus` sets `gpus_per_node` in the request below. The other step fields keep the names in that
   table.
-- The profile sets `image`, `placement` and the file location. A step may name its own image.
+- The Modal profile sets `provider`, `volume`, `environment`, `image`, `placement`,
+  `preemptible` and `max_queue_time`. The profile's `registry_secret` names the Modal Secret
+  for pulling a private image. A step can override only `image` from those settings.
+  ([profile.py](../../src/mivern_forge/compute/profile.py#L21),
+  [records.py](../../src/mivern_forge/compute/records.py#L124))
 - A step with no `compute` runs on the Forge machine, with or without a profile.
 - A step with `compute` and no profile also runs on the Forge machine. If that machine cannot meet
   the request, `forge plan` says so and nothing runs. Forge never picks a paid provider on its
@@ -163,8 +175,8 @@ Forge process. A step with one goes through the local adapter
   callable step covers the packages installed there. A registered operation keeps its own
   environment digest ([Environment](identity.md#environment)). A local result and a result from an
   image have different keys.
-- `max_duration` is optional, because nothing bills. `image`, `max_queue_time`, `placement` and
-  `preemptible` do not apply, so `Compute` does not have them until a remote adapter needs them.
+- `max_duration` is optional. A step with `image` needs a compute profile
+  ([inventory.py](../../src/mivern_forge/compute/inventory.py#L148)).
 - Files stay in the workspace, so nothing is uploaded.
 - The step runs as the same user as Forge and inherits its environment, as local steps do today.
   G13 covers remote workers only.
@@ -200,8 +212,9 @@ over a network.
 ## Resource request
 
 Planned by Q3 for the identity column, and by the issue #10 scope for nodes, GPUs and storage.
-Field names, units, defaults and the rules in the meaning column are Proposed. Durations are
-written like `30m` or `4h`.
+Modal step and profile settings are Done in [`Compute`](../../src/mivern_forge/compute/records.py#L108)
+and [`ModalProfile`](../../src/mivern_forge/compute/profile.py#L21). Checkpoint and SkyPilot
+settings are Planned. Durations are written like `30m` or `4h`.
 
 | Field | Meaning | Default | In the result key |
 | --- | --- | --- | --- |
@@ -212,10 +225,12 @@ written like `30m` or `4h`.
 | `world_size` | Derived, never set by hand. `nodes * gpus_per_node` for GPU steps, and `nodes` for CPU steps. | Derived | Yes (Q3). |
 | `cpu`, `memory` | Floors per node. CPU in cores, memory in MiB. | Provider default | No. |
 | `local_disk` | Scratch space per node in GiB. It holds the outputs and checkpoints before upload. | Provider default | No. |
-| `image` | The container image, pinned by digest. | From the profile. None on local compute. | Yes, by digest (G4). |
-| `preemptible` | Whether the step accepts capacity the provider can reclaim. | The provider's standard capacity. That is preemptible on Modal and on-demand on SkyPilot. | No. |
-| `placement` | Provider, region and instance type, when the user pins them. | From the profile | No (Q3). |
-| `max_queue_time` | How long the attempt may wait before its first start. | `1h` | No. |
+| `provider`, `volume`, `environment` | Profile settings for the compute provider and file location. | Modal and a Volume name are required in the Modal profile. Environment is optional. | No. |
+| `image` | A container image pinned by digest. A step can override the profile image. | From the profile. None on local compute. | Yes, by digest (G4). |
+| `registry_secret` | A Modal Secret name for a private image, set in the profile. | None. | No. |
+| `preemptible` | Whether the step accepts capacity the provider can reclaim, set in the profile. | The provider's standard capacity. That is preemptible on Modal and on-demand on SkyPilot. | No. |
+| `placement` | Region for Modal. SkyPilot plans also support a cloud provider and instance type. | From the profile | No (Q3). |
+| `max_queue_time` | How long the attempt may wait before its first start, set in the profile. | `1h` | No. |
 | `max_duration` | How long the attempt may run after its first start, restarts included. | Required for a remote step | No. |
 | `inputs` | Exact artifact references the step reads. | From the step | Yes, through the input identities. |
 | `resume_checkpoint` | One verified checkpoint to resume from (G12). | None | No. It is execution state for the same result. |
@@ -225,7 +240,9 @@ must be copied from another location first.
 
 ## Device type
 
-Proposed. `device_type` names the accelerator model, not just the kind. The trainer sees the
+The Modal planner's exact device mapping is Done
+([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L15)).
+`device_type` names the accelerator model. The trainer sees the
 model, and precision support differs between models, so the model is what Q3 calls
 trainer-visible. Forge keeps its own model vocabulary, and each adapter maps it to provider
 names.
@@ -233,43 +250,49 @@ names.
 - An adapter requests the exact model. Modal "may automatically upgrade a `gpu="H100"` request to
   run on an H200", and `gpu=H100!` avoids that. Modal may also run an `A100` request on an 80 GB
   A100 ([Modal GPUs](https://modal.com/docs/guide/gpu)). The Modal adapter therefore requests
-  `H100!` and the sized A100 names. Whether `A100-40GB` is never upgraded is `unverified`.
-- A fallback list must keep every Q3 setting. A list that keeps the count and changes the model,
+  `H100!` and the sized A100 names. Live allocation of the requested model is `unverified`.
+- Proposed. A fallback list must keep every Q3 setting. A list that keeps the count and changes the model,
   such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two separate
   requests.
-- The worker reads the device it received before it runs step code. A mismatch is an
+- Planned. The worker reads the device it received before it runs step code. A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
 
-Planned by the issue #10 defaults. An adapter rejects a request at plan time when the provider
-cannot run it. `forge plan` reports each rejection with the field and the provider limit. A check
-that passes says the request is feasible. It does not reserve capacity.
+The offline Modal check is Done ([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L67)).
+The compiler reports every failing step and field together
+([planning.py](../../src/mivern_forge/pipeline/planning.py#L181)). Volume and worker checks
+are Planned, as are the SkyPilot checks and `forge plan` support for profiles.
 
 | Check | Modal | SkyPilot |
 | --- | --- | --- |
-| Execution time | Reject `max_duration` plus the finish margin above 24 hours. Modal accepts timeouts "between 1 second and 24 hours" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). | No provider limit on running time ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The wrapper enforces `max_duration` (G11). |
-| Device type | Reject a model Modal does not list ([Modal GPUs](https://modal.com/docs/guide/gpu)), and request the exact model as above. | Map the model to a SkyPilot accelerator name and ask the optimizer whether an enabled cloud offers it. `sky launch` has `--dryrun`, and `sky jobs launch` documents none ([SkyPilot CLI](https://docs.skypilot.ai/en/latest/reference/cli.html)). Calling the optimizer from Python for a managed job is `unverified`. |
-| GPUs per node | Reject more than 8 GPUs per container, or more than 4 for A10 ([Modal GPUs](https://modal.com/docs/guide/gpu)). | Through the optimizer, as above. |
-| Precision | Reject a precision the device type does not support, from Forge's static table. | Same table. |
-| Attempt length | Reject `max_queue_time` plus `max_duration` of 7 days or more, because a start marker entry can expire after that (G9). | Set in phase 3b with the marker. |
-| Replay safety | Accept any step, because the start marker gives one winner (G9). | Reject a step that is not replay-safe until phase 3b provides an equal marker. |
+| Execution time | Require `max_duration` and reject it when it exceeds 24 hours with the finish margin. Modal allows a function timeout from one second to 24 hours ([Modal timeouts](https://modal.com/docs/guide/timeouts)). | No provider limit on running time ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The wrapper enforces `max_duration` (G11). |
+| Device type | Require an exact model for a GPU step. The Forge names are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300` and `rtx-pro-6000` ([Modal GPUs](https://modal.com/docs/guide/gpu)). | Map the model to a SkyPilot accelerator name and ask the optimizer whether an enabled cloud offers it. `sky launch` has `--dryrun`, and `sky jobs launch` documents none ([SkyPilot CLI](https://docs.skypilot.ai/en/latest/reference/cli.html)). Calling the optimizer from Python for a managed job is `unverified`. |
+| GPUs per node | Reject more than 8 GPUs per container, or more than 4 for A10. Modal lists RTX PRO 6000 without a model-specific count limit. Forge applies its general limit of 8 ([Modal GPUs](https://modal.com/docs/guide/gpu)). | Through the optimizer, as above. |
+| Precision | Use Forge's static precision table. The Modal check accepts `fp32`, `fp16`, `bf16` and `tf32` for the Blackwell models listed here ([NVIDIA HGX](https://www.nvidia.com/en-us/data-center/hgx/), [NVIDIA RTX Blackwell](https://www.nvidia.com/content/dam/en-zz/Solutions/design-visualization/quadro-product-literature/pdf/NVIDIA-RTX-Blackwell-PRO-GPU-Architecture-v1_1.pdf#page=15)). | Same table. |
+| Attempt length | Reject `max_queue_time` plus `max_duration` and the finish margin of 7 days or more, because a start marker entry can expire after that (G9). | Set in phase 3b with the marker. |
+| Replay safety | Accept any step. The plan records a `replay-refused` warning for GPU steps that are not replay-safe ([planning.py](../../src/mivern_forge/pipeline/planning.py#L292), [Modal preemption](https://modal.com/docs/guide/preemption), G9). | Reject a step that is not replay-safe until phase 3b provides an equal marker. |
 | Nodes | Reject `nodes > 1` in phase 3a. The multi-node step later rejects more than 32 nodes or more than 256 GPUs per cluster ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). | Reject `nodes > 1` on Vast.ai, which declares multi-node unsupported ([vast.py at v0.15.0, lines 28 to 31](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L28-L31)). Other clouds go through the optimizer. |
 | Partial nodes | Reject a multi-node request that does not use every GPU on each node. "Clustered functions must use the full number of GPUs per node" ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). | No such rule is documented. |
 | CPU-only multi-node | Reject it. "CPU-only clustered functions are not supported" ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). | Allowed. The YAML spec documents `num_nodes` without a GPU requirement ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
-| CPU and memory | Pass both on. Modal takes memory in MiB ([Modal resources](https://modal.com/docs/guide/resources)). | Convert memory from MiB to GB of 2^30 bytes, rounded up, and add `+` for "at least" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
+| CPU and memory | For CPU-only requests, check 0.125 to 64 cores and 128 MiB to 336 GiB. GPU resource limits depend on the model. Modal takes memory in MiB ([Modal resources](https://modal.com/docs/guide/resources)). | Convert memory from MiB to GB of 2^30 bytes, rounded up, and add `+` for "at least" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
 | Local disk | Reject more than 3.0 TiB. Modal's `ephemeral_disk` has that maximum, and a disk request raises the billed memory at a 20:1 ratio ([Modal resources](https://modal.com/docs/guide/resources)). | Map to `disk_size`, rounded up to whole gigabytes ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). Vast.ai declares `LOCAL_DISK` unsupported ([vast.py, lines 44 to 45](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L44-L45)), which means attached instance storage and not `disk_size` ([cloud.py, lines 61 to 63](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/cloud.py#L61-L63)). |
 | Non-preemptible capacity | Reject `preemptible=false` for a GPU step. "The `nonpreemptible` parameter is not supported for GPU Functions" ([Modal preemption](https://modal.com/docs/guide/preemption)). | Accept it as on-demand capacity. `use_spot` defaults to on-demand ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
-| Placement | Accept a region through `region=`, which adds a price multiplier of 1.15 for broad regions and 1.75 for narrow ones ([Modal region selection](https://modal.com/docs/guide/region-selection)). Reject a pinned instance type or provider other than Modal, because Modal takes no instance type. | Map provider and region to `infra`, and instance type to `instance_type` ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
-| Container image | Accept a digest-pinned registry image, as today ([modal_profile.py, line 107](../../src/mivern_forge/execution/modal_profile.py#L107)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
-| File location | Reject a missing Volume, one in another Modal environment, and a version 1 Volume. Version 2 holds at most 262,144 files in one directory, and each file must be under 1 TiB ([Modal Volumes](https://modal.com/docs/guide/volumes)). The wrapper fails a step whose output exceeds either limit. | Reject a step whose placement has no file location. OQ-C3 defines them. |
-| Worker access | Check that the job request holds no hub token and no workspace path (G13). | Same. Also require the credential settings under "Worker access". |
+| Placement | Accept one documented container region through `region=`. It adds a price multiplier of 1.15 for broad regions and 1.75 for narrow ones ([Modal region selection](https://modal.com/docs/guide/region-selection)). Reject a pinned instance type or provider other than Modal, because Modal takes no instance type. | Map provider and region to `infra`, and instance type to `instance_type` ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
+| Container image | Require a digest-pinned registry image from the step or profile ([images.py](../../src/mivern_forge/compute/images.py#L7), [modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L111)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
+| File location | Planned provider check. Reject a missing Volume, one in another Modal environment, and a version 1 Volume. Version 2 holds at most 262,144 files in one directory, and each file must be under 1 TiB ([Modal Volumes](https://modal.com/docs/guide/volumes)). The wrapper fails a step whose output exceeds either limit. | Reject a step whose placement has no file location. OQ-C3 defines them. |
+| Worker access | Planned job check. Check that the job request holds no hub token and no workspace path (G13). | Same. Also require the credential settings under "Worker access". |
 | Controller survives a closed laptop | Not applicable. | Reject a local API server with consolidation mode forced on, because the controller would then stop with the laptop. A remote API server, or a local API server with the default separate controller, qualifies. Consolidation mode is on by default only for remote API servers ([SkyPilot config](https://docs.skypilot.ai/en/latest/reference/config.html)). |
 
 ## Time limits
 
 Planned by the issue #10 defaults for an outer timeout, and by the project rule against unbounded
-cost settings. The fields and margins are Proposed. G11 states the promise.
+cost settings. G11 states the promise. Modal planning uses a 30-second finish margin
+to leave time to publish final attempt records after step work. The planner applies it to
+both the function timeout and the marker lifetime
+([`FINISH_MARGIN_SECONDS`](../../src/mivern_forge/compute/modal_limits.py#L10),
+[Modal timeouts](https://modal.com/docs/guide/timeouts)). The upload of the outputs counts as part of
+`max_duration`, so a step with large files needs a longer one.
 
 - Forge fixes `start_by` and `deadline` at submit. `start_by` is submit time plus
   `max_queue_time`, and `deadline` is `start_by` plus `max_duration`.

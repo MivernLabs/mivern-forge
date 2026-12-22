@@ -28,6 +28,7 @@ from yaml.nodes import MappingNode
 from mivern_forge.adapters.base import TrainingAdapter
 from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
 from mivern_forge.adapters.training.request import TrainingRequest
+from mivern_forge.compute.profile import ModalProfile as ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.execution.modal_profile import ModalProfile
@@ -575,8 +576,10 @@ def _nested_code_dependencies(value: JsonValue, *, training_request: bool = Fals
 class _DocumentPipeline(Pipeline):
     _source: Mapping[str, str] | None = None
 
-    def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
-        spec, registry = super()._compile(inventory)
+    def _compile(
+        self, inventory: SourceInventory, *, profile: ComputeProfile | None = None
+    ) -> tuple[PipelineSpec, OperationRegistry]:
+        spec, registry = super()._compile(inventory, profile=profile)
         spec._source = self._source
         return spec, registry
 

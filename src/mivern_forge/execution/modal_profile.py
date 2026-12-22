@@ -15,6 +15,7 @@ from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from mivern_forge.compute.images import PinnedImage
 from mivern_forge.execution._modal_contracts import (
     MAX_CONTROL_BYTES,
     ModalBinding,
@@ -104,7 +105,7 @@ class ModalPaths(_ProfileRecord):
 
 
 class ModalProfile(_ProfileRecord):
-    image: str = Field(pattern=r"^\S+@sha256:[0-9a-f]{64}$", max_length=512)
+    image: PinnedImage
     registry_secret: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     volume: ExistingModalVolume
     paths: ModalPaths

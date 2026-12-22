@@ -237,6 +237,19 @@ class SourceInventory:
             ),
         )
 
+    def image_environment(self, image: str, *, operation_sha256: str | None = None) -> str:
+        """Identify the pinned image and the Forge package sent with the step."""
+        package = self._packages.get(_FORGE)
+        if package is None:
+            raise ValueError("Install mivern-forge before planning a step in an image")
+        parts: dict[str, object] = {
+            "image": image.rsplit("@", 1)[1],
+            "forge": [package.name, package.version, _origin(package)],
+        }
+        if operation_sha256 is not None:
+            parts["operation"] = operation_sha256
+        return digest(parts)
+
 
 def _editable_folder(direct: dict[str, object]) -> Path | None:
     info = direct.get("dir_info")

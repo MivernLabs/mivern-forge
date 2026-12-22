@@ -25,6 +25,7 @@ from pydantic import (
     model_validator,
 )
 
+from mivern_forge.compute.images import PinnedImage
 from mivern_forge.pipeline.artifacts import (
     SHA256,
     ArtifactManifest,
@@ -120,6 +121,7 @@ class Compute(BaseModel):
     memory: int | None = Field(default=None, gt=0)
     local_disk: int | None = Field(default=None, gt=0)
     max_duration: float | str | None = None
+    image: PinnedImage | None = None
 
     @field_validator("max_duration")
     @classmethod
