@@ -13,6 +13,8 @@ Steps connect in two ways:
 
 When you compile a pipeline, Forge validates the graph and rejects duplicate or invalid step names, references to steps outside the pipeline, cycles, unknown output ports, and conflicting operation identities.
 
+Locally, a step without a compute request runs inside the Forge process. A step with a compute request runs on the same machine in its own Python process, which adds about a second on a laptop and lets Forge assign NVIDIA GPUs and enforce a time limit. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) to configure compute requests.
+
 ## Planning before execution
 
 Calling `Pipeline.plan()` or running `forge plan` compiles the graph without executing any step bodies. During local planning, Forge performs four tasks:

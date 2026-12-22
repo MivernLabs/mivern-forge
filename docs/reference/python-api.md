@@ -16,6 +16,7 @@ Import these classes from `mivern_forge`.
 - `FileExport`
 - `DirectoryExport`
 - `ArtifactLimits`
+- `Compute`
 - `Workspace`
 
 ### `Workspace`
@@ -151,6 +152,7 @@ Step(
     packages: Sequence[str] = (),
     replay_safe: bool = False,
     limits: ArtifactLimits | None = None,
+    compute: Compute | None = None,
 ) -> Step
 ```
 
@@ -168,6 +170,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `packages` | `Sequence[str]` | `()` | Distribution names that must be installed to plan the step. Every installed package counts for the environment identity, named or not. |
 | `replay_safe` | `bool` | `False` | Permits replay of a callable step after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
+| `compute` | `Compute \| None` | `None` | Optional local compute request for NVIDIA GPUs, minimum host resources, or a time limit. `None` runs the step inside the Forge process. |
 
 Returns a `Step` instance.
 
@@ -341,6 +344,33 @@ ArtifactLimits(*, max_bytes: int = 512 * 1024**2, max_files: int = 4096) -> Arti
 | `max_files` | `int` | `4096` | Largest number of files. Must be a positive integer. A directory or model may hold twice this many filesystem entries. |
 
 Pass it as `Step(..., limits=...)`. Invalid values raise Pydantic `ValidationError`. Limits do not change plan keys or task keys. See [Limits](limits.md#raise-a-limit).
+
+### `Compute`
+
+```python
+Compute(
+    *,
+    gpus: int = 0,
+    device_type: str | None = None,
+    precision: str | None = None,
+    cpu: float | None = None,
+    memory: int | None = None,
+    local_disk: int | None = None,
+    max_duration: float | str | None = None,
+) -> Compute
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `gpus` | `int` | `0` | Number of NVIDIA GPUs, from `0` through `8`. |
+| `device_type` | `str \| None` | `None` | GPU model (`t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`), or `cpu` for a step without GPUs. Omit to use the GPU model on the machine. Required when the machine has more than one GPU model. |
+| `precision` | `str \| None` | `None` | Passed to the step in `FORGE_PRECISION` without modifying step code. Allowed values are `fp32` and `fp64` on CPU, `fp32` and `fp16` on `t4`, and `fp32`, `fp16`, `bf16`, and `tf32` on other GPUs. |
+| `cpu` | `float \| None` | `None` | Positive lower limit of CPU cores checked during planning. Forge does not limit the step to it or reserve it. |
+| `memory` | `int \| None` | `None` | Positive lower limit of memory in MiB checked during planning. Forge does not limit the step to it or reserve it. |
+| `local_disk` | `int \| None` | `None` | Positive lower limit of free disk space in GiB checked during planning. Forge does not limit the step to it or reserve it. |
+| `max_duration` | `float \| str \| None` | `None` | Positive wall-clock limit in seconds or text such as `"30m"` or `"4h"`. `None` sets no limit. Waiting for GPUs does not count against the limit. |
+
+Pass it as `Step(..., compute=...)`. Unknown fields and wrong types raise Pydantic `ValidationError`. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) and [Limits](limits.md#compute-requests).
 
 ## Dataset adapters (`mivern_forge.adapters.datasets`)
 
@@ -621,7 +651,7 @@ Import `Adapter` from `mivern_forge.adapters.base`. Subclass `Adapter` (`ABC`) t
 | `configuration` | `() -> dict[str, JsonValue]` | Abstract method. Returns JSON configuration that affects the adapter's behavior. |
 | `bind` | `(method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding` | Resolves external inputs before execution with semantic fields excluding placement. Defaults to `CallBinding(dict(arguments), dict(arguments))`. |
 | `requirements` | `(method: str, arguments: Mapping[str, JsonValue]) -> dict[str, DatasetRequirement]` | Declares dataset requirements for a configured call without reading data. Defaults to `{}`. |
-| `declaration` | `() -> dict[str, JsonValue]` | Provides an explicit factory and config for transporting a custom integration. Defaults to raising `ValueError("Custom remote adapters must declare their public factory and config")`. |
+| `declaration` | `() -> dict[str, JsonValue]` | Provides an explicit factory and config for transporting a custom integration. A custom adapter needs it on Modal and on a step with a compute request, because another process builds the adapter. Return `{"python": "module:Class", "config": {...}}`. The default raises `ValueError`. |
 
 ## Execution adapters (`mivern_forge.adapters.execution`)
 

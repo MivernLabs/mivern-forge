@@ -14,6 +14,7 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 - [Publish files from a step](how-to/publish-step-files.md)
 - [Pass files between steps](how-to/pass-files-between-steps.md)
 - [Run independent steps in parallel](how-to/run-parallel-steps.md)
+- [Run a step on a GPU or with a time limit](how-to/request-compute.md)
 - [Bind a dataset to a consumer](how-to/bind-a-dataset.md)
 - [Resume a failed or interrupted local run](how-to/resume-a-run.md)
 - [Inspect a run and its artifacts](how-to/inspect-a-run.md)
@@ -22,8 +23,8 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 
 ## Design specifications
 
-These pages are proposed specifications. Nothing in them is built yet, except where a statement
-is labelled Done. They define what later work on compute must build and test.
+These pages are specifications. Local state, identity version 2 and local compute are built. Each
+statement says whether it is done, planned or proposed.
 
 - [Execution guarantees](design/guarantees.md) defines completed work, the faults Forge
   covers and one test per guarantee.

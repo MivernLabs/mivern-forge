@@ -37,6 +37,7 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | `code_dependencies` | `list[str]` | `[]` | File paths (resolved relative to the YAML file) that count as whole files for the code identity of a callable step. List [what Forge cannot find](../concepts/identity.md#files-that-forge-cannot-find). Forge already follows the imports of the step's file. List an imported sibling only if you edit it and load the pipeline again in one Python process. Does not rewrite a registered operation's supplied identity. |
 | `packages` | `list[str]` | `[]` | Distribution names that must be installed to plan a callable step. Every installed package counts for the environment identity, named or not. |
 | `limits` | `Limits \| null` | `null` | Publication limits for a callable step that returns a `FileExport`, `DirectoryExport` or `ModelExport`. `null` uses the defaults below. Other steps reject it. |
+| `compute` | `Compute \| null` | `null` | Optional local compute request for NVIDIA GPUs, minimum host resources, or a time limit. `null` runs the step inside the Forge process. |
 
 ### `steps.<name>.limits`
 
@@ -46,6 +47,20 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | `max_files` | `int` | `4096` | Positive integer. Largest number of files in the output. |
 
 Write plain integers. Forge does not parse size suffixes such as `2GiB`. Limits do not change the plan key. See [Limits](limits.md#raise-a-limit).
+
+### `steps.<name>.compute`
+
+| Field | Type | Default | Allowed values and rules |
+| --- | --- | --- | --- |
+| `gpus` | `int` | `0` | Integer from `0` through `8`. Number of NVIDIA GPUs. |
+| `device_type` | `str \| null` | `null` | One of `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, or `cpu` for a step without GPUs. Omit to use the GPU model on the machine. Required when the machine has more than one GPU model. |
+| `precision` | `str \| null` | `null` | Passed to the step in `FORGE_PRECISION`. Allowed values are `fp32` and `fp64` on CPU, `fp32` and `fp16` on `t4`, and `fp32`, `fp16`, `bf16`, and `tf32` on other GPUs. |
+| `cpu` | `int \| float \| null` | `null` | Positive lower limit of CPU cores checked during planning. Forge does not limit the step to it or reserve it. |
+| `memory` | `int \| null` | `null` | Positive lower limit of memory in MiB checked during planning. Forge does not limit the step to it or reserve it. |
+| `local_disk` | `int \| null` | `null` | Positive lower limit of free disk space in GiB checked during planning. Forge does not limit the step to it or reserve it. |
+| `max_duration` | `int \| float \| str \| null` | `null` | Positive seconds or duration text such as `30m` or `4h`. `null` sets no limit. Waiting for GPUs does not count against the limit. |
+
+Unknown fields and wrong types fail validation. A registered operation with `compute` works only with a top-level `registry`. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) and [Limits](limits.md#compute-requests).
 
 ## Referencing Python code
 

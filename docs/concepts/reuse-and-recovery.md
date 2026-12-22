@@ -81,6 +81,8 @@ If `replay_safe` is `True`, Forge can reuse a verified shared cache hit (when `c
 
 Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and its unfinished steps stay `running` in `control.sqlite`. `forge status` shows them as `interrupted`, because no controller drives the run. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `Step <step>: No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
 
+For a step with a compute request, Ctrl-C also ends the step and the processes it started without help from step code. If Forge was killed before it could clean up, the next `forge run` in that workspace ends leftover step processes first. A step that had finished before that keeps its result. A step that had failed for its own reason stays failed, and the run needs `--resume` to try it again. If Forge cannot tell whether a process belongs to the step, the attempt becomes `unknown`, its GPUs stay reserved, Forge prints the process IDs, and the run does not go on. A process that leaves its process group, for example with `setsid`, escapes this cleanup.
+
 ## Reattaching to a completed run
 
 Reattaching to a `succeeded` local run does not require `resume=True` or `--resume`. Call `pipeline.run(workspace, run_id=...)` or `forge run` with the same workspace, `run_id`, and semantic plan. Forge checks every owned output on disk and reuses the outputs that verify. If verification fails (for example, after a payload file is corrupted or deleted), Forge can use the shared cache or replay the step when policy allows. Otherwise Forge rejects the reattach.
@@ -91,9 +93,10 @@ Reattaching to a `succeeded` local run does not require `resume=True` or `--resu
 
 The process that holds the workspace acts on the requests of every run in it. If no process holds the workspace, `forge cancel` acts on the request itself, for example to end an interrupted run. If every step already has a result, the request came too late and the run becomes `succeeded`. A request on a finished run does nothing.
 
-Local cancellation is cooperative:
+How a running local step stops depends on whether it has a compute request:
 
-- Forge checks for cancellation at step boundaries, and step code that calls `current_task_context().check_cancelled()` stops at those checks.
+- A step with a compute request and the processes it started end at once on `forge cancel`, a failure of another step in the same run, or `max_duration`, without help from step code. A process that leaves its process group escapes this.
+- A step without a compute request stops cooperatively at step boundaries or when step code calls `current_task_context().check_cancelled()`.
 - `SentenceTransformersAdapter` checks for cancellation around dataset scans, model staging, and the optimizer call, without forcibly interrupting an in-progress optimizer step.
 - When a local run observes cancellation, it records status `cancelled` and returns any earlier verified step outputs. This also holds when the running step fails after the request. The error of the step stays in the events.
 - On the command line, a cancelled local run exits with code `3` and prints JSON with `"status": "cancelled"`.

@@ -14,6 +14,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Cancelling | Run state recording a cancellation request while Forge waits for a cooperative check. |
 | Checkpoint | Application-defined, attempt-owned recovery payload distinct from a completed inference artifact. |
 | Code digest (`code_sha256`) | For a callable step, SHA-256 digest over the parts of your source files that the step uses, and over its `code_dependencies`. |
+| Compute request (`Compute`) | Per-step declaration of NVIDIA GPUs, minimum host CPU, memory, or disk space, precision, or a time limit. Forge runs the step in its own local Python process. |
 | Contract | Versioned artifact format name matching `[a-z][a-z0-9_.-]*/v[1-9][0-9]*` (such as `mivern.forge.json/v1`). |
 | Dataset binding (`DatasetBinding`) | Consumer-side declaration linking a dataset artifact to optional preparations, semantic role mappings, and validation requirements. |
 | Dataset description (`DatasetDescription`) | Metadata summary of a dataset's column types (physical columns before mapping, or projected role names on a validated `DatasetBinding`), row count, shard count, and `split_names` (which built-in `describe()` leaves empty). |
