@@ -12,13 +12,9 @@ from typing import TYPE_CHECKING, Any, Literal, get_type_hints
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
-from mivern_forge.adapters import base as adapter_code
 from mivern_forge.adapters.base import Adapter, CallBinding, task_context
-from mivern_forge.datasets import contracts as dataset_contracts
-from mivern_forge.datasets import table as dataset_table
 from mivern_forge.datasets.table import DatasetInput
-from mivern_forge.pipeline import callables as callable_code
-from mivern_forge.pipeline import files, values
+from mivern_forge.pipeline import values
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactRef,
@@ -27,16 +23,15 @@ from mivern_forge.pipeline.artifacts import (
     canonical_bytes,
     digest,
 )
-from mivern_forge.pipeline.callables import code_fingerprint, verify_loaded_sources
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
+from mivern_forge.pipeline.identity_code import CodeTrace, callable_index, trace_code
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import (
     BoundParameters,
     Operation,
     OperationRegistry,
     Port,
     TaskContext,
-    code_identity,
-    environment_identity,
 )
 from mivern_forge.pipeline.planning import (
     CompiledPlan,
@@ -45,6 +40,7 @@ from mivern_forge.pipeline.planning import (
     compile_pipeline_spec,
 )
 from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.state import IDENTITY_VERSION
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
     LIMITED_KINDS,
@@ -80,14 +76,13 @@ class Step:
     packages: Sequence[str] = ()
     replay_safe: bool = False
     limits: ArtifactLimits | None = None
-    _loaded_paths: tuple[Path, ...] = field(init=False, repr=False, default=())
-    _loaded_identity: str = field(init=False, repr=False, default="")
+    # The user's own function, if Forge wrapped it.
+    _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.operation, Operation):
-            self._loaded_paths = _source_paths(self.operation, self.code_dependencies)
-            self._loaded_identity = code_identity(*self._loaded_paths)
+        # A relative path starts at the folder that is current now, not at planning.
+        self.code_dependencies = tuple(path.resolve() for path in self.code_dependencies)
 
     @property
     def outputs(self) -> dict[str, StepOutput]:
@@ -106,48 +101,6 @@ class Step:
 
 class _Arguments(Record):
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
-
-
-def _source_paths(
-    function: Callable[..., object], dependencies: Sequence[Path]
-) -> tuple[Path, ...]:
-    source = inspect.getsourcefile(function)
-    if source is None:
-        raise ValueError("Step functions must have an inspectable Python source file")
-    paths = [
-        Path(__file__),
-        Path(values.__file__),
-        Path(files.__file__),
-        Path(adapter_code.__file__),
-        Path(callable_code.__file__),
-        Path(dataset_contracts.__file__),
-        Path(dataset_table.__file__),
-        Path(__file__).with_name("bindings.py"),
-        Path(__file__).with_name("lowering.py"),
-        Path(__file__).with_name("dataset_operations.py"),
-        Path(adapter_code.__file__).parent / "training" / "request.py",
-        Path(source),
-    ]
-    owner = getattr(function, "__self__", None)
-    if owner is not None:
-        try:
-            owner_source = inspect.getsourcefile(type(owner))
-        except TypeError:
-            owner_source = (
-                inspect.getsourcefile(owner.configuration) if isinstance(owner, Adapter) else None
-            )
-        if owner_source is None:
-            raise ValueError("Adapter classes must have an inspectable Python source file")
-        paths.append(Path(owner_source))
-        for parent in type(owner).__mro__[1:]:
-            try:
-                parent_source = inspect.getsourcefile(parent)
-            except TypeError:
-                continue
-            if parent_source is not None:
-                paths.append(Path(parent_source))
-    paths.extend(dependencies)
-    return tuple(dict.fromkeys(path.resolve() for path in paths))
 
 
 def _call_state(function: Callable[..., object]) -> dict[str, JsonValue]:
@@ -181,7 +134,7 @@ def _call_state(function: Callable[..., object]) -> dict[str, JsonValue]:
     result = json_value(
         {
             "function": target.__qualname__,
-            "implementation": code_fingerprint(function),
+            "index": callable_index(function),
             "defaults": defaults,
             "closure": closure,
             "configuration": configuration,
@@ -226,7 +179,12 @@ def _json_argument(value: object, annotation: object) -> JsonValue:
     return json_value(typed)
 
 
-def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operation:
+def _call_operation(
+    step: Step,
+    input_kinds: Mapping[str, ValueKind],
+    base_dir: Path,
+    inventory: SourceInventory,
+) -> Operation:
     function = step.operation
     if isinstance(function, Operation):
         raise ValueError("Expected a callable")
@@ -250,30 +208,30 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         )
     auxiliary = set(step._dataset_checks.values())
     signature.bind(**{name: value for name, value in step.inputs.items() if name not in auxiliary})
-    paths = _source_paths(function, step.code_dependencies)
-    if paths != step._loaded_paths or code_identity(*paths) != step._loaded_identity:
-        raise ValueError("Python source changed since constructing the step; reload it")
-    verify_loaded_sources(function, paths)
-    code = code_identity(*paths)
+    traced = step._traced or function
+    listed = tuple(step.code_dependencies)
+
+    def trace() -> CodeTrace:
+        return trace_code(traced, base_dir=base_dir, code_dependencies=listed, inventory=inventory)
+
+    planned = trace()
     state = _call_state(function)
     owner = getattr(function, "__self__", None)
     adapter = owner if isinstance(owner, Adapter) else None
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
     if type(step.replay_safe) is not bool or type(replay_safe) is not bool:
         raise ValueError("replay_safe must be a boolean")
-    policy: dict[str, JsonValue] = {"replay_safe": replay_safe}
     packages = (*step.packages, *(adapter.packages if adapter is not None else ()))
     if result_kind == "dataframe" or "dataframe" in input_kinds.values():
         packages = (*packages, "pandas", "pyarrow")
     if result_kind == "table" or "table" in input_kinds.values():
         packages = (*packages, "pyarrow")
-    environment = environment_identity("mivern-forge", "pydantic", *packages)
+    inventory.require(("mivern-forge", *packages))
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
-        if _call_state(function) != state or code_identity(*paths) != code:
-            raise ValueError("Callable implementation/configuration changed after compilation")
-        verify_loaded_sources(function, paths)
+        if _call_state(function) != state:
+            raise ValueError("Callable defaults or configuration changed after planning")
         checked: dict[str, JsonValue] = {}
         for name, value in arguments.items():
             checked[name] = _json_argument(value, hints.get(name, object))
@@ -285,6 +243,9 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         json_value(binding.semantic)
         return binding
 
+    def semantic(binding: CallBinding) -> dict[str, JsonValue]:
+        return {"identity": IDENTITY_VERSION, "binding": binding.semantic, "callable": state}
+
     # One operation per named step avoids sharing closures bound to different adapter instances.
     name = "python." + digest(step.name)[:24] + "@1"
     declaring_base: list[Path] = []
@@ -295,18 +256,15 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         elif declaring_base[0] != base_dir:
             raise ValueError("A compiled callable cannot change its declaring directory")
         binding = resolve_call(raw, base_dir)
-        return BoundParameters(
-            _Arguments.model_validate(raw.model_dump()),
-            {"binding": binding.semantic, "callable": state, "policy": policy},
-        )
+        return BoundParameters(_Arguments.model_validate(raw.model_dump()), semantic(binding))
 
     def execute(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
+        if trace().code_sha256 != planned.code_sha256:
+            raise ValueError(
+                f"The code of step {step.name} changed after planning. Start the run again"
+            )
         binding = resolve_call(raw, declaring_base[0])
-        if {
-            "binding": binding.semantic,
-            "callable": state,
-            "policy": policy,
-        } != context.semantic_parameters:
+        if semantic(binding) != context.semantic_parameters:
             raise ValueError("Callable resource bindings changed after planning")
         kwargs: dict[str, object] = {
             name: _typed_argument(value, hints.get(name, object))
@@ -358,11 +316,11 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         execute=execute,
         inputs={name: PORTS[kind] for name, kind in input_kinds.items()},
         outputs={"result": PORTS[result_kind]},
-        code_sha256=code,
-        environment_sha256=environment,
+        code_sha256=planned.code_sha256,
+        environment_sha256=inventory.environment.sha256,
         replay_safe=replay_safe,
         default_cache=adapter.cache if adapter is not None else "never",
-        source_paths=paths,
+        trace=planned,
     )
 
 
@@ -475,7 +433,7 @@ class Pipeline:
 
         return export_pipeline(self)
 
-    def _compile(self) -> tuple[PipelineSpec, OperationRegistry]:
+    def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
         from mivern_forge.pipeline.lowering import lower_steps
 
         steps = lower_steps(self.steps)
@@ -533,7 +491,7 @@ class Pipeline:
                                 break
                         else:
                             raise ValueError("Callable input requires a supported value codec")
-                    operation = _call_operation(step, kinds)
+                    operation = _call_operation(step, kinds, self.base_dir, inventory)
                     registry.register(operation)
                 operations[step] = operation
                 pending.remove(step)
@@ -579,7 +537,7 @@ class Pipeline:
         return plan
 
     def _compile_local_plan(self, workspace: str | Path) -> tuple[CompiledPlan, LocalRunner]:
-        spec, registry = self._compile()
+        spec, registry = self._compile(SourceInventory(self.base_dir))
         runner = LocalRunner(workspace, registry)
         plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store)
         return plan, runner
@@ -602,13 +560,16 @@ class Pipeline:
     ) -> PipelineResult:
         from mivern_forge.pipeline.provenance import collect_provenance
 
-        spec, registry = self._compile()
+        inventory = SourceInventory(self.base_dir)
+        spec, registry = self._compile(inventory)
 
         def describe(plan: CompiledPlan) -> dict[str, JsonValue]:
             source = (spec._source or {}).get("pipeline")
+            traces = {step.name: step.operation.trace for step in plan.steps}
             return collect_provenance(
-                {step.name: step.operation.source_paths for step in plan.steps},
+                {name: trace.files if trace else () for name, trace in traces.items()},
                 runner.workspace,
+                inventory,
                 base_dir=self.base_dir,
                 pipeline_file=None if source is None else Path(source),
             )

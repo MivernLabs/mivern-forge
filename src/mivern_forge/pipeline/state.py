@@ -15,10 +15,15 @@ from urllib.parse import quote
 
 from pydantic import JsonValue
 
-from mivern_forge.pipeline.state_schema import STATE_VERSION, prepare_state
+from mivern_forge.pipeline.state_schema import (
+    STATE_VERSION,
+    forge_version,
+    has_callable_steps,
+    prepare_state,
+)
 
 # The identity scheme that makes the plan key and the result keys of a new run.
-IDENTITY_VERSION = 1
+IDENTITY_VERSION = 2
 
 FINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
@@ -309,8 +314,15 @@ class StateStore:
     ) -> None:
         """Save a new run. A run that exists keeps what its first start saved."""
         with self.connection(write=True) as db:
-            old = db.execute("SELECT plan_key FROM runs WHERE run_id=?", (run_id,)).fetchone()
-            if old is not None and old[0] != plan_key:
+            old = db.execute(
+                "SELECT plan_key, identity_version, status, plan_json, details_json "
+                "FROM runs LEFT JOIN run_details USING (run_id) WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if old is not None and old["plan_key"] != plan_key:
+                if old["identity_version"] < IDENTITY_VERSION:
+                    if has_callable_steps(json.loads(old["plan_json"])):
+                        raise ValueError(self._older_keys(run_id, old))
                 raise ValueError(
                     "Run ID already belongs to a different semantic plan; use a new run ID"
                 )
@@ -343,6 +355,20 @@ class StateStore:
                 "INSERT INTO tasks (run_id,name,status) VALUES (?,?,'pending')",
                 [(run_id, name) for name in steps],
             )
+
+    def _older_keys(self, run_id: str, run: sqlite3.Row) -> str:
+        """Say why a run with version 1 keys cannot go on, and what the user can do instead."""
+        made_by = forge_version(json.loads(run["details_json"] or "{}"))
+        maker = f"Forge {made_by}" if made_by else "An older Forge"
+        message = (
+            f"{maker} made run {run_id} with older step keys, so this Forge cannot continue it. "
+            "Use a new run ID. Each Python function or adapter step then runs once more, and "
+            "registered operations keep their results"
+        )
+        copy = self.path.with_name("control.v1.sqlite")
+        if run["status"] != "succeeded" and copy.exists():
+            message += f". Or finish the run with that Forge on the copy of the old state in {copy}"
+        return message
 
     def has_run(self, run_id: str) -> bool:
         with self.connection() as db:

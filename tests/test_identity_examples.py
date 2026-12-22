@@ -72,7 +72,7 @@ import sys
 import threading
 from pathlib import Path
 
-from mivern_forge.pipeline.identity_code import trace_code
+from mivern_forge.pipeline.identity_code import callable_index, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 
 root = Path(sys.argv[1]).resolve()
@@ -132,7 +132,6 @@ if len(sys.argv) > 3:
 targets = seen.keys() if seen else (
     (file, name) for file, names in steps.items() for name in names
 )
-inventory = SourceInventory(root)
 for file, name in targets:
     path = root / file
     sys.path.insert(0, str(path.parent))
@@ -150,8 +149,8 @@ for file, name in targets:
     callable_step = getattr(module, class_name)
     if separator:
         callable_step = getattr(callable_step(digits=2), method)
-    trace = trace_code(callable_step, base_dir=root, inventory=inventory)
-    assert trace.callable_index is not None, (file, name, trace.no_reuse)
+    trace = trace_code(callable_step, base_dir=root, inventory=SourceInventory(root))
+    assert callable_index(callable_step) is not None, (file, name, trace.no_reuse)
     files = {item.path: item.definitions for item in trace.files}
     assert file in files, (file, name, files)
     for ran_file, ran_name in seen.get((file, name), ()):

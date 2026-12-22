@@ -494,7 +494,7 @@ def test_in_memory_document_matches_file_without_retaining_yaml_dependency(tmp_p
     }
 
 
-def test_in_memory_document_preserves_normalized_inputs_and_source_pins(tmp_path: Path) -> None:
+def test_in_memory_document_preserves_normalized_inputs_and_sees_edits(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
         {"source": {**_source(), "cache": "reuse", "replay_safe": True}},
@@ -508,8 +508,11 @@ def test_in_memory_document_preserves_normalized_inputs_and_source_pins(tmp_path
     replay = load_pipeline_document(pipeline.document, base_dir=tmp_path)
     assert pipeline.plan(tmp_path / "first").key == replay.plan(tmp_path / "second").key
     (tmp_path / "helper.py").write_text('POSITIVE = "changed"\n', encoding="utf-8")
-    with pytest.raises(ValueError, match="changed|reload"):
-        pipeline.plan(tmp_path / "after-edit")
+    (step,) = pipeline.plan(tmp_path / "after-edit").steps
+    assert step.no_reuse == "code_uncertain"
+    assert (
+        "helper.py changed after Python started. Restart Python to enable reuse." in step.problems
+    )
 
 
 def test_in_memory_document_retains_strict_unknown_field_validation(tmp_path: Path) -> None:

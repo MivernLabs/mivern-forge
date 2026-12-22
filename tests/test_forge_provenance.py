@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,10 @@ from pydantic import ValidationError
 
 from mivern_forge import Pipeline, Step, Workspace
 from mivern_forge.cli import main
+from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline import provenance
+from mivern_forge.pipeline.identity_code import TracedFile
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.provenance import (
     CodeSnapshot,
     ProvenanceDetails,
@@ -57,10 +61,26 @@ def _commit(root: Path, *paths: str) -> None:
     _git(root, "commit", "-m", "Code")
 
 
-def _collect(repo: Path, *sources: str, **options: Any) -> ProvenanceDetails:
+@lru_cache
+def _installed() -> SourceInventory:
+    inventory = SourceInventory(Path(__file__).parent)
+    assert inventory.environment.packages
+    return inventory
+
+
+@pytest.fixture(autouse=True)
+def installed() -> None:
+    """Read the packages before a test replaces Git."""
+    _installed()
+
+
+def _collect(
+    repo: Path, *sources: str, inventory: SourceInventory | None = None, **options: Any
+) -> ProvenanceDetails:
     document = collect_provenance(
-        {"number": [Path(source) for source in sources]},
+        {"number": [TracedFile(source, "c" * 64, "d" * 64, ()) for source in sources]},
         repo.parent / "workspace",
+        inventory or _installed(),
         base_dir=repo,
         **options,
     )
@@ -117,6 +137,7 @@ def test_records_a_run_and_reuses_its_snapshot(repo: Path) -> None:
     (source,) = first.step_sources[0].files
     assert source.path == "number.py" and source.in_snapshot
     assert source.sha256 == hashlib.sha256(b"return 2\n").hexdigest()
+    assert source.code_sha256 == "c" * 64
     assert read_snapshot(repo.parent / "workspace", first.snapshot) == (
         SnapshotFile("number.py", 0o644, b"return 2\n"),
         SnapshotFile("pipeline.yaml", 0o644, b"name: example\n"),
@@ -149,7 +170,10 @@ def test_collects_the_whole_repository_from_a_subfolder(repo: Path) -> None:
     _commit(repo, "steps")
     (repo / "number.py").write_bytes(b"return 2\n")
     details = collect_provenance(
-        {"step": [Path("step.py")]}, repo.parent / "workspace", base_dir=repo / "steps"
+        {"step": [TracedFile("step.py", "c" * 64, "d" * 64, ())]},
+        repo.parent / "workspace",
+        _installed(),
+        base_dir=repo / "steps",
     )
     saved = read_provenance(details)
     assert saved is not None and saved.step_sources is not None
@@ -167,7 +191,9 @@ def test_worktree_set_in_the_configuration(repo: Path) -> None:
     _git(inner, "--git-dir", str(inner / ".git"), "add", str(files / "inner.py"))
     details = _collect(repo, "number.py")
     assert details.git is not None and details.git.branch == "main"
-    saved = read_provenance(collect_provenance({}, repo.parent / "workspace", base_dir=inner))
+    saved = read_provenance(
+        collect_provenance({}, repo.parent / "workspace", _installed(), base_dir=inner)
+    )
     assert saved is not None and saved.git is not None and saved.git.branch == "inner"
     assert _files(repo, saved) == {"inner.py": b"inner\n"}
 
@@ -311,17 +337,31 @@ def test_names_what_the_snapshot_leaves_out(repo: Path, monkeypatch: pytest.Monk
     assert digests["untracked.py"] == hashlib.sha256(b"untracked\n").hexdigest()
 
 
-def test_source_paths_are_real_and_leave_out_forge(repo: Path) -> None:
+def test_source_paths_are_real(repo: Path) -> None:
     (repo / "code").mkdir()
     (repo / "code/step.py").write_bytes(b"step\n")
     _commit(repo, "code")
     (repo.parent / "alias").symlink_to(repo / "code", target_is_directory=True)
     (repo.parent / "outside.py").write_bytes(b"outside\n")
-    details = _collect(repo, "../alias/step.py", "../outside.py", provenance.__file__)
+    details = _collect(repo, "../alias/step.py", "../outside.py")
     assert details.step_sources is not None
     step, outside = details.step_sources[0].files
     assert step.path == "code/step.py" and step.in_snapshot
     assert outside.path == str((repo.parent / "outside.py").resolve()) and not outside.in_snapshot
+
+
+def test_records_the_closest_lockfile_of_the_repository(repo: Path) -> None:
+    (repo.parent / "uv.lock").write_bytes(b"outside")
+    folder = repo / "steps"
+    folder.mkdir()
+    assert _collect(folder).lockfile is None
+    (repo / "uv.lock").write_bytes(b"locked")
+    lockfile = _collect(folder).lockfile
+    assert lockfile is not None and lockfile.path == "uv.lock" and not lockfile.in_snapshot
+    assert lockfile.sha256 == hashlib.sha256(b"locked").hexdigest()
+    (folder / "poetry.lock").write_bytes(b"closer")
+    closer = _collect(folder).lockfile
+    assert closer is not None and closer.path == "steps/poetry.lock"
 
 
 def test_runs_no_hook_and_ignores_the_environment_of_one(
@@ -384,8 +424,10 @@ def test_failures_never_stop_a_run(repo: Path, monkeypatch: pytest.MonkeyPatch) 
     def fail() -> str:
         raise OSError
 
+    inventory = SourceInventory(repo)
+    assert inventory.environment.packages
     monkeypatch.setattr(platform, "machine", fail)
-    details = _collect(repo, "number.py")
+    details = _collect(repo, "number.py", inventory=inventory)
     assert details.distributions and details.platform is None
     assert details.git is not None and details.snapshot is None
     assert [problem.partition(":")[0] for problem in details.problems] == ["platform", "snapshot"]
@@ -584,10 +626,13 @@ def _one() -> int:
 
 
 def test_run_outside_a_repository(tmp_path: Path) -> None:
-    result = Pipeline("example", [Step("one", _one)], base_dir=tmp_path).run(tmp_path / "runs")
+    (tmp_path / "steps.py").write_text("def number() -> int:\n    return 1\n")
+    (tmp_path / "pipeline.yaml").write_text(_PIPELINE)
+    result = load_pipeline(tmp_path / "pipeline.yaml").run(tmp_path / "runs")
     assert result.status == "succeeded"
     details = read_provenance(Workspace(tmp_path / "runs").run(result.run_id).details)
     assert details is not None and details.step_sources is not None
     assert details.problems == ("git: not_a_git_repository",)
     (source,) = details.step_sources[0].files
-    assert source.path == __file__ and source.sha256 is not None
+    assert source.path == str((tmp_path / "steps.py").resolve())
+    assert source.sha256 is not None and source.code_sha256 != source.sha256

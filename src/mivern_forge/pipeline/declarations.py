@@ -30,11 +30,11 @@ from mivern_forge.pipeline.bindings import (
     DatasetMetadata,
     Preparation,
     Resolve,
-    verify_stage,
 )
-from mivern_forge.pipeline.callables import verify_loaded_sources
 from mivern_forge.pipeline.files import ArtifactLimits
-from mivern_forge.pipeline.operations import Operation, code_identity
+from mivern_forge.pipeline.identity_code import trace_code
+from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.operations import Operation
 
 if TYPE_CHECKING:
     from mivern_forge.config import _AdapterSpec
@@ -161,6 +161,7 @@ class _Exporter:
         self.adapters: dict[str, JsonValue] = {}
         self.aliases: dict[int, str] = {}
         self.members = set(pipeline.steps)
+        self.inventory = SourceInventory(self.base)
 
     def _path(self, path: Path) -> str:
         source = (self.base / path).resolve()
@@ -230,6 +231,8 @@ class _Exporter:
         target = getattr(operation, "__func__", operation)
         if inspect.isfunction(target) and target.__qualname__ != target.__code__.co_qualname:
             raise ValueError("Callable code no longer matches its declared public name")
+        # A reference names the file, so a loaded function that is not in it cannot be declared.
+        trace_code(operation, base_dir=self.base, inventory=self.inventory)
         _validate_defaults(operation)
         owner = getattr(operation, "__self__", None)
         if owner is not None:
@@ -242,8 +245,6 @@ class _Exporter:
         return {"python": _reference(operation, self.base)}
 
     def _call(self, stage: Preparation | Resolve) -> dict[str, JsonValue]:
-        verify_stage(stage)
-        verify_loaded_sources(stage.operation, stage._source_identity[0])
         return {
             "operation": self._operation(stage.operation),
             "inputs": {name: self._value(value) for name, value in stage.inputs.items()},
@@ -315,13 +316,6 @@ class _Exporter:
                 raise ValueError("An exported pipeline requires unique step names")
             if any(dependency not in self.members for dependency in step.needs):
                 raise ValueError("An ordering dependency points outside the pipeline")
-            if (
-                not isinstance(step.operation, Operation)
-                and code_identity(*step._loaded_paths) != step._loaded_identity
-            ):
-                raise ValueError("Step source changed since declaration; reload the pipeline")
-            if not isinstance(step.operation, Operation):
-                verify_loaded_sources(step.operation, step._loaded_paths)
             entry: dict[str, JsonValue] = {
                 "operation": self._operation(step.operation),
                 "inputs": {name: self._value(value) for name, value in step.inputs.items()},

@@ -17,6 +17,9 @@ class StepPreview(Record):
     they or steps before them have to run. This step is still reused if those outputs come out the
     same. Of several equal steps, the preview names the first in plan order as the one that runs. A
     runner that runs steps in parallel can start another of them first.
+
+    ``problems`` say why Forge cannot know the code of the step, and what to do about it. Such a
+    step runs. ``warnings`` name what Forge does not follow. They do not stop reuse.
     """
 
     status: Literal["reuses", "runs", "depends"]
@@ -25,12 +28,15 @@ class StepPreview(Record):
         "equal_step",
         "cache_never",
         "equal_cache_never",
+        "code_uncertain",
         "upstream_runs",
         "no_saved_result",
         "invalid_result",
     ]
     task_key: str | None = None
     upstream: tuple[str, ...] = ()
+    problems: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 def _saved_outputs(
@@ -50,6 +56,16 @@ def _saved_outputs(
 
 def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
     """Verify existing results in dependency order without executing steps or invalidating entries."""
+    previews = _preview_steps(plan, runner)
+    return {
+        step.name: previews[step.name].model_copy(
+            update={"problems": step.problems, "warnings": step.warnings}
+        )
+        for step in plan.steps
+    }
+
+
+def _preview_steps(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
     has_state = runner.state.path.exists()
     if has_state:
         # A read through the catalog rolls back what a killed process left.

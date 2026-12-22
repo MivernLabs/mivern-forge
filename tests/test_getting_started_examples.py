@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -16,6 +17,7 @@ from test_forge_minilm_composed import _inject_evaluation
 from test_forge_training_request import _inject_training, _model
 
 from mivern_forge import Pipeline
+from mivern_forge.pipeline import identity_code
 from mivern_forge.pipeline.state import StateStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,6 +187,8 @@ def test_tutorial_interrupted_run_reuses_steps_under_new_run_id(
         original_train(self, resume_from_checkpoint=resume_from_checkpoint)
 
     monkeypatch.setattr(trainer_class, "train", interrupt_once)
+    # The copied script is newer than this process, but every call stands for a new one.
+    monkeypatch.setattr(identity_code, "process_started_ns", time.time_ns)
 
     model = _model(tmp_path)
     workspace = tmp_path / "tutorial-runs"

@@ -57,12 +57,13 @@ If a runner uses an artifact store outside the workspace, the result records the
 
 When a new local run starts, Forge saves a record of what it was made from. `forge show RUN` prints a summary, and `forge show RUN --json` prints all of it under `details`.
 
-- The Python version, the platform and the version of each installed package.
-- The path and SHA-256 of each step's source file and `code_dependencies`, and of the pipeline file.
+- The Python version, the platform and the version of each installed package. For a package that can change without a new version, the record adds its Git commit or a digest.
+- The path and SHA-256 of each source file that a callable step uses, of its `code_dependencies`, and of the pipeline file.
+- The path and SHA-256 of the closest lockfile, such as `uv.lock`, between the pipeline's folder and the top of the repository. It is for display only.
 - The Git commit and branch, and whether tracked files had uncommitted changes.
 - An archive of the repository's tracked files, with their uncommitted changes. Runs that start from the same files share one archive.
 
-The archive leaves out symlinks, submodules and files over 10 MiB, and the record names them. Forge never copies untracked files, such as an ignored `.env`. If a step's source file, one of its `code_dependencies` or the pipeline file is untracked, the record names it and its SHA-256. The record does not list the data files that a step reads. The archive holds files as Git stores them, so a Git LFS file is its pointer.
+The archive leaves out symlinks, submodules and files over 10 MiB, and the record names them. Forge never copies untracked files, such as an ignored `.env`. If one of these source files or the pipeline file is untracked, the record names it and its SHA-256. The record does not list the data files that a step reads. The archive holds files as Git stores them, so a Git LFS file is its pointer.
 
 The record is for you to read. It does not change plan keys, step reuse or results. If Forge cannot record a part, for example because the folder is not in a Git repository, the run starts anyway and the record says what is missing. Attaching to an existing run keeps its first record. Hosted runs have no record.
 
@@ -74,7 +75,7 @@ The first `forge run`, `forge cancel` or `Pipeline.run()` of a newer Forge conve
 
 Python function steps and adapter steps get new keys in this version of Forge. They run once more after the upgrade, because the saved results have the old keys. Registered operations keep their keys and reuse their results.
 
-The line on stderr also lists the unfinished runs with Python function or adapter steps. These cannot go on in the newer Forge. Start a new run, or finish them with the older Forge on the copy.
+The line on stderr also lists the unfinished runs with Python function or adapter steps. These cannot go on in the newer Forge. If you use such a run ID again, Forge refuses it and names these choices. Start a run with a new run ID, or finish the old one with the older Forge on the copy.
 
 An older Forge refuses a converted workspace. To go back, replace `control.sqlite` with the copy. The copy has no run from after the upgrade. `forge runs`, `forge show`, `forge status`, `forge logs`, `forge explain` and `forge plan --workspace` read both formats and never convert a workspace.
 

@@ -280,7 +280,9 @@ def test_descriptor_kept_open_by_a_step_cannot_change_the_artifact(tmp_path: Pat
 
 def test_large_file_is_streamed(tmp_path: Path) -> None:
     size = 32 * MIB
-    pipeline = Pipeline("large", [Step("large", write_large, {"size": size})])
+    # Outside a Git repository. The code snapshot of this one needs about 8 MiB.
+    step = Step("large", write_large, {"size": size})
+    pipeline = Pipeline("large", [step], base_dir=tmp_path)
     pipeline.plan(tmp_path)  # Load lazy imports before measuring.
     tracemalloc.start()
     try:

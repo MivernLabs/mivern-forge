@@ -8,12 +8,11 @@ import os
 import platform
 import shutil
 import subprocess
-import sysconfig
+import sys
 import tarfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from importlib import metadata
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any, Literal
@@ -21,14 +20,15 @@ from typing import Any, Literal
 from pydantic import Field
 
 from mivern_forge.pipeline.artifacts import SHA256, Record, file_digest, relative_path
+from mivern_forge.pipeline.identity_code import TracedFile
+from mivern_forge.pipeline.identity_environment import SourceInventory
 
 SNAPSHOTS = "code-snapshots"
 # Larger tracked files are data. The archive would copy them again after every code edit.
 MAX_FILE_BYTES = 10 * 1024 * 1024
 _BATCH_BYTES = 64 * 1024 * 1024
 _GIT_TIMEOUT = 30
-_FORGE = Path(__file__).resolve().parents[1]
-_STDLIB = Path(os.path.realpath(sysconfig.get_path("stdlib")))
+_LOCKFILES = ("uv.lock", "poetry.lock", "pdm.lock", "pylock.toml", "Pipfile.lock", "conda-lock.yml")
 
 
 def _archive_name(tree: str, sha256: str) -> str:
@@ -36,19 +36,24 @@ def _archive_name(tree: str, sha256: str) -> str:
 
 
 class DistributionVersion(Record):
+    """``origin`` identifies the content of a package that can change without a new version."""
+
     name: str
     version: str
+    origin: str | None = None
 
 
 class SourceFile(Record):
     """The digest of a file on disk, or none if Forge could not read it.
 
     ``in_snapshot`` says that the archive has this path. Git may store other bytes for it, for
-    example after a line ending conversion.
+    example after a line ending conversion. ``code_sha256`` covers the part of the file that counts
+    for the key of a step.
     """
 
     path: str
     sha256: str | None = Field(default=None, pattern=SHA256)
+    code_sha256: str | None = Field(default=None, pattern=SHA256)
     in_snapshot: bool = False
 
 
@@ -88,10 +93,13 @@ class ProvenanceDetails(Record):
 
     version: Literal[1]
     python_version: str | None = None
+    python_implementation: str | None = None
+    python_optimize: int | None = None
     platform: str | None = None
     distributions: tuple[DistributionVersion, ...] | None = None
     step_sources: tuple[StepSources, ...] | None = None
     pipeline_file: SourceFile | None = None
+    lockfile: SourceFile | None = None
     git: GitDetails | None = None
     snapshot: CodeSnapshot | None = None
     problems: tuple[str, ...] = ()
@@ -287,31 +295,21 @@ def _archivable(path: str) -> bool:
         return False
 
 
-def _distributions() -> tuple[DistributionVersion, ...]:
-    found = set()
-    for distribution in metadata.distributions():
-        try:
-            name, version = distribution.metadata["Name"], distribution.version
-        except (OSError, ValueError, KeyError):
-            continue  # One damaged package must not hide the others.
-        if name and version:
-            found.add((name, version))
-    return tuple(
-        DistributionVersion(name=name, version=version)
-        for name, version in sorted(found, key=lambda item: (item[0].lower(), item))
-    )
+def _lockfile(base_dir: Path, root: Path | None) -> Path | None:
+    """Find the closest lockfile between the pipeline's folder and the top of its repository."""
+    folder = Path(os.path.realpath(base_dir))
+    folders = [folder, *folder.parents]
+    if root is None or root not in folders:
+        folders = [folder]
+    else:
+        folders = folders[: folders.index(root) + 1]
+    candidates = (folder / name for folder in folders for name in _LOCKFILES)
+    return next((path for path in candidates if path.is_file()), None)
 
 
-def _has_recorded_version(path: Path) -> bool:
-    """Say whether a file is part of Forge or Python, whose versions the record already has."""
-    real = Path(os.path.realpath(path))
-    if real.is_relative_to(_FORGE):
-        return True
-    # Without a virtual environment, installed packages are inside the standard library folder.
-    return real.is_relative_to(_STDLIB) and "site-packages" not in real.parts
-
-
-def _source_file(path: Path, root: Path | None, tracked: set[str]) -> SourceFile:
+def _source_file(
+    path: Path, root: Path | None, tracked: set[str], *, code_sha256: str | None = None
+) -> SourceFile:
     # Git tracks a file under its real path, not under a symlinked folder.
     real = Path(os.path.realpath(path))
     name = str(real)
@@ -322,7 +320,12 @@ def _source_file(path: Path, root: Path | None, tracked: set[str]) -> SourceFile
         sha256 = file_digest(real)[0] if real.is_file() else None
     except OSError:
         sha256 = None
-    return SourceFile(path=_printable(name), sha256=sha256, in_snapshot=name in tracked)
+    return SourceFile(
+        path=_printable(name),
+        sha256=sha256,
+        code_sha256=code_sha256,
+        in_snapshot=name in tracked,
+    )
 
 
 @contextmanager
@@ -336,8 +339,9 @@ def _part(name: str, problems: list[str]) -> Iterator[None]:
 
 
 def collect_provenance(
-    step_sources: Mapping[str, Iterable[Path]],
+    step_sources: Mapping[str, Iterable[TracedFile]],
     workspace: Path,
+    inventory: SourceInventory,
     *,
     base_dir: Path,
     pipeline_file: Path | None = None,
@@ -345,17 +349,23 @@ def collect_provenance(
     """Return the JSON document for a new run and write its code snapshot to the workspace.
 
     Call it while holding the workspace lock. A part that fails is named in ``problems``.
-    Relative source paths start at ``base_dir``. The source files of Forge and of Python's
-    standard library are left out, because the record has their versions.
+    Relative source paths start at ``base_dir``. The lockfile is only for display.
     """
     problems: list[str] = []
-    python = system = distributions = steps = pipeline = repository = git = snapshot = None
+    python = system = distributions = steps = pipeline = lockfile = None
+    repository = git = snapshot = None
     tracked: set[str] = set()
     with _part("platform", problems):
         python = platform.python_version()
         system = f"{platform.system()} {platform.release()} {platform.machine()}"
     with _part("distributions", problems):
-        distributions = _distributions()
+        distributions = tuple(
+            # A damaged installation can lack a version. It must not hide the other packages.
+            DistributionVersion(
+                name=package.name, version=package.version or "unknown", origin=package.origin
+            )
+            for package in inventory.environment.packages
+        )
     with _part("git", problems):
         repository = _Repository(base_dir)
         git = repository.details()
@@ -369,17 +379,17 @@ def collect_provenance(
             StepSources(
                 step=step,
                 files=tuple(
-                    dict.fromkeys(
-                        _source_file(base_dir / path, root, tracked)
-                        for path in paths
-                        if not _has_recorded_version(base_dir / path)
-                    )
+                    _source_file(base_dir / file.path, root, tracked, code_sha256=file.sha256)
+                    for file in files
                 ),
             )
-            for step, paths in step_sources.items()
+            for step, files in step_sources.items()
         )
         if pipeline_file is not None:
             pipeline = _source_file(base_dir / pipeline_file, root, tracked)
+        found = _lockfile(base_dir, root)
+        if found is not None:
+            lockfile = _source_file(found, root, tracked)
     if snapshot is not None:
         sources = [file for step in steps or () for file in step.files]
         sources += [pipeline] if pipeline else []
@@ -389,10 +399,13 @@ def collect_provenance(
     return ProvenanceDetails(
         version=1,
         python_version=python,
+        python_implementation=sys.implementation.name,
+        python_optimize=sys.flags.optimize,
         platform=system,
         distributions=distributions,
         step_sources=steps,
         pipeline_file=pipeline,
+        lockfile=lockfile,
         git=git,
         snapshot=snapshot,
         problems=tuple(problems),

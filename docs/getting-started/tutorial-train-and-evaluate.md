@@ -150,7 +150,7 @@ How each piece behaves:
 - `DatasetBinding` runs `strip_questions` as a `Preparation` step, then maps the physical columns `question` and `paraphrase` to the semantic roles `query` and `positive` that `mnrl` requires.
 - When Forge compiles the pipeline, it inserts `training.dataset.prepare.0` and `training.dataset.validate` ahead of `training`. The generated validation step defaults to `cache="reuse"` and `replay_safe=True`.
 - `TrainingRequest` pairs `prepared_pairs` with the training recipe (`objective="mnrl"`, `batch_size=4`, `max_steps=1`). Forge validates every row before training starts. `SentenceTransformersAdapter.train` defaults to `cache="never"` and `replay_safe=False`.
-- `evaluation` declares `packages=("sentence-transformers", "torch", "numpy")` so those installed package versions become part of its environment identity.
+- `evaluation` declares `packages=("sentence-transformers", "torch", "numpy")` so Forge refuses to plan it when one of these packages is not installed. Every installed package is part of its environment identity.
 
 ### Run and read results
 

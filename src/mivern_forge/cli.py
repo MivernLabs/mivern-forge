@@ -21,6 +21,7 @@ from mivern_forge.config import load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.operations import OperationRegistry
+from mivern_forge.pipeline.planning import CompiledPlan
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.runner import LocalRunInterruption, LocalRunner
 from mivern_forge.preview import preview_reuse
@@ -33,6 +34,8 @@ def _show_provenance(details: ProvenanceDetails) -> None:
         commit = (details.git.commit or "no commit")[:12]
         edits = " with uncommitted changes" if details.git.dirty else ""
         print(f"Git       {details.git.branch or 'detached'} {commit}{edits}")
+    if details.lockfile is not None:
+        print(f"Lockfile  {details.lockfile.path}")
     if details.snapshot is not None:
         print(f"Code      {details.snapshot.path}")
         for path in details.snapshot.missing:
@@ -67,7 +70,7 @@ def _short(value: JsonValue) -> str:
     if value is None:
         return "(absent)"
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
-    return text[:12] if re.fullmatch("[0-9a-f]{64}", text) else text
+    return re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28,}\b", r"\1", text)
 
 
 def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iterator[str]:
@@ -83,6 +86,8 @@ def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iter
 def _show_explanation(record: StepExplanation) -> None:
     print(f"{record.run_id}  {record.step}  {record.status}")
     print(record.reason)
+    for note in (*record.problems, *record.warnings):
+        print(f"  {note}")
     if record.against is None:
         print("There is no earlier run to compare with.")
         return
@@ -93,6 +98,12 @@ def _show_explanation(record: StepExplanation) -> None:
         print(f"The saved parts of the result key are the same as in run {record.against}.")
     if not record.changed_parts:
         return
+    if record.previous_identity_version != record.identity_version:
+        print(
+            f"Run {record.against} has step keys of version {record.previous_identity_version}, and "
+            f"this run of version {record.identity_version}. Every Python function or adapter step "
+            "runs once more after that change."
+        )
     print(f"Changed since run {record.against}:")
     previous = record.previous_parts or {}
     details = {"code_sha256": record.source_files, "environment_sha256": record.packages}
@@ -100,8 +111,10 @@ def _show_explanation(record: StepExplanation) -> None:
         print(f"  {part}")
         if part in details:
             changes = details[part]
-            if part == "environment_sha256" and record.python is not None:
-                changes = (record.python, *(changes or ()))
+            if part == "environment_sha256":
+                labels = [change for change in (record.python, record.system) if change is not None]
+                if labels:
+                    changes = (*labels, *(changes or ()))
             if changes:
                 for change in changes:
                     print(f"    {change.name}  {_short(change.before)} to {_short(change.after)}")
@@ -111,6 +124,15 @@ def _show_explanation(record: StepExplanation) -> None:
             print(f"    The {what} {state}.")
         for line in _changed_values(previous.get(part), record.parts.get(part)):
             print(f"    {line}")
+
+
+def _show_code_notes(plan: CompiledPlan) -> None:
+    """Name the steps of a local plan whose code Forge cannot fully follow."""
+    for step in plan.steps:
+        for problem in step.problems:
+            print(f"forge: Step {step.name} always runs. {problem}", file=sys.stderr)
+        for warning in step.warnings:
+            print(f"forge: Step {step.name}. {warning}", file=sys.stderr)
 
 
 def _inspect(arguments: argparse.Namespace) -> None:
@@ -268,6 +290,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else:
                     plan = pipeline.plan(workspace=workspace)
                     preview = None
+                if isinstance(pipeline.executor, LocalExecutor):
+                    _show_code_notes(plan)
                 run_id = plan.default_run_id
                 if isinstance(pipeline.executor, ConfiguredModalExecutor):
                     if pipeline.executor.planned_run_id is None:

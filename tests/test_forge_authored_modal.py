@@ -43,7 +43,8 @@ from mivern_forge.execution.authored import (
 )
 from mivern_forge.execution.invocations import InvocationContext, InvocationIntent
 from mivern_forge.execution.modal_worker import run_mounted_authored_pipeline
-from mivern_forge.execution.pipelines import MAX_PIPELINE_PAYLOAD_BYTES
+from mivern_forge.execution.pipelines import MAX_PIPELINE_PAYLOAD_BYTES, PreparedPipeline
+from mivern_forge.pipeline import identity_code
 from mivern_forge.pipeline.artifacts import ContractRegistry, digest
 from mivern_forge.pipeline.authoring import Pipeline
 from mivern_forge.pipeline.operations import OperationRegistry
@@ -267,6 +268,37 @@ def test_remote_authored_plan_execute_verify_survives_mount_replacement(case: Ca
     assert verified.outcome.verification.execution_sha256 == digest(
         executed.outcome.execution.model_dump(mode="json")
     )
+
+
+def test_hosted_run_goes_on_without_the_start_time_of_the_process(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A container may not say when Python started. That only stops reuse, which is local."""
+    monkeypatch.setattr(identity_code, "process_started_ns", lambda: None)
+    prepared = case.prepare()
+    _, executed = case.call(ExecuteAuthoredPipeline(document=case.document, expected=prepared), 2)
+    assert isinstance(executed.outcome, ExecutedAuthoredPipeline)
+    monkeypatch.undo()
+    _, verified = case.call(
+        VerifyAuthoredPipeline(
+            document=case.document, expected=prepared, execution=executed.outcome
+        ),
+        3,
+    )
+    assert isinstance(verified.outcome, VerifiedAuthoredPipeline)
+
+
+def test_prepared_replay_safe_matches_the_plan(case: Case) -> None:
+    prepared = case.prepare().preparation
+    steps = prepared.snapshot["steps"]
+    assert isinstance(steps, dict) and isinstance(steps["count"], dict)
+    assert steps["count"]["replay_safe"] is False
+    document = prepared.model_dump()
+    document["steps"] = tuple({**step, "replay_safe": True} for step in document["steps"])
+    content = {**prepared.admission_content(), "steps": document["steps"]}
+    document["admission_sha256"] = digest(json.loads(json.dumps(content, default=list)))
+    with pytest.raises(ValueError, match="do not match the complete plan snapshot"):
+        PreparedPipeline.model_validate(document)
 
 
 def test_receipt_validation_never_loads_application_or_opens_resources(

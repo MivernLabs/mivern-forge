@@ -1,4 +1,4 @@
-"""Trace callable source for identity version 2."""
+"""Trace the source that a callable step runs."""
 
 from __future__ import annotations
 
@@ -11,16 +11,20 @@ import sys
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-from types import CodeType, FunctionType, MethodType
+from types import CodeType, FunctionType, MethodType, ModuleType
 from typing import Literal, cast
 
 from mivern_forge.adapters.base import Adapter
 from mivern_forge.pipeline.artifacts import digest
-from mivern_forge.pipeline.callables import _definitions
-from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.identity_imports import ImportSources, module_file
-from mivern_forge.pipeline.identity_loaded import matching_definition, process_started_ns
+from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+from mivern_forge.pipeline.identity_imports import ImportSources
+from mivern_forge.pipeline.identity_loaded import (
+    Definition,
+    matching_definition,
+    process_started_ns,
+)
 from mivern_forge.pipeline.identity_syntax import (
     ImportBinding,
     SourceSyntax,
@@ -29,6 +33,9 @@ from mivern_forge.pipeline.identity_syntax import (
 )
 
 _PLAIN = (str, bytes, int, float, bool)
+# A module that a YAML reference loaded holds its helper modules under this name, because Forge does
+# not leave them in sys.modules.
+DECLARED_MODULES = "__mivern_forge_modules__"
 
 
 @dataclass(frozen=True)
@@ -43,9 +50,10 @@ class TracedFile:
 class CodeTrace:
     code_sha256: str
     files: tuple[TracedFile, ...]
-    callable_index: int | None
     no_reuse: tuple[str, ...]
     warnings: tuple[str, ...]
+    # Whether this process can hold other code than the files that the digest covers.
+    outdated: bool
 
     @property
     def reusable(self) -> bool:
@@ -114,20 +122,33 @@ def _class_path(cls: type[object]) -> Path | None:
     return Path(filename).resolve() if filename else None
 
 
+def _defining(function: Callable[..., object]) -> FunctionType:
+    """Decorators from other files or from installed packages wrap the step's own function."""
+    return tuple(_wrappers(_python_function(function)))[-1]
+
+
+def callable_index(function: Callable[..., object]) -> int | None:
+    """Tell apart two functions with the same qualified name in one file."""
+    defining = _defining(function)
+    path = _function_path(defining)
+    return matching_definition(defining, _compiled(path, path.read_bytes()), in_process=True).index
+
+
 def trace_code(
     function: Callable[..., object],
     *,
     base_dir: Path,
     code_dependencies: Sequence[Path] = (),
     starting_files: Sequence[Path] = (),
-    starting_functions: Sequence[Callable[..., object]] = (),
     execution: Literal["in-process", "new-process"] = "in-process",
     inventory: SourceInventory | None = None,
 ) -> CodeTrace:
-    """Read callable source and imports. Compare loaded code for in-process steps."""
+    """Read callable source and imports. Compare loaded code for in-process steps.
+
+    An in-process step whose loaded function is no longer in its file is refused.
+    """
     base_dir = base_dir.resolve()
-    # Decorators from other files or from installed packages wrap the step's own function.
-    defining = tuple(_wrappers(_python_function(function)))[-1]
+    defining = _defining(function)
     if inventory is None:
         inventory = SourceInventory(base_dir)
     starting = [(base_dir / path).resolve() for path in starting_files]
@@ -136,14 +157,13 @@ def trace_code(
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
     trace = _Trace(base_dir, ImportSources(home, inventory, loaded=True), listed)
-    for start in (function, *starting_functions):
-        trace.add_value(start)
+    trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
         trace.enter(path)
 
     trace.settle()
-    index = trace.verify(defining, in_process=execution == "in-process")
-    return trace.result(index)
+    trace.verify(defining, in_process=execution == "in-process")
+    return trace.result()
 
 
 class _Trace:
@@ -164,10 +184,8 @@ class _Trace:
         self.values: dict[int, object] = {}
         self.scopes: dict[Path, tuple[str, bool]] = {}
         self.loaded: dict[Path, list[dict[str, object]]] = defaultdict(list)
-        for module in imports.modules.values():
-            path = module_file(module)
-            if path is not None:
-                self.loaded[path].append(vars(module))
+        for path, scopes in imports.inventory.loaded_files.items():
+            self.loaded[path].extend(scopes)
         self.pending: deque[tuple[Path, int]] = deque()
         self.words: set[str] = set()
         self.loose: set[str] = set()
@@ -177,6 +195,7 @@ class _Trace:
         self.whole: set[Path] = set()
         self.reflection = False
         self.no_reuse: set[str] = set()
+        self.outdated = False
         self.warnings: set[str] = set()
 
     def relative(self, path: Path) -> str:
@@ -233,8 +252,13 @@ class _Trace:
             return
         self.functions[path].add(function)
         scope = function.__globals__
-        if all(scope is not loaded for loaded in self.loaded[path]):
-            self.loaded[path].append(scope)
+        self._add_scope(path, scope)
+        declared = scope.get(DECLARED_MODULES)
+        if isinstance(declared, dict):
+            for module in declared.values():
+                source = module_file(module)
+                if source is not None:
+                    self._add_scope(source, module.__dict__)
         package = scope.get("__package__")
         script = scope.get("__name__") in ("__main__", "__mp_main__")
         if script or isinstance(package, str):
@@ -248,6 +272,15 @@ class _Trace:
         for value in closure.globals.values():
             if isinstance(value, FunctionType):
                 self.add_function(value)
+            elif isinstance(value, ModuleType):
+                for name in function.__code__.co_names:
+                    member = vars(value).get(name)
+                    if isinstance(member, FunctionType):
+                        self.add_function(member)
+
+    def _add_scope(self, path: Path, scope: dict[str, object]) -> None:
+        if all(scope is not loaded for loaded in self.loaded[path]):
+            self.loaded[path].append(scope)
 
     def enter(self, path: Path) -> None:
         if path in self.sources or path in self.other:
@@ -387,38 +420,66 @@ class _Trace:
             if (module in self.bindings or module in self.renamed) and member in self.members:
                 self.whole.update(self.members[member])
 
-    def verify(self, target: FunctionType, *, in_process: bool) -> int | None:
-        started = process_started_ns() if in_process else None
+    def verify(self, target: FunctionType, *, in_process: bool) -> None:
+        """Compare the loaded functions with their files."""
         target_path = _function_path(target)
-        # An installed package can define the function. Its source belongs to the environment.
         contents = {path: source.content for path, source in self.sources.items()}
-        if target_path not in contents:
-            contents[target_path] = target_path.read_bytes()
-        index: int | None = None
+        # An installed package can define the function. Its source belongs to the environment.
+        contents.setdefault(target_path, target_path.read_bytes())
         for path, content in contents.items():
             candidates = {target} if path == target_path else set()
             if in_process and path in self.sources:
-                if self.loaded.get(path):
-                    self._check_change_time(path, self.sources[path], started)
                 candidates |= self._loaded_functions(path)
-            if not candidates:
-                continue
-            compiled = _compiled(path, content)
-            for candidate in candidates:
-                match, current = matching_definition(candidate, compiled, in_process=in_process)
-                if candidate is target:
-                    index = match
-                if in_process and not current:
-                    self.no_reuse.add(
-                        f"Loaded code in {self.relative(path)} differs from source. "
-                        "Restart Python before reusing results."
-                    )
-        if index is None:
-            self.no_reuse.add(
-                "Forge could not identify the step's callable definition. "
-                "Reload its source or give the callable a distinct name to enable reuse."
+            changed = (
+                in_process and bool(candidates or self.loaded.get(path)) and self._changed(path)
             )
-        return index
+            for candidate in candidates:
+                found = matching_definition(
+                    candidate, _compiled(path, content), in_process=in_process
+                )
+                if in_process and not found.current:
+                    held = candidate is target or candidate in self.functions[path]
+                    self._check_loaded(path, found, held=held, changed=changed)
+                if candidate is target and found.index is None:
+                    self.no_reuse.add(
+                        "Forge could not identify the step's callable definition. "
+                        "Reload its source or give the callable a distinct name to enable reuse."
+                    )
+
+    def _changed(self, path: Path) -> bool:
+        """Say whether a loaded file is newer than the process. The memory can then be older."""
+        source = self.sources.get(path)
+        started = process_started_ns()
+        if source is None:  # An installed package. The environment covers it.
+            return started is not None and path.stat().st_ctime_ns > started
+        if started is None:
+            self.no_reuse.add(
+                f"Forge could not determine whether {self.relative(path)} changed after Python "
+                "started. Run the step in a fresh compute process to enable reuse."
+            )
+            return False
+        if source.ctime_ns <= started:
+            return False
+        self.outdated = True
+        self.no_reuse.add(
+            f"{self.relative(path)} changed after Python started. Restart Python to enable reuse."
+        )
+        return True
+
+    def _check_loaded(self, path: Path, found: Definition, *, held: bool, changed: bool) -> None:
+        """Refuse a function that the step uses and that is no longer in its file."""
+        if held and (changed or not found.named):
+            raise ValueError(f"Loaded Python code has changed source; reload it: {path}")
+        # Python can also load cached bytecode that another build of the same version compiled.
+        advice = (
+            "Restart Python"
+            if changed
+            else "Delete the __pycache__ folder beside it and restart Python"
+        )
+        self.outdated = True
+        self.no_reuse.add(
+            f"Loaded code in {self.relative(path)} differs from source. {advice} to enable reuse."
+        )
 
     def _loaded_functions(self, path: Path) -> set[FunctionType]:
         functions = set(self.functions.get(path, ()))
@@ -436,17 +497,6 @@ class _Trace:
             if Path(function.__code__.co_filename).resolve() == path
         }
 
-    def _check_change_time(self, path: Path, source: _Source, started: int | None) -> None:
-        if started is None:
-            self.no_reuse.add(
-                f"Forge could not determine whether {self.relative(path)} changed after Python "
-                "started. Run the step in a fresh compute process to enable reuse."
-            )
-        elif source.ctime_ns > started:
-            self.no_reuse.add(
-                f"{self.relative(path)} changed after Python started. Restart Python to enable reuse."
-            )
-
     @staticmethod
     def _kept_names(source: _Source) -> set[str]:
         return {
@@ -458,7 +508,7 @@ class _Trace:
             )
         }
 
-    def result(self, index: int | None) -> CodeTrace:
+    def result(self) -> CodeTrace:
         files: list[TracedFile] = []
         entries: dict[str, dict[str, object]] = {}
         for path, source in self.sources.items():
@@ -480,15 +530,23 @@ class _Trace:
         return CodeTrace(
             digest({"files": [entries[name] for name in sorted(entries)]}),
             tuple(sorted(files, key=lambda file: file.path)),
-            index,
             tuple(sorted(self.no_reuse)),
             tuple(sorted(self.warnings)),
+            self.outdated,
         )
 
 
+@lru_cache(maxsize=128)
 def _compiled(path: Path, content: bytes) -> tuple[CodeType, ...]:
     module = compile(content, str(path), "exec", dont_inherit=True, optimize=sys.flags.optimize)
     return tuple(_definitions(module))
+
+
+def _definitions(code: CodeType) -> Iterator[CodeType]:
+    for item in code.co_consts:
+        if isinstance(item, CodeType):
+            yield item
+            yield from _definitions(item)
 
 
 def _prefixes(name: str) -> Iterator[str]:

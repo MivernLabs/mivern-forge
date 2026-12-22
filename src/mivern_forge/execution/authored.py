@@ -32,6 +32,7 @@ from mivern_forge.execution.pipelines import (
 from mivern_forge.pipeline.artifacts import SHA256, ArtifactRef, Record, canonical_bytes, digest
 from mivern_forge.pipeline.authoring import Pipeline
 from mivern_forge.pipeline.checkpoint_publication import CheckpointLimits
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import code_identity
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.verification import StepCompletion
@@ -179,10 +180,14 @@ def authored_worker_key(
         "pipeline/artifacts.py",
         "pipeline/authoring.py",
         "pipeline/bindings.py",
-        "pipeline/callables.py",
         "pipeline/checkpoint_publication.py",
         "pipeline/dataset_operations.py",
         "pipeline/files.py",
+        "pipeline/identity_code.py",
+        "pipeline/identity_environment.py",
+        "pipeline/identity_imports.py",
+        "pipeline/identity_loaded.py",
+        "pipeline/identity_syntax.py",
         "pipeline/lowering.py",
         "pipeline/operations.py",
         "pipeline/planning.py",
@@ -410,7 +415,7 @@ class AuthoredPipelineAdapter:
             raise ValueError(
                 "Application loader returned a pipeline with a different base directory"
             )
-        spec, registry = pipeline._compile()
+        spec, registry = pipeline._compile(SourceInventory(resolved_base))
         inner_document = PipelineDocument(
             spec=spec, base_dir=document.base_dir, run_id=document.run_id
         )

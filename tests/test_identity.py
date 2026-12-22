@@ -5,7 +5,6 @@ import platform
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import replace
 from functools import partial
 from importlib import import_module
 from importlib.machinery import ModuleSpec
@@ -18,11 +17,9 @@ import pytest
 
 from mivern_forge.compute.records import ComputeRequest, Placement
 from mivern_forge.pipeline.artifacts import digest
-from mivern_forge.pipeline.authoring import _call_state
-from mivern_forge.pipeline.identity_code import CodeTrace, trace_code
+from mivern_forge.pipeline.identity_code import CodeTrace, callable_index, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.identity_keys import CallableStepIdentity, plan_key
-from mivern_forge.pipeline.operations import Port
+from mivern_forge.pipeline.identity_keys import compute_identity
 
 
 def write(root: Path, files: dict[str, str]) -> None:
@@ -293,21 +290,23 @@ def test_identity_code_trace(
             if module.startswith("trace_"):
                 loaded.delitem(sys.modules, module, raising=False)
         try:
-            first = trace_code(step(project, namespace=namespace), base_dir=project)
+            function = step(project, namespace=namespace)
+            first, first_index = trace_code(function, base_dir=project), callable_index(function)
         finally:
             for name in tuple(sys.modules):
                 if name.startswith("trace_"):
                     sys.modules.pop(name)
     write(project, changed)
     try:
-        second = trace_code(step(project, namespace=namespace), base_dir=project)
+        function = step(project, namespace=namespace)
+        second, second_index = trace_code(function, base_dir=project), callable_index(function)
     finally:
         for name in tuple(sys.modules):
             if name.startswith("trace_"):
                 sys.modules.pop(name)
     assert first.code_sha256 != second.code_sha256
-    assert first.callable_index is not None
-    assert first.callable_index == second.callable_index
+    assert first_index is not None
+    assert first_index == second_index
 
 
 def test_identity_code_trace_ignores_unused_functions_and_formatting(project: Path) -> None:
@@ -494,14 +493,13 @@ def test_identity_code_trace_installed_parent_class(project: Path) -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(site))
         try:
-            trace = trace_code(
-                step(own), base_dir=own, execution="new-process", inventory=inventory
-            )
+            function = step(own)
+            trace = trace_code(function, base_dir=own, execution="new-process", inventory=inventory)
         finally:
             sys.modules.pop("trace_base", None)
     assert trace.reusable, trace.no_reuse
     assert [file.path for file in trace.files] == ["step.py", "trace_sibling.py"]
-    assert trace.callable_index == 0
+    assert callable_index(function) == 0
 
 
 def test_identity_code_trace_editable_finder(
@@ -538,11 +536,11 @@ def test_identity_code_trace_same_line_lambdas(project: Path) -> None:
     write(project, {"step.py": "left, right = (lambda: 1), (lambda: 2)\n"})
     scope: dict[str, object] = {}
     exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), scope)
-    left = trace_code(cast(FunctionType, scope["left"]), base_dir=project)
-    right = trace_code(cast(FunctionType, scope["right"]), base_dir=project)
+    functions = [cast(FunctionType, scope[name]) for name in ("left", "right")]
     # The file is the same, and the callable index separates the functions.
+    left, right = (trace_code(function, base_dir=project) for function in functions)
     assert left.code_sha256 == right.code_sha256
-    assert (left.callable_index, right.callable_index) == (0, 1)
+    assert [callable_index(function) for function in functions] == [0, 1]
 
 
 def test_identity_code_digest_is_portable(project: Path) -> None:
@@ -865,9 +863,9 @@ def test_identity_environment(project: Path) -> None:
         return SourceInventory(own, search_path=[str(site), str(later)])
 
     def environment_key() -> str:
-        return inventory().environment().sha256
+        return inventory().environment.sha256
 
-    packages = inventory().environment(lockfile=own / "uv.lock")
+    packages = inventory().environment
     rows = {item.name: item for item in packages.packages}
     assert rows["ordinary-demo"].version == "1"
     assert rows["own"].origin is None
@@ -882,7 +880,8 @@ def test_identity_environment(project: Path) -> None:
     }
     assert packages.sha256 == digest(packages.as_dict())
     with pytest.raises(ValueError, match="Install required package"):
-        inventory().environment(required_packages=("missing-dist",))
+        inventory().require(("missing-dist",))
+    inventory().require(("Ordinary_Demo",))
     first = environment_key()
     # The script starts with the path of one machine's Python.
     script = "../../../bin/url,sha256=def,3\n"
@@ -892,10 +891,6 @@ def test_identity_environment(project: Path) -> None:
     write(library, {"ignored.txt": "ignored by Git"})
     assert trace_code(step(own), base_dir=own, inventory=inventory()).code_sha256 == first_code
     assert environment_key() == first
-    assert (
-        inventory().environment(lockfile=own / "uv.lock").lockfile_sha256
-        != packages.lockfile_sha256
-    )
     distribution(site, "ordinary_demo", "2")
     upgraded = environment_key()
     assert upgraded != first
@@ -909,7 +904,7 @@ def test_identity_environment(project: Path) -> None:
     program = f"""
 from pathlib import Path
 from mivern_forge.pipeline.identity_environment import SourceInventory
-print(SourceInventory(Path({str(own)!r}), search_path=[{str(site)!r}]).environment().sha256)
+print(SourceInventory(Path({str(own)!r}), search_path=[{str(site)!r}]).environment.sha256)
 """
     normal = child(project, program)
     optimized = child(project, program, "-O")
@@ -929,7 +924,7 @@ def test_identity_environment_in_a_repository_of_another_user(
 
     def key() -> str:
         inventory = SourceInventory(project / "own", search_path=[str(project / "site")])
-        return inventory.environment().sha256
+        return inventory.environment.sha256
 
     first = key()
     write(library, {"logic.py": "VALUE = 2\n"})
@@ -962,7 +957,7 @@ def test_identity_environment_covers_unusual_installs(project: Path) -> None:
         return SourceInventory(library / "scratch", search_path=[str(site)])
 
     def origins() -> dict[str, str | None]:
-        return {item.name: item.origin for item in inventory().environment().packages}
+        return {item.name: item.origin for item in inventory().environment.packages}
 
     plain = origins()
     assert plain["numpy"] is None and plain["mivern-forge"] is not None
@@ -989,62 +984,32 @@ def test_identity_environment_covers_unusual_installs(project: Path) -> None:
     assert inventory().is_user_source(library / "scratch/trace_h.py")
 
 
-def test_identity_replay_safe(project: Path) -> None:
-    write(project, {"step.py": "def step(): return 3\n"})
-    inv = SourceInventory(project, search_path=[])
-    function = step(project)
-    trace = trace_code(function, base_dir=project, execution="new-process", inventory=inv)
-    identity = CallableStepIdentity(
-        "one",
-        trace,
-        inv.environment(),
-        {},
-        {"result": Port(kind="json", contract="data/v1")},
-        {"arguments": {}},
-        _call_state(function),
-    )
-
-    def keys(replay_safe: bool) -> tuple[str, str]:
-        entry = identity.plan_entry({}, cache="reuse", replay_safe=replay_safe)
-        assert entry["replay_safe"] is replay_safe
-        return identity.result_key({}), plan_key({"one": entry})
-
-    first, second = keys(False), keys(True)
-    assert first[0] == second[0]
-    assert first[1] != second[1]
-    assert identity.semantic_parameters() == {
-        "identity": 2,
-        "binding": {"arguments": {}},
-        "callable": {
-            "function": "step",
-            "defaults": {},
-            "closure": {},
-            "configuration": {},
-            "index": 0,
-        },
-    }
-    assert replace(identity, name="renamed").result_key({}) != first[0]
+def test_compute_identity_leaves_placement_out() -> None:
     request = ComputeRequest(gpus_per_node=2, device_type="h100")
-    compute = replace(identity, compute=request)
-    changed_placement = replace(
-        compute,
-        compute=request.model_copy(
-            update={
-                "placement": Placement(region="other"),
-                "cpu": 2.0,
-                "max_duration": 90.0,
-            }
-        ),
+    expected = {"world_size": 2, "device_type": "h100", "precision": None}
+    assert compute_identity(request) == expected
+    placed = request.model_copy(
+        update={"placement": Placement(region="other"), "cpu": 2.0, "max_duration": 90.0}
     )
-    assert compute.result_key({}) == changed_placement.result_key({})
-    assert compute.plan_entry({}, cache="reuse", replay_safe=False)["compute"] == {
-        "world_size": 2,
-        "device_type": "h100",
+    assert compute_identity(placed) == expected
+    for change in ({"nodes": 2}, {"device_type": "a100-80gb"}, {"precision": "bf16"}):
+        assert compute_identity(request.model_copy(update=change)) != expected
+    assert compute_identity(ComputeRequest()) == {
+        "world_size": 1,
+        "device_type": "cpu",
         "precision": None,
     }
-    for change in ({"nodes": 2}, {"device_type": "a100-80gb"}, {"precision": "bf16"}):
-        variant = replace(compute, compute=request.model_copy(update=change))
-        assert compute.result_key({}) != variant.result_key({})
-    assert replace(identity, compute=ComputeRequest()).plan_entry(
-        {}, cache="reuse", replay_safe=True
-    )["compute"] == {"world_size": 1, "device_type": "cpu", "precision": None}
+
+
+def test_identity_environment_skips_an_installation_without_a_readable_name(
+    project: Path,
+) -> None:
+    site = project / "site"
+    distribution(site, "whole", "1")
+    for name, content in (("garbled", b"\xff\xfe"), ("empty", b"")):
+        folder = site / f"{name}-1.dist-info"
+        folder.mkdir()
+        (folder / "METADATA").write_bytes(content)
+    (site / "leftover-1.dist-info").mkdir()
+    environment = SourceInventory(project, search_path=[str(site)]).environment
+    assert [package.name for package in environment.packages] == ["whole"]

@@ -20,10 +20,11 @@ class Preparation:
     packages: Sequence[str] = ()
     cache: Literal["reuse", "never"] | None = None
     replay_safe: bool = False
-    _source_identity: tuple[tuple[Path, ...], str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_source_identity", _pin(self.operation, self.code_dependencies))
+        # A relative path starts at the current folder, as for a step.
+        paths = tuple(path.resolve() for path in self.code_dependencies)
+        object.__setattr__(self, "code_dependencies", paths)
 
 
 @dataclass(frozen=True)
@@ -35,10 +36,11 @@ class Resolve:
     packages: Sequence[str] = ()
     cache: Literal["reuse", "never"] | None = None
     replay_safe: bool = False
-    _source_identity: tuple[tuple[Path, ...], str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_source_identity", _pin(self.operation, self.code_dependencies))
+        # A relative path starts at the current folder, as for a step.
+        paths = tuple(path.resolve() for path in self.code_dependencies)
+        object.__setattr__(self, "code_dependencies", paths)
 
 
 @dataclass(frozen=True)
@@ -52,18 +54,3 @@ class DatasetBinding:
     fields: Mapping[str, str] | Resolve | object | None = None
     prepare: Sequence[Preparation] = ()
     requirement: DatasetRequirement | None = None
-
-
-def _pin(
-    operation: Callable[..., object], dependencies: Sequence[Path]
-) -> tuple[tuple[Path, ...], str]:
-    from mivern_forge.pipeline.authoring import _source_paths
-    from mivern_forge.pipeline.operations import code_identity
-
-    paths = _source_paths(operation, dependencies)
-    return paths, code_identity(*paths)
-
-
-def verify_stage(stage: Preparation | Resolve) -> None:
-    if _pin(stage.operation, stage.code_dependencies) != stage._source_identity:
-        raise ValueError("Dataset stage source changed since declaration; reload the pipeline")

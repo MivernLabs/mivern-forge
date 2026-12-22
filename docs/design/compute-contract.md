@@ -136,7 +136,7 @@ stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.
 Planned by the authoring rule in issue #10. The details are Proposed. The Forge machine is a
 compute target like any other, and Forge needs no cloud account to use it. Steps without a
 compute request keep running in the local runner as they do today
-([runner.py, line 207](../../src/mivern_forge/pipeline/runner.py#L207)). A local step with a
+([runner.py, line 500](../../src/mivern_forge/pipeline/runner.py#L500)). A local step with a
 compute request goes through a local adapter, which phase 3a builds before the Modal one.
 
 - The adapter runs each such step under the same wrapper as a remote step, in its own process

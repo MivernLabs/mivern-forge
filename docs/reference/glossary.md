@@ -10,20 +10,19 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Artifact reference (`ArtifactRef`) | Five-field record (`artifact_id`, `manifest_sha256`, `kind`, `contract`, `path`) locating and identifying a published artifact. |
 | Attempt | One execution of a step under a fresh attempt ID with a private working directory (`work/<attempt-id>/`). |
 | Bound semantics | Behavior-relevant normalized values bound from user parameters during planning and included in step identity. |
-| Callable fingerprint | Digest of a Python function's compiled code object (bytecode, constants, names, counts, flags, line metadata, and exception table, excluding filename). |
 | Cancelled | Local run state when Forge observes a cancellation request before completion. Resumable with `--resume` or `resume=True`. |
 | Cancelling | Run state recording a cancellation request while Forge waits for a cooperative check. |
 | Checkpoint | Application-defined, attempt-owned recovery payload distinct from a completed inference artifact. |
+| Code digest (`code_sha256`) | For a callable step, SHA-256 digest over the parts of your source files that the step uses, and over its `code_dependencies`. |
 | Contract | Versioned artifact format name matching `[a-z][a-z0-9_.-]*/v[1-9][0-9]*` (such as `mivern.forge.json/v1`). |
 | Dataset binding (`DatasetBinding`) | Consumer-side declaration linking a dataset artifact to optional preparations, semantic role mappings, and validation requirements. |
 | Dataset description (`DatasetDescription`) | Metadata summary of a dataset's column types (physical columns before mapping, or projected role names on a validated `DatasetBinding`), row count, shard count, and `split_names` (which built-in `describe()` leaves empty). |
 | Deadline | Timezone-aware absolute cutoff required by a built-in Modal profile for hosted phase execution. |
 | Declaring base (`base_dir`) | Directory that anchors adapter resource binding and YAML file references. Relative paths opened directly by ordinary Python code follow the process working directory. |
 | Dependency | Upstream artifact reference (`inputs`) or ordering prerequisite (`needs`) that must finish before a step is ready. |
-| Environment digest (`environment_sha256`) | Identity derived from the exact Python major, minor, and micro version plus included installed distribution versions. |
+| Environment digest (`environment_sha256`) | For a callable step, SHA-256 digest over the Python implementation and version, the system, and every installed package with its version and origin. |
 | Executor | Component implementing `ExecutionAdapter` that places, runs, and verifies a compiled pipeline. |
 | Failed | Local run state when a step raises an unhandled exception, or Forge stops the run on a replay refusal or validation error. Resumable with `--resume` or `resume=True`. |
-| File code digest (`code_sha256`) | SHA-256 digest over ordered, length-prefixed whole-file bytes of a callable's source files, `code_dependencies`, and built-in Forge modules. |
 | File or directory export (`FileExport`, `DirectoryExport`) | One closed file or directory that a step publishes and a downstream step receives as a path. |
 | Group | Mapped or default `group` column of nonblank strings or integers checked by `disjoint_groups` so no group appears in more than one split. |
 | Invalid | Displayed state of a finished run or step whose saved files changed or went missing. |
