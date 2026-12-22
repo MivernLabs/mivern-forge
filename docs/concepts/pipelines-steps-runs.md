@@ -57,7 +57,7 @@ When a new local run starts, Forge saves a record of what it was made from. `for
 - The Git commit and branch, and whether tracked files had uncommitted changes.
 - An archive of the repository's tracked files, with their uncommitted changes. Runs that start from the same files share one archive.
 
-The archive leaves out symlinks, submodules and files over 10 MiB, and the record names them. Forge never copies untracked files, such as an ignored `.env`. If a step uses an untracked file, the record names it and its SHA-256. The archive holds files as Git stores them, so a Git LFS file is its pointer.
+The archive leaves out symlinks, submodules and files over 10 MiB, and the record names them. Forge never copies untracked files, such as an ignored `.env`. If a step's source file, one of its `code_dependencies` or the pipeline file is untracked, the record names it and its SHA-256. The record does not list the data files that a step reads. The archive holds files as Git stores them, so a Git LFS file is its pointer.
 
 The record is for you to read. It does not change plan keys, step reuse or results. If Forge cannot record a part, for example because the folder is not in a Git repository, the run starts anyway and the record says what is missing. Attaching to an existing run keeps its first record. Hosted runs have no record.
 
