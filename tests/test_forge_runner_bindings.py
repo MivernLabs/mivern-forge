@@ -241,10 +241,11 @@ def test_other_callback_exceptions_are_failures(tmp_path: Path, callback: str) -
     assert result["tasks"][0]["outputs"] == {}
     assert not list(runner.store.root.rglob("artifact.json"))
     events = runner.state.logs("failed")
-    assert events[-1]["event"] == "failed"
+    # The attempt and then the run.
+    assert [event["event"] for event in events[-2:]] == ["failed", "failed"]
     if callback == "log":
-        assert events[-2]["event"] == "log"
-        assert events[-2]["detail"] == "retained before sink failure"
+        assert events[-3]["event"] == "log"
+        assert events[-3]["detail"] == "retained before sink failure"
 
 
 def test_run_spec_compiles_once_with_base_dir_and_preserves_fixed_keys(

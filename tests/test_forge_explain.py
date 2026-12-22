@@ -49,6 +49,7 @@ class PipelineFiles:
         concurrency: int = 1,
         graph: bool = True,
         name: str = "preview",
+        replay_safe: bool = False,
     ) -> None:
         steps: dict[str, object] = {
             "source": {
@@ -64,6 +65,7 @@ class PipelineFiles:
                 "operation": {"python": "./consumer.py:collect"},
                 "inputs": {"value": "step://source/result"},
                 "cache": cache,
+                "replay_safe": replay_safe,
             }
             steps["ordered"] = {
                 "operation": {"python": "./consumer.py:ordered"},
@@ -363,7 +365,7 @@ def test_step_kept_by_its_own_run_still_ran(
 def test_step_with_a_damaged_result_is_not_reused(
     files: PipelineFiles, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    files.declare()
+    files.declare(replay_safe=True)
     files.run("first", capsys)
     files.run("second", capsys)
     collect = Workspace(files.workspace).run("second").steps["collect"]

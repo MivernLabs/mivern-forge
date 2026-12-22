@@ -306,10 +306,11 @@ class LocalRunner:
         A new result then replaces the results of this run that are also returned. Their store is
         away. They stay valid until Forge accepts the new one.
         """
-        unavailable = False
+        # The unavailable results of this run, each under the executed result that it came from.
+        unavailable: dict[int, int] = {}
         replaced: dict[int, str] = {}
-        results, attempts = self.state.own_work(run_id, step.name, task_key)
-        for result in results:
+        own = self.state.own_work(run_id, step.name, task_key)
+        for result in own.results:
             store = self.open_store(result.identity)
             try:
                 refs = verify_task_outputs(store, step.operation, task_key, inputs, result.outputs)
@@ -325,7 +326,7 @@ class LocalRunner:
                 self.state.event(run_id, step.name, "skipped", str(error))
                 if failure_reason(error) == "unreadable":
                     raise ValueError(f"Step {step.name}: {error}") from error
-                unavailable = True
+                unavailable[result.origin_id or result.result_id] = result.result_id
                 if not result.migrated:  # The database allows a new result beside a migrated one.
                     replaced[result.result_id] = str(error)
                 continue
@@ -333,7 +334,7 @@ class LocalRunner:
             self.state.accept_held(run_id, step.name, result.result_id, "verified owned attempt")
             return refs, {}
 
-        for attempt in attempts:
+        for attempt in own.attempts:
             if attempt.has_result:
                 continue
             store = self.open_store(attempt.identity)
@@ -346,7 +347,7 @@ class LocalRunner:
                 continue
             event = ("reused", "verified owned attempt")
             return self._accept(run_id, step, attempt.attempt_id, refs, event, replaced), {}
-        if (attempts or unavailable) and not step.operation.replay_safe:
+        if own.started and not step.operation.replay_safe:
             raise ValueError(
                 f"Step {step.name}: No verified output/checkpoint; operation does not permit replay"
             )
@@ -368,6 +369,11 @@ class LocalRunner:
                     ):
                         self.state.event(run_id, step.name, "skipped", str(error))
                     continue
+                if result.result_id in unavailable:  # The store came back since the check above.
+                    held = unavailable[result.result_id]
+                    unchecked.discard(held)
+                    self.state.accept_held(run_id, step.name, held, "verified owned attempt")
+                    return refs, {}
                 self.state.accept_reused(
                     run_id,
                     step.name,

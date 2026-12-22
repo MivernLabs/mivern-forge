@@ -113,7 +113,7 @@ know yet. This field is outside the compiled plan, so it does not affect the pla
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer and lineage. |
-| `equal_step` | An earlier step of this run has the same key, and this step takes its result. |
+| `equal_step` | An earlier step of the plan has the same key, and this step takes its result. If steps run in parallel, Forge can start this one first, and the earlier step then takes its result. |
 | `cache_never` | The step has `cache: never`. |
 | `equal_cache_never` | The plan has a step with `cache: never` and the same registered operation and parameters. This step then does not look for results of other runs. |
 | `no_saved_result` | The workspace has no reusable result for the step's key. |
@@ -121,7 +121,7 @@ know yet. This field is outside the compiled plan, so it does not affect the pla
 | `upstream_runs` | The steps in `upstream`, or steps before them, have to run first, so the status is `depends` and the key is unset. Forge reuses this step if their outputs come out the same and a saved result exists. |
 
 An ordering dependency alone does not prevent verification during planning. When
-the workspace has no saved state, no step shows `reuses`. Planning verifies
+the workspace has no saved state, only an `equal_step` shows `reuses`. Planning verifies
 saved files without launching local work or invalidating any result. A run checks
 again before reuse. A run that reattaches to an existing run ID can also reuse that run's own outputs.
 Hosted Modal planning keeps its existing output.
@@ -156,7 +156,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resu
 
 The CLI `path` field differs from Python's `.path` property and depends on the executor:
 
-- For **local runs**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` resolves directly to `<workspace>/artifacts/<path>/payload`.
+- For **local runs**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` is the full path of `payload/` in the store that holds the result.
 - For **built-in Modal runs**, `outputs.<step>.<port>.path` is relative to `profile.paths.artifacts` on the worker, not `<workspace>/artifacts/` on the local host.
 
 ## Output streams
@@ -184,7 +184,7 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | Message on stderr | Cause |
 | --- | --- |
 | `forge: Run needs an explicit pipeline resume` | Re-running a `failed`, `cancelled`, or `cancelling` run ID without `--resume`. |
-| `forge: Step <step>: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. The step can also hold a result whose artifact store is not available. |
+| `forge: Step <step>: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. The step can also hold a result whose files failed their check or whose artifact store is not available. |
 | `forge: An older Forge is running in this workspace, ...` | Running `forge cancel` while an older Forge runs in a workspace that is not converted yet. |
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
 | `forge: Cannot resume a run without existing local state` | Passing `--resume` for a workspace that has no `control.sqlite` state file at all. |

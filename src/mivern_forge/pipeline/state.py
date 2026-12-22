@@ -123,6 +123,7 @@ class SavedResult:
     """A result without an invalid mark. ``identity`` is empty if its store is not known."""
 
     result_id: int
+    origin_id: int | None
     step: str | None
     migrated: bool
     identity: str | None
@@ -132,6 +133,7 @@ class SavedResult:
 def _saved_result(row: sqlite3.Row) -> SavedResult:
     return SavedResult(
         result_id=row["result_id"],
+        origin_id=row["origin_id"],
         step=row["step"],
         migrated=bool(row["migrated"]),
         identity=row["identity_json"],
@@ -141,7 +143,12 @@ def _saved_result(row: sqlite3.Row) -> SavedResult:
 
 def _version_1_result(outputs: str) -> SavedResult:
     return SavedResult(
-        result_id=0, step=None, migrated=True, identity=None, outputs=json.loads(outputs)
+        result_id=0,
+        origin_id=None,
+        step=None,
+        migrated=True,
+        identity=None,
+        outputs=json.loads(outputs),
     )
 
 
@@ -150,6 +157,15 @@ class SavedAttempt:
     attempt_id: str
     identity: str | None
     has_result: bool
+
+
+@dataclass(frozen=True)
+class OwnWork:
+    """What a run already did for a step. ``started`` stays true after its results turn invalid."""
+
+    results: list[SavedResult]
+    attempts: list[SavedAttempt]
+    started: bool
 
 
 @dataclass(frozen=True)
@@ -490,14 +506,12 @@ class StateStore:
             )
             return [_saved_result(row) for row in rows]
 
-    def own_work(
-        self, run_id: str, step: str, task_key: str
-    ) -> tuple[list[SavedResult], list[SavedAttempt]]:
+    def own_work(self, run_id: str, step: str, task_key: str) -> OwnWork:
         """Read the valid results of a run that may complete a step, and its current attempts.
 
         The result that the step points at comes first. A migrated row that came from another run
-        completes only the steps that point at it. The attempts are those of each step of the run
-        with this result key.
+        completes only its own step. The attempts are those of each step of the run with this
+        result key.
         """
         with self.connection(snapshot=True) as db:
             results = db.execute(
@@ -506,12 +520,12 @@ class StateStore:
                        result_id IS (SELECT result_id FROM tasks WHERE run_id=:run AND name=:step)
                            AS held
                 FROM results JOIN locations USING (location_id)
-                WHERE task_key=:key AND invalid_at IS NULL
-                  AND (held OR (run_id=:run AND (migrated=0 OR origin_id IS NULL)))
+                WHERE task_key=:key AND (held OR (
+                    run_id=:run AND (migrated=0 OR origin_id IS NULL OR step=:step)))
                 ORDER BY held DESC, result_id DESC
                 """,
                 {"run": run_id, "step": step, "key": task_key},
-            )
+            ).fetchall()
             attempts = db.execute(
                 "SELECT attempt_id, identity_json, EXISTS (SELECT 1 FROM results "
                 "WHERE results.attempt_id = attempts.attempt_id) AS has_result "
@@ -519,11 +533,15 @@ class StateStore:
                 "AND attempt_id IN (SELECT attempt_id FROM tasks WHERE run_id=?) "
                 "ORDER BY attempts.rowid DESC",
                 (task_key, run_id),
-            )
-            return [_saved_result(row) for row in results], [
+            ).fetchall()
+        return OwnWork(
+            results=[_saved_result(row) for row in results if row["invalid_at"] is None],
+            attempts=[
                 SavedAttempt(row["attempt_id"], row["identity_json"], bool(row["has_result"]))
                 for row in attempts
-            ]
+            ],
+            started=bool(results or attempts),
+        )
 
     def start_attempt(
         self,
@@ -686,11 +704,14 @@ class StateStore:
         status = "cancelled" if cancelled else "failed"
         with self.connection(write=True) as db:
             ended_at = now()
-            db.execute(
+            ended = db.execute(
                 "UPDATE attempts SET status=?,error=?,updated_at=?,ended_at=? "
                 "WHERE attempt_id=? AND status='running'",
                 (status, error, ended_at, ended_at, attempt_id),
             )
+            if ended.rowcount and not cancelled:
+                # The run can end for another reason, and its last event then has another text.
+                _add_event(db, run_id, step, "failed", error, attempt_id)
             db.execute(
                 "UPDATE tasks SET status=? WHERE run_id=? AND name=? AND attempt_id=? "
                 "AND result_id IS NULL",

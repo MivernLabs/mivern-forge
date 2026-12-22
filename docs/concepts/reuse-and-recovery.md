@@ -26,7 +26,7 @@ Forge does not mark a result when it cannot tell what happened to its files. Exa
 
 The workspace's own `artifacts/` folder is not such a store. If you delete it, its results are missing. If `artifacts` is a link to a folder that is gone, Forge treats it like an unmounted disk.
 
-A run can also hold a result that is not available. If the step permits replay, Forge runs it again or takes a result of another run. The old result stays valid until Forge accepts the new one. A step with `replay_safe=False` does not run again while the store is away, and the run fails.
+A run can also hold a result that is not available. If the step permits replay, Forge runs it again or takes a result of another run. The old result stays valid until Forge accepts the new one. A step with `replay_safe=False` does not run again while the store is away, and the run fails. The same holds if the files of its result fail their check, also when that result came from another run.
 
 A plan can have a `cache="reuse"` step and a `cache="never"` step with the same registered operation and parameters. The `cache="reuse"` step then does not take results of other runs, because both steps can share one result inside the run.
 
