@@ -1,0 +1,703 @@
+from __future__ import annotations
+
+import json
+import platform
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from types import CodeType, FunctionType
+from typing import cast
+
+import pytest
+
+from mivern_forge.compute.records import ComputeRequest, Placement
+from mivern_forge.pipeline.artifacts import digest
+from mivern_forge.pipeline.authoring import _call_state
+from mivern_forge.pipeline.identity_code import CodeTrace, trace_code
+from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.identity_keys import CallableStepIdentity, plan_key
+from mivern_forge.pipeline.operations import Port
+
+
+def write(root: Path, files: dict[str, str]) -> None:
+    for name, source in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+
+
+def step(root: Path, *, namespace: str = "step_fixture") -> Callable[..., object]:
+    path = root / "step.py"
+    scope: dict[str, object] = {"__name__": namespace, "__file__": str(path)}
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), scope)
+    result = scope["step"]
+    assert callable(result)
+    return result
+
+
+def step_without_imports(root: Path) -> Callable[..., object]:
+    """Load the step of a file whose imports cannot run on this machine."""
+    path = root / "step.py"
+    (code,) = (
+        item
+        for item in compile(path.read_bytes(), str(path), "exec", dont_inherit=True).co_consts
+        if isinstance(item, CodeType)
+    )
+    return FunctionType(code, {"__name__": "step_fixture", "__file__": str(path)})
+
+
+@pytest.fixture
+def project(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("source", "before", "changed"),
+    [
+        pytest.param(
+            "import trace_h\ndef step(): return trace_h.helper()\n",
+            {"trace_h.py": "def helper(): return 1\n"},
+            {"trace_h.py": "def helper(): return 2\n"},
+            id="absolute-import",
+        ),
+        pytest.param(
+            "def step():\n from trace_h import helper\n return helper()\n",
+            {"trace_h.py": "def helper(): return 1\n"},
+            {"trace_h.py": "def helper(): return 2\n"},
+            id="lazy-import",
+        ),
+        pytest.param(
+            "def step():\n from trace_pkg import helper\n return helper()\n",
+            {
+                "trace_pkg/__init__.py": "from .nested import helper\n",
+                "trace_pkg/nested.py": "from .base import VALUE\ndef helper(): return VALUE\n",
+                "trace_pkg/base.py": "VALUE = 1\n",
+            },
+            {"trace_pkg/base.py": "VALUE = 2\n"},
+            id="transitive-relative-import",
+        ),
+        pytest.param(
+            "def step():\n import trace_pkg.nested\n return trace_pkg.nested.VALUE\n",
+            {"trace_pkg/__init__.py": "MARKER = 1\n", "trace_pkg/nested.py": "VALUE = 1\n"},
+            {"trace_pkg/__init__.py": "MARKER = 2\n"},
+            id="package-initializer",
+        ),
+        pytest.param(
+            "from trace_h import Parent\nclass Child(Parent):\n"
+            " def run(self): return self.value()\nstep = Child().run\n",
+            {"trace_h.py": "class Parent:\n def value(self): return 1\n"},
+            {"trace_h.py": "class Parent:\n def value(self): return 2\n"},
+            id="bound-parent",
+        ),
+        pytest.param(
+            "from trace_h import Base\nclass Sub(Base):\n"
+            " def extra(self): return 1\nstep = Sub().run\n",
+            {"trace_h.py": "class Base:\n def run(self): return self.extra()\n"},
+            {
+                "step.py": "from trace_h import Base\nclass Sub(Base):\n"
+                " def extra(self): return 2\nstep = Sub().run\n"
+            },
+            id="bound-subclass",
+        ),
+        pytest.param(
+            "from trace_h import decorate\n@decorate\ndef step(): return 1\n",
+            {
+                "trace_h.py": "from functools import wraps\n"
+                "def decorate(f):\n @wraps(f)\n def wrapped(): return f() + 1\n return wrapped\n"
+            },
+            {"step.py": "from trace_h import decorate\n@decorate\ndef step(): return 2\n"},
+            id="decorated",
+        ),
+        pytest.param(
+            "def factory():\n x = 7\n def impl(): return x + 1\n return impl\nstep = factory()\n",
+            {},
+            {
+                "step.py": "def factory():\n x = 7\n def impl(): return x + 2\n return impl\nstep = factory()\n"
+            },
+            id="closure",
+        ),
+        pytest.param(
+            "def step(): return 0\ndef step(): return 1\n",
+            {},
+            {"step.py": "def step(): return 0\ndef step(): return 2\n"},
+            id="second-definition",
+        ),
+        pytest.param(
+            "def _C__helper(): return 1\nclass C:\n"
+            " def run(self): return __helper()\nstep = C().run\n",
+            {},
+            {
+                "step.py": "def _C__helper(): return 2\nclass C:\n"
+                " def run(self): return __helper()\nstep = C().run\n"
+            },
+            id="mangled-name",
+        ),
+        pytest.param(
+            "class Operand:\n def __add__(self, n):\n  changes.append(n)\n"
+            "changes = []\nvalue = Operand()\ndef unused(x=value + 1): pass\n"
+            "def step(): return changes\n",
+            {},
+            {
+                "step.py": "class Operand:\n def __add__(self, n):\n  changes.append(n)\n"
+                "changes = []\nvalue = Operand()\ndef unused(x=value + 2): pass\n"
+                "def step(): return changes\n"
+            },
+            id="default-operator",
+        ),
+        pytest.param(
+            "from typing import TYPE_CHECKING\n"
+            "from trace_h import ENABLED as TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n from trace_h import helper\ndef step(): return helper()\n",
+            {"trace_h.py": "ENABLED = True\ndef helper(): return 1\n"},
+            {"trace_h.py": "ENABLED = True\ndef helper(): return 2\n"},
+            id="rebound-typing",
+        ),
+        pytest.param(
+            "if __name__ == '__main__':\n from trace_h import helper\n"
+            "def step(): return helper()\n",
+            {"trace_h.py": "def helper(): return 1\n"},
+            {"trace_h.py": "def helper(): return 2\n"},
+            id="main-guard",
+        ),
+        pytest.param(
+            "import trace_h\nfrom trace_registry import handlers\ndef step(): return handlers['one']()\n",
+            {
+                "trace_registry.py": "handlers = {}\ndef register(f):\n handlers['one'] = f\n return f\n",
+                "trace_h.py": "from trace_registry import register\n@register\ndef impl(): return 1\n",
+            },
+            {
+                "trace_h.py": "from trace_registry import register\n@register\ndef impl(): return 2\n"
+            },
+            id="registration",
+        ),
+        pytest.param(
+            "import trace_h, trace_target\ndef step(): return trace_target.impl()\n",
+            {
+                "trace_h.py": "import trace_target\ntrace_target.impl = lambda: 1\n",
+                "trace_target.py": "def impl(): return 0\n",
+            },
+            {"trace_h.py": "import trace_target\ntrace_target.impl = lambda: 2\n"},
+            id="replacement",
+        ),
+        pytest.param(
+            "def step(x=1): return x\n",
+            {},
+            {"step.py": "def step(x=2): return x\n"},
+            id="default-value",
+        ),
+        pytest.param(
+            "def step():\n import trace_h\n import trace_target\n return 3\n",
+            {"trace_h.py": "", "trace_target.py": ""},
+            {"step.py": "def step():\n import trace_target\n import trace_h\n return 3\n"},
+            id="import-order",
+        ),
+        pytest.param(
+            "VAL = 1\nVAL = 2\ndef step(): return VAL\n",
+            {},
+            {"step.py": "VAL = 2\nVAL = 1\ndef step(): return VAL\n"},
+            id="assignment-order",
+        ),
+        pytest.param(
+            "def step():\n from trace_pkg import x\n return x()\n",
+            {
+                "trace_pkg/__init__.py": "from .a import x\nfrom .b import x\n",
+                "trace_pkg/a.py": "def x(): return 1\n",
+                "trace_pkg/b.py": "def x(): return 2\n",
+            },
+            {"trace_pkg/__init__.py": "from .b import x\nfrom .a import x\n"},
+            id="re-export-order",
+        ),
+        pytest.param(
+            "import inspect\nimport trace_pkg.nested\ndef step(): return inspect.getmembers(trace_pkg.nested)\n",
+            {"trace_pkg/__init__.py": "", "trace_pkg/nested.py": "def hidden(): return 1\n"},
+            {"trace_pkg/nested.py": "def hidden(): return 2\n"},
+            id="module-escape",
+        ),
+        pytest.param(
+            "def step():\n from importlib import import_module as load\n return load('trace_h').helper()\n",
+            {"trace_h.py": "def helper(): return 1\n"},
+            {"trace_h.py": "def helper(): return 2\n"},
+            id="literal-import",
+        ),
+    ],
+)
+def test_identity_code_trace(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    before: dict[str, str],
+    changed: dict[str, str],
+) -> None:
+    write(project, {"step.py": source, **before})
+    # Imports that actually execute are discarded between the two versions.
+    namespace = "__main__" if "if __name__" in source else "step_fixture"
+    with monkeypatch.context() as loaded:
+        for name in {*before, *changed}:
+            module = name.split("/")[0].removesuffix(".py")
+            if module.startswith("trace_"):
+                loaded.delitem(sys.modules, module, raising=False)
+        try:
+            first = trace_code(step(project, namespace=namespace), base_dir=project)
+        finally:
+            for name in tuple(sys.modules):
+                if name.startswith(("trace_h", "trace_pkg", "trace_target", "trace_registry")):
+                    sys.modules.pop(name)
+    write(project, changed)
+    try:
+        second = trace_code(step(project, namespace=namespace), base_dir=project)
+    finally:
+        for name in tuple(sys.modules):
+            if name.startswith(("trace_h", "trace_pkg", "trace_target", "trace_registry")):
+                sys.modules.pop(name)
+    assert first.code_sha256 != second.code_sha256
+    assert first.callable_index is not None
+    assert first.callable_index == second.callable_index
+
+
+def test_identity_code_trace_ignores_unused_functions_and_formatting(project: Path) -> None:
+    source = (
+        "from pathlib import Path\nfrom typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n import static_types\n"
+        "else:\n from trace_else import X\n"
+        "def step():\n if TYPE_CHECKING:\n  import static_types\n return X\n"
+        "def ignored(x: list[Path] | None = None): return mutual()\n"
+        "def mutual(): return ignored() or 5\n"
+    )
+    write(project, {"step.py": source, "static_types.py": "N = 1\n", "trace_else.py": "X = 3\n"})
+    try:
+        first = trace_code(step(project), base_dir=project)
+        assert [item.path for item in first.files] == ["step.py", "trace_else.py"]
+        write(
+            project,
+            {
+                "step.py": "# comment\n\n" + source.replace("or 5", "or 6"),
+                "static_types.py": "N = 2\n",
+            },
+        )
+        second = trace_code(step(project), base_dir=project)
+        assert first.code_sha256 == second.code_sha256
+        assert first.files[0].source_sha256 != second.files[0].source_sha256
+        assert second.files[0].definitions == ("step",)
+    finally:
+        sys.modules.pop("trace_else", None)
+
+
+def test_identity_code_trace_same_line_lambdas(project: Path) -> None:
+    path = project / "step.py"
+    write(project, {"step.py": "left, right = (lambda: 1), (lambda: 1)\n"})
+    scope: dict[str, object] = {}
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), scope)
+    left = trace_code(cast(FunctionType, scope["left"]), base_dir=project)
+    right = trace_code(cast(FunctionType, scope["right"]), base_dir=project)
+    # Identical bodies share the code digest, and the callable index separates them.
+    assert left.code_sha256 == right.code_sha256
+    assert (left.callable_index, right.callable_index) == (0, 1)
+
+
+def test_identity_code_digest_is_portable(project: Path) -> None:
+    source = (
+        '"""Docstrings count."""\nfrom importlib import import_module\n'
+        "def step(value: int | None = None):\n"
+        "    return {**import_module('trace_h').DEFAULTS, 'value': value, 'bytes': b'\\x01'}\n"
+        "def unused(): return 1\n"
+    )
+    original = project / "original"
+    write(
+        original,
+        {
+            "pipeline/step.py": source,
+            "pipeline/trace_h.py": "DEFAULTS = {'x': 1j}\n",
+            "defaults.yaml": "tag: portable\n",
+        },
+    )
+    moved = original.rename(project / "moved")
+
+    def key(root: Path) -> str:
+        trace = trace_code(
+            step(root / "pipeline"),
+            base_dir=root / "pipeline",
+            code_dependencies=(Path("../defaults.yaml"),),
+            execution="new-process",
+        )
+        assert trace.reusable, trace.no_reuse
+        assert [entry.path for entry in trace.files] == [
+            "../defaults.yaml",
+            "step.py",
+            "trace_h.py",
+        ]
+        return trace.code_sha256
+
+    expected = "40418e69869cf502e31542b721a0e4d6ecba5aae9cab7e2e248a6265566a3c2c"
+    assert key(moved) == expected
+    assert key(moved.rename(original)) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "import importlib as lib\ndef step(name): return lib.import_module(name)\n",
+        "from importlib import import_module as load\ndef step(name): return load(name)\n",
+        "from builtins import __import__ as load\ndef step(name): return load(name)\n",
+        "import importlib\nload = importlib.import_module\ndef step(name): return load(name)\n",
+        "from runpy import run_path as run\ndef step(path): return run(path)\n",
+        "def step(code): return eval(code)\n",
+    ],
+)
+def test_identity_dynamic_code(project: Path, body: str) -> None:
+    write(
+        project,
+        {
+            "step.py": body,
+            "script.py": "import trace_helper\nif __name__ == '__main__': print(trace_helper.N)\n",
+            "trace_helper.py": "N = 1\n",
+        },
+    )
+    function = step(project)
+    blocked = trace_code(function, base_dir=project, execution="new-process")
+    assert not blocked.reusable
+    assert len(blocked.no_reuse) == 1
+    assert "step.py:" in blocked.no_reuse[0] and "code_dependencies" in blocked.no_reuse[0]
+
+    def with_dependency() -> CodeTrace:
+        return trace_code(
+            function,
+            base_dir=project,
+            code_dependencies=(Path("script.py"),),
+            execution="new-process",
+        )
+
+    included = with_dependency()
+    assert included.reusable, included.no_reuse
+    assert [item.path for item in included.files] == ["script.py", "step.py", "trace_helper.py"]
+    write(project, {"trace_helper.py": "N = 2\n"})
+    changed = with_dependency()
+    assert changed.reusable and changed.code_sha256 != included.code_sha256
+    write(project, {"script.py": "import trace_helper\nprint(trace_helper.N + 1)\n"})
+    assert with_dependency().code_sha256 != changed.code_sha256
+
+
+def test_identity_missing_imports(project: Path) -> None:
+    optional = "try:\n import trace_absent\nexcept ImportError: pass\n"
+    write(
+        project,
+        {
+            "step.py": f"{optional}import winreg_or_not, sys\ndef step(): pass\n".replace(
+                "winreg_or_not", "winreg" if sys.platform != "win32" else "pwd"
+            ),
+            "required.py": "import trace_absent\n",
+        },
+    )
+    function = step_without_imports(project)
+
+    def trace(*listed: str, start: str = "step.py") -> CodeTrace:
+        return trace_code(
+            function,
+            base_dir=project,
+            starting_files=(Path(start),),
+            code_dependencies=tuple(map(Path, listed)),
+            execution="new-process",
+        )
+
+    assert trace().reusable
+    blocked = trace(start="required.py")
+    assert blocked.no_reuse == (
+        "required.py:1 imports 'trace_absent', which Forge cannot find. "
+        "List its file in code_dependencies to enable reuse.",
+    )
+    assert trace("required.py", start="required.py").reusable
+    before = trace().code_sha256
+    write(project, {"trace_absent.py": "N = 1\n"})
+    assert trace().code_sha256 != before
+
+
+def test_identity_dynamic_code_process_warning(project: Path) -> None:
+    write(
+        project, {"step.py": "from subprocess import run as start\ndef step(): start(['tool'])\n"}
+    )
+    trace = trace_code(step(project), base_dir=project, execution="new-process")
+    assert trace.reusable
+    assert trace.warnings == (
+        "step.py:2 starts a process with start. List any scripts it runs in code_dependencies.",
+    )
+
+
+def child(folder: Path, program: str, *options: str) -> str:
+    finished = subprocess.run(
+        [sys.executable, "-B", *options, "-c", program],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert finished.returncode == 0, (finished.stdout, finished.stderr)
+    return finished.stdout
+
+
+def test_identity_stale_module(project: Path) -> None:
+    write(
+        project,
+        {
+            "step.py": "import trace_stale\ndef step(): return trace_stale.N\n",
+            "trace_stale.py": "N = 1\n",
+        },
+    )
+    check = """
+import json, os
+from pathlib import Path
+from step import step
+from mivern_forge.pipeline.identity_code import trace_code
+
+path = Path('trace_stale.py')
+before = path.stat()
+path.write_text('N = 2\\n')
+os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+assert path.stat().st_mtime_ns == before.st_mtime_ns
+trace = trace_code(step, base_dir=Path.cwd())
+fresh = trace_code(step, base_dir=Path.cwd(), execution='new-process')
+print(json.dumps([step(), trace.reusable, trace.no_reuse, fresh.reusable, fresh.code_sha256]))
+"""
+    value, reusable, reasons, fresh, key = json.loads(child(project, check))
+    assert value == 1 and not reusable and fresh
+    assert "trace_stale.py changed after Python started. Restart Python to enable reuse." in reasons
+    # Process start measurements may have one-second resolution.
+    time.sleep(1.1)
+    restarted = """
+import json
+from pathlib import Path
+from step import step
+from mivern_forge.pipeline.identity_code import trace_code
+trace = trace_code(step, base_dir=Path.cwd())
+print(json.dumps([step(), trace.reusable, trace.code_sha256]))
+"""
+    assert json.loads(child(project, restarted)) == [2, True, key]
+
+
+def test_identity_stale_module_inherits_process_start_on_fork(project: Path) -> None:
+    write(
+        project,
+        {
+            "step.py": "import trace_stale\ndef step(): return trace_stale.N\n",
+            "trace_stale.py": "N = 1\n",
+        },
+    )
+    program = """
+import json
+import os
+import time
+from pathlib import Path
+
+from step import step
+
+Path('trace_stale.py').write_text('N = 2\\n')
+time.sleep(1.1)
+pid = os.fork()
+if pid:
+    _, status = os.waitpid(pid, 0)
+    raise SystemExit(os.waitstatus_to_exitcode(status))
+from mivern_forge.pipeline.identity_code import trace_code
+trace = trace_code(step, base_dir=Path.cwd())
+print(json.dumps([step(), trace.reusable, trace.no_reuse]))
+"""
+    value, reusable, reasons = json.loads(child(project, program))
+    assert value == 1 and not reusable
+    assert "trace_stale.py changed after Python started. Restart Python to enable reuse." in reasons
+
+
+def distribution(
+    root: Path,
+    name: str,
+    version: str,
+    *,
+    origin: dict[str, object] | None = None,
+    record: str = "",
+) -> None:
+    directory = root / f"{name}-1.dist-info"
+    write(directory, {"METADATA": f"Name: {name}\nVersion: {version}\n", "RECORD": record})
+    if origin is not None:
+        write(directory, {"direct_url.json": json.dumps(origin)})
+
+
+def test_identity_environment(project: Path) -> None:
+    site = project / "site"
+    later = project / "later"
+    own = project / "own"
+    library = project / "fork"
+    write(library, {"logic.py": "VALUE = 1\n", ".gitignore": "ignored.txt\n"})
+    subprocess.run(["git", "init", "-q", str(library)], check=True, timeout=5)
+    write(own, {"step.py": "def step(): return 1\ndef unused(): return 2\n", "uv.lock": "one\n"})
+    distribution(site, "ordinary_demo", "1")
+    distribution(later, "ordinary.demo", "9")
+    distribution(
+        site, "fork", "1", origin={"url": library.as_uri(), "dir_info": {"editable": True}}
+    )
+    distribution(
+        site, "mivern_forge", "1", origin={"url": library.as_uri(), "dir_info": {"editable": True}}
+    )
+    distribution(site, "own", "1", origin={"url": own.as_uri(), "dir_info": {"editable": True}})
+    git_origin: dict[str, object] = {
+        "url": "https://example.invalid/fixture",
+        "vcs_info": {"vcs": "git", "commit_id": "a"},
+    }
+    distribution(site, "from_git", "1", origin=git_origin)
+    distribution(
+        site,
+        "archive",
+        "1",
+        origin={
+            "url": "https://example.invalid/fixture.tar.gz",
+            "archive_info": {"hashes": {"sha256": "abc"}},
+        },
+    )
+    distribution(
+        site,
+        "local_folder",
+        "1",
+        origin={"url": own.as_uri(), "dir_info": {}},
+        record="local_folder.py,sha256=abc,3\n",
+    )
+    url_origin: dict[str, object] = {"url": "https://example.invalid/u.whl", "archive_info": {}}
+    url_record = "url.py,sha256=abc,3\n"
+    distribution(site, "url", "1", origin=url_origin, record=url_record)
+
+    def inventory() -> SourceInventory:
+        return SourceInventory(own, search_path=[str(site), str(later)])
+
+    def environment_key() -> str:
+        return inventory().environment().sha256
+
+    packages = inventory().environment(lockfile=own / "uv.lock")
+    rows = {item.name: item for item in packages.packages}
+    assert rows["ordinary-demo"].version == "1"
+    assert rows["own"].origin is None
+    assert rows["mivern-forge"].origin is not None
+    assert rows["from-git"].origin == "a" and rows["archive"].origin == "abc"
+    assert rows["local-folder"].origin is not None
+    assert rows["url"].origin is not None
+    assert packages.as_dict() == {
+        "python": [sys.implementation.name, platform.python_version(), sys.flags.optimize],
+        "system": [sys.platform, platform.machine()],
+        "packages": [[entry.name, entry.version, entry.origin] for entry in rows.values()],
+    }
+    assert packages.sha256 == digest(packages.as_dict())
+    with pytest.raises(ValueError, match="Install required package"):
+        inventory().environment(required_packages=("missing-dist",))
+    first = environment_key()
+    # The script starts with the path of one machine's Python.
+    script = "../../../bin/url,sha256=def,3\n"
+    distribution(site, "url", "1", origin=url_origin, record=url_record + script)
+    first_code = trace_code(step(own), base_dir=own, inventory=inventory()).code_sha256
+    write(own, {"uv.lock": "two\n", "step.py": "def step(): return 1\ndef unused(): return 9\n"})
+    write(library, {"ignored.txt": "ignored by Git"})
+    assert trace_code(step(own), base_dir=own, inventory=inventory()).code_sha256 == first_code
+    assert environment_key() == first
+    assert (
+        inventory().environment(lockfile=own / "uv.lock").lockfile_sha256
+        != packages.lockfile_sha256
+    )
+    distribution(site, "ordinary_demo", "2")
+    upgraded = environment_key()
+    assert upgraded != first
+    write(library, {"logic.py": "VALUE = 2\n"})
+    edited = environment_key()
+    assert upgraded != edited
+    git_origin["vcs_info"] = {"vcs": "git", "commit_id": "b"}
+    distribution(site, "from_git", "1", origin=git_origin)
+    assert edited != environment_key()
+
+    program = f"""
+from pathlib import Path
+from mivern_forge.pipeline.identity_environment import SourceInventory
+print(SourceInventory(Path({str(own)!r}), search_path=[{str(site)!r}]).environment().sha256)
+"""
+    normal = child(project, program)
+    optimized = child(project, program, "-O")
+    assert normal != optimized
+
+
+def test_identity_environment_in_a_repository_of_another_user(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subprocess.run(["git", "init", "-q", str(project)], check=True, timeout=5)
+    refused = subprocess.CompletedProcess([], 128, b"", b"fatal: detected dubious ownership")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **options: refused)
+    library = project / "library"
+    write(library, {"logic.py": "VALUE = 1\n"})
+    origin: dict[str, object] = {"url": library.as_uri(), "dir_info": {"editable": True}}
+    distribution(project / "site", "library", "1", origin=origin)
+
+    def key() -> str:
+        inventory = SourceInventory(project / "own", search_path=[str(project / "site")])
+        return inventory.environment().sha256
+
+    first = key()
+    write(library, {"logic.py": "VALUE = 2\n"})
+    assert key() != first
+
+
+def test_identity_replay_safe(project: Path) -> None:
+    write(project, {"step.py": "def step(): return 3\n"})
+    inv = SourceInventory(project, search_path=[])
+    function = step(project)
+    trace = trace_code(function, base_dir=project, execution="new-process", inventory=inv)
+    identity = CallableStepIdentity(
+        "one",
+        trace,
+        inv.environment(),
+        {},
+        {"result": Port(kind="json", contract="data/v1")},
+        {"arguments": {}},
+        _call_state(function),
+    )
+
+    def keys(replay_safe: bool) -> tuple[str, str]:
+        entry = identity.plan_entry({}, cache="reuse", replay_safe=replay_safe)
+        assert entry["replay_safe"] is replay_safe
+        return identity.result_key({}), plan_key({"one": entry})
+
+    first, second = keys(False), keys(True)
+    assert first[0] == second[0]
+    assert first[1] != second[1]
+    assert identity.semantic_parameters() == {
+        "identity": 2,
+        "binding": {"arguments": {}},
+        "callable": {
+            "function": "step",
+            "defaults": {},
+            "closure": {},
+            "configuration": {},
+            "index": 0,
+        },
+    }
+    assert replace(identity, name="renamed").result_key({}) != first[0]
+    request = ComputeRequest(gpus_per_node=2, device_type="h100")
+    compute = replace(identity, compute=request)
+    changed_placement = replace(
+        compute,
+        compute=request.model_copy(
+            update={
+                "placement": Placement(region="other"),
+                "cpu": 2.0,
+                "max_duration": 90.0,
+            }
+        ),
+    )
+    assert compute.result_key({}) == changed_placement.result_key({})
+    assert compute.plan_entry({}, cache="reuse", replay_safe=False)["compute"] == {
+        "world_size": 2,
+        "device_type": "h100",
+        "precision": None,
+    }
+    for change in ({"nodes": 2}, {"device_type": "a100-80gb"}, {"precision": "bf16"}):
+        variant = replace(compute, compute=request.model_copy(update=change))
+        assert compute.result_key({}) != variant.result_key({})
+    assert replace(identity, compute=ComputeRequest()).plan_entry(
+        {}, cache="reuse", replay_safe=True
+    )["compute"] == {"world_size": 1, "device_type": "cpu", "precision": None}
