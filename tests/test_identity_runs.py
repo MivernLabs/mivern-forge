@@ -341,13 +341,14 @@ def test_identity_of_a_plain_function_that_calls_a_decorated_one(project: Projec
         assert project.events(f"edit-{number}") == ["started", "succeeded"]
 
 
+@pytest.mark.parametrize("held", ["add", "{add: 1}", "[add]"])
 def test_identity_follows_the_functions_that_an_installed_decorator_holds(
-    project: Project,
+    project: Project, held: str
 ) -> None:
     (project.packages / "fixture_wrap.py").write_text(
         "from functools import wraps\n\n\ndef plus(extra):\n    def decorate(function):\n"
         "        @wraps(function)\n        def call(value):\n"
-        "            return function(value) + extra(value)\n\n        return call\n\n"
+        "            return function(value) + (extra if callable(extra) else next(iter(extra)))(value)\n\n        return call\n\n"
         "    return decorate\n"
     )
     record = project.packages / "fixture_demo-1.dist-info" / "RECORD"
@@ -356,7 +357,7 @@ def test_identity_follows_the_functions_that_an_installed_decorator_holds(
         "pipeline.py",
         "import sys\nfrom fixture_wrap import plus\nfrom helper import add\n"
         "from mivern_forge import Pipeline, Step\nimport steps\n\n"
-        "step = Step('count', plus(add)(steps.count), {'value': 1}, cache='reuse')\n"
+        f"step = Step('count', plus({held})(steps.count), {{'value': 1}}, cache='reuse')\n"
         "print(Pipeline('x', [step]).run('../runs', run_id=sys.argv[1])[step].value)\n",
     )
     # The step's own file does not name the helper.
@@ -406,7 +407,10 @@ def test_identity_of_a_class_method(project: Project) -> None:
         project.run(f"yaml-{name}")
         assert project.events(f"yaml-{name}") == ["reused"]
     # YAML and Python agree on a class from a helper that only the YAML pipeline holds.
-    project.write("base.py", (project.root / "steps.py").read_text())
+    project.write("retrying.py", _RETRY)
+    source = (project.root / "steps.py").read_text()
+    source = source.replace("    @classmethod\n", "    @classmethod\n    @retry(1)\n", 1)
+    project.write("base.py", "from retrying import retry\n\n\n" + source)
     project.write("other.py", "from base import First\n")
     project.declare(
         operation={"python": "./other.py:First.count"}, inputs={}, code_dependencies=["base.py"]

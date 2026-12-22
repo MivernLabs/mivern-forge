@@ -79,7 +79,8 @@ def plain_step(name: str) -> str:
 
 
 def python_function(function: Callable[..., object]) -> FunctionType:
-    target = function.__func__ if isinstance(function, MethodType) else function
+    # Python can call a staticmethod object, but not a classmethod object.
+    target = function.__func__ if isinstance(function, (MethodType, staticmethod)) else function
     if not isinstance(target, FunctionType):
         raise ValueError(
             "A step needs a Python function or a method, not an object of type "
@@ -125,12 +126,16 @@ def _parents(function: Callable[..., object]) -> tuple[type[object], ...]:
     return (owner if isinstance(owner, type) else type(owner)).__mro__
 
 
-def _class_path(cls: type[object]) -> Path | None:
+def _class_path(cls: type[object], declared: Mapping[str, ModuleType]) -> Path | None:
+    if cls.__module__ in declared:
+        return module_file(declared[cls.__module__])
     try:
         filename = inspect.getsourcefile(cls)
     except TypeError:
         # A class created by a script can outlive its entry in sys.modules.
-        names = (method.__code__.co_filename for method in _class_functions(cls))
+        # A decorator from another file can wrap a method.
+        methods = (tuple(function_wrappers(method))[-1] for method in _class_functions(cls))
+        names = (method.__code__.co_filename for method in methods)
         filename = next((name for name in names if name.endswith(".py")), None)
     return Path(filename).resolve() if filename else None
 
@@ -178,10 +183,11 @@ def trace_code(
         inventory = SourceInventory(base_dir)
     starting = [(base_dir / path).resolve() for path in starting_files]
     # A parent class in another folder or in an installed package can define the function.
-    candidates = [*map(_class_path, _parents(function)), _function_path(defining), *starting]
+    declared = declared_modules(python_function(function))
+    parents = (_class_path(parent, declared) for parent in _parents(function))
+    candidates = [*parents, _function_path(defining), *starting]
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
-    declared = declared_modules(python_function(function))
     trace = _Trace(base_dir, ImportSources(home, inventory, loaded=True), listed, declared)
     trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
@@ -249,10 +255,12 @@ class _Trace:
         elif isinstance(value, MethodType):
             self.add_value(value.__func__)
             self.add_value(value.__self__)
+        elif isinstance(value, staticmethod):
+            self.add_value(value.__func__)
         elif isinstance(value, functools.partial):
             self.add_value((value.func, value.args, value.keywords))
         elif isinstance(value, dict):
-            self.add_value(tuple(value.values()))
+            self.add_value((*value.keys(), *value.values()))
         elif type(value) in (tuple, list, set, frozenset):
             for item in cast(Collection[object], value):
                 self.add_value(item)
@@ -268,9 +276,7 @@ class _Trace:
         """Enter the class and its parents. Return whether one of them is the user's own."""
         own = False
         for parent in cls.__mro__:
-            path = _class_path(parent)
-            if path is None and parent.__module__ in self.declared:
-                path = module_file(self.declared[parent.__module__])
+            path = _class_path(parent, self.declared)
             if path is not None and self.imports.inventory.is_user_source(path):
                 own = True
                 if parent is cls:

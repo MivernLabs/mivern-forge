@@ -1126,13 +1126,17 @@ _WRAPPED = {
     "positional-default": "positional(((1,),))(one)",
     "list-in-positional-default": "positional(([1],))(one)",
     "classes-in-default": "positional((OSError,))(one)",
-    "path-in-default": "positional((Path('x'),))(one)",
     "text-in-default": "positional(('x',))(one)",
     "hidden-default": "hidden_default(1)(one)",
     "other-hidden-default": "hidden_default(2)(one)",
     "by-attribute": "by_attribute(adding(1))",
     "other-by-attribute": "by_attribute(adding(2))",
     "functions-in-a-list": "held([one])(one)",
+    "one-list-twice": "held([[1]] * 2)(one)",
+    "two-equal-lists": "held([[1], [1]])(one)",
+    "list-in-itself": "held(CYCLE)(one)",
+    "public-path-default": "timer(with_path)",
+    "static-method": "vars(First)['still']",
     "factory": "factory(one)",
     "other-factory": "factory(two)",
     "recursive": "looping(one)",
@@ -1151,7 +1155,10 @@ def test_identity_tells_wrapped_functions_apart(project: Path) -> None:
             "step.py": "from pathlib import Path\nfrom trace_h import *\n"
             "def one(value: int, path: Path = Path('x')) -> int: return 1\n"
             "def two(value: int, path: Path = Path('x')) -> int: return 2\n"
+            "def with_path(value: int, path: Path = Path('y')) -> int: return 1\n"
+            "CYCLE = []\nCYCLE.append(CYCLE)\n"
             "class First:\n"
+            " @staticmethod\n def still(value: int) -> int: return value\n"
             " def __init__(self, number): self.number = number\n"
             " @classmethod\n def make(cls, value: int) -> int: return value\n"
             " @timer\n def run(self, value: int) -> int: return self.number\n"
@@ -1191,6 +1198,9 @@ def test_identity_tells_wrapped_functions_apart(project: Path) -> None:
         ("typed", "typed uses the default value of 'call', which has the type Call"),
         ("held(eval('lambda: 1'))(one)", "one uses <lambda>, which has no .py file"),
         ("Owner(one).run", "Owner.run uses the attribute 'f', which has the type function"),
+        ("Owner({'f': [1, one]}).run", r"the attribute 'f'\['f'\]\[1\], .* type function"),
+        ("defaulted(Model(n=1))(one)", "one uses the default value of 'extra', .* type Model"),
+        ("defaulted({'a'})(one)", "one uses the default value of 'extra', .* type set"),
         ("Slots().run", "Slots.run uses an object without __dict__, which has the type Slots"),
         ("classmethod(one)", "not an object of type classmethod"),
         ("default", "default uses the default value of 'f', which has the type function"),
@@ -1214,6 +1224,9 @@ def test_identity_names_what_a_step_function_cannot_hold(
             "class Slots:\n __slots__ = ()\n def run(self, value: int) -> int: return 1\n"
             "def typed(value: int, call: Call = Call()) -> int: return call(value)\n"
             "def default(value: int, f=one) -> int: return f(value)\n"
+            "def defaulted(setting):\n def decorate(f):\n  @wraps(f)\n"
+            "  def call(value, *, extra=setting): return extra, f(value)\n  return call\n"
+            " return decorate\n"
             "def held(extra):\n def decorate(f):\n  @wraps(f)\n"
             "  def call(*args): return extra, f(*args)\n  return call\n return decorate\n"
             f"step = {code}\n"

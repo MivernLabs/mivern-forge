@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import Any, get_type_hints
@@ -21,7 +21,7 @@ from mivern_forge.pipeline.identity_code import (
     python_function,
 )
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.values import json_value
+from mivern_forge.pipeline.values import JSON_VALUE, json_value
 
 # A Pydantic model can hold an object that it cannot write.
 _NOT_JSON = (ValidationError, PydanticSerializationError)
@@ -61,7 +61,7 @@ def callable_state(
     closure = _json_closure(target)
     # A public signature can hide the default values of a wrapper.
     if closure is None or not vars(target).keys().isdisjoint(("__wrapped__", "__signature__")):
-        state["wrapper"] = describe.function(target)
+        state["wrapper"] = describe.wrapper(target)
     else:
         state["closure"] = closure
     json_value(state)
@@ -81,6 +81,27 @@ def _json_closure(function: FunctionType) -> dict[str, JsonValue] | None:
         return None
 
 
+def _is_json(value: object) -> bool:
+    try:
+        JSON_VALUE.validate_python(value, strict=True)
+    except ValidationError:
+        return False
+    return True
+
+
+def _not_json(place: str, value: object) -> tuple[str, object]:
+    """Find the innermost value that JSON cannot hold, so that an error can name it."""
+    entries: Iterable[tuple[object, object]] = ()
+    if isinstance(value, dict):
+        entries = value.items()
+    elif isinstance(value, list):
+        entries = enumerate(value)
+    for key, item in entries:
+        if not _is_json(item):
+            return _not_json(f"{place}[{key!r}]", item)
+    return place, value
+
+
 class _Description:
     """Describe values that a step function holds, or say why Forge cannot."""
 
@@ -91,7 +112,7 @@ class _Description:
         self.inventory = inventory
         self.declared = declared
         self.advice = advice
-        self.seen: dict[FunctionType, int] = {}
+        self.seen: dict[int, int] = {}
 
     def _refuse(self, place: str, value: object) -> ValueError:
         return ValueError(
@@ -103,7 +124,7 @@ class _Description:
         try:
             return json_value(value)
         except _NOT_JSON as error:
-            raise self._refuse(place, value) from error
+            raise self._refuse(*_not_json(place, value)) from error
 
     def settings(self, owner: object) -> JsonValue:
         """Return the attributes of an object that is not an adapter."""
@@ -113,8 +134,10 @@ class _Description:
         try:
             return json_value(dict(attributes))
         except ValidationError as error:
-            name = str(error.errors()[0]["loc"][1])
-            raise self._refuse(f"the attribute {name!r}", attributes.get(name)) from error
+            for name, value in attributes.items():
+                if not _is_json(value):
+                    raise self._refuse(*_not_json(f"the attribute {name!r}", value)) from error
+            raise
 
     def default(self, name: str, value: object, annotation: Any) -> JsonValue:
         return self._default(f"the default value of {name!r}", value, annotation)
@@ -129,24 +152,34 @@ class _Description:
             "type": self.inventory.class_name(type(value), self.declared),
         }
 
-    def function(self, function: FunctionType) -> JsonValue:
-        """Describe a wrapper and, through what it holds, the functions that it calls."""
-        if function in self.seen:
-            return {"same": self.seen[function]}
-        self.seen[function] = len(self.seen)
+    def wrapper(self, function: FunctionType) -> JsonValue:
+        """Describe a function and, through what it holds, the functions that it calls."""
+        self._once(function)
+        return self._function(function)
+
+    def _once(self, value: object) -> JsonValue:
+        """Number a function, list or dict. A second place that holds it gets only the number."""
+        if id(value) in self.seen:
+            return {"same": self.seen[id(value)]}
+        self.seen[id(value)] = len(self.seen)
+        return None
+
+    def _function(self, function: FunctionType) -> JsonValue:
         source = Path(function.__code__.co_filename).resolve()
         if source.suffix != ".py" or not source.is_file():
             raise ValueError(
                 f"Step function {self.step} uses {function.__code__.co_qualname}, which has no .py "
                 f"file. {self.advice}"
             )
-        # inspect.signature() can hide the default values of a wrapper.
+        # inspect.signature() can hide the default values of a wrapper. A wrapper gets them from its
+        # decorator, so they follow the rules of captured values.
+        own = "__wrapped__" not in vars(function)
         defaults = [
-            self._encode("a default value", value, default=True)
+            self._encode("a default value", value, default=own)
             for value in function.__defaults__ or ()
         ]
         keyword_defaults: dict[str, JsonValue] = {
-            name: self._encode(f"the default value of {name!r}", value, default=True)
+            name: self._encode(f"the default value of {name!r}", value, default=own)
             for name, value in (function.__kwdefaults__ or {}).items()
         }
         closure: dict[str, JsonValue] = {
@@ -171,9 +204,11 @@ class _Description:
             # JSON has no infinity.
             return {"float": repr(value)}
         if isinstance(value, FunctionType):
-            return {"function": self.function(value)}
+            return self._once(value) or {"function": self._function(value)}
         if isinstance(value, type):
             return {"class": self.inventory.class_name(value, self.declared)}
+        if type(value) in (list, dict) and (same := self._once(value)):
+            return same
         if type(value) is tuple or type(value) is list:
             items = [self._encode(place, item, default=default) for item in value]
             return {type(value).__name__: items}
