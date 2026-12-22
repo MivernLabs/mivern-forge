@@ -90,15 +90,26 @@ The digest does not cover system libraries, GPU drivers, environment variables, 
 
 A notebook or a long session can hold an older version of your code than the files on disk. Forge compares the two before it plans a step and again before the step runs.
 
-- If a function that the step uses changed on disk, Forge stops with `Loaded Python code has changed source; reload it: <file>`. Reload the module and construct the `Pipeline` again to run the new code without reuse. Restart Python to run it with reuse.
-- If a file changed after Python started and the functions still match, a constant in memory can be an old one. The step runs. Forge does not reuse a saved result for it, and other runs do not reuse its result. `forge explain` names the file if the step has `cache="reuse"`. Restart Python to get reuse back. The same holds for an edit to a file in `code_dependencies`, because a module can read it when Python loads it, and for an edit to a library that you installed in editable mode from another folder.
+- If a function or class in the code that counts for the step changed on disk and the old one is in memory, Forge stops with `Loaded Python code has changed source; reload it: <file>`. Reload the module and construct the `Pipeline` again to run the new code without reuse. Restart Python to run it with reuse.
+- If a file changed after Python started and the functions still match, a constant in memory can be an old one. The step runs. Forge does not reuse a saved result for it, and other runs do not reuse its result. `forge explain` names the file if the step has `cache="reuse"`. Restart Python to get reuse back. The same holds if only an old copy of a class or function is left in memory, for example after you reloaded a helper but not the module that imports it. It also holds for an edit to a file in `code_dependencies`, because a module can read it when Python loads it, and for an edit to a library that you installed in editable mode from another folder.
 - In both cases, the default run ID ends in a random suffix. Each run without a run ID is then a new run, also after a reload. If you chose the run ID yourself, choose a new one after a reload or a restart, because the old one still has the results of the old code.
-- On a system that hides when Python started, such as a container without `/proc`, Forge cannot tell whether a file changed. Every step then runs without reuse and gets the random suffix.
+- On a system that hides when Python started, such as a container without `/proc`, Forge cannot tell whether a file changed. Every Python function or adapter step then runs without reuse, and the default run ID gets the random suffix.
 - If Python loaded an old compiled file from `__pycache__`, the same rules hold. Delete that folder and restart Python.
 - If the code on disk changes between planning and the start of the step, the run stops with `The code of step <step> changed after planning`. Start the run again.
 - `Pipeline.to_document()` writes references to your files, not the code in memory. A pipeline that you export after an edit runs the files as they are when it is loaded.
 
-A package that you upgrade while Python runs is not detected this way. Restart Python after you change installed packages.
+Forge does not detect these changes while Python runs. Restart Python after them:
+
+- You upgrade an installed package.
+- You edit an editable library from another folder after the run started.
+- You delete a file of such a library.
+- You point a symbolic link to another file.
+
+## Names that identity needs
+
+Forge knows an object by the name of its class. If a module does not hold the class under that name, Forge cannot tell it from another class. That happens when a second class takes the name, or when a function makes the class. The step then runs without reuse, and the default run ID gets a random suffix. Define the class at the top of the module, with a name of its own.
+
+Results do not depend on how you load a file. A step that returns or saves `__name__` or `__module__` can therefore reuse a result that holds the name from another way of loading. Do not put these names in a result.
 
 ## Related pages
 

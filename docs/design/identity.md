@@ -2,7 +2,7 @@
 
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a local
 step without a compute request are Done. Every new local run uses them and saves `identity_version`
-2 ([authoring.py, lines 189 to 327](../../src/mivern_forge/pipeline/authoring.py#L189-L327)).
+2 ([authoring.py, lines 196 to 334](../../src/mivern_forge/pipeline/authoring.py#L196-L334)).
 The rules for compute requests, images and remote workers are Proposed and come with phase 3a. The
 labels and terms are explained in
 [How to read this page](guarantees.md#how-to-read-this-page) and [Terms](guarantees.md#terms).
@@ -66,7 +66,9 @@ shows what version 2 puts in each part.
   is the file's path from the pipeline's folder, however Python loaded it. For an installed function
   it is the name of its module. `owner` names the class of a method's object in the same way,
   because an inherited method can use what that class defines. The type of a default value has the
-  same form.
+  same form. If the module does not hold the class under its name, the key cannot tell it from
+  another class. The step then takes and offers no saved result, and the default run ID gets a
+  random suffix.
 - `callable` also gets `index`. It tells apart two functions with the same qualified name in one
   file, such as two lambdas or a function that is defined twice. Forge numbers them from 0 in the
   order of the file and finds the right one by the line and column that Python keeps for the code.
@@ -207,8 +209,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 503 to
-  514](../../src/mivern_forge/pipeline/identity_code.py#L503-L514)). The code digest took the place
+  ([identity_code.py, lines 521 to
+  532](../../src/mivern_forge/pipeline/identity_code.py#L521-L532)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
@@ -220,7 +222,11 @@ code. A check of the functions in memory does not see a changed constant.
 - The same holds for a listed file that is not Python and for a file of an editable package that
   belongs to the environment part, if the package is loaded. A module can read such a file when
   Python loads it.
-- If the system does not say when the process started, no step takes or offers a saved result.
+- If the system does not say when the process started, no callable step takes or offers a saved
+  result.
+- Forge does not see a link that gets another target, a file that is deleted from an editable
+  package, or an edit to such a package after planning. The guide tells users to restart Python
+  after them.
 - Forge uses the file's change time for this (`st_ctime`), not its modification time. Tools that
   copy files can set the modification time back. A process made by `fork` counts from the start of
   the process it came from.

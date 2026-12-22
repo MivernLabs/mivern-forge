@@ -257,6 +257,57 @@ def test_identity_tells_the_classes_of_an_inherited_method_apart(project: Projec
         assert project.events(name) == ["started", "succeeded"]
 
 
+@pytest.mark.parametrize("held", ["object", "default"])
+def test_identity_does_not_share_results_of_classes_with_one_name(
+    project: Project, held: str
+) -> None:
+    shadowed = "\n\nclass Owner(Base):\n    VALUE = 1\n\n\nFirst = Owner\n"
+    made = "\n\ndef make():\n    class Owner(Base):\n        VALUE = 1\n\n    return Owner\n\n\nMade = make()\n"
+    base = "from enum import Enum\n\n\nclass Base:\n    def count(self) -> int:\n        return self.VALUE\n"
+    last = "\n\nclass Owner(Base):\n    VALUE = 3\n"
+    if held == "default":
+        base = "from enum import Enum\n"
+        shadowed = "\n\nclass Mode(Enum):\n    FAST = 'x'\n    def value_of(self): return 1\n\n\nFirst = Mode\n"
+        made = ""
+        last = (
+            "\n\nclass Mode(Enum):\n    FAST = 'x'\n    def value_of(self): return 3\n\n\n"
+            "def make(cls):\n"
+            "    def count(mode=cls.FAST) -> int:\n        return mode.value_of()\n\n"
+            "    return count\n\n\nfirst, final = make(First), make(Mode)\n"
+        )
+    project.write("steps.py", base + shadowed + made + last)
+    chosen = {"final": "Owner().count", "first": "First().count", "made": "Made().count"}
+    if held == "default":
+        chosen = {"final": "final", "first": "first"}
+    program = _function("{run}").replace("{edit}", "").replace("run_id='{run}'", "run_id=None")
+    program += "print(pipeline.plan('../runs').default_run_id)\n"
+    values = {
+        name: project.python(program.replace("{run}", name).replace("steps.count", f"steps.{code}"))
+        for name, code in (*chosen.items(), ("again", chosen["final"]))
+    }
+    results = {name: output.split()[0] for name, output in values.items()}
+    expected = {"final": "3", "first": "1", "made": "1", "again": "3"}
+    assert results == {name: expected[name] for name in results}
+    assert values["again"] == values["final"]
+
+
+def test_identity_of_a_default_from_a_helper_is_the_same_in_python_and_yaml(
+    project: Project,
+) -> None:
+    project.write("helper.py", "from enum import Enum\n\n\nclass Mode(Enum):\n    FAST = 'fast'\n")
+    project.write(
+        "steps.py",
+        "from helper import Mode\n\n\ndef count(mode: Mode = Mode.FAST) -> str:\n"
+        "    return mode.value\n",
+    )
+    project.declare(inputs={}, code_dependencies=["helper.py"])
+    project.run("yaml")
+    program = _function("python").replace("{edit}", "")
+    program = program.replace("cache=", "code_dependencies=[Path('helper.py')], cache=")
+    assert project.python(program) == "fast\n"
+    assert project.events("python") == ["reused"]
+
+
 def test_identity_does_not_offer_the_result_of_an_old_listed_file(project: Project) -> None:
     project.write("settings.json", '{"value": 1}')
     project.write(
