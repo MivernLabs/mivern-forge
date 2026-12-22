@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
@@ -83,12 +83,38 @@ def output_kind(annotation: object) -> ValueKind:
 
 def json_value(value: object) -> JsonValue:
     if isinstance(value, BaseModel):
-        value = value.model_dump(mode="json")
+        value = _with_ordered_sets(value, value.model_dump(mode="json"))
     result = JSON_VALUE.validate_python(value, strict=True)
     encoded = canonical_bytes(result)
     if len(encoded) > MAX_VALUE_BYTES:
         raise ValueError("Callable JSON value exceeds 1 MiB; use a dataset artifact")
     return result
+
+
+def dump_typed(value: object, annotation: Any) -> object:
+    """Write a value as JSON. The items of a set get one order, which Python does not give them."""
+    dumped = TypeAdapter(annotation).dump_python(value, mode="json", warnings="error")
+    return _with_ordered_sets(value, dumped)
+
+
+def _with_ordered_sets(value: object, dumped: object) -> object:
+    # Pydantic writes the items of a container in the order of the container.
+    if isinstance(dumped, list) and isinstance(value, (list, tuple, set, frozenset)):
+        if len(value) != len(dumped):
+            return dumped
+        items = [_with_ordered_sets(*pair) for pair in zip(value, dumped, strict=True)]
+        return items if isinstance(value, (list, tuple)) else sorted(items, key=canonical_bytes)
+    if isinstance(dumped, dict) and isinstance(value, Mapping):
+        if len(value) != len(dumped):
+            return dumped
+        pairs = zip(value.values(), dumped.items(), strict=True)
+        return {name: _with_ordered_sets(item, written) for item, (name, written) in pairs}
+    if isinstance(dumped, dict):
+        return {
+            name: _with_ordered_sets(getattr(value, name, None), written)
+            for name, written in dumped.items()
+        }
+    return dumped
 
 
 def dump_value(
