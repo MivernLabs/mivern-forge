@@ -38,7 +38,12 @@ from mivern_forge.pipeline.operations import (
     code_identity,
     environment_identity,
 )
-from mivern_forge.pipeline.planning import CompiledPlan, PipelineSpec, StepSpec
+from mivern_forge.pipeline.planning import (
+    CompiledPlan,
+    PipelineSpec,
+    StepSpec,
+    compile_pipeline_spec,
+)
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
@@ -570,11 +575,14 @@ class Pipeline:
         return self._plan_local(workspace)
 
     def _plan_local(self, workspace: str | Path = ".forge") -> CompiledPlan:
+        plan, _ = self._compile_local_plan(workspace)
+        return plan
+
+    def _compile_local_plan(self, workspace: str | Path) -> tuple[CompiledPlan, FileArtifactStore]:
         spec, registry = self._compile()
         runner = LocalRunner(workspace, registry)
-        from mivern_forge.pipeline.planning import compile_pipeline_spec
-
-        return compile_pipeline_spec(spec, self.base_dir, registry, runner.store)
+        plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store)
+        return plan, runner.store
 
     def run(
         self,

@@ -365,8 +365,8 @@ print(record.steps["train"].result.outputs)
 | `Workspace(path)` | A reader. It fails if the folder has no state, and creates nothing. | All |
 | `runs(limit=50, before=None, pipeline=None, status=None)` | Run summaries, last registered first. `before` takes the last run ID of the previous page. | `forge runs` |
 | `run(run_id)` | One run with its plan, its details and every step. Each step has its result and all its attempts. | `forge show`, `forge status`, `forge explain` |
-| `reusable(result_key)` | The recorded result that a new run would try to reuse, or `None`. The runner uses the same query, then checks the files. | `forge plan --workspace`, `forge explain` |
-| `logs(run_id, step=None, after=0, limit=100)` | Events in order. `after` takes the last sequence number seen, and 0 starts at the beginning. For a step with a compute request, the attempt record gives the path of `log.txt`. | `forge logs` |
+| `reusable(result_key)` | The recorded result that a new run would try to reuse, or `None`. The preview and runner use the same query, then check the files. | `forge plan --workspace` |
+| `logs(run_id, step=None, after=0, limit=100)` | Events in order. `after` takes the last sequence number seen, and 0 starts at the beginning. For a step with a compute request, the attempt record gives the path of `log.txt`. | `forge logs`, `forge explain` |
 
 - The order is the order of the rows in `runs`. SQLite numbers them as they are added, version 1
   included, and the migration keeps those numbers.
