@@ -59,7 +59,7 @@ For cache or run reuse, Forge checks additional guarantees:
 - The recorded producer identity and task key match the current step.
 - The ordered input lineage matches the exact immutable input identities of this step.
 
-If any check fails, Forge treats the artifact as invalid. Reading a missing or corrupt payload raises `ValueError`. Forge invalidates a corrupt entry in the shared cache and runs a fresh attempt when the step allows execution.
+If any check fails, Forge treats the artifact as invalid. Reading a missing or corrupt payload raises `ValueError`. Forge marks the saved result as invalid and runs a fresh attempt when the step allows execution.
 
 ## Built-in codecs and Python access
 

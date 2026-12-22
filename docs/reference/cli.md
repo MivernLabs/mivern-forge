@@ -14,6 +14,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge status` | Show a saved run's status and the status of each step. |
 | `forge logs` | List saved events for a run in sequence order. |
 | `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
+| `forge cancel` | Cancel a local run and wait until it has ended. |
 
 ## Inspect saved runs
 
@@ -61,6 +62,16 @@ The inspection commands use existing local SQLite state. A missing workspace,
 run ID, or step for `explain` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
 SQLite journal, the first read needs write access to the workspace to recover it. See
 [Inspect a run](../how-to/inspect-a-run.md) for how Forge displays an interrupted run.
+
+## `forge cancel`
+
+```bash
+forge cancel RUN [--workspace WORKSPACE]
+```
+
+Forge records the request, waits until the run has ended, and prints the run ID and its final status. The status is `cancelled`, or `succeeded` if every step already had a result. A finished run keeps its status. Ctrl-C ends the wait with exit code `130` and keeps the request. The next Forge process that uses the workspace then acts on it.
+
+See [Cancellation](../concepts/reuse-and-recovery.md#cancellation-and-current-limits) for how a running step stops.
 
 ## `forge plan`
 
@@ -146,18 +157,18 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 ## Output streams
 
 - **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan` or `forge run` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
-- **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), and argparse usage errors.
+- **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
 - Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) on local runs, and hosted workers publish bounded log records (up to `profile.resources.max_log_entries`).
 
 ## Exit codes
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Help, `forge plan`, or `forge run` succeeded. A successful run reports `"status": "succeeded"`. |
+| `0` | The command succeeded. A successful run reports `"status": "succeeded"`. |
 | `1` | Caught errors (`OSError`, `ValueError`, `RuntimeError`) or unhandled ordinary exceptions during loading, planning, validation, execution, resume, Modal authorization, or result serialization. |
 | `2` | CLI usage error (such as a missing subcommand or missing `pipeline` path). |
 | `3` | A local run stopped on cancellation. Stdout still contains one JSON line with `"status": "cancelled"`. |
-| `130` | Ctrl-C interrupted `forge run`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
+| `130` | Ctrl-C interrupted `forge run` or `forge cancel`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
 
 If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
 
@@ -171,5 +182,7 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. |
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
 | `forge: Cannot resume a run without existing local state` | Passing `--resume` for a workspace that has no `control.sqlite` state file at all. |
+| `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |
+| `forge: A result that the run used failed a later check` | A saved file changed while the run was in progress. Resume the run to make that result again. |
 | `forge: Unknown pipeline run: <id>` | Passing `--resume` for a workspace that has `control.sqlite`, but no run with that ID. |
 | `forge: --allow-modal requires a built-in Modal profile` | Passing `--allow-modal` with a local executor or custom Modal factory. |

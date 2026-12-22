@@ -7,7 +7,7 @@ This page lists the current size bounds, platform constraints, and execution lim
 - Documented local host platforms are macOS and Linux.
 - Native Windows is not supported because local control imports `fcntl` and uses nonblocking exclusive `flock` locks alongside SQLite.
 - One local controller holds `controller.lock` per workspace at a time. It holds an exclusive lock on `active-run` while it drives the named run.
-- The run catalog reads local SQLite state version 1. Hosted worker state is temporary and does not appear in the local catalog.
+- Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](../concepts/pipelines-steps-runs.md#upgrade-a-workspace). An older Forge refuses version 2. Hosted worker state is temporary and does not appear in the local catalog.
 - `LocalExecutor` `concurrency` must be an exact integer from `1` through `64`.
 
 ## Artifact and codec size limits
@@ -92,10 +92,12 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 
 ## Cancellation, Ctrl-C, and replay limits
 
-- Forge has no `cancel` command or public `Pipeline.cancel()` method.
+- `forge cancel` works on local runs only. Forge has no public `Pipeline.cancel()` method.
+- Forge looks for requests of other runs between steps, so a long step delays them.
 - Step code that calls `current_task_context().check_cancelled()` stops at those checks when a cancellation is recorded.
 - A cancelled local `forge run` exits `3` and reports `"status": "cancelled"` on stdout.
 - Ctrl-C interrupts a local `forge run`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The run and its unfinished steps then show as `interrupted` in the run catalog. Python callers of `Pipeline.run()` receive `KeyboardInterrupt`.
 - In parallel local runs, Forge stops scheduling steps, signals active steps through `current_task_context().check_cancelled()`, and waits for its worker threads to exit. A step that blocks or ignores the interruption can delay exit. Forge cannot forcibly stop in-process Python threads. Steps that start subprocesses must stop and reap them as part of their own cleanup.
-- A run also shows as `interrupted` when its controller was killed. Runs registered by older Forge versions show the saved status.
+- A run also shows as `interrupted` when its controller was killed. In a workspace that is not converted yet, runs from Forge versions without `active-run` show the saved status.
+- Forge reads and hashes every result that a run already has when you resume it or attach to it again. The time grows with the size of the saved files.
 - On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.

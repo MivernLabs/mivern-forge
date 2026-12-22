@@ -28,12 +28,15 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | --- | --- |
 | `runs(limit=50, before=None, pipeline=None, status=None)` | A tuple of `RunSummary` records in reverse registration order. Pass the last run ID from a page as `before`. The optional filters match the pipeline name and displayed status. |
 | `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, [what the run was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run) as `details`, and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
-| `reusable(result_key)` | A `ResultRecord` for the cache entry the runner would try, or `None` when the cache has no entry. `outputs` maps output names to saved `ArtifactRef` records. |
+| `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 
 The record models are frozen and importable from `mivern_forge.workspace`.
 Fields that the workspace did not record are `None`. For example, a run
 registered by an older Forge has no pipeline name, source paths or details.
+The reader opens state versions 1 and 2 and never converts a workspace. Fields
+that only version 2 has, such as `created_at` and `result_id`, are `None` in
+version 1.
 Each call reads its records in a SQLite snapshot. The reader uses the workspace
 lock to roll back an unfinished SQLite transaction when a crash leaves a hot
 journal. This recovery needs write access.

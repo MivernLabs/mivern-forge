@@ -4,10 +4,10 @@ Forge separates cross-run artifact sharing (`cache`) from retry permission (`rep
 
 ## Shared caching with `cache`
 
-The `cache` setting controls whether a step reads from and writes to the workspace's shared cache across different run IDs:
+The shared cache is the set of saved results in a workspace that other runs may take. The `cache` setting controls whether a step takes results from other run IDs and offers its own:
 
-- `cache="reuse"` looks up verified outputs by `task_key` across runs in the same workspace and publishes new verified outputs into the shared cache.
-- `cache="never"` skips shared cache lookup and publication. Forge still reuses an already verified output that the current `run_id` owns under either policy.
+- `cache="reuse"` looks up verified outputs by `task_key` across runs in the same workspace, newest first, and offers new verified outputs to other runs.
+- `cache="never"` does neither. Forge still reuses an already verified output that the current `run_id` owns under either policy.
 - `cache=None` (the default on `Step`) inherits the operation's default policy.
 
 Default `cache` policies by operation type:
@@ -20,7 +20,11 @@ Default `cache` policies by operation type:
 | `SentenceTransformersAdapter` methods | `never` |
 | Generated dataset describe and validate steps | `reuse` |
 
-If a cached artifact on disk fails verification, Forge invalidates that shared cache entry and runs a fresh attempt when replay rules allow it.
+If the files of a saved result changed or are missing, Forge marks that result as invalid for every run that uses it. `forge status` then shows those steps and their finished runs as `invalid`. Forge tries the next saved result with the same key and runs a fresh attempt if there is none.
+
+Forge does not mark a result when it cannot tell what happened to its files. Examples are a file that it has no permission to read, or a store outside the workspace whose folder is gone, such as an unmounted disk. Other runs skip such a result until its files are back.
+
+A plan can have a `cache="reuse"` step and a `cache="never"` step with the same registered operation and parameters. The `cache="reuse"` step then does not take results of other runs, because both steps can share one result inside the run.
 
 ## Replay safety with `replay_safe`
 
@@ -54,6 +58,7 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 - If the workspace has no `control.sqlite` state file at all, Forge raises `Cannot resume a run without existing local state`.
 - If the workspace exists and has `control.sqlite`, but has no run with that ID, Forge raises `Unknown pipeline run: <id>`.
 - If the plan changed under that `run_id`, Forge raises `Run ID already belongs to a different semantic plan; use a new run ID`.
+- Forge checks the digests of every result that the run already has, before it runs any step.
 - For each step that already had an owned attempt, Forge first checks whether that attempt's recorded outputs exist and pass verification.
 - If no verified output exists and `replay_safe` is `False`, Forge stops before checking the shared cache and raises:
 
@@ -75,14 +80,17 @@ Reattaching to a `succeeded` local run does not require `resume=True` or `--resu
 
 ## Cancellation and current limits
 
-Forge has no public API to request local cancellation. There is no `forge cancel` CLI command, no special `SIGINT` cancellation handler in the CLI, and no public `Pipeline.cancel()` method.
+`forge cancel RUN` requests a cancellation and waits until the run has ended. Ctrl-C ends the wait and keeps the request. There is no public `Pipeline.cancel()` method.
 
-When a cancellation is recorded, local cancellation is cooperative:
+The process that holds the workspace acts on the requests of every run in it. If no process holds the workspace, `forge cancel` acts on the request itself, for example to end an interrupted run. If every step already has a result, the request came too late and the run becomes `succeeded`. A request on a finished run does nothing.
+
+Local cancellation is cooperative:
 
 - Forge checks for cancellation at step boundaries, and step code that calls `current_task_context().check_cancelled()` stops at those checks.
 - `SentenceTransformersAdapter` checks for cancellation around dataset scans, model staging, and the optimizer call, without forcibly interrupting an in-progress optimizer step.
 - When a local run observes cancellation, it records status `cancelled` and returns any earlier verified step outputs.
-- On the command line, a cancelled local run exits with code `0` and prints JSON with `"status": "cancelled"`. Callers must inspect `status` rather than relying on the exit code alone.
+- On the command line, a cancelled local run exits with code `3` and prints JSON with `"status": "cancelled"`.
+- A request for another run waits until the running step ends, because Forge looks for requests between steps.
 
 ## Hosted Modal reattach and recovery
 

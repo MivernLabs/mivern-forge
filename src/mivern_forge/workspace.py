@@ -18,9 +18,12 @@ from mivern_forge.pipeline.state import (
     active_run_id,
     cached_outputs,
     controller_lock,
+    reusable_rows,
+    state_version,
 )
 
 _T = TypeVar("_T")
+_JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _SOURCE = TypeAdapter(dict[str, str])
 _OUTPUTS = TypeAdapter(dict[str, ArtifactRef])
@@ -115,18 +118,31 @@ def _has_details(db: sqlite3.Connection) -> bool:
     )
 
 
-def _run_projection(has_details: bool) -> str:
+def _run_projection(version: int, has_details: bool) -> str:
     details = (
         "run_details"
         if has_details
         else "(SELECT NULL AS run_id, NULL AS pipeline, NULL AS source_json, NULL AS details_json)"
     )
+    if version == 1:
+        # Without details the run came from an older Forge, which can still drive it.
+        columns = "NULL AS created_at, NULL AS identity_version"
+        driven_by_marker = "details.run_id IS NOT NULL"
+        invalid = "0"
+    else:
+        columns = "created_at, identity_version"
+        driven_by_marker = "1"
+        invalid = """
+            status = 'succeeded' AND EXISTS (
+                SELECT 1 FROM tasks JOIN results USING (result_id)
+                WHERE tasks.run_id = runs.run_id AND invalid_at IS NOT NULL)
+        """
     return f"""
         SELECT runs.rowid AS position, runs.run_id, plan_key, plan_json, cancel_requested,
-               updated_at, pipeline, source_json, details_json,
-               CASE WHEN details.run_id IS NOT NULL AND runs.run_id IS NOT ?
-                         AND status IN ('running', 'cancelling')
-                    THEN 'interrupted' ELSE status END AS status
+               updated_at, {columns}, pipeline, source_json, details_json,
+               CASE WHEN {driven_by_marker} AND runs.run_id IS NOT ?
+                         AND status IN ('running', 'cancelling') THEN 'interrupted'
+                    WHEN {invalid} THEN 'invalid' ELSE status END AS status
         FROM runs LEFT JOIN {details} AS details USING (run_id)
     """
 
@@ -139,19 +155,54 @@ def _run_summary(row: sqlite3.Row) -> RunSummary:
         status=row["status"],
         cancel_requested=bool(row["cancel_requested"]),
         updated_at=row["updated_at"],
+        created_at=row["created_at"],
+        identity_version=row["identity_version"],
+    )
+
+
+def _json(row: sqlite3.Row, column: str) -> JsonValue:
+    return None if row[column] is None else _JSON.validate_json(row[column])
+
+
+def _result(row: sqlite3.Row) -> ResultRecord:
+    columns = dict(row)
+    return ResultRecord.model_validate(
+        {name: columns[name] for name in ResultRecord.model_fields if name in columns}
+        | {"outputs": _json(row, "outputs_json"), "receipt": _json(row, "receipt_json")}
+    )
+
+
+def _attempt(row: sqlite3.Row) -> AttemptRecord:
+    # Version 2 keeps the structured fields as JSON, in columns with this ending.
+    return AttemptRecord.model_validate(
+        {
+            name.removesuffix("_json"): _json(row, name) if name.endswith("_json") else row[name]
+            for name in row.keys()
+        }
     )
 
 
 def _steps(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> dict[str, StepRecord]:
     attempts: dict[str, list[AttemptRecord]] = defaultdict(list)
     for row in db.execute("SELECT * FROM attempts WHERE run_id=? ORDER BY rowid", (run_id,)):
-        attempts[row["step"]].append(AttemptRecord.model_validate(dict(row)))
+        attempts[row["step"]].append(_attempt(row))
+
+    version = state_version(db)
+    results = {}
+    if version != 1:
+        for row in db.execute(
+            "SELECT * FROM results WHERE result_id IN (SELECT result_id FROM tasks WHERE run_id=?)",
+            (run_id,),
+        ):
+            results[row["result_id"]] = _result(row)
 
     steps = {}
     for row in db.execute("SELECT * FROM tasks WHERE run_id=? ORDER BY name", (run_id,)):
         name, status = row["name"], row["status"]
         result = None
-        if row["outputs_json"] is not None:
+        if version != 1:
+            result = results.get(row["result_id"])
+        elif row["outputs_json"] is not None:
             result = ResultRecord(
                 task_key=row["task_key"],
                 outputs=_OUTPUTS.validate_json(row["outputs_json"]),
@@ -159,7 +210,9 @@ def _steps(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> dict[st
                 step=name,
                 attempt_id=row["attempt_id"],
             )
-        if interrupted and status in {"running", "cancelling"}:
+        if result is not None and result.invalid_at is not None:
+            status = "invalid"
+        elif interrupted and status in {"running", "cancelling"}:
             status = "interrupted"
         steps[name] = StepRecord(
             name=name,
@@ -173,7 +226,7 @@ def _steps(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> dict[st
 
 
 class Workspace:
-    """Read version 1 control state from an existing local workspace."""
+    """Read the saved runs of an existing local workspace, in state version 1 or 2."""
 
     def __init__(self, path: str | Path) -> None:
         self._state = StateStore(path)
@@ -203,11 +256,8 @@ class Workspace:
         if not all(os.access(p, os.W_OK) for p in (self._state.workspace, self._state.path)):
             raise ValueError("Workspace journal recovery needs write access")
         try:
-            with (
-                controller_lock(self._state.workspace),
-                self._state.connection(write=True) as db,
-            ):
-                db.execute("SELECT 1 FROM runs LIMIT 1").fetchone()
+            with controller_lock(self._state.workspace):
+                self._state.recover_journal()
         except ControllerBusy:
             # A controller can finish recovery before the read-only retry.
             return
@@ -216,7 +266,7 @@ class Workspace:
         def read(db: sqlite3.Connection, *, recheck: bool) -> tuple[_T, bool]:
             has_details = _has_details(db)
             active = active_run_id(self._state.workspace) if has_details else None
-            result = query(db, _run_projection(has_details), active)
+            result = query(db, _run_projection(state_version(db), has_details), active)
             # Another run's row can be old. Its controller may have finished in between.
             stale = (
                 recheck
@@ -258,7 +308,8 @@ class Workspace:
             rows = db.execute(
                 f"""
                 WITH catalog AS ({projection})
-                SELECT run_id, pipeline, plan_key, status, cancel_requested, updated_at
+                SELECT run_id, pipeline, plan_key, status, cancel_requested, updated_at,
+                       created_at, identity_version
                 FROM catalog WHERE (? IS NULL OR position < ?)
                    AND (? IS NULL OR pipeline = ?) AND (? IS NULL OR status = ?)
                 ORDER BY position DESC LIMIT ?
@@ -292,9 +343,12 @@ class Workspace:
         return self._read_runs(query)
 
     def reusable(self, result_key: str) -> ResultRecord | None:
-        """Read the same cache entry the runner would try to reuse before verifying files."""
+        """Read the result that a new run would try to reuse, before it verifies the files."""
 
         def query(db: sqlite3.Connection) -> ResultRecord | None:
+            if state_version(db) != 1:
+                row = next(reusable_rows(db, result_key), None)
+                return None if row is None else _result(row)
             outputs = cached_outputs(db, result_key)
             if outputs is None:
                 return None

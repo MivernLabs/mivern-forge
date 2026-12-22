@@ -614,14 +614,20 @@ class Pipeline:
             )
 
         runner = LocalRunner(workspace, registry, concurrency=concurrency, describe=describe)
-        completed: dict[str, StepResult] = {}
-
-        def observe(event: StepCompletion) -> None:
-            completed[event.step] = StepResult(
-                {port: ArtifactValue(ref, runner.store) for port, ref in event.outputs.items()}
-            )
+        completed: list[StepCompletion] = []
 
         status = runner.run_spec(
-            spec, base_dir=self.base_dir, run_id=run_id, resume=resume, on_step_completed=observe
+            spec,
+            base_dir=self.base_dir,
+            run_id=run_id,
+            resume=resume,
+            on_step_completed=completed.append,
         )
-        return PipelineResult(status["run_id"], status["plan_key"], status["status"], completed)
+        outputs = {}
+        for step in completed:
+            # A reused result can be in another store than the one this run writes to.
+            store = runner.output_store(status["run_id"], step.step)
+            outputs[step.step] = StepResult(
+                {port: ArtifactValue(ref, store) for port, ref in step.outputs.items()}
+            )
+        return PipelineResult(status["run_id"], status["plan_key"], status["status"], outputs)

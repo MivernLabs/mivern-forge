@@ -1,32 +1,35 @@
 # State and receipt format
 
-This page is a proposed specification. Nothing in it is built yet, except where a statement is
-labelled Done. It defines what Forge saves about runs, what a worker writes when it finishes, and
-the calls that read saved runs. It fills in the formats that the
+This page is a specification of what Forge saves about runs, what a worker writes when it finishes,
+and the calls that read saved runs. It fills in the formats that the
 [execution guarantees](guarantees.md) and the [compute contract](compute-contract.md) rely on. The
 labels and terms are explained in
 [How to read this page](guarantees.md#how-to-read-this-page) and [Terms](guarantees.md#terms).
 
+State version 2, its migration, the rules for writers and the read interface are Done for steps that
+run in the Forge process. `test_forge_state.py` covers them. Receipts, outcomes, start markers,
+`forge retry` and every rule for remote jobs are not built yet.
+
 The two rules behind the page are Planned by Q6 in
 [issue #9](https://github.com/MivernLabs/mivern-forge/issues/9). State is the workspace's SQLite
-file, written by Forge only. Existing workspaces migrate once and stay readable. Every table,
-field, file and call below is Proposed.
+file, written by Forge only. Existing workspaces migrate once and stay readable. What is not
+built yet is Proposed.
 
 ## The parts
 
 | Part | What it is | Written by | Built in |
 | --- | --- | --- | --- |
-| State | `control.sqlite` in the workspace. | Forge, while it holds the workspace lock. | Version 1 is Done. Version 2 in phase 2. |
+| State | `control.sqlite` in the workspace. | Forge, while it holds the workspace lock. | Version 1 is Done. Version 2 is Done ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)). |
 | Attempt files | Outputs, receipt, outcome, checkpoints and log of one attempt. | The wrapper. | Phase 3a. |
-| Read interface | Python calls that return saved runs. The run catalog uses them. | Nobody. It only reads. | Phase 1. |
+| Read interface | Python calls that return saved runs. The run catalog uses them. | Nobody. It only reads. | Done ([workspace.py](../../src/mivern_forge/workspace.py)). |
 
 Three version numbers stay separate, so that each can change alone.
 
 | Number | Where | Now | Next |
 | --- | --- | --- | --- |
-| State version | SQLite `user_version` | 1 ([state.py, line 87](../../src/mivern_forge/pipeline/state.py#L87)) | 2 |
+| State version | SQLite `user_version` | 2 ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)) | None planned |
 | Record version | `api_version` in each worker record | None | `mivern.receipt/v1`, `mivern.outcome/v1`, `mivern.start/v1` |
-| Identity version | `identity_version` on each run | Not recorded | 1 for existing runs. The identity version 2 item defines the next one. |
+| Identity version | `identity_version` on each run | 1 | The identity version 2 item defines the next one. |
 
 ## State version 1
 
@@ -152,6 +155,11 @@ use a store outside the workspace today
 ([runner.py, lines 37 to 54](../../src/mivern_forge/pipeline/runner.py#L37-L54)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
+
+If the folder of a store is gone, its disk may only be unmounted, so a file that is missing there is
+only a miss. Forge writes no `missing` mark for the result. It marks one row in one case: the run
+that holds the row is about to run the step again, and the row has to make room for the new result.
+A file that Forge has no permission to read is not marked either.
 
 Version 1 did not save which store it used. Location 1 of a migrated workspace therefore means the
 store that the runner was opened with, as today. A file that is missing there is only a miss, and

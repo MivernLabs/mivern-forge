@@ -23,7 +23,7 @@ You can use Forge to build workflows with these features:
 Forge has these limits today:
 
 - Local execution supports macOS and Linux only. Forge does not support native Windows.
-- The CLI has no `cancel` or `--version` command, and Python has no public `Pipeline.cancel()` method.
+- The CLI has no `--version` command, and Python has no public `Pipeline.cancel()` method.
 - Default local `Pipeline.run()` does not expose checkpoint saving or automatic checkpoint recovery. `SentenceTransformersAdapter` disables training checkpoints.
 - `SentenceTransformersAdapter` trains from an existing local model directory only. It does not download models or upload to Hugging Face Hub.
 - Built-in Modal execution runs one serial CPU graph on one worker, rejects GPU or per-step placement, and rejects `--resume`.

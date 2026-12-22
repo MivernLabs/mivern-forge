@@ -338,12 +338,12 @@ machine and in an image.
 
 | Part | Content |
 | --- | --- |
-| Promise | Within one plan, steps that the planner can prove identical dispatch once, and their consumers read the same result. Forge takes no lease. |
+| Promise | Within one run, steps with the same result key dispatch once, and their consumers read the same result. Forge takes no lease. |
 | Decision | Q5. |
-| Mechanism | The planner groups two registered-operation steps only when their operation, semantic parameters, inputs, `needs`, cache policy, replay policy and compute request are all equal. Equal `needs` means that a group cannot create a cycle. At run time the scheduler keeps one running owner per run and result key. A step that turns out equal waits for that owner and takes its result. |
+| Mechanism | At run time the scheduler keeps one running owner per run and result key. A step that turns out equal waits for that owner and takes its result. The plan keeps both steps. |
 | Covers | Duplicate registered-operation steps inside a run. |
 | Does not cover | Callable steps, because their operation names come from unique step names ([authoring.py, line 270](../../src/mivern_forge/pipeline/authoring.py#L270)). Duplicate cost across two workspaces. |
-| Test | `test_g5_duplicate_steps_submit_once`. Phase 2, local workspace. Two equal steps must execute once. Two steps with equal keys and different `needs` must stay separate in the plan. If both are ready at once, one must run and the other must take its result. |
+| Test | `test_g5_duplicate_steps_submit_once`. Phase 2, local workspace. Two equal steps must execute once. That must also hold for two steps with different `needs`, and for two that are ready at once. |
 
 ### G6. Job IDs are saved before Forge waits
 
