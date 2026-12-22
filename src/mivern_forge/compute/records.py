@@ -15,6 +15,7 @@ from pydantic import (
     AliasChoices,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     FiniteFloat,
@@ -34,6 +35,17 @@ from mivern_forge.pipeline.artifacts import (
 )
 
 PositiveSeconds = Annotated[FiniteFloat, Field(gt=0)]
+
+
+def _duration_in_seconds(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([smhd])", value)
+    if match is None:
+        raise ValueError("Use a duration such as 30m or 4h")
+    return float(match[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
+
+
 RecordState = Literal["read", "not-written", "unknown"]
 OutcomeClass = Literal[
     "infrastructure-failure",
@@ -44,6 +56,7 @@ OutcomeClass = Literal[
     "input-corrupt",
 ]
 RetryClass = OutcomeClass | Literal["receipt-invalid", "unknown"]
+Duration = Annotated[PositiveSeconds, BeforeValidator(_duration_in_seconds)]
 PathPart = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")]
 
 
@@ -81,24 +94,41 @@ class ComputeRequest(ComputeRecord):
     image: str | None = None
     preemptible: bool | None = None
     placement: Placement | None = None
-    max_queue_time: PositiveSeconds | None = None
-    max_duration: PositiveSeconds | None = None
+    max_queue_time: Duration | None = None
+    max_duration: Duration | None = None
     inputs: dict[str, ArtifactRef] = Field(default_factory=dict)
     resume_checkpoint: CheckpointRef | None = None
-
-    @field_validator("max_queue_time", "max_duration", mode="before")
-    @classmethod
-    def duration_in_seconds(cls, value: object) -> object:
-        if not isinstance(value, str):
-            return value
-        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([smhd])", value)
-        if match is None:
-            raise ValueError("Use a duration such as 30m or 4h")
-        return float(match[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
 
     @property
     def world_size(self) -> int:
         return self.nodes * max(1, self.gpus_per_node)
+
+
+class Compute(BaseModel):
+    """What a step needs from the machine that runs it.
+
+    ``cpu`` is in cores, ``memory`` in MiB and ``local_disk`` in GiB, and each is a lower limit.
+    ``max_duration`` is in seconds or a text such as ``4h``.
+    """
+
+    model_config = ConfigDict(frozen=True, strict=True, extra="forbid", allow_inf_nan=False)
+
+    gpus: int = Field(default=0, ge=0)
+    device_type: str | None = Field(default=None, min_length=1)
+    precision: str | None = Field(default=None, min_length=1)
+    cpu: float | None = Field(default=None, gt=0)
+    memory: int | None = Field(default=None, gt=0)
+    local_disk: int | None = Field(default=None, gt=0)
+    max_duration: float | str | None = None
+
+    @field_validator("max_duration")
+    @classmethod
+    def duration_can_be_read(cls, value: float | str | None) -> float | str | None:
+        ComputeRequest.model_validate({"max_duration": value})
+        return value
+
+    def request(self) -> ComputeRequest:
+        return ComputeRequest(gpus_per_node=self.gpus, **self.model_dump(exclude={"gpus"}))
 
 
 class Device(ComputeRecord):
@@ -137,6 +167,8 @@ class Receipt(AttemptRecord):
     code_sha256: str = Field(pattern=SHA256)
     image: str | None = None
     resumed_from: CheckpointRef | None = None
+    # Files of the user that the step loaded and that its code digest does not cover.
+    untraced_files: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
 class Outcome(AttemptRecord):
@@ -153,6 +185,14 @@ class Outcome(AttemptRecord):
         if self.outcome_class == "input-corrupt" and not self.input:
             raise ValueError("An input-corrupt outcome must name its input")
         return self
+
+
+class StepReport(ComputeRecord):
+    """What the step process tells the wrapper. ``input`` names an input that failed its check."""
+
+    message: str = ""
+    input: str | None = None
+    untraced_files: tuple[str, ...] = ()
 
 
 class StartMarker(ComputeRecord):

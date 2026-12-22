@@ -248,3 +248,12 @@ class GPUAllocator:
             if execution_key in reservations:
                 del reservations[execution_key]
                 write_atomic(self._file, canonical_bytes(reservations))
+
+    def release_all_except(self, execution_keys: set[str]) -> None:
+        """Drop what a stopped Forge process left. The caller holds the workspace lock."""
+        if not self._file.exists():
+            return
+        with self._reservations() as reservations:
+            kept = {key: uuids for key, uuids in reservations.items() if key in execution_keys}
+            if kept != reservations:
+                write_atomic(self._file, canonical_bytes(kept))

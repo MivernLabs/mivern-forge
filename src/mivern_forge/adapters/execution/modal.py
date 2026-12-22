@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from mivern_forge.adapters.execution.base import ExecutionAdapter
+from mivern_forge.adapters.execution.base import ExecutionAdapter, single_worker_document
 from mivern_forge.execution.authored import (
     AuthoredDocument,
     AuthoredInvocation,
@@ -210,7 +210,7 @@ class ModalExecutor(ExecutionAdapter):
         self.run_id = run_id
 
     def _document(self, pipeline: Pipeline, run_id: str | None = None) -> AuthoredDocument:
-        declaration = pipeline.to_document()
+        declaration = single_worker_document(pipeline)
         if self.run_id is not None and run_id is not None and self.run_id != run_id:
             raise ValueError("Modal executor already binds a different logical run_id")
         selected = run_id or self.run_id

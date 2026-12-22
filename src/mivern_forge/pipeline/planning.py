@@ -8,11 +8,23 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, PrivateAttr, field_validator
+from pydantic import Field, JsonValue, PrivateAttr, field_validator
 
+from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
+from mivern_forge.compute.records import ComputeRequest
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
+from mivern_forge.pipeline.identity_keys import compute_identity
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
 from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
+
+
+@dataclass(frozen=True)
+class ComputeSource:
+    """The compute request of a step, and the document from which a new process builds the step."""
+
+    request: ComputeRequest
+    document: Mapping[str, JsonValue]
 
 
 class StepSpec(Record):
@@ -30,6 +42,7 @@ class PipelineSpec(Record):
     name: str = Field(min_length=1)
     steps: dict[str, StepSpec] = Field(min_length=1)
     _source: Mapping[str, str] | None = PrivateAttr(default=None)
+    _compute: Mapping[str, ComputeSource] = PrivateAttr(default_factory=dict)
 
     @field_validator("steps")
     @classmethod
@@ -67,6 +80,16 @@ def steps_without_reuse(steps: Mapping[str, Any]) -> dict[str, NoReuse]:
 
 
 @dataclass(frozen=True)
+class PlannedCompute:
+    """A request that this machine can meet, with the device type that the machine has."""
+
+    request: ComputeRequest
+    check: RequestCheck
+    document: Mapping[str, JsonValue]
+    base_dir: Path
+
+
+@dataclass(frozen=True)
 class PlannedStep:
     name: str
     spec: StepSpec
@@ -75,6 +98,16 @@ class PlannedStep:
     dependencies: tuple[str, ...]
     # Why the step does not look for saved results of other runs. Empty if it does.
     no_reuse: NoReuse | None = None
+    # Without a compute request the step runs in the process that runs Forge.
+    compute: PlannedCompute | None = None
+
+    def task_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
+        return semantic_task_key(
+            OperationIdentity.from_operation(self.operation),
+            self.parameters.semantic,
+            inputs,
+            None if self.compute is None else compute_identity(self.compute.request),
+        )
 
     @property
     def cache(self) -> Literal["reuse", "never"]:
@@ -134,6 +167,34 @@ def compile_pipeline(
     return compile_pipeline_spec(spec, path.parent, registry, store)
 
 
+def _plan_compute(
+    sources: Mapping[str, ComputeSource], base_dir: Path, store: FileArtifactStore | None
+) -> dict[str, PlannedCompute]:
+    """Compare each request with this machine, and name every part that it cannot meet."""
+    if not sources:
+        return {}
+    folder = base_dir if store is None else store.root
+    while not folder.exists():
+        folder = folder.parent
+    machine = probe_machine(folder)
+    planned: dict[str, PlannedCompute] = {}
+    problems: list[str] = []
+    for name, source in sources.items():
+        check = check_request(source.request, folder, probe=lambda _: machine)
+        if check.request is None:
+            problems.extend(
+                f"  {name}  {'gpus' if field == 'gpus_per_node' else field}: {reason}"
+                for field, reason in check.reasons
+            )
+        else:
+            planned[name] = PlannedCompute(check.request, check, source.document, base_dir)
+    if problems:
+        raise ValueError(
+            "This machine cannot meet the compute request of each step:\n" + "\n".join(problems)
+        )
+    return planned
+
+
 def compile_pipeline_spec(
     spec: PipelineSpec,
     base_dir: str | Path,
@@ -141,6 +202,7 @@ def compile_pipeline_spec(
     store: FileArtifactStore | None = None,
 ) -> CompiledPlan:
     """Compile an in-memory specification, resolving parameters against its declaring base."""
+    sources = spec._compute
     spec = PipelineSpec.model_validate(spec.model_dump(mode="python"))
     base_dir = Path(base_dir).resolve()
     operations = {name: registry.require(step.operation) for name, step in spec.steps.items()}
@@ -182,13 +244,16 @@ def compile_pipeline_spec(
         ordered.extend(ready)
         remaining = {name: needs for name, needs in remaining.items() if name not in ready}
 
+    planned_compute = _plan_compute(sources, base_dir, store)
     steps: list[PlannedStep] = []
     snapshots: dict[str, dict[str, Any]] = {}
     for name in ordered:
         step, operation = spec.steps[name], operations[name]
         raw = operation.parameters.model_validate(step.params)
         bound = operation.bind(raw, base_dir)
-        steps.append(PlannedStep(name, step, operation, bound, tuple(sorted(dependencies[name]))))
+        compute = planned_compute.get(name)
+        needs = tuple(sorted(dependencies[name]))
+        steps.append(PlannedStep(name, step, operation, bound, needs, compute=compute))
         snapshots[name] = {
             "operation": operation.identity(),
             "params": bound.semantic,
@@ -199,7 +264,9 @@ def compile_pipeline_spec(
             "needs": sorted(dependencies[name]),
             "cache": step.cache or operation.default_cache,
         }
-        if operation.trace is not None:
+        if compute is not None:
+            snapshots[name]["compute"] = compute_identity(compute.request)
+        if operation.trace is not None or compute is not None:
             snapshots[name]["replay_safe"] = operation.replay_safe
     no_reuse = steps_without_reuse(snapshots)
     no_reuse.update({step.name: "code_uncertain" for step in steps if step.problems})

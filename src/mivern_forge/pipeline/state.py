@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,6 +24,9 @@ from mivern_forge.pipeline.state_schema import (
 
 # The identity scheme that makes the plan key and the result keys of a new run.
 IDENTITY_VERSION = 2
+
+# The adapter of an attempt that ran in the Forge process itself.
+IN_PROCESS = "in-process"
 
 FINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
@@ -160,8 +163,23 @@ def _version_1_result(outputs: str) -> SavedResult:
 @dataclass(frozen=True)
 class SavedAttempt:
     attempt_id: str
+    step: str
+    in_process: bool
     identity: str | None
     has_result: bool
+
+
+@dataclass(frozen=True)
+class OpenAttempt:
+    """An attempt in its own processes that no Forge process has ended yet."""
+
+    attempt_id: str
+    run_id: str
+    step: str
+    identity: str | None
+    # The process group, if Forge saved one. Without it no step code ran.
+    group: int | None
+    error: str | None
 
 
 @dataclass(frozen=True)
@@ -553,7 +571,7 @@ class StateStore:
                 {"run": run_id, "step": step, "key": task_key},
             ).fetchall()
             attempts = db.execute(
-                "SELECT attempt_id, identity_json, EXISTS (SELECT 1 FROM results "
+                "SELECT attempt_id, step, adapter, identity_json, EXISTS (SELECT 1 FROM results "
                 "WHERE results.attempt_id = attempts.attempt_id) AS has_result "
                 "FROM attempts JOIN locations USING (location_id) WHERE attempts.task_key=? "
                 "AND attempt_id IN (SELECT attempt_id FROM tasks WHERE run_id=?) "
@@ -563,7 +581,13 @@ class StateStore:
         return OwnWork(
             results=[_saved_result(row) for row in results if row["invalid_at"] is None],
             attempts=[
-                SavedAttempt(row["attempt_id"], row["identity_json"], bool(row["has_result"]))
+                SavedAttempt(
+                    row["attempt_id"],
+                    row["step"],
+                    row["adapter"] == IN_PROCESS,
+                    row["identity_json"],
+                    bool(row["has_result"]),
+                )
                 for row in attempts
             ],
             started=bool(results or attempts),
@@ -578,6 +602,8 @@ class StateStore:
         *,
         inputs: Mapping[str, SavedInput],
         store_identity: str,
+        adapter: str = IN_PROCESS,
+        request: Mapping[str, JsonValue] | None = None,
     ) -> None:
         with self.connection(write=True) as db:
             db.execute(
@@ -599,10 +625,10 @@ class StateStore:
             started_at = now()
             db.execute(
                 "INSERT INTO attempts (attempt_id,run_id,step,task_key,status,created_at,"
-                "updated_at,cause,inputs_json,adapter,location_id) "
+                "updated_at,cause,inputs_json,adapter,location_id,request_json) "
                 "VALUES (:attempt,:run,:step,:key,'running',:now,:now,"
                 "CASE WHEN EXISTS (SELECT 1 FROM attempts WHERE run_id=:run AND step=:step) "
-                "THEN 'resume' ELSE 'first' END,:inputs,'in-process',:location)",
+                "THEN 'resume' ELSE 'first' END,:inputs,:adapter,:location,:request)",
                 {
                     "attempt": attempt_id,
                     "run": run_id,
@@ -611,6 +637,8 @@ class StateStore:
                     "now": started_at,
                     "inputs": json.dumps(saved_inputs, sort_keys=True),
                     "location": location_id,
+                    "adapter": adapter,
+                    "request": None if request is None else json.dumps(request, sort_keys=True),
                 },
             )
             db.execute(
@@ -630,6 +658,7 @@ class StateStore:
         reusable: bool,
         event: tuple[str, str],
         replaced: Mapping[int, str],
+        receipt: Mapping[str, JsonValue] | None = None,
     ) -> dict[str, Any]:
         """Accept what an attempt made, or return the result that the run already has.
 
@@ -650,7 +679,8 @@ class StateStore:
             else:
                 result_id = db.execute(
                     "INSERT INTO results (run_id,step,task_key,attempt_id,location_id,"
-                    "outputs_json,reusable,accepted_at) VALUES (?,?,?,?,?,?,?,?)",
+                    "outputs_json,reusable,accepted_at,receipt_json) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         run_id,
                         attempt["step"],
@@ -660,6 +690,7 @@ class StateStore:
                         json.dumps(outputs, sort_keys=True),
                         reusable,
                         now(),
+                        None if receipt is None else json.dumps(receipt, sort_keys=True),
                     ),
                 ).lastrowid
             _succeed_attempt(db, attempt_id)
@@ -723,17 +754,86 @@ class StateStore:
             )
             _add_event(db, run_id, step, "invalidated", detail)
 
+    def save_process(self, attempt_id: str, entries: Sequence[Mapping[str, JsonValue]]) -> None:
+        """Save what a later Forge process needs to find the attempt. It never changes."""
+        with self.connection(write=True) as db:
+            db.execute(
+                "UPDATE attempts SET provider_ids_json=? "
+                "WHERE attempt_id=? AND provider_ids_json IS NULL",
+                (json.dumps(entries, sort_keys=True), attempt_id),
+            )
+
+    def save_cancel_reason(self, attempt_id: str, reason: str) -> None:
+        with self.connection(write=True) as db:
+            db.execute(
+                "UPDATE attempts SET cancel_reason=? WHERE attempt_id=?", (reason, attempt_id)
+            )
+
+    def open_attempts(self, adapter: str) -> list[OpenAttempt]:
+        """List the attempts of an adapter that have no known end, in every run."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT attempt_id, run_id, step, identity_json, provider_ids_json, error "
+                "FROM attempts "
+                "JOIN locations USING (location_id) WHERE adapter=? "
+                "AND status IN ('running','unknown') ORDER BY attempts.rowid",
+                (adapter,),
+            ).fetchall()
+        attempts = []
+        for row in rows:
+            entries = json.loads(row["provider_ids_json"] or "[]")
+            group = next((item["id"] for item in entries if item["kind"] == "process-group"), None)
+            attempts.append(
+                OpenAttempt(
+                    row["attempt_id"],
+                    row["run_id"],
+                    row["step"],
+                    row["identity_json"],
+                    group,
+                    row["error"],
+                )
+            )
+        return attempts
+
+    def mark_unknown(self, run_id: str, step: str, attempt_id: str, problem: str) -> None:
+        """Keep an attempt open, because Forge cannot tell whether its processes have ended."""
+        with self.connection(write=True) as db:
+            changed = db.execute(
+                "UPDATE attempts SET status='unknown',error=?,updated_at=? "
+                "WHERE attempt_id=? AND (status!='unknown' OR error IS NOT ?)",
+                (problem, now(), attempt_id, problem),
+            )
+            if changed.rowcount:
+                _add_event(db, run_id, step, "unknown", problem, attempt_id)
+
     def fail_attempt(
-        self, run_id: str, step: str, attempt_id: str, error: str, *, cancelled: bool = False
+        self,
+        run_id: str,
+        step: str,
+        attempt_id: str,
+        error: str,
+        *,
+        cancelled: bool = False,
+        outcome_class: str | None = None,
+        outcome: Mapping[str, JsonValue] | None = None,
     ) -> None:
         """End an attempt without a result. It changes nothing if its result was accepted."""
         status = "cancelled" if cancelled else "failed"
         with self.connection(write=True) as db:
             ended_at = now()
             ended = db.execute(
-                "UPDATE attempts SET status=?,error=?,updated_at=?,ended_at=? "
-                "WHERE attempt_id=? AND status='running'",
-                (status, error, ended_at, ended_at, attempt_id),
+                "UPDATE attempts SET status=?,error=?,updated_at=?,ended_at=?,"
+                "outcome_class=?,outcome_json=? "
+                "WHERE attempt_id=? AND status IN ('running','unknown')",
+                (
+                    status,
+                    error,
+                    ended_at,
+                    ended_at,
+                    outcome_class,
+                    None if outcome is None else json.dumps(outcome, sort_keys=True),
+                    attempt_id,
+                ),
             )
             if ended.rowcount and not cancelled:
                 # The run can end for another reason, and its last event then has another text.

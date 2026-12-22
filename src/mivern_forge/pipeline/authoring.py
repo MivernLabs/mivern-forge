@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import inspect
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_type_hints
@@ -13,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_type_hints
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
 from mivern_forge.adapters.base import Adapter, CallBinding, task_context
+from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline import values
 from mivern_forge.pipeline.artifacts import (
@@ -36,6 +39,7 @@ from mivern_forge.pipeline.operations import (
 )
 from mivern_forge.pipeline.planning import (
     CompiledPlan,
+    ComputeSource,
     PipelineSpec,
     StepSpec,
     compile_pipeline_spec,
@@ -77,6 +81,7 @@ class Step:
     packages: Sequence[str] = ()
     replay_safe: bool = False
     limits: ArtifactLimits | None = None
+    compute: Compute | None = None
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
@@ -84,6 +89,8 @@ class Step:
     def __post_init__(self) -> None:
         # A relative path starts at the folder that is current now, not at planning.
         self.code_dependencies = tuple(path.resolve() for path in self.code_dependencies)
+        if self.compute is not None and not isinstance(self.compute, Compute):
+            raise ValueError("compute must be a Compute value")
 
     @property
     def outputs(self) -> dict[str, StepOutput]:
@@ -98,6 +105,19 @@ class Step:
         if len(outputs) != 1:
             raise ValueError("Select a named output for a multi-output operation")
         return next(iter(outputs.values()))
+
+
+_LOADING_STEP: ContextVar[str | None] = ContextVar("forge_loading_step", default=None)
+
+
+@contextmanager
+def loading_step(name: str) -> Iterator[None]:
+    """Stop a script that would run its own pipeline again when a step process loads it."""
+    token = _LOADING_STEP.set(name)
+    try:
+        yield
+    finally:
+        _LOADING_STEP.reset(token)
 
 
 class _Arguments(Record):
@@ -175,7 +195,14 @@ def _call_operation(
     listed = tuple(step.code_dependencies)
 
     def trace() -> CodeTrace:
-        return trace_code(traced, base_dir=base_dir, code_dependencies=listed, inventory=inventory)
+        return trace_code(
+            traced,
+            base_dir=base_dir,
+            code_dependencies=listed,
+            # The process that runs a step with a compute request loads the files again.
+            execution="in-process" if step.compute is None else "new-process",
+            inventory=inventory,
+        )
 
     planned = trace()
     state = callable_state(function, inventory)
@@ -399,6 +426,7 @@ class Pipeline:
         return export_pipeline(self)
 
     def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
+        from mivern_forge.pipeline.declarations import step_document
         from mivern_forge.pipeline.lowering import lower_steps
 
         steps = lower_steps(self.steps, inventory)
@@ -488,9 +516,15 @@ class Pipeline:
                 needs=tuple(dependency.name for dependency in step.needs),
                 cache=step.cache,
             )
-        return PipelineSpec(
+        spec = PipelineSpec(
             apiVersion="mivern.pipeline/v1", kind="Pipeline", name=self.name, steps=specifications
-        ), registry
+        )
+        spec._compute = {
+            step.name: ComputeSource(step.compute.request(), step_document(self, step))
+            for step in self.steps
+            if step.compute is not None
+        }
+        return spec, registry
 
     def plan(self, workspace: str | Path = ".forge") -> CompiledPlan:
         if self.executor is not None:
@@ -517,6 +551,12 @@ class Pipeline:
     ) -> PipelineResult:
         from mivern_forge.adapters.execution import LocalExecutor
 
+        step = _LOADING_STEP.get()
+        if step is not None:
+            raise RuntimeError(
+                f"The file of step {step} runs a pipeline while a new process loads it. Put that "
+                'call under if __name__ == "__main__":'
+            )
         selected = executor or self.executor or LocalExecutor()
         return selected.run(self, workspace=workspace, run_id=run_id, resume=resume)
 

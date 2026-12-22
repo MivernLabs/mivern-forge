@@ -1,0 +1,370 @@
+"""Run steps with a compute request on the machine that runs Forge."""
+
+from __future__ import annotations
+
+import codecs
+import fcntl
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from typing import BinaryIO, Literal
+
+from pydantic import JsonValue
+
+from mivern_forge.compute.acceptance import (
+    TerminalEvidence,
+    accept_receipt,
+    read_outcome,
+    retry_class,
+)
+from mivern_forge.compute.inventory import GPU, GPUAllocator
+from mivern_forge.compute.local import LocalJob, LocalLaunch, local_job
+from mivern_forge.compute.records import (
+    AttemptIdentity,
+    ComputeRequest,
+    Outcome,
+    Receipt,
+    RetryClass,
+    read_record,
+)
+from mivern_forge.compute.recovery import WRAPPER_LOCK, Recovery, recover_group
+from mivern_forge.pipeline.artifacts import ArtifactRef, Producer
+from mivern_forge.pipeline.planning import PlannedCompute, PlannedStep
+from mivern_forge.pipeline.state import OpenAttempt, SavedAttempt
+
+ADAPTER = "local"
+_POLL_SECONDS = 0.25
+_WRAPPER_TIMEOUT = 30
+CancelReason = Literal["user", "run-failed"]
+
+
+class UnreadableReceipt(RuntimeError):
+    """A step finished, and Forge cannot tell whether its outputs are whole."""
+
+
+@dataclass(frozen=True)
+class AttemptEnd:
+    """What the files of an ended attempt prove. ``failure`` is empty with an accepted receipt."""
+
+    receipt: Receipt | None
+    failure: RetryClass | None
+    message: str
+    outcome: Outcome | None = None
+
+
+@dataclass(frozen=True)
+class StepLaunch:
+    """One attempt of a step, with the inputs that Forge accepted for it."""
+
+    step: PlannedStep
+    compute: PlannedCompute
+    attempt: AttemptIdentity
+    inputs: Mapping[str, ArtifactRef]
+    input_stores: Mapping[str, Path]
+    finished: Mapping[str, Mapping[str, ArtifactRef]]
+
+    @property
+    def request(self) -> ComputeRequest:
+        return self.compute.request.model_copy(update={"inputs": dict(self.inputs)})
+
+    @property
+    def producer(self) -> Producer:
+        return self.step.operation.producer(self.attempt.result_key)
+
+
+def _task_json(launch: StepLaunch, store: Path, workdir: Path) -> str:
+    # The worker module loads the whole library, and only the step process needs it.
+    from mivern_forge.compute.worker import StepTask
+
+    operation = launch.step.operation
+    files = () if operation.trace is None else operation.trace.files
+    return StepTask(
+        attempt=launch.attempt,
+        document=dict(launch.compute.document),
+        base_dir=launch.compute.base_dir,
+        import_path=tuple(
+            str(Path(entry).resolve()) if entry == "" else entry for entry in sys.path
+        ),
+        finished={name: dict(outputs) for name, outputs in launch.finished.items()},
+        files={file.path: file.source_sha256 for file in files},
+        operation=operation.identity(),
+        semantic_parameters=launch.step.parameters.semantic,
+        producer=launch.producer,
+        inputs=dict(launch.inputs),
+        input_stores=dict(launch.input_stores),
+        output_store=store,
+        workdir=workdir,
+    ).model_dump_json()
+
+
+class _LogReader:
+    """Copy what the step prints to the output of this process."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._stream: BinaryIO | None = None
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def forward(self) -> None:
+        if self._stream is None:
+            try:
+                self._stream = self._path.open("rb")
+            except OSError:
+                return  # The log is a best effort, and it does not exist before the start.
+        while content := self._stream.read(1024 * 1024):
+            sys.stdout.write(self._decoder.decode(content))
+            sys.stdout.flush()
+
+    def close(self) -> None:
+        self.forward()
+        if self._stream is not None:
+            self._stream.close()
+
+
+class LocalCompute:
+    """Start, follow and recover the attempts of one workspace. The caller holds its lock."""
+
+    def __init__(self, workspace: Path) -> None:
+        self._workspace = workspace
+        self._gpus = GPUAllocator(workspace)
+        self._ports: set[int] = set()
+        self._ports_lock = Lock()
+
+    @contextmanager
+    def _main_port(self) -> Iterator[int]:
+        with self._ports_lock:
+            port = None
+            while port is None or port in self._ports:
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    port = int(probe.getsockname()[1])
+            self._ports.add(port)
+        try:
+            yield port
+        finally:
+            with self._ports_lock:
+                self._ports.discard(port)
+
+    def reserve(
+        self,
+        execution_key: str,
+        compute: PlannedCompute,
+        *,
+        on_wait: Callable[[str], None],
+        check_cancelled: Callable[[], None],
+    ) -> tuple[GPU, ...]:
+        """Wait until enough GPUs are free."""
+        waiting = False
+        while True:
+            try:
+                return self._gpus.acquire(execution_key, compute.check, timeout=_POLL_SECONDS)
+            except TimeoutError:
+                if not waiting:
+                    on_wait(f"Waiting for {compute.request.gpus_per_node} free GPUs")
+                    waiting = True
+            check_cancelled()
+
+    def release(self, execution_key: str) -> None:
+        """Return the GPUs. Call this only if no process of the attempt is alive."""
+        self._gpus.release(execution_key)
+
+    def release_all_except(self, execution_keys: set[str]) -> None:
+        self._gpus.release_all_except(execution_keys)
+
+    def run(
+        self,
+        launch: StepLaunch,
+        store: Path,
+        gpus: tuple[GPU, ...],
+        *,
+        save_process: Callable[[list[dict[str, JsonValue]]], None],
+        check_cancelled: Callable[[], None],
+    ) -> None:
+        """Run one attempt until its process group has ended.
+
+        ``save_process`` gets the process group, the GPUs and the port before step code runs. An
+        exception from ``check_cancelled`` stops the step. LiveProcessesError means that a process
+        of the attempt can still be alive.
+        """
+        workdir = self._workspace / "work" / launch.attempt.execution_key
+        workdir.mkdir(parents=True)
+        task, report = workdir / "task.json", workdir / "report.json"
+        task.write_text(_task_json(launch, store, workdir), encoding="utf-8")
+        device = launch.compute.check.device
+        assert device is not None  # Planning refuses a request that this machine cannot meet.
+        optimize = ("-" + "O" * sys.flags.optimize,) if sys.flags.optimize else ()
+        with self._main_port() as port:
+            local = LocalLaunch(
+                attempt=launch.attempt,
+                request=launch.request,
+                producer=launch.producer,
+                outputs=launch.step.operation.outputs,
+                command=(
+                    sys.executable,
+                    "-u",  # The log then keeps what a killed step printed.
+                    *optimize,
+                    "-m",
+                    "mivern_forge.compute.worker",
+                    str(task),
+                    str(report),
+                ),
+                cwd=Path.cwd(),
+                device=device,
+                main_port=port,
+                report=report,
+            )
+            log = _LogReader(store / launch.attempt.directory / "log.txt")
+            try:
+                with local_job(store, local, gpus=gpus) as job:
+                    saved_at = datetime.now(UTC).isoformat()
+                    entries: list[tuple[str, JsonValue]] = [
+                        ("process-group", job.group),
+                        *(("gpu", gpu.uuid) for gpu in gpus),
+                        ("main-port", port),
+                    ]
+                    save_process(
+                        [{"kind": kind, "id": value, "time": saved_at} for kind, value in entries]
+                    )
+                    job.start()
+                    _follow(job, log, check_cancelled)
+            finally:
+                log.close()
+
+
+def _follow(job: LocalJob, log: _LogReader, check_cancelled: Callable[[], None]) -> None:
+    while True:
+        try:
+            job.wait(_POLL_SECONDS)
+            return
+        except subprocess.TimeoutExpired:
+            log.forward()
+            check_cancelled()
+
+
+def new_attempt(run_id: str, step: str, result_key: str, execution_key: str) -> AttemptIdentity:
+    return AttemptIdentity(
+        run_id=run_id,
+        step=step,
+        result_key=result_key,
+        execution_key=execution_key,
+        generation=uuid.uuid4().hex[:12],
+    )
+
+
+def generations(store: Path, execution_key: str) -> list[Path]:
+    """Return the directory of each start of an attempt."""
+    return sorted((store / "attempts" / execution_key).glob("gen-*"))
+
+
+def accepted_receipt(
+    store: Path,
+    saved: SavedAttempt,
+    step: PlannedStep,
+    *,
+    run_id: str,
+    result_key: str,
+    inputs: Mapping[str, ArtifactRef],
+) -> Receipt | None:
+    """Return the receipt of an ended attempt, if one of its starts left a valid one.
+
+    Raise UnreadableReceipt if the step finished and its files cannot be used.
+    """
+    if step.compute is None:
+        return None
+    request = step.compute.request.model_copy(update={"inputs": dict(inputs)})
+    for directory in generations(store, saved.attempt_id):
+        attempt = AttemptIdentity(
+            run_id=run_id,
+            step=saved.step,
+            result_key=result_key,
+            execution_key=saved.attempt_id,
+            generation=directory.name.removeprefix("gen-"),
+        )
+        accepted = accept_receipt(
+            store,
+            attempt,
+            request,
+            outputs=step.operation.outputs,
+            producer=step.operation.producer(result_key),
+        )
+        if accepted.state == "unknown":
+            raise UnreadableReceipt(
+                f"Step {step.name}: an earlier attempt finished, but Forge cannot use its receipt. "
+                f"{accepted.reason}. Restore the files in {directory}, or use a new run ID"
+            )
+        if accepted.receipt is not None:
+            return accepted.receipt
+    return None
+
+
+def read_end(launch: StepLaunch, store: Path, cancel_reason: CancelReason | None) -> AttemptEnd:
+    """Apply the order of checks to an attempt whose processes have ended."""
+    receipt = accept_receipt(
+        store,
+        launch.attempt,
+        launch.request,
+        outputs=launch.step.operation.outputs,
+        producer=launch.producer,
+    )
+    if receipt.receipt is not None:
+        return AttemptEnd(receipt.receipt, None, "")
+    outcome = read_outcome(store, launch.attempt)
+    failure = retry_class(
+        TerminalEvidence(
+            receipts=(receipt,),
+            cancel_reason=cancel_reason,
+            outcomes=() if outcome.record is None else (outcome.record,),
+            outcome_unknown=outcome.state == "unknown",
+        )
+    )
+    message = receipt.reason or outcome.reason or "The step process ended without a record"
+    if outcome.record is not None:
+        message = outcome.record.message
+    return AttemptEnd(None, failure, message, outcome.record)
+
+
+def _wrappers_ended(directories: list[Path]) -> bool:
+    """Wait until the wrapper of a stopped Forge process has written its records."""
+    deadline = time.monotonic() + _WRAPPER_TIMEOUT
+    for directory in directories:
+        try:
+            lock = (directory / WRAPPER_LOCK).open("rb")
+        except FileNotFoundError:
+            continue  # The wrapper did not get to its first line.
+        with lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        return False
+                    time.sleep(0.05)
+    return True
+
+
+def recover_attempt(store: Path, attempt: OpenAttempt) -> Recovery:
+    """End the processes that a stopped Forge process left for an attempt."""
+    if attempt.group is not None:
+        recovery = recover_group(attempt.group, attempt.attempt_id)
+        if recovery.state == "unknown":
+            return recovery
+    if not _wrappers_ended(generations(store, attempt.attempt_id)):
+        return Recovery("unknown", reason="The wrapper of the step still runs")
+    return Recovery("ended")
+
+
+def saved_outcome(store: Path, attempt: OpenAttempt) -> Outcome | None:
+    for directory in generations(store, attempt.attempt_id):
+        record = read_record(directory / "outcome.json", Outcome).record
+        if record is not None and record.execution_key == attempt.attempt_id:
+            return record
+    return None

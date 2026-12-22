@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TypeVar
 
@@ -14,6 +14,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
 from mivern_forge.pipeline.state import (
+    IN_PROCESS,
     ControllerBusy,
     StateStore,
     active_run_id,
@@ -188,12 +189,33 @@ def _attempt(row: sqlite3.Row) -> AttemptRecord:
     )
 
 
-def _steps(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> dict[str, StepRecord]:
+def _log_path(folder: Path, attempt: AttemptRecord, stores: Mapping[int, str]) -> str | None:
+    """Find what the last start of a step printed. A step in the Forge process has no file."""
+    if attempt.adapter in (None, IN_PROCESS) or attempt.location_id not in stores:
+        return None
+    store = folder / json.loads(stores[attempt.location_id])["path"]
+    logs = (store / "attempts" / attempt.attempt_id).glob("gen-*/log.txt")
+    return str(max(logs, key=lambda path: path.stat().st_mtime_ns, default="")) or None
+
+
+def _steps(
+    db: sqlite3.Connection, run_id: str, folder: Path, *, interrupted: bool
+) -> dict[str, StepRecord]:
+    version = state_version(db)
+    stores: dict[int, str] = {}
+    if version != 1:
+        stores = dict(
+            db.execute(
+                "SELECT location_id, identity_json FROM locations "
+                "WHERE kind='local' AND identity_json IS NOT NULL"
+            ).fetchall()
+        )
     attempts: dict[str, list[AttemptRecord]] = defaultdict(list)
     for row in db.execute("SELECT * FROM attempts WHERE run_id=? ORDER BY rowid", (run_id,)):
-        attempts[row["step"]].append(_attempt(row))
+        attempt = _attempt(row)
+        log_path = _log_path(folder, attempt, stores)
+        attempts[row["step"]].append(attempt.model_copy(update={"log_path": log_path}))
 
-    version = state_version(db)
     results = {}
     if version != 1:
         for row in db.execute(
@@ -344,7 +366,9 @@ class Workspace:
                 details=(
                     _JSON_OBJECT.validate_json(row["details_json"]) if row["details_json"] else None
                 ),
-                steps=_steps(db, run_id, interrupted=summary.status == "interrupted"),
+                steps=_steps(
+                    db, run_id, self._state.workspace, interrupted=summary.status == "interrupted"
+                ),
             )
 
         return self._read_runs(query)

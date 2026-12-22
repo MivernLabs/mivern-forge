@@ -15,6 +15,20 @@ from typing import Any
 
 from pydantic import JsonValue
 
+from mivern_forge.compute.inventory import GPU
+from mivern_forge.compute.local import LiveProcessesError
+from mivern_forge.compute.records import Receipt
+from mivern_forge.compute.steps import (
+    ADAPTER,
+    CancelReason,
+    LocalCompute,
+    StepLaunch,
+    accepted_receipt,
+    new_attempt,
+    read_end,
+    recover_attempt,
+    saved_outcome,
+)
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.checkpoint_publication import (
     AttemptCheckpointPublisher,
@@ -30,18 +44,26 @@ from mivern_forge.pipeline.planning import (
     step_reference,
 )
 from mivern_forge.pipeline.state import (
+    IN_PROCESS,
     ControllerBusy,
     SavedInput,
     StateStore,
     controller_lock,
 )
 from mivern_forge.pipeline.storage import FileArtifactStore, failure_reason
-from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
-from mivern_forge.pipeline.verification import StepCompletion, verify_task_outputs
+from mivern_forge.pipeline.verification import (
+    StepCompletion,
+    publish_task_outputs,
+    verify_task_outputs,
+)
 
 
 class PipelineCancelled(ValueError):
     pass
+
+
+class _PeerFailed(PipelineCancelled):
+    """Another step of the run failed, so this one has to stop."""
 
 
 @dataclass(frozen=True)
@@ -72,12 +94,6 @@ class _InputSource:
         return self.task.get("identity_json")
 
 
-def _task_key(step: PlannedStep, inputs: Mapping[str, ArtifactRef]) -> str:
-    return semantic_task_key(
-        OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
-    )
-
-
 class LocalRunner:
     def __init__(
         self,
@@ -101,6 +117,7 @@ class LocalRunner:
         self.store = store or FileArtifactStore(self.workspace / "artifacts", registry.contracts)
         self.store.validate_control_workspace(self.workspace)
         self.state = StateStore(self.workspace)
+        self._compute = LocalCompute(self.workspace)
         self._checkpoint_limits = checkpoint_limits
         self._concurrency = concurrency
         self._describe = describe
@@ -147,26 +164,70 @@ class LocalRunner:
         while run_id in self.state.pending_cancels():
             if not self._try_settle_cancels():
                 time.sleep(0.2)
+            else:
+                self._refuse_unknown(run_id)
         return str(self.state.status(run_id)["status"])
 
     def _try_settle_cancels(self) -> bool:
         try:
             with controller_lock(self.workspace):
                 self.state.initialize()
+                self._recover_attempts()
                 self._settle_cancels()
         except ControllerBusy:
             return False
         return True
 
+    def _recover_attempts(self) -> None:
+        """End the step processes that a stopped Forge process left, in every run.
+
+        The caller holds the workspace lock and has not started a step. An attempt whose processes
+        Forge cannot identify stays ``unknown`` and keeps its GPUs.
+        """
+        unknown = set()
+        for attempt in self.state.open_attempts(ADAPTER):
+            store = self.open_store(attempt.identity).root
+            recovery = recover_attempt(store, attempt)
+            if recovery.state == "unknown":
+                problem = recovery.reason or "Processes of the step may still run"
+                if recovery.pids:
+                    problem += f". Process IDs: {', '.join(map(str, recovery.pids))}"
+                self.state.mark_unknown(attempt.run_id, attempt.step, attempt.attempt_id, problem)
+                unknown.add(attempt.attempt_id)
+                continue
+            outcome = saved_outcome(store, attempt)
+            self.state.fail_attempt(
+                attempt.run_id,
+                attempt.step,
+                attempt.attempt_id,
+                "The Forge process stopped before the step finished",
+                outcome_class="infrastructure-failure"
+                if outcome is None
+                else outcome.outcome_class,
+                outcome=None if outcome is None else outcome.model_dump(mode="json", by_alias=True),
+            )
+        self._compute.release_all_except(unknown)
+
+    def _refuse_unknown(self, run_id: str) -> None:
+        for attempt in self.state.open_attempts(ADAPTER):
+            if attempt.run_id == run_id:
+                raise ValueError(
+                    f"Forge cannot tell whether an earlier process of step {attempt.step} still "
+                    f"runs, so run {run_id} cannot go on. {attempt.error}. Stop the process, then "
+                    "try again"
+                )
+
     def _settle_cancels(self, *, active: str | None = None) -> bool:
         """Act on the cancel requests of the runs that no process drives.
 
-        The caller holds the workspace lock, so the in-process steps of these runs have ended.
-        Return whether the active run has a request too.
+        The caller holds the workspace lock and has recovered the attempts of these runs, so their
+        steps have ended. A run with an unknown attempt waits. Return whether the active run has a
+        request too.
         """
         pending = self.state.pending_cancels()
+        unknown = {attempt.run_id for attempt in self.state.open_attempts(ADAPTER)}
         for run_id in pending:
-            if run_id != active:
+            if run_id != active and run_id not in unknown:
                 unchecked = self._check_held_results(run_id)
                 self.state.finish_run(run_id, cancelled=True, unchecked=unchecked)
         return active in pending
@@ -277,7 +338,7 @@ class LocalRunner:
 
         This does not recover partial attempts, execute operations or change local state.
         """
-        task_key = _task_key(step, inputs)
+        task_key = step.task_key(inputs)
         task = self.state.task(run_id, step.name)
         if task["status"] != "succeeded" or task["outputs_json"] is None:
             raise ValueError("Pipeline task has not succeeded")
@@ -338,15 +399,28 @@ class LocalRunner:
             if attempt.has_result:
                 continue
             store = self.open_store(attempt.identity)
+            receipt = None
             try:
-                refs = {
-                    name: store.recover(attempt.attempt_id, name) for name in step.operation.outputs
-                }
+                if attempt.in_process:
+                    refs = {
+                        name: store.recover(attempt.attempt_id, name)
+                        for name in step.operation.outputs
+                    }
+                else:
+                    receipt = accepted_receipt(
+                        store.root, attempt, step, run_id=run_id, result_key=task_key, inputs=inputs
+                    )
+                    if receipt is None:
+                        continue
+                    refs = {name: output.ref for name, output in receipt.outputs.items()}
                 verify_task_outputs(store, step.operation, task_key, inputs, refs)
             except ValueError:
                 continue
             event = ("reused", "verified owned attempt")
-            return self._accept(run_id, step, attempt.attempt_id, refs, event, replaced), {}
+            accepted = self._accept(
+                run_id, step, attempt.attempt_id, refs, event, replaced, receipt=receipt
+            )
+            return accepted, {}
         if own.started and not step.operation.replay_safe:
             raise ValueError(
                 f"Step {step.name}: No verified output/checkpoint; operation does not permit replay"
@@ -397,16 +471,28 @@ class LocalRunner:
         refs: Mapping[str, ArtifactRef],
         event: tuple[str, str],
         replaced: Mapping[int, str],
+        *,
+        receipt: Receipt | None = None,
     ) -> dict[str, ArtifactRef]:
+        untraced = () if receipt is None else receipt.untraced_files
         accepted = self.state.accept_attempt(
             run_id,
             step.name,
             attempt_id,
             {name: ref.model_dump(mode="json") for name, ref in refs.items()},
-            reusable=step.reusable,
+            reusable=step.reusable and not untraced,
             event=event,
             replaced=replaced,
+            receipt=None if receipt is None else receipt.model_dump(mode="json", by_alias=True),
         )
+        if untraced and step.reusable:
+            self.state.event(
+                run_id,
+                step.name,
+                "warning",
+                "The step loaded files that its result key does not cover, so other runs do not "
+                f"reuse this result. List them in code_dependencies: {', '.join(untraced)}",
+            )
         return {name: ArtifactRef.model_validate(value) for name, value in accepted.items()}
 
     def _complete_step(
@@ -429,28 +515,27 @@ class LocalRunner:
         for source in sources.values():
             self._read_input(run_id, source)
         saved, replaced = self._saved_outputs(
-            run_id, step, inputs, _task_key(step, inputs), unchecked
+            run_id, step, inputs, step.task_key(inputs), unchecked
         )
         if saved is not None:
             return saved
-        outputs = self._execute(
+        execute = self._execute if step.compute is None else self._execute_compute
+        outputs = execute(
             run_id, step, sources, replaced=replaced, check_cancelled=check_cancelled, log=log
         )
         return self.verified_step_outputs(run_id, step, inputs) if verify_new else outputs
 
-    def _execute(
+    def _start_attempt(
         self,
         run_id: str,
         step: PlannedStep,
+        task_key: str,
+        attempt: str,
         sources: Mapping[str, _InputSource],
         *,
-        replaced: Mapping[int, str],
-        check_cancelled: Callable[[], None] | None = None,
-        log: Callable[[str], None] | None = None,
-    ) -> dict[str, ArtifactRef]:
-        inputs = {name: source.ref for name, source in sources.items()}
-        task_key = _task_key(step, inputs)
-        attempt = uuid.uuid4().hex
+        adapter: str = IN_PROCESS,
+        request: Mapping[str, JsonValue] | None = None,
+    ) -> None:
         self.state.start_attempt(
             run_id,
             step.name,
@@ -463,7 +548,153 @@ class LocalRunner:
                 for name, source in sources.items()
             },
             store_identity=self._store_identity,
+            adapter=adapter,
+            request=request,
         )
+
+    def _execute_compute(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        sources: Mapping[str, _InputSource],
+        *,
+        replaced: Mapping[int, str],
+        check_cancelled: Callable[[], None] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> dict[str, ArtifactRef]:
+        """Run the step in its own processes, under the compute wrapper."""
+        assert step.compute is not None
+        inputs = {name: source.ref for name, source in sources.items()}
+        attempt = uuid.uuid4().hex
+        launch = StepLaunch(
+            step=step,
+            compute=step.compute,
+            attempt=new_attempt(run_id, step.name, step.task_key(inputs), attempt),
+            inputs=inputs,
+            input_stores={
+                name: self.open_store(source.identity).root for name, source in sources.items()
+            },
+            finished={
+                task["name"]: {
+                    port: ArtifactRef.model_validate(value)
+                    for port, value in task["outputs"].items()
+                }
+                for task in self.state.status(run_id)["tasks"]
+                if task["outputs"]
+            },
+        )
+
+        def check() -> None:
+            self._check_cancelled(run_id, check_cancelled)
+
+        def on_wait(message: str) -> None:
+            self.state.event(run_id, step.name, "waiting", message)
+            if log is not None:
+                log(message)
+
+        gpus = self._compute.reserve(attempt, step.compute, on_wait=on_wait, check_cancelled=check)
+        ended = True
+        try:
+            self._start_attempt(
+                run_id,
+                step,
+                launch.attempt.result_key,
+                attempt,
+                sources,
+                adapter=ADAPTER,
+                request=launch.request.model_dump(mode="json"),
+            )
+            return self._finish_compute(run_id, launch, gpus, check, replaced)
+        except LiveProcessesError as error:
+            ended = False
+            self.state.mark_unknown(run_id, step.name, attempt, str(error))
+            raise
+        finally:
+            if ended:
+                self._compute.release(attempt)
+
+    def _finish_compute(
+        self,
+        run_id: str,
+        launch: StepLaunch,
+        gpus: tuple[GPU, ...],
+        check_cancelled: Callable[[], None],
+        replaced: Mapping[int, str],
+    ) -> dict[str, ArtifactRef]:
+        """Follow the processes of an attempt to their end, then accept its receipt or fail."""
+        step, attempt = launch.step, launch.attempt.execution_key
+        cancelled: PipelineCancelled | None = None
+        cancel_reason: CancelReason | None = None
+
+        def check() -> None:
+            nonlocal cancelled, cancel_reason
+            try:
+                check_cancelled()
+            except PipelineCancelled as error:
+                cancelled = error
+                cancel_reason = "run-failed" if isinstance(error, _PeerFailed) else "user"
+                self.state.save_cancel_reason(attempt, cancel_reason)
+                raise
+
+        try:
+            self._compute.run(
+                launch,
+                self.store.root,
+                gpus,
+                save_process=lambda entries: self.state.save_process(attempt, entries),
+                check_cancelled=check,
+            )
+        except PipelineCancelled:
+            pass  # A step can finish before the request reaches it, and its receipt then counts.
+        except LiveProcessesError:
+            raise
+        except Exception as error:
+            self.state.fail_attempt(
+                run_id, step.name, attempt, str(error), outcome_class="infrastructure-failure"
+            )
+            raise
+
+        end = read_end(launch, self.store.root, cancel_reason)
+        if end.receipt is not None:
+            refs = {name: output.ref for name, output in end.receipt.outputs.items()}
+            event = ("succeeded", attempt)
+            return self._accept(run_id, step, attempt, refs, event, replaced, receipt=end.receipt)
+        if end.failure == "unknown":
+            self.state.mark_unknown(run_id, step.name, attempt, end.message)
+            raise ValueError(f"Step {step.name}: {end.message}")
+        self.state.fail_attempt(
+            run_id,
+            step.name,
+            attempt,
+            str(cancelled) if cancelled is not None else end.message,
+            cancelled=cancelled is not None,
+            outcome_class=end.failure,
+            outcome=(
+                None if end.outcome is None else end.outcome.model_dump(mode="json", by_alias=True)
+            ),
+        )
+        if cancelled is not None:
+            raise cancelled
+        if end.outcome is not None and end.outcome.input is not None:
+            source = self._sources(run_id, step, launch.inputs)[end.outcome.input]
+            self._read_input(run_id, source)  # Marks the result that the input came from.
+        log = self.store.root / launch.attempt.directory / "log.txt"
+        raise ValueError(f"{end.message.rstrip('.')}. The step printed to {log}")
+
+    def _execute(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        sources: Mapping[str, _InputSource],
+        *,
+        replaced: Mapping[int, str],
+        check_cancelled: Callable[[], None] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> dict[str, ArtifactRef]:
+        inputs = {name: source.ref for name, source in sources.items()}
+        task_key = step.task_key(inputs)
+        attempt = uuid.uuid4().hex
+        self._start_attempt(run_id, step, task_key, attempt, sources)
         workdir = self.workspace / "work" / attempt
         try:
             workdir.mkdir(parents=True, exist_ok=False)
@@ -499,24 +730,18 @@ class LocalRunner:
             context.check_cancelled()
             drafts = step.operation.execute(context, step.parameters.value)
             context.check_cancelled()
-            if set(drafts) != set(step.operation.outputs):
-                raise ValueError("Operation returned an incomplete or undeclared output set")
             for source in sources.values():
                 # Consumers must leave immutable inputs unchanged.
                 self._read_input(run_id, source)
-            refs = {}
-            for name, draft in drafts.items():
-                port = step.operation.outputs[name]
-                if (draft.kind, draft.contract) != (port.kind, port.contract):
-                    raise ValueError("Operation output does not satisfy its declared port")
-                refs[name] = self.store.publish(
-                    draft,
-                    workdir / name,
-                    step.operation.producer(task_key),
-                    tuple(ref.identity() for _, ref in sorted(inputs.items())),
-                    attempt,
-                    name,
-                )
+            refs = publish_task_outputs(
+                self.store,
+                step.operation,
+                drafts,
+                workdir=workdir,
+                producer=step.operation.producer(task_key),
+                inputs=inputs,
+                directory=attempt,
+            )
             verify_task_outputs(self.store, step.operation, task_key, inputs, refs)
             return self._accept(run_id, step, attempt, refs, ("succeeded", attempt), replaced)
         except Exception as error:
@@ -611,9 +836,11 @@ class LocalRunner:
         assert plan.pipeline is not None  # Local compilation always names the pipeline.
         with controller_lock(self.workspace, run_id=run_id):
             self.state.initialize()
+            self._recover_attempts()
             self._settle_cancels()
             if resume:
                 self.state.status(run_id)
+            self._refuse_unknown(run_id)
             details = None
             # A run that exists keeps the record of its first start, or has none.
             if self._describe is not None and not self.state.has_run(run_id):
@@ -668,7 +895,7 @@ class LocalRunner:
                         on_step_completed(
                             StepCompletion(
                                 step=step.name,
-                                task_key=_task_key(step, inputs),
+                                task_key=step.task_key(inputs),
                                 outputs=dict(outputs[step.name]),
                             )
                         )
@@ -731,7 +958,9 @@ class LocalRunner:
                     if isinstance(failure, KeyboardInterrupt):
                         # Leave this attempt running so the reader can show it as interrupted.
                         raise KeyboardInterrupt
-                raise PipelineCancelled("Another pipeline task stopped the run")
+                    if isinstance(failure, PipelineCancelled):
+                        raise PipelineCancelled("The run was cancelled")
+                raise _PeerFailed("Another pipeline task stopped the run")
             check_external_cancelled()
 
         def log_message(message: str) -> None:
@@ -781,7 +1010,7 @@ class LocalRunner:
                         if not all(name in outputs for name in step.dependencies):
                             continue
                         inputs = inputs_for(step)
-                        task_key = _task_key(step, inputs)
+                        task_key = step.task_key(inputs)
                         if task_key in owned_keys.values():
                             continue  # An equal step is running. This one takes its result.
                         self._check_cancelled(run_id, check_external_cancelled)

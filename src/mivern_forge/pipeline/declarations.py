@@ -13,7 +13,7 @@ import inspect
 import math
 import sys
 import textwrap
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,7 +24,7 @@ from mivern_forge.adapters.base import Adapter
 from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes
-from mivern_forge.pipeline.authoring import Pipeline, StepOutput
+from mivern_forge.pipeline.authoring import Pipeline, Step, StepOutput
 from mivern_forge.pipeline.bindings import (
     DatasetBinding,
     DatasetMetadata,
@@ -32,7 +32,7 @@ from mivern_forge.pipeline.bindings import (
     Resolve,
 )
 from mivern_forge.pipeline.files import ArtifactLimits
-from mivern_forge.pipeline.identity_code import plain_step, trace_code
+from mivern_forge.pipeline.identity_code import defining_function, plain_step, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import Operation
 
@@ -314,29 +314,34 @@ class _Exporter:
             return any(self._contains_reference(item) for item in value)
         return False
 
+    def step(self, step: Step) -> dict[str, JsonValue]:
+        if any(dependency not in self.members for dependency in step.needs):
+            raise ValueError("An ordering dependency points outside the pipeline")
+        entry: dict[str, JsonValue] = {
+            "operation": self._operation(step.operation),
+            "inputs": {name: self._value(value) for name, value in step.inputs.items()},
+            "needs": [dependency.name for dependency in step.needs],
+            "cache": step.cache,
+            "replay_safe": step.replay_safe,
+            "code_dependencies": [self._path(path) for path in step.code_dependencies],
+            "packages": list(step.packages),
+        }
+        if step.params:
+            entry["params"] = _object(step.params)
+        if step.limits is not None:
+            if not isinstance(step.limits, ArtifactLimits):
+                raise ValueError("limits must be an ArtifactLimits value")
+            entry["limits"] = step.limits.model_dump(mode="json")
+        if step.compute is not None:
+            entry["compute"] = step.compute.model_dump(mode="json", exclude_none=True)
+        return entry
+
     def export(self) -> dict[str, JsonValue]:
         steps: dict[str, JsonValue] = {}
         for step in self.pipeline.steps:
             if step.name in steps:
                 raise ValueError("An exported pipeline requires unique step names")
-            if any(dependency not in self.members for dependency in step.needs):
-                raise ValueError("An ordering dependency points outside the pipeline")
-            entry: dict[str, JsonValue] = {
-                "operation": self._operation(step.operation),
-                "inputs": {name: self._value(value) for name, value in step.inputs.items()},
-                "needs": [dependency.name for dependency in step.needs],
-                "cache": step.cache,
-                "replay_safe": step.replay_safe,
-                "code_dependencies": [self._path(path) for path in step.code_dependencies],
-                "packages": list(step.packages),
-            }
-            if step.params:
-                entry["params"] = _object(step.params)
-            if step.limits is not None:
-                if not isinstance(step.limits, ArtifactLimits):
-                    raise ValueError("limits must be an ArtifactLimits value")
-                entry["limits"] = step.limits.model_dump(mode="json")
-            steps[step.name] = entry
+            steps[step.name] = self.step(step)
         result: dict[str, JsonValue] = {
             "apiVersion": "mivern.forge/v1",
             "kind": "Pipeline",
@@ -358,6 +363,85 @@ class _Exporter:
         ):
             result["executor"] = {"type": "local", **_attributes(executor, ("concurrency",))}
         return result
+
+
+class _StepExporter(_Exporter):
+    """Describe a step for a new process on this machine, with the same import path.
+
+    The process compares the step that it builds with the plan. This class therefore accepts
+    decorated functions and computed default values.
+    """
+
+    def _operation(self, operation: Callable[..., object] | Operation) -> JsonValue:
+        if isinstance(operation, Operation):
+            raise ValueError(
+                f"Registered operation {operation.name} has a compute request, so a new process "
+                "has to load it. Declare the pipeline in YAML with a registry."
+            )
+        owner = getattr(operation, "__self__", None)
+        if isinstance(owner, Adapter):
+            return f"{self._adapter(owner)}.{operation.__name__}"
+        function = defining_function(operation)
+        scope = function.__globals__
+        module, name = str(scope["__name__"]), function.__qualname__
+        first, *members = name.split(".")
+        found: object = scope.get(first)
+        for member in members:
+            found = getattr(found, member, None)
+        if found != operation or any(part.startswith("_") for part in (first, *members)):
+            raise ValueError(
+                f"Step function {name} has a compute request, so a new Python process loads it "
+                "from its file by name. Define it at the top level of a .py file, under a public "
+                "name that nothing else replaces."
+            )
+        if module in ("__main__", "__mp_main__"):
+            module = str(Path(function.__code__.co_filename).resolve())
+        return {"python": f"{module}:{name}"}
+
+
+def _strings(value: JsonValue) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def step_document(pipeline: Pipeline, step: Step) -> dict[str, JsonValue]:
+    """Return a document with one step, from which a new process on this machine builds it.
+
+    It leaves out the other steps, so an edit to one of them cannot stop this one. References to
+    their outputs stay, and the process gets the artifacts.
+    """
+    if pipeline.document is not None:
+        document = _object(pipeline.document)
+        steps = _object(document["steps"])
+        if step.name not in steps:
+            raise ValueError("Pipeline graph changed after loading its document")
+        entry, adapters = _object(steps[step.name]), _object(document["adapters"])
+    else:
+        exporter = _StepExporter(pipeline, registry_reference=None)
+        entry, adapters = exporter.step(step), exporter.adapters
+        document = {
+            "apiVersion": "mivern.forge/v1",
+            "kind": "Pipeline",
+            "name": pipeline.name,
+        }
+    entry = {name: value for name, value in entry.items() if name != "compute"} | {"needs": []}
+    aliases = {text.rpartition(".")[0] for text in _strings(entry)}
+    result: dict[str, JsonValue] = {
+        "apiVersion": document["apiVersion"],
+        "kind": document["kind"],
+        "name": document["name"],
+        "adapters": {name: value for name, value in adapters.items() if name in aliases},
+        "steps": {step.name: entry},
+    }
+    if isinstance(step.operation, Operation):
+        result["registry"] = document["registry"]
+    return result
 
 
 def _normalized(

@@ -140,7 +140,7 @@ def _class_path(cls: type[object], declared: Mapping[str, ModuleType]) -> Path |
     return Path(filename).resolve() if filename else None
 
 
-def _defining(function: Callable[..., object]) -> FunctionType:
+def defining_function(function: Callable[..., object]) -> FunctionType:
     """Decorators from other files or from installed packages wrap the step's own function."""
     return tuple(function_wrappers(python_function(function)))[-1]
 
@@ -156,7 +156,7 @@ def declared_modules(function: FunctionType) -> Mapping[str, ModuleType]:
 
 def callable_index(function: Callable[..., object]) -> int | None:
     """Tell apart two functions with the same qualified name in one file."""
-    return definition_index(_defining(function))
+    return definition_index(defining_function(function))
 
 
 def definition_index(function: FunctionType) -> int | None:
@@ -178,7 +178,7 @@ def trace_code(
     An in-process step whose loaded function is no longer in its file is refused.
     """
     base_dir = base_dir.resolve()
-    defining = _defining(function)
+    defining = defining_function(function)
     if inventory is None:
         inventory = SourceInventory(base_dir)
     starting = [(base_dir / path).resolve() for path in starting_files]

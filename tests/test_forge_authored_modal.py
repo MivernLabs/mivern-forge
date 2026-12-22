@@ -418,13 +418,14 @@ def test_oversized_followup_rejected_before_acceptance(case: Case) -> None:
     assert not (case.volume.mount / "artifacts").exists()
 
 
-def test_worker_key_covers_the_pipeline_modules_a_worker_loads(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("package", ["pipeline", "compute"])
+def test_worker_key_covers_the_modules_a_worker_loads(
+    monkeypatch: pytest.MonkeyPatch, package: str
 ) -> None:
     hashed: set[str] = set()
 
     def record(*paths: Path) -> str:
-        hashed.update(path.name for path in paths if path.parent.name == "pipeline")
+        hashed.update(path.name for path in paths if path.parent.name == package)
         return "0" * 64
 
     monkeypatch.setattr(authored, "code_identity", record)
@@ -432,7 +433,8 @@ def test_worker_key_covers_the_pipeline_modules_a_worker_loads(
     # A new process, because other tests load modules that a worker does not.
     script = (
         "import sys, mivern_forge.execution.modal_worker\n"
-        "print(*(n.rpartition('.')[2] for n in sys.modules if n.startswith('mivern_forge.pipeline.')))"
+        f"names = [n for n in sys.modules if n.startswith('mivern_forge.{package}.')]\n"
+        "print(*(name.rpartition('.')[2] for name in names))"
     )
     loaded = subprocess.run(
         [sys.executable, "-c", script], check=True, capture_output=True, text=True, timeout=60
