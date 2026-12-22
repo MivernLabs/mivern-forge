@@ -52,7 +52,7 @@ class CodeTrace:
     files: tuple[TracedFile, ...]
     no_reuse: tuple[str, ...]
     warnings: tuple[str, ...]
-    # Whether this process can hold other code than the files that the digest covers.
+    # Whether this process can run something else than the digest says.
     outdated: bool
 
     @property
@@ -168,6 +168,7 @@ def trace_code(
         trace.enter(path)
 
     trace.settle()
+    trace.check_classes()
     trace.verify(defining, in_process=execution == "in-process")
     return trace.result()
 
@@ -188,6 +189,7 @@ class _Trace:
         self.other: dict[Path, _DataFile] = {}
         self.functions: dict[Path, set[FunctionType]] = defaultdict(set)
         self.values: dict[int, object] = {}
+        self.classes: dict[type[object], Path] = {}
         self.scopes: dict[Path, tuple[str, bool]] = {}
         self.loaded: dict[Path, list[dict[str, object]]] = defaultdict(list)
         for path, scopes in imports.inventory.loaded_files.items():
@@ -240,6 +242,8 @@ class _Trace:
             path = _class_path(parent)
             if path is not None and self.imports.inventory.is_user_source(path):
                 own = True
+                if parent is cls:
+                    self.classes[cls] = path
                 self.enter(path)
             for method in _class_functions(parent):
                 self.add_function(method)
@@ -426,6 +430,20 @@ class _Trace:
             if (module in self.bindings or module in self.renamed) and member in self.members:
                 self.whole.update(self.members[member])
 
+    def check_classes(self) -> None:
+        """Find classes that the key cannot tell from others, because it holds only their name."""
+        for cls, path in self.classes.items():
+            scopes = list(self.loaded[path])
+            module = sys.modules.get(cls.__module__)
+            if module is not None:
+                scopes.append(vars(module))
+            if not any(_named(scope, cls.__qualname__) is cls for scope in scopes):
+                self._add_outdated(
+                    f"{self.relative(path)} does not hold the class of an object under its name "
+                    f"{cls.__qualname__!r}. Define the class at the top of the module, with a name "
+                    "of its own, to enable reuse."
+                )
+
     def verify(self, target: FunctionType, *, in_process: bool) -> None:
         """Compare the loaded functions with their files."""
         target_path = _function_path(target)
@@ -566,6 +584,14 @@ class _Trace:
             tuple(sorted(self.warnings)),
             self.outdated,
         )
+
+
+def _named(scope: dict[str, object], name: str) -> object:
+    first, *members = name.split(".")
+    value = scope.get(first)
+    for member in members:
+        value = vars(value).get(member) if isinstance(value, type) else None
+    return value
 
 
 @lru_cache(maxsize=128)

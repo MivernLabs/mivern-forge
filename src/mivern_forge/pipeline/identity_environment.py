@@ -176,8 +176,10 @@ class SourceInventory:
             return Path(os.path.relpath(path, self._base_dir)).as_posix()
         return module
 
-    def class_name(self, cls: type[object]) -> str:
-        module = sys.modules.get(cls.__module__)
+    def class_name(self, cls: type[object], declared: object = None) -> str:
+        """Name a class. ``declared`` holds the helper modules that only a YAML reference has."""
+        module = declared.get(cls.__module__) if isinstance(declared, dict) else None
+        module = module or sys.modules.get(cls.__module__)
         path = None if module is None else module_file(module)
         origin = cls.__module__ if path is None else self.origin(path, cls.__module__)
         return f"{origin}:{cls.__qualname__}"

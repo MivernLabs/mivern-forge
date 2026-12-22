@@ -24,7 +24,12 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
-from mivern_forge.pipeline.identity_code import CodeTrace, callable_index, trace_code
+from mivern_forge.pipeline.identity_code import (
+    DECLARED_MODULES,
+    CodeTrace,
+    callable_index,
+    trace_code,
+)
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import (
     BoundParameters,
@@ -125,7 +130,9 @@ def _call_state(
         )
         defaults[name] = {
             "value": json_value(serialized),
-            "type": inventory.class_name(type(parameter.default)),
+            "type": inventory.class_name(
+                type(parameter.default), target.__globals__.get(DECLARED_MODULES)
+            ),
         }
     owner = getattr(function, "__self__", None)
     configuration: object = {}
