@@ -93,7 +93,7 @@ def _differences(
 def _files(details: ProvenanceDetails | None, step: str) -> dict[str, JsonValue] | None:
     if details and details.step_sources is not None:
         for source in details.step_sources:
-            if source.step == step:
+            if source.step == step and source.files:
                 return {file.path: file.sha256 for file in source.files}
     return None
 
@@ -129,6 +129,7 @@ def _execution(
     for event in events:
         if event.event == "invalidated":
             invalidated = True
+            reused = False
         elif event.event == "started":
             started = step.attempt_id is not None and step.attempt_id in (
                 event.detail,
@@ -141,9 +142,11 @@ def _execution(
             reused = True
             invalidated = False
 
-    if reused and step.result is not None:
-        return "reused", "Forge reused a verified saved result."
+    # A resumed run keeps the attempt that it made itself. Only a step without one took the
+    # result of another run.
     if step.attempt_id is None:
+        if reused and step.result is not None:
+            return "reused", "Forge reused a verified saved result."
         return "unknown", "Forge did not record an execution decision for this step."
     if started and failed_check:
         return "ran", "A saved result failed verification."
@@ -175,10 +178,10 @@ def compare_step(
             files = _detail_changes(_files(before, step), _files(after, step))
         if "environment_sha256" in changed:
             packages = _detail_changes(_packages(before), _packages(after))
-            if before and after and before.python_version != after.python_version:
-                python = DetailChange(
-                    name="Python", before=before.python_version, after=after.python_version
-                )
+            old = before.python_version if before else None
+            new = after.python_version if after else None
+            if old and new and old != new:
+                python = DetailChange(name="Python", before=old, after=new)
     step_events = (event for event in events if (event.run_id, event.step) == (run.run_id, step))
     decision, reason = _execution(current, parts.get("cache"), step_events)
     return StepExplanation(

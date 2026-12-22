@@ -17,8 +17,9 @@ from mivern_forge.workspace import Workspace
 class StepPreview(Record):
     """What a new run would do with a step.
 
-    ``depends`` means that a step in ``upstream`` has to run first. This step is still reused if
-    those steps make the same outputs again.
+    ``depends`` means that Forge does not know the outputs of the steps in ``upstream`` yet, because
+    they or steps before them have to run. This step is still reused if those outputs come out the
+    same.
     """
 
     status: Literal["reuses", "runs", "depends"]

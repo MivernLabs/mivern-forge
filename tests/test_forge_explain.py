@@ -241,6 +241,18 @@ def test_changed_package_version(
     assert version.name == package
     assert isinstance(version.before, list) and "700" in version.before
     assert isinstance(version.after, list) and "701" in version.after
+    assert record.python is None
+    assert files.execute("explain", "second", "source") == 0
+    shown = capsys.readouterr().out
+    assert f"\nPackage versions\n  {package}  700" in shown and " to 701" in shown
+
+    current, previous = (Workspace(files.workspace).run(name) for name in ("second", "first"))
+    assert current.details is not None and previous.details is not None
+    current.details["python_version"] = "3.12.0"
+    changed = compare_step(current, "source", previous).python
+    assert changed is not None and changed.after == "3.12.0"
+    previous.details["python_version"] = None
+    assert compare_step(current, "source", previous).python is None
 
 
 def test_changed_external_input(files: PipelineFiles, capsys: pytest.CaptureFixture[str]) -> None:
@@ -324,6 +336,36 @@ def test_step_after_a_rerun_depends_on_its_output(
     files.check_run("second", preview, capsys)
     decision = files.explain("second", "collect", capsys).decision
     assert decision == ("reused" if same_output else "ran")
+
+
+@pytest.mark.parametrize("cache", ["never", "reuse"])
+def test_step_kept_by_its_own_run_still_ran(
+    files: PipelineFiles, capsys: pytest.CaptureFixture[str], cache: Literal["never", "reuse"]
+) -> None:
+    files.declare(cache=cache)
+    files.run("first", capsys)
+    before = files.explain("first", "collect", capsys)
+    files.run("first", capsys)
+    kept = Workspace(files.workspace).logs("first", step="collect")[-1]
+    assert (kept.event, kept.detail) == ("reused", "verified owned attempt")
+    assert files.explain("first", "collect", capsys) == before
+    assert before.decision == "ran"
+
+
+def test_step_with_a_damaged_result_is_not_reused(
+    files: PipelineFiles, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files.declare()
+    files.run("first", capsys)
+    files.run("second", capsys)
+    collect = Workspace(files.workspace).run("second").steps["collect"]
+    assert collect.result is not None
+    ref = collect.result.outputs["result"]
+    (files.workspace / "artifacts" / ref.path / "payload" / "value.json").write_text("0")
+    files.run("second", capsys)
+    explained = files.explain("second", "collect", capsys)
+    assert explained.decision == "ran"
+    assert "failed verification" in explained.reason
 
 
 def test_uncached_step_runs_whatever_its_upstream_does(

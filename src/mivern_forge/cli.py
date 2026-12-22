@@ -12,6 +12,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from pydantic import JsonValue
+
 from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
 from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.config import load_pipeline
@@ -58,6 +60,12 @@ def _show_run(run: RunRecord) -> None:
                 print(f"      {attempt.error}")
 
 
+def _plain(value: JsonValue) -> str:
+    if value is None:
+        return "(absent)"
+    return ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+
+
 def _show_explanation(record: StepExplanation) -> None:
     print(f"{record.run_id}  {record.step}  {record.status}")
     print(f"Result key  {record.task_key or 'not recorded'}")
@@ -65,10 +73,10 @@ def _show_explanation(record: StepExplanation) -> None:
         print("No comparison run is available.")
     else:
         print(f"Compared with  {record.against}  {record.previous_task_key or 'no recorded key'}")
-        if record.task_key and record.previous_task_key and not record.changed_parts:
+        if record.task_key and record.previous_task_key:
             if record.task_key == record.previous_task_key:
                 print("The result key is unchanged.")
-            else:
+            elif not record.changed_parts:
                 print("The result key changed without a difference in the saved parts.")
     print(record.reason)
     previous = record.previous_parts or {}
@@ -88,14 +96,15 @@ def _show_explanation(record: StepExplanation) -> None:
         if part not in record.changed_parts:
             continue
         if changes is None:
-            print(f"  {label} were not recorded for both runs.")
+            print(f"{label} were not recorded for both runs.")
         elif not changes:
-            print(f"  The saved {label.lower()} match.")
+            print(f"The saved {label.lower()} match.")
         else:
+            print(label)
             for change in changes:
-                print(f"    {change.name}  {change.before} to {change.after}")
+                print(f"  {change.name}  {_plain(change.before)} to {_plain(change.after)}")
     if record.python is not None:
-        print(f"    Python  {record.python.before} to {record.python.after}")
+        print(f"Python  {record.python.before} to {record.python.after}")
 
 
 def _inspect(arguments: argparse.Namespace) -> None:
