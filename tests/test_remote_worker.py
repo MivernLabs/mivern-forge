@@ -24,8 +24,15 @@ from mivern_forge.compute.records import AttemptIdentity, ComputeRequest, Outcom
 from mivern_forge.compute.remote import AttemptLimits, ProviderUnavailable, RemoteJob, generations
 from mivern_forge.compute.remote_job import build_remote_job
 from mivern_forge.compute.steps import StepLaunch, new_attempt
+from mivern_forge.compute.worker import SentCode, StepTask, _check_contracts, _InputFailed
 from mivern_forge.config import load_pipeline
-from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes, digest
+from mivern_forge.pipeline.artifacts import (
+    ArtifactManifest,
+    ArtifactRef,
+    ContractRegistry,
+    canonical_bytes,
+    digest,
+)
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.planning import PlannedStep, compile_pipeline_spec
 
@@ -313,6 +320,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Project
         monkeypatch.delenv(name, raising=False)
     project = Project(tmp_path)
     monkeypatch.syspath_prepend(str(project.root))
+    # A test of another file can leave its own helper in this process.
+    monkeypatch.delitem(sys.modules, "helper", raising=False)
     before = set(sys.modules)
     importlib.invalidate_caches()
     yield project
@@ -785,6 +794,28 @@ def test_input_that_differs_from_its_digest(project: Project, problem: str) -> N
         assert b"step code runs" not in printed
         # The check of a contract needs the registry, which the file of the step can hold.
         assert (b"step file loads" in printed) is (problem == "extra-file")
+
+
+@pytest.mark.parametrize(
+    ("error", "unavailable"),
+    [(FileNotFoundError(), True), (PermissionError(), True), (ValueError("wrong"), False)],
+)
+def test_contract_that_cannot_read_an_input(
+    project: Project, error: Exception, unavailable: bool
+) -> None:
+    """A file that went away after the digest check must not discard the saved result."""
+    output = project.input()[0].outputs["result"]
+
+    def fail(root: Path, manifest: ArtifactManifest) -> None:
+        raise error
+
+    contracts = ContractRegistry()
+    contracts.register(output.manifest.contract, fail)
+    for sent in (SentCode(folder=project.root, modules={}), None):
+        task = StepTask.model_construct(inputs={"values": output.ref}, sent=sent)
+        with pytest.raises(_InputFailed) as raised:
+            _check_contracts(task, {"values": (project.root, output.manifest)}, contracts)
+        assert raised.value.unavailable is (unavailable and sent is not None)
 
 
 def test_step_that_fails(project: Project) -> None:

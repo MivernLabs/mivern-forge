@@ -343,8 +343,8 @@ class _Start:
 
     def _save_log(self) -> None:
         path = f"{self.attempt.directory}/log.txt"
-        if (self.store / path).is_file():
-            with suppress(Exception):  # A missing log fails nothing.
+        with suppress(Exception):  # A missing log fails nothing.
+            if (self.store / path).is_file():
                 self.files.upload({path: self.store / path})
 
     def _fields(self) -> AttemptRecord:

@@ -92,10 +92,12 @@ class _SentInventory(SourceInventory):
 
 
 class _InputFailed(ValueError):
-    def __init__(self, name: str, problem: str, *, unavailable: bool) -> None:
+    def __init__(self, task: StepTask, name: str, problem: str, error: Exception) -> None:
         super().__init__(f"Input {name} failed its check. {problem}")
         self.name = name
-        self.unavailable = unavailable
+        # An upload can show up late on a remote worker, and a read can fail there for a moment.
+        # Only content that differs may make Forge discard the saved result.
+        self.unavailable = task.sent is not None and failure_reason(error) != "corrupt"
 
 
 def _check_files(task: StepTask) -> None:
@@ -169,11 +171,7 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
 
 
 def _verify_inputs(task: StepTask) -> dict[str, tuple[Path, ArtifactManifest]]:
-    """Compare every file of each input with its digest. This needs no code of the step.
-
-    An upload can show up late on a remote worker, and a read can fail there for a moment. Only a
-    file that is there and has other content may make Forge discard the saved result.
-    """
+    """Compare every file of each input with its digest. This needs no code of the step."""
     verified = {}
     for name, ref in task.inputs.items():
         try:
@@ -181,8 +179,7 @@ def _verify_inputs(task: StepTask) -> dict[str, tuple[Path, ArtifactManifest]]:
                 ref
             )
         except ValueError as error:
-            unavailable = task.sent is not None and failure_reason(error) != "corrupt"
-            raise _InputFailed(name, str(error), unavailable=unavailable) from error
+            raise _InputFailed(task, name, str(error), error) from error
     return verified
 
 
@@ -196,8 +193,7 @@ def _check_contracts(
             contracts.validate(path, manifest)
         except (OSError, ValueError) as error:
             problem = f"Unverified artifact at {task.inputs[name].path}: {error}"
-            unavailable = task.sent is not None and failure_reason(error) == "unreadable"
-            raise _InputFailed(name, problem, unavailable=unavailable) from error
+            raise _InputFailed(task, name, problem, error) from error
 
 
 def _untraced_files(task: StepTask) -> tuple[str, ...]:
