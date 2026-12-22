@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from itertools import chain
 from pathlib import Path
 from threading import Lock
-from typing import BinaryIO, Literal
+from typing import BinaryIO
 
 from pydantic import JsonValue
 
@@ -39,12 +39,11 @@ from mivern_forge.compute.recovery import WRAPPER_LOCK, Recovery, recover_group
 from mivern_forge.pipeline.artifacts import ArtifactRef, Producer
 from mivern_forge.pipeline.operations import Port
 from mivern_forge.pipeline.planning import PlannedCompute, PlannedStep
-from mivern_forge.pipeline.state import OpenAttempt, SavedAttempt
+from mivern_forge.pipeline.state import CancelReason, OpenAttempt, SavedAttempt
 
 ADAPTER = "local"
 _POLL_SECONDS = 0.25
 _WRAPPER_TIMEOUT = 30
-CancelReason = Literal["user", "run-failed"]
 
 
 class UnreadableReceipt(RuntimeError):

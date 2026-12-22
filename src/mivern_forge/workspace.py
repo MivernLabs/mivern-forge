@@ -54,6 +54,8 @@ class ResultRecord(Record):
     location_id: int | None = None
     # The folder that the output paths start from, if it is not the workspace's `artifacts`.
     store: str | None = None
+    # The storage at a provider that the output paths start from.
+    location: dict[str, JsonValue] | None = None
     receipt: dict[str, JsonValue] | None = None
     reusable: bool | None = None
     accepted_at: str | None = None
@@ -85,6 +87,8 @@ class AttemptRecord(Record):
     cancel_reason: str | None = None
     ended_at: str | None = None
     log_path: str | None = None
+    # The storage at a provider that the attempt writes to.
+    location: dict[str, JsonValue] | None = None
 
 
 class StepRecord(Record):
@@ -168,8 +172,15 @@ def _json(row: sqlite3.Row, column: str) -> JsonValue:
     return None if row[column] is None else _JSON.validate_json(row[column])
 
 
+def _remote_location(kind: str, identity: str | None) -> dict[str, JsonValue] | None:
+    if kind == "local":
+        return None
+    return {"kind": kind, **_JSON_OBJECT.validate_json(identity or "{}")}
+
+
 def _result(row: sqlite3.Row) -> ResultRecord:
     columns = dict(row)
+    columns["location"] = _remote_location(row["kind"], row["identity_json"])
     # Files that state version 1 saved have a location without an identity.
     path = json.loads(columns["identity_json"] or "{}").get("path", "artifacts")
     columns["store"] = None if path == "artifacts" else path
@@ -189,11 +200,12 @@ def _attempt(row: sqlite3.Row) -> AttemptRecord:
     )
 
 
-def _log_path(folder: Path, attempt: AttemptRecord, stores: Mapping[int, str]) -> str | None:
+def _log_path(folder: Path, attempt: AttemptRecord, stores: Mapping[int | None, str]) -> str | None:
     """Find what the last start of a step printed. A step in the Forge process has no file."""
-    if attempt.adapter in (None, IN_PROCESS) or attempt.location_id not in stores:
+    store_identity = stores.get(attempt.location_id)
+    if attempt.adapter in (None, IN_PROCESS) or store_identity is None:
         return None
-    store = folder / json.loads(stores[attempt.location_id])["path"]
+    store = folder / json.loads(store_identity)["path"]
     logs = (store / "attempts" / attempt.attempt_id).glob("gen-*/log.txt")
     try:
         return str(max(logs, key=lambda path: path.stat().st_mtime_ns, default="")) or None
@@ -206,24 +218,29 @@ def _steps(
     db: sqlite3.Connection, run_id: str, folder: Path, *, interrupted: bool
 ) -> dict[str, StepRecord]:
     version = state_version(db)
-    stores: dict[int, str] = {}
+    stores: dict[int | None, str] = {}
+    remote: dict[int | None, dict[str, JsonValue]] = {}
     if version != 1:
-        stores = dict(
-            db.execute(
-                "SELECT location_id, identity_json FROM locations "
-                "WHERE kind='local' AND identity_json IS NOT NULL"
-            ).fetchall()
-        )
+        for number, kind, identity in db.execute(
+            "SELECT location_id, kind, identity_json FROM locations WHERE identity_json IS NOT NULL"
+        ):
+            if location := _remote_location(kind, identity):
+                remote[number] = location
+            else:
+                stores[number] = identity
     attempts: dict[str, list[AttemptRecord]] = defaultdict(list)
     for row in db.execute("SELECT * FROM attempts WHERE run_id=? ORDER BY rowid", (run_id,)):
         attempt = _attempt(row)
-        log_path = _log_path(folder, attempt, stores)
-        attempts[row["step"]].append(attempt.model_copy(update={"log_path": log_path}))
+        found = {
+            "log_path": _log_path(folder, attempt, stores),
+            "location": remote.get(attempt.location_id),
+        }
+        attempts[row["step"]].append(attempt.model_copy(update=found))
 
     results = {}
     if version != 1:
         for row in db.execute(
-            "SELECT results.*, identity_json FROM results JOIN locations USING (location_id) "
+            "SELECT results.*, kind, identity_json FROM results JOIN locations USING (location_id) "
             "WHERE result_id IN (SELECT result_id FROM tasks WHERE run_id=?)",
             (run_id,),
         ):
@@ -245,7 +262,12 @@ def _steps(
             )
         if result is not None and result.invalid_at is not None:
             status = "invalid"
-        elif interrupted and status in {"running", "cancelling"}:
+        elif (
+            interrupted
+            and status in {"running", "cancelling"}
+            # A job at a provider goes on without Forge.
+            and not any(a.attempt_id == row["attempt_id"] and a.location for a in attempts[name])
+        ):
             status = "interrupted"
         steps[name] = StepRecord(
             name=name,

@@ -16,7 +16,6 @@ from mivern_forge.pipeline import planning
 from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.planning import ComputeSource, PipelineSpec, compile_pipeline_spec
-from mivern_forge.pipeline.runner import LocalRunner
 
 _IMAGE = "registry.example/worker@sha256:" + "a" * 64
 _OTHER_IMAGE = "registry.example/worker@sha256:" + "b" * 64
@@ -290,9 +289,7 @@ steps:
         pipeline.plan(tmp_path / "workspace")
 
 
-def test_registered_environment_includes_operation_digest_and_runner_refuses(
-    tmp_path: Path,
-) -> None:
+def test_registered_environment_includes_operation_digest(tmp_path: Path) -> None:
     registry = fixture_registry(unexpected_execution)
     spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
     source = StepSource(
@@ -317,17 +314,3 @@ def test_registered_environment_includes_operation_digest_and_runner_refuses(
     assert step.operation.replay_safe
     assert step.notes == ()
     assert plan.profile == profile
-
-    runner = LocalRunner(tmp_path / "workspace", registry)
-    with pytest.raises(ValueError, match="LocalRunner cannot run.*Modal compute profile"):
-        runner._run_plan(
-            plan,
-            source=None,
-            run_id=None,
-            resume=False,
-            expected_plan_key=None,
-            check_cancelled=None,
-            log=None,
-            on_step_completed=None,
-        )
-    assert not runner.state.path.exists()

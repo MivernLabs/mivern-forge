@@ -6,6 +6,7 @@ import json
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -16,12 +17,21 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, TypeVar
 
 import pytest
+from remote_fakes import FakeProvider
+from test_remote_steps import Forge, remote, until, waiting
+from test_remote_steps import Project as Runs
 from test_remote_worker import IMAGE, Project
 
-from mivern_forge.compute.modal import APP_KIND, CALL_KIND, ModalProvider
+from mivern_forge.compute.modal import APP_KIND, CALL_KIND, ModalProvider, ModalVolume
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile
 from mivern_forge.compute.records import StartMarker
-from mivern_forge.compute.remote import ProviderUnavailable, RemoteJob, StartMarkers, WorkerFiles
+from mivern_forge.compute.remote import (
+    ProviderUnavailable,
+    RemoteJob,
+    SaveId,
+    StartMarkers,
+    WorkerFiles,
+)
 
 if TYPE_CHECKING:
     from modal_proto import api_pb2 as api
@@ -51,6 +61,7 @@ class Transport:
         self.mounted: set[str] = set()
         self.stub = SimpleNamespace()
         self.containers = 0
+        self.key = KEY
         self.app_state = api_pb2.APP_STATE_STOPPED
         self.marker: bytes | None = None
         self.response = api_pb2.FunctionGetOutputsResponse(num_unfinished_inputs=1)
@@ -73,7 +84,7 @@ class Transport:
 
     def app_metadata(self) -> api.AppHandleMetadata:
         return self.api.AppHandleMetadata(
-            description=f"forge-{KEY}",
+            description=f"forge-{self.key}",
             lifecycle=self.api.AppLifecycle(app_state=self.app_state),
         )
 
@@ -107,7 +118,7 @@ class Transport:
         from modal._serialization import deserialize
 
         assert request.dict_id == "di-markers"
-        assert deserialize(request.key, None) == KEY
+        assert deserialize(request.key, None) == self.key
         return self.api.DictGetResponse(found=self.marker is not None, value=self.marker)
 
     def dict_update(self, request: api.DictUpdateRequest) -> api.DictUpdateResponse:
@@ -211,7 +222,7 @@ def _bind_submission(transport: Transport) -> None:
     from modal_proto import api_pb2 as a
 
     def app_create(request: api.AppCreateRequest) -> api.AppCreateResponse:
-        assert request.description == f"forge-{KEY}"
+        assert request.description == f"forge-{transport.key}"
         assert request.environment_name == "training"
         assert request.app_state == a.APP_STATE_DETACHED
         return a.AppCreateResponse(app_id=APP)
@@ -252,6 +263,24 @@ def _bind_submission(transport: Transport) -> None:
     transport.bind("MountPutFile", lambda request: a.MountPutFileResponse(exists=True))
     transport.bind(
         "FunctionPrecreate", lambda request: a.FunctionPrecreateResponse(function_id="fu-worker")
+    )
+
+
+def _created(function: api.Function) -> api.FunctionCreateResponse:
+    from modal_proto import api_pb2 as a
+
+    function_data = a.FunctionData()
+    function_data.ranked_functions.add(function=function)
+    return a.FunctionCreateResponse(
+        function_id="fu-worker",
+        function_data=function_data,
+        handle_metadata=a.FunctionHandleMetadata(
+            function_name=function.function_name,
+            max_object_size_bytes=2 * 1024 * 1024,
+            max_async_object_size_bytes=2 * 1024 * 1024,
+            supported_input_formats=[a.DATA_FORMAT_CBOR],
+            supported_output_formats=[a.DATA_FORMAT_CBOR],
+        ),
     )
 
 
@@ -304,19 +333,7 @@ def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending
         assert not function.allow_pickle
         (mount,) = function.volume_mounts
         assert mount.volume_id == VOLUME and mount.mount_path == "/forge-volume" and mount.read_only
-        function_data = a.FunctionData()
-        function_data.ranked_functions.add(function=function)
-        return a.FunctionCreateResponse(
-            function_id="fu-worker",
-            function_data=function_data,
-            handle_metadata=a.FunctionHandleMetadata(
-                function_name=function.function_name,
-                max_object_size_bytes=2 * 1024 * 1024,
-                max_async_object_size_bytes=2 * 1024 * 1024,
-                supported_input_formats=[a.DATA_FORMAT_CBOR],
-                supported_output_formats=[a.DATA_FORMAT_CBOR],
-            ),
-        )
+        return _created(function)
 
     def spawn(request: api.FunctionMapRequest) -> api.FunctionMapResponse:
         assert ids == {APP_KIND: APP}
@@ -807,3 +824,165 @@ def test_g13_worker_bootstrap_filters_step_environment(
     finally:
         reset()
     assert seen == [CALL]
+
+
+class Server:
+    """Answer the SDK like Modal, and run the worker of the one job with the fake provider.
+
+    Forge opens the profile and calls the SDK itself. Only the bytes of the Volume go to a folder.
+    """
+
+    def __init__(
+        self, transport: Transport, worker: FakeProvider, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._transport = transport
+        self._worker = worker
+        self._job: RemoteJob | None = None
+        self.lose_answer = False
+        submit = ModalProvider.submit
+
+        def keep_job(provider: ModalProvider, job: RemoteJob, save_id: SaveId) -> None:
+            self._job, transport.key = job, job.execution_key
+            submit(provider, job, save_id)
+
+        monkeypatch.setattr(ModalProvider, "submit", keep_job)
+        monkeypatch.setattr(ModalVolume, "settle_seconds", 1.0)
+        for name in ("list", "read", "upload", "download"):
+            call = getattr(worker.files, name)
+            monkeypatch.setattr(ModalVolume, name, self._volume_call(call))
+        _bind_submission(transport)
+        transport.app_state = transport.api.APP_STATE_DETACHED
+        transport.bind("FunctionCreate", self._create)
+        transport.bind("FunctionMap", self._spawn)
+        transport.bind("FunctionGetOutputs", self._outputs)
+        transport.bind("FunctionCallCancel", self._cancel)
+        transport.bind("DictGet", self._marker)
+        transport.bind("AppStop", self._stop)
+
+    @staticmethod
+    def _volume_call(call: Callable[..., object]) -> Callable[..., object]:
+        return lambda volume, *args, **options: call(*args, **options)
+
+    @staticmethod
+    def _create(request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+        return _created(request.function)
+
+    def _spawn(self, request: api.FunctionMapRequest) -> api.FunctionMapResponse:
+        from modal.exception import ConnectionError
+        from modal_proto import api_pb2 as a
+
+        assert self._job is not None
+        self._worker.submit(self._job, lambda kind, value: None)
+        self._transport.containers = 1
+        if self.lose_answer:
+            raise ConnectionError("the call was accepted but the reply was lost")
+        return a.FunctionMapResponse(
+            function_call_id=CALL, pipelined_inputs=[a.FunctionPutInputsResponseItem()]
+        )
+
+    def _outputs(self, request: api.FunctionGetOutputsRequest) -> api.FunctionGetOutputsResponse:
+        from modal._serialization import serialize_data_format
+        from modal_proto import api_pb2 as a
+
+        assert request.function_call_id == CALL
+        (call,) = self._worker.jobs(self._transport.key)
+        if not (self._worker.root / "jobs" / call / "result.json").exists():
+            return a.FunctionGetOutputsResponse(num_unfinished_inputs=1)
+        self._transport.containers = 0
+        result = a.GenericResult(
+            status=a.GenericResult.GENERIC_STATUS_SUCCESS,
+            data=serialize_data_format(None, a.DATA_FORMAT_CBOR),
+        )
+        item = a.FunctionGetOutputsItem(result=result, data_format=a.DATA_FORMAT_CBOR)
+        return a.FunctionGetOutputsResponse(outputs=[item])
+
+    def _marker(self, request: api.DictGetRequest) -> api.DictGetResponse:
+        from modal._serialization import serialize
+        from modal_proto import api_pb2 as a
+
+        marker = self._worker.marker(self._transport.key)
+        if marker is not None:
+            marker = marker.model_copy(update={"provider_job_id": CALL})
+        value = None if marker is None else serialize(marker.model_dump_json())
+        return a.DictGetResponse(found=value is not None, value=value)
+
+    def _cancel(self, request: api.FunctionCallCancelRequest) -> None:
+        assert request.function_call_id == CALL and request.terminate_containers
+        (call,) = self._worker.jobs(self._transport.key)
+        (self._worker.root / "jobs" / call / "cancel").touch()
+        self._worker.wait(call)
+        self._transport.containers = 0
+
+    def _stop(self, request: api.AppStopRequest) -> None:
+        self._transport.app_state = self._transport.api.APP_STATE_STOPPED
+
+
+@pytest.fixture
+def runs(tmp_path: Path, transport: Transport) -> Iterator[Runs]:
+    runs = Runs(tmp_path)
+    runs.provider = runs.volume("files")
+    runs.profile(volume="files", environment="training", placement={"region": "us-east"})
+    yield runs
+    runs.close()
+
+
+@pytest.mark.parametrize("lose_answer", [False, True])
+def test_run_sends_a_step_to_modal(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lose_answer: bool,
+) -> None:
+    server = Server(transport, runs.provider, monkeypatch)
+    server.lose_answer = lose_answer
+    runs.pipeline(
+        data={"operation": "numbers"},
+        fit=remote("total", inputs={"values": "step://data/result"}),
+        report={"operation": "double", "inputs": {"value": "step://fit/result"}},
+    )
+    forge = Forge(runs, capsys)
+    forge.run()
+    assert (runs.value("fit"), runs.value("report")) == (3, 6)
+    (attempt,) = runs.attempts()
+    assert attempt.adapter == "modal"
+    assert attempt.location == {
+        "kind": "modal-volume",
+        "environment": "training",
+        "volume": "files",
+        "id": VOLUME,
+        "root": "/",
+    }
+    ids = {str(entry["kind"]): entry["id"] for entry in attempt.provider_ids or ()}
+    assert ids == {APP_KIND: APP, CALL_KIND: CALL}
+    assert transport.events.count("FunctionMap") == 1
+    forge.resume()
+    assert transport.events.count("FunctionMap") == 1
+
+
+def test_cancel_stops_the_app_of_a_stopped_forge(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mivern_forge.compute import remote_follow
+
+    Server(transport, runs.provider, monkeypatch)
+    runs.pipeline(fit=waiting(runs))
+    forge = Forge(runs, capsys)
+
+    def stop_forge(seconds: float) -> None:
+        until(lambda: runs.ran() == 1)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        clock = SimpleNamespace(sleep=stop_forge, monotonic=time.monotonic)
+        patch.setattr(remote_follow, "time", clock)
+        assert "go on without Forge and cost money: fit" in forge.run(code=130)
+    assert runs.status() != "cancelled"
+    forge.cancel()
+    assert runs.status() == "cancelled"
+    assert transport.app_state == transport.api.APP_STATE_STOPPED
+    assert transport.events.count("FunctionMap") == 1
+    assert "FunctionCallCancel" in transport.events

@@ -17,6 +17,9 @@ class StepPreview(Record):
     same. Of several equal steps, the preview names the first in plan order as the one that runs. A
     runner that runs steps in parallel can start another of them first.
 
+    ``unchecked_remote_result`` means that the result is at a provider, which a preview does not ask.
+    The run checks that its files still exist, and the step runs if they do not.
+
     ``problems`` say why Forge cannot know the code of the step, and what to do about it. Such a
     step runs. ``warnings`` name what Forge does not follow. They do not stop reuse.
     """
@@ -24,6 +27,7 @@ class StepPreview(Record):
     status: Literal["reuses", "runs", "depends"]
     reason: Literal[
         "verified_saved_result",
+        "unchecked_remote_result",
         "equal_step",
         "cache_never",
         "equal_cache_never",
@@ -40,17 +44,26 @@ class StepPreview(Record):
 
 def _saved_outputs(
     runner: LocalRunner, step: PlannedStep, task_key: str, inputs: dict[str, ArtifactRef]
-) -> tuple[bool, dict[str, ArtifactRef] | None]:
-    """Return whether other runs offer a result, and the outputs of the first that verifies."""
-    saved = runner.state.reusable_results(task_key)
+) -> tuple[StepPreview, dict[str, ArtifactRef]]:
+    """Return what the first usable result of another run means for the step, and its outputs."""
+    saved = runner.state.reusable_results(task_key) if runner.state.path.exists() else []
     for result in saved:
-        try:
-            return True, verify_task_outputs(
-                runner.open_store(result.identity), step.operation, task_key, inputs, result.outputs
+        if result.location.remote:
+            preview = StepPreview(
+                status="reuses", reason="unchecked_remote_result", task_key=task_key
             )
+            refs = {name: ArtifactRef.model_validate(ref) for name, ref in result.outputs.items()}
+            return preview, refs
+        store = runner.open_store(result.location.identity)
+        try:
+            refs = verify_task_outputs(store, step.operation, task_key, inputs, result.outputs)
         except ValueError:
             continue
-    return bool(saved), None
+        preview = StepPreview(status="reuses", reason="verified_saved_result", task_key=task_key)
+        return preview, refs
+    reason: Literal["invalid_result", "no_saved_result"]
+    reason = "invalid_result" if saved else "no_saved_result"
+    return StepPreview(status="runs", reason=reason, task_key=task_key), {}
 
 
 def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
@@ -65,8 +78,7 @@ def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPrev
 
 
 def _preview_steps(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
-    has_state = runner.state.path.exists()
-    if has_state:
+    if runner.state.path.exists():
         # A read through the catalog rolls back what a killed process left.
         Workspace(runner.workspace).runs(limit=1)
 
@@ -113,16 +125,7 @@ def _preview_steps(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPre
             )
             continue
 
-        offered, verified = (
-            _saved_outputs(runner, step, key, inputs) if has_state else (False, None)
-        )
-        if verified is not None:
-            outputs[step.name] = verified
-            results[step.name] = StepPreview(
-                status="reuses", reason="verified_saved_result", task_key=key
-            )
-            continue
-        results[step.name] = StepPreview(
-            status="runs", reason="invalid_result" if offered else "no_saved_result", task_key=key
-        )
+        results[step.name], saved = _saved_outputs(runner, step, key, inputs)
+        if results[step.name].status == "reuses":
+            outputs[step.name] = saved
     return results
