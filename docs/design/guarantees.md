@@ -73,7 +73,7 @@ This section is Done. It records the behavior that the guarantees change or keep
   ([authoring.py, line 314](../../src/mivern_forge/pipeline/authoring.py#L314),
   [runner.py, line 622](../../src/mivern_forge/pipeline/runner.py#L622)).
 - A step whose earlier attempt left no verified output runs again only when it is replay-safe
-  ([runner.py, lines 469 to 472](../../src/mivern_forge/pipeline/runner.py#L469-L472)).
+  ([runner.py, lines 564 to 565](../../src/mivern_forge/pipeline/runner.py#L564-L565)).
   `replay_safe` defaults to `False`
   ([authoring.py, line 82](../../src/mivern_forge/pipeline/authoring.py#L82)). The
   sentence-transformers adapter keeps that default, so a default training step is not replay-safe
@@ -375,7 +375,7 @@ planning runs
 | Part | Content |
 | --- | --- |
 | Promise | When an attempt ends without a whole receipt, Forge starts another on its own only if the step is replay-safe and the failure class allows it. |
-| Decision | Q4 and the restart rule in issue #9. This keeps today's local rule ([runner.py, lines 469 to 472](../../src/mivern_forge/pipeline/runner.py#L469-L472)). The two retry classes are a remote adapter default in issue #10. |
+| Decision | Q4 and the restart rule in issue #9. This keeps today's local rule ([runner.py, lines 564 to 565](../../src/mivern_forge/pipeline/runner.py#L564-L565)). The two retry classes are a remote adapter default in issue #10. |
 | Mechanism | The order of checks runs first. An infrastructure failure of a replay-safe step allows a new attempt up to the retry limit. A code failure allows none by default. The compute contract defines the classes. In every other case the user can approve one more attempt with `forge retry`, as described below. |
 | Covers | A worker, node or process lost before the receipt. A code failure. |
 | Does not cover | A step that declares itself replay-safe while it has undeclared outside effects. Forge trusts the declaration. A local process that left its process group or cleared its environment. |
