@@ -6,12 +6,14 @@ import fcntl
 import os
 import select
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -19,7 +21,7 @@ from typing import IO, BinaryIO
 
 from pydantic import Field
 
-from mivern_forge.compute.acceptance import verify_receipt
+from mivern_forge.compute.acceptance import local_file_size, verify_receipt
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.records import (
     AttemptIdentity,
@@ -69,6 +71,49 @@ class LocalLaunch(ComputeRecord):
     report: Path | None = None
 
 
+@dataclass(frozen=True)
+class StepEnding:
+    """How the command of a step ended. ``outcome`` is empty if it exited with status 0."""
+
+    outcome: OutcomeClass | None
+    message: str = ""
+    exit_code: int | None = None
+
+
+@dataclass(frozen=True)
+class ProcessGroup:
+    """A process group that is ready to run a command.
+
+    ``gate`` starts the command. ``report`` gets one line when the command has ended.
+    """
+
+    pid: int
+    gate: IO[bytes]
+    report: IO[bytes]
+
+    def start(self) -> None:
+        self.gate.write(b"1")
+
+    def ending(self) -> StepEnding:
+        status = self.report.readline()
+        if status == b"E":
+            return StepEnding("code-failure", "Cannot start the trainer")
+        if not status:
+            message = "The local group leader exited without a status"
+            return StepEnding("infrastructure-failure", message)
+        code = int(status)
+        if code:
+            ending = f"was killed by signal {-code}" if code < 0 else f"exited with status {code}"
+            return StepEnding("code-failure", f"The trainer {ending}", code)
+        return StepEnding(None, exit_code=code)
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
 class LocalJob:
     """Keep this handle open while Forge owns the running attempt."""
 
@@ -96,6 +141,33 @@ class LocalJob:
 
     def wait(self, timeout: float | None = None) -> int:
         return self._process.wait(timeout=timeout)
+
+
+def step_environment(
+    launch: LocalLaunch, base: Mapping[str, str], gpus: Sequence[GPU]
+) -> dict[str, str]:
+    environment = dict(base)
+    environment[EXECUTION_KEY_ENV] = launch.attempt.execution_key
+    environment["CUDA_VISIBLE_DEVICES"] = ",".join(gpu.uuid for gpu in gpus)
+    environment.update(
+        {
+            "FORGE_NODE_RANK": "0",
+            "FORGE_NUM_NODES": "1",
+            "FORGE_NODE_ADDRS": "127.0.0.1",
+            "FORGE_MAIN_ADDR": "127.0.0.1",
+            "FORGE_PROCS_PER_NODE": str(max(1, launch.device.count)),
+            "FORGE_WORLD_SIZE": str(launch.device.world_size),
+        }
+    )
+    if launch.main_port is not None:
+        environment["FORGE_MAIN_PORT"] = str(launch.main_port)
+    else:
+        environment.pop("FORGE_MAIN_PORT", None)
+    if launch.request.precision is not None:
+        environment["FORGE_PRECISION"] = launch.request.precision
+    else:
+        environment.pop("FORGE_PRECISION", None)
+    return environment
 
 
 @contextmanager
@@ -127,30 +199,9 @@ def local_job(root: Path, launch: LocalLaunch, *, gpus: tuple[GPU, ...] = ()) ->
     if directory.resolve() != directory:
         raise ValueError("Attempt directory must stay in the workspace")
     directory.mkdir(parents=True)
-    environment = os.environ.copy()
-    environment[EXECUTION_KEY_ENV] = launch.attempt.execution_key
-    environment["CUDA_VISIBLE_DEVICES"] = ",".join(gpu.uuid for gpu in gpus)
-    environment.update(
-        {
-            "FORGE_NODE_RANK": "0",
-            "FORGE_NUM_NODES": "1",
-            "FORGE_NODE_ADDRS": "127.0.0.1",
-            "FORGE_MAIN_ADDR": "127.0.0.1",
-            "FORGE_PROCS_PER_NODE": str(max(1, device.count)),
-            "FORGE_WORLD_SIZE": str(device.world_size),
-        }
-    )
-    if launch.main_port is not None:
-        environment["FORGE_MAIN_PORT"] = str(launch.main_port)
-    else:
-        environment.pop("FORGE_MAIN_PORT", None)
-    if request.precision is not None:
-        environment["FORGE_PRECISION"] = request.precision
-    else:
-        environment.pop("FORGE_PRECISION", None)
     process = subprocess.Popen(
         (sys.executable, "-m", _MODULE, str(root)),
-        env=environment,
+        env=step_environment(launch, os.environ, gpus),
         start_new_session=True,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -254,10 +305,15 @@ def _read_report(launch: LocalLaunch) -> StepReport:
         return StepReport()  # The command ended before it could write one.
 
 
-def _run_group(
-    launch: LocalLaunch, directory: Path, control: BinaryIO
-) -> tuple[OutcomeClass | None, str, int | None, datetime]:
-    started = datetime.now(UTC)
+@contextmanager
+def process_group(
+    launch: LocalLaunch, directory: Path, environment: Mapping[str, str] | None = None
+) -> Iterator[ProcessGroup]:
+    """Prepare a new process group for the command. No process of it is alive on exit.
+
+    The command waits for ``ProcessGroup.start`` and prints to ``log.txt`` in ``directory``. Raise
+    LiveProcessesError if Forge cannot confirm that the group has ended.
+    """
     gate_read, gate_write = os.pipe()
     report_read, report_write = os.pipe()
     with (
@@ -278,6 +334,7 @@ def _run_group(
                 *launch.command,
             ),
             cwd=launch.cwd,
+            env=environment,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -289,69 +346,64 @@ def _run_group(
         try:
             if not select.select((report,), (), (), _SETUP_TIMEOUT)[0] or report.read(1) != b"R":
                 raise OSError("The local process group could not start")
-            print(group.pid, flush=True)
-            if control.read(1) != b"1":
-                return "infrastructure-failure", _FORGE_STOPPED, None, started
-            started = datetime.now(UTC)
-            marker = StartMarker(
-                run_id=launch.attempt.run_id,
-                step=launch.attempt.step,
-                result_key=launch.attempt.result_key,
-                generation=launch.attempt.generation,
-                started_at=started,
-                provider_job_id=str(group.pid),
-            )
-            try:
-                write_record(directory.parent / "start.json", marker, claim=True)
-            except FileExistsError:
-                existing = read_record(directory.parent / "start.json", StartMarker)
-                if existing.record is None:
-                    return "infrastructure-failure", "Cannot read the start marker", None, started
-                return "replay-refused", "This local attempt already started", None, started
-
-            if launch.device.count:
-                assigned = visible_gpus(
-                    probe_machine(directory).gpus, os.environ["CUDA_VISIBLE_DEVICES"]
-                )
-                if len(assigned) != launch.device.count or any(
-                    gpu.device_type != launch.device.device_type for gpu in assigned
-                ):
-                    return "infrastructure-failure", "The allocated GPUs changed", None, started
-
-            if select.select((control,), (), (), 0)[0]:
-                return "infrastructure-failure", _FORGE_STOPPED, None, started
-            start_time = time.monotonic()
-            gate.write(b"1")
-            ready, _, _ = select.select((control, report), (), (), launch.request.max_duration)
-            if not ready or (
-                launch.request.max_duration is not None
-                and time.monotonic() - start_time >= launch.request.max_duration
-            ):
-                return "timed-out", "The local step reached max_duration", None, started
-            if control in ready:
-                return "infrastructure-failure", _FORGE_STOPPED, None, started
-            status = report.readline()
-            if status == b"E":
-                return "code-failure", "Cannot start the trainer", None, started
-            if not status:
-                return (
-                    "infrastructure-failure",
-                    "The local group leader exited without a status",
-                    None,
-                    started,
-                )
-            code = int(status)
-            if code:
-                ending = (
-                    f"was killed by signal {-code}" if code < 0 else f"exited with status {code}"
-                )
-                return "code-failure", f"The trainer {ending}", code, started
-            return None, "", code, started
+            yield ProcessGroup(group.pid, gate, report)
         finally:
             _drain_group(group)
 
 
-def _collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> Receipt:
+def _run_group(
+    launch: LocalLaunch, directory: Path, control: BinaryIO
+) -> tuple[StepEnding, datetime]:
+    started = datetime.now(UTC)
+    with process_group(launch, directory) as group:
+        print(group.pid, flush=True)
+        if control.read(1) != b"1":
+            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started
+        started = datetime.now(UTC)
+        marker = StartMarker(
+            run_id=launch.attempt.run_id,
+            step=launch.attempt.step,
+            result_key=launch.attempt.result_key,
+            generation=launch.attempt.generation,
+            started_at=started,
+            provider_job_id=str(group.pid),
+        )
+        try:
+            write_record(directory.parent / "start.json", marker, claim=True)
+        except FileExistsError:
+            existing = read_record(directory.parent / "start.json", StartMarker)
+            if existing.record is None:
+                message = "Cannot read the start marker"
+                return StepEnding("infrastructure-failure", message), started
+            return StepEnding("replay-refused", "This local attempt already started"), started
+
+        if launch.device.count:
+            assigned = visible_gpus(
+                probe_machine(directory).gpus, os.environ["CUDA_VISIBLE_DEVICES"]
+            )
+            if len(assigned) != launch.device.count or any(
+                gpu.device_type != launch.device.device_type for gpu in assigned
+            ):
+                message = "The allocated GPUs changed"
+                return StepEnding("infrastructure-failure", message), started
+
+        if select.select((control,), (), (), 0)[0]:
+            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started
+        start_time = time.monotonic()
+        group.start()
+        ready, _, _ = select.select((control, group.report), (), (), launch.request.max_duration)
+        if not ready or (
+            launch.request.max_duration is not None
+            and time.monotonic() - start_time >= launch.request.max_duration
+        ):
+            return StepEnding("timed-out", "The local step reached max_duration"), started
+        if control in ready:
+            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started
+        return group.ending(), started
+
+
+def collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> Receipt:
+    """Describe the outputs that a command left below ``root``, after a check of each digest."""
     outputs: dict[str, ReceiptOutput] = {}
     for name, port in launch.outputs.items():
         if not name or name in (".", "..") or Path(name).name != name or "\\" in name:
@@ -377,11 +429,12 @@ def _collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> 
     receipt = Receipt(
         **fields.model_dump(),
         code_sha256=launch.producer.code_sha256,
+        image=launch.request.image,
         outputs=outputs,
         untraced_files=_read_report(launch).untraced_files,
     )
     result = verify_receipt(
-        root,
+        local_file_size(root),
         launch.attempt,
         launch.request,
         receipt,
@@ -408,16 +461,30 @@ def _wrapper_main(root: Path) -> int:
         return _supervise(root, launch, directory, control)
 
 
+def invalid_outputs(ending: StepEnding) -> StepEnding:
+    message = "The trainer did not produce valid declared outputs"
+    return StepEnding("code-failure", message, ending.exit_code)
+
+
+def failed_outcome(launch: LocalLaunch, fields: AttemptRecord, ending: StepEnding) -> Outcome:
+    assert ending.outcome is not None
+    # Only a command that ran to its end has an exit code. Its report says why it failed.
+    report = StepReport() if ending.exit_code is None else _read_report(launch)
+    return Outcome(
+        **fields.model_dump(),
+        outcome_class=ending.outcome if report.input is None else "input-corrupt",
+        message=report.message or ending.message,
+        exit_code=ending.exit_code,
+        input=report.input,
+    )
+
+
 def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: BinaryIO) -> int:
     try:
-        outcome, message, exit_code, started = _run_group(launch, directory, control)
+        ending, started = _run_group(launch, directory, control)
     except (OSError, ValueError, subprocess.SubprocessError, TimeoutError):
-        outcome, message, exit_code, started = (
-            "infrastructure-failure",
-            "The local wrapper could not supervise the process group",
-            None,
-            datetime.now(UTC),
-        )
+        message = "The local wrapper could not supervise the process group"
+        ending, started = StepEnding("infrastructure-failure", message), datetime.now(UTC)
     fields = AttemptRecord(
         **launch.attempt.model_dump(),
         device=launch.device,
@@ -425,31 +492,18 @@ def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: Binary
         finished_at=datetime.now(UTC),
         forge_version=version("mivern-forge"),
     )
-    if outcome is None:
+    if ending.outcome is None:
         try:
-            receipt = _collect_receipt(root, launch, fields)
+            receipt = collect_receipt(root, launch, fields)
         except (OSError, ValueError, RuntimeError):
-            outcome, message = "code-failure", "The trainer did not produce valid declared outputs"
+            ending = invalid_outputs(ending)
         else:
             write_record(
                 directory / "receipt.json",
                 receipt.model_copy(update={"finished_at": datetime.now(UTC)}),
             )
             return 0
-    # Only a command that ran to its end has an exit code. Its report says why it failed.
-    report = StepReport() if exit_code is None else _read_report(launch)
-    if report.input is not None:
-        outcome = "input-corrupt"
-    write_record(
-        directory / "outcome.json",
-        Outcome(
-            **fields.model_dump(),
-            outcome_class=outcome,
-            message=report.message or message,
-            exit_code=exit_code,
-            input=report.input,
-        ),
-    )
+    write_record(directory / "outcome.json", failed_outcome(launch, fields, ending))
     return 1
 
 

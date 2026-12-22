@@ -9,7 +9,9 @@ labels and terms are explained in
 State version 2, its migration, the rules for writers and the read interface are Done.
 `test_forge_state.py` covers them. Receipts and outcomes are Done for local steps with a compute
 request, and `test_compute_steps.py` covers them. `forge retry` is Done for local runs, and
-`test_step_retry.py` covers it. Checkpoints and every rule for remote jobs are not built yet.
+`test_step_retry.py` covers it. The wrapper for a remote worker writes the same files, and
+`test_remote_worker.py` covers it on a fake backend. Checkpoints are not built yet, and Forge does
+not submit remote jobs yet.
 
 The two rules behind the page are Planned by Q6 in
 [issue #9](https://github.com/MivernLabs/mivern-forge/issues/9). State is the workspace's SQLite
@@ -21,7 +23,7 @@ built yet is Proposed.
 | Part | What it is | Written by | Built in |
 | --- | --- | --- | --- |
 | State | `control.sqlite` in the workspace. | Forge, while it holds the workspace lock. | Version 1 is Done. Version 2 is Done ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)). |
-| Attempt files | Outputs, receipt, outcome, checkpoints and log of one attempt. | The wrapper. | Done for local steps ([local.py](../../src/mivern_forge/compute/local.py)). Phase 3a for remote ones. |
+| Attempt files | Outputs, receipt, outcome, checkpoints and log of one attempt. | The wrapper. | Done for local steps ([local.py](../../src/mivern_forge/compute/local.py)). The wrapper for remote ones is Done ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)), and its use follows in phase 3a. |
 | Read interface | Python calls that return saved runs. The run catalog uses them. | Nobody. It only reads. | Done ([workspace.py](../../src/mivern_forge/workspace.py)). |
 
 Three version numbers stay separate, so that each can change alone.

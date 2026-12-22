@@ -177,6 +177,8 @@ def trace_code(
 
     An in-process step whose loaded function is no longer in its file is refused.
     """
+    if inventory is not None and inventory.planned_trace is not None:
+        return inventory.planned_trace
     base_dir = base_dir.resolve()
     defining = defining_function(function)
     if inventory is None:

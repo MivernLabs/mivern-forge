@@ -16,10 +16,14 @@ from functools import cached_property
 from importlib import metadata
 from pathlib import Path
 from types import ModuleType
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from mivern_forge.pipeline.artifacts import digest
+
+if TYPE_CHECKING:
+    from mivern_forge.pipeline.identity_code import CodeTrace
 
 _FORGE = "mivern-forge"
 # The start of the module names under which YAML references are loaded.
@@ -75,6 +79,9 @@ class SourceInventory:
     Every step of a plan shares one inventory. The check before a step runs uses it again, so a
     module that an earlier step imported does not look like changed code.
     """
+
+    # What the plan says about the code. A remote worker has it, and does not trace the code again.
+    planned_trace: CodeTrace | None = None
 
     def __init__(self, base_dir: Path, *, search_path: Sequence[str] | None = None) -> None:
         self.search_path = tuple(sys.path if search_path is None else search_path)
