@@ -1,0 +1,970 @@
+"""Runs whose steps go to a provider. The fake provider runs the real worker on this machine."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from remote_fakes import APP_KIND, CALL_KIND, FakeProvider
+
+from mivern_forge import Workspace
+from mivern_forge.cli import main
+from mivern_forge.compute import remote_follow, targets
+from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.targets import RemoteTarget
+from mivern_forge.config import load_pipeline
+from mivern_forge.pipeline.state import StateStore
+from mivern_forge.workspace import AttemptRecord, ResultRecord
+
+IMAGE = f"registry.example/trainer@sha256:{'a' * 64}"
+_STEPS = """
+import os
+import time
+from pathlib import Path
+
+
+def numbers() -> list[int]:
+    return [1, 2]
+
+
+def total(values: list[int]) -> int:
+    return sum(values)
+
+
+def double(value: int) -> int:
+    return value * 2
+
+
+def gate(value: int, folder: str) -> int:
+    if not Path(folder, "ready").exists():
+        raise ValueError("The gate is closed")
+    return value
+
+
+def fail(folder: str = "") -> int:
+    if folder:
+        while not list(Path(folder).glob("*.ran")):
+            time.sleep(0.02)
+    raise ValueError("The loss is not a number")
+
+
+def fail_late(folder: str) -> int:
+    Path(folder, "late.ran").touch()
+    while not Path(folder, "stop").exists():
+        time.sleep(0.02)
+    raise ValueError("The loss is not a number")
+
+
+def wait(folder: str) -> int:
+    Path(folder, f"{os.getpid()}.ran").touch()
+    while not Path(folder, "go").exists():
+        time.sleep(0.02)
+    return 1
+"""
+
+
+class Project:
+    """A project with its workspace and its fake providers, one for each Volume."""
+
+    def __init__(self, folder: Path) -> None:
+        self.root = folder / "project"
+        self.shared = folder / "shared"
+        self.workspace = folder / "runs"
+        self.providers = folder / "providers"
+        self.root.mkdir()
+        self.shared.mkdir()
+        self._opened: dict[str, FakeProvider] = {}
+        self.provider = self.volume("data")
+        (self.root / "steps.py").write_text(_STEPS)
+        self.profile()
+
+    def volume(self, name: str) -> FakeProvider:
+        if name not in self._opened:
+            self._opened[name] = FakeProvider(self.providers / name)
+        return self._opened[name]
+
+    def open_profile(self, profile: ModalProfile) -> RemoteTarget:
+        provider = self.volume(profile.volume)
+        return RemoteTarget(provider, provider.files)
+
+    def close(self) -> None:
+        for provider in self._opened.values():
+            provider.close()
+
+    def profile(self, **settings: object) -> None:
+        document = {"provider": "modal", "volume": "data", "image": IMAGE, "max_queue_time": 60}
+        (self.root / "profile.yaml").write_text(yaml.safe_dump(document | settings))
+
+    def pipeline(self, name: str = "x", concurrency: int = 1, **steps: dict[str, Any]) -> None:
+        document = {
+            "apiVersion": "mivern.forge/v1",
+            "kind": "Pipeline",
+            "name": name,
+            "executor": {"type": "local", "concurrency": concurrency},
+            "steps": {
+                step: {**settings, "operation": {"python": f"./steps.py:{settings['operation']}"}}
+                for step, settings in steps.items()
+            },
+        }
+        (self.root / f"{name}.yaml").write_text(yaml.safe_dump(document))
+
+    def command(
+        self, run_id: str, *options: str, name: str = "x", remote: bool = True
+    ) -> list[str]:
+        profile = ("--profile", str(self.root / "profile.yaml"), "--allow-modal")
+        workspace = ("--workspace", str(self.workspace))
+        file = str(self.root / f"{name}.yaml")
+        return ["run", file, *workspace, "--run-id", run_id, *(profile if remote else ()), *options]
+
+    def start(self, *arguments: str, die: str = "") -> subprocess.Popen[str]:
+        """Start a real Forge process with the fake provider."""
+        script = Path(__file__).with_name("remote_forge.py")
+        return subprocess.Popen(
+            (sys.executable, str(script), *arguments),
+            env={**os.environ, "FORGE_PROVIDERS": str(self.providers), "FORGE_DIE": die},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def die(self, point: str, run_id: str = "one") -> None:
+        """Run until Forge is killed at a point of the submit."""
+        with self.start(*self.command(run_id), die=point) as forge:
+            out, err = forge.communicate(timeout=60)
+        assert forge.returncode == -signal.SIGKILL, (out, err)
+
+    def jobs(self) -> int:
+        """Return how many jobs were submitted. Each one costs money."""
+        return len(list(self.providers.glob("*/jobs/fc-*")))
+
+    def call(self) -> str:
+        """Wait for the one job that has not ended yet."""
+        until(lambda: len(self._active()) == 1)
+        return self._active()[0]
+
+    def _active(self) -> list[str]:
+        return [
+            path.name
+            for path in (self.provider.root / "jobs").glob("fc-*")
+            if not (path / "result.json").exists()
+        ]
+
+    def go(self) -> None:
+        (self.shared / "go").touch()
+
+    def ran(self) -> int:
+        return len(list(self.shared.glob("*.ran")))
+
+    def until_ran(self, count: int = 1) -> None:
+        until(lambda: self.ran() >= count)
+
+    def attempts(self, step: str = "fit", run_id: str = "one") -> tuple[AttemptRecord, ...]:
+        return Workspace(self.workspace).run(run_id).steps[step].attempts
+
+    def causes(self, step: str = "fit", run_id: str = "one") -> list[tuple[str | None, str]]:
+        return [(item.cause, item.status) for item in self.attempts(step, run_id)]
+
+    def status(self, run_id: str = "one") -> str:
+        return Workspace(self.workspace).run(run_id).status
+
+    def result(self, step: str = "fit", run_id: str = "one") -> ResultRecord:
+        result = Workspace(self.workspace).run(run_id).steps[step].result
+        assert result is not None
+        return result
+
+    def payload(self, step: str = "fit", run_id: str = "one") -> Path:
+        """Return the file of a step's output in the Volume or in the workspace."""
+        result = self.result(step, run_id)
+        root = self.workspace / "artifacts"
+        if result.location is not None:
+            root = self.providers / str(result.location["volume"]) / "volume"
+        (payload,) = (root / result.outputs["result"].path / "payload").iterdir()
+        return payload
+
+    def value(self, step: str = "fit", run_id: str = "one") -> object:
+        return json.loads(self.payload(step, run_id).read_text())
+
+    def events(self, event: str, run_id: str = "one") -> list[str]:
+        try:
+            logs = Workspace(self.workspace).logs(run_id, limit=1000)
+        except ValueError:  # Another process has not registered the run yet.
+            return []
+        return [item.detail for item in logs if item.event == event]
+
+
+class Forge:
+    """Run forge commands in this process."""
+
+    def __init__(self, project: Project, capsys: pytest.CaptureFixture[str]) -> None:
+        self._project = project
+        self._capsys = capsys
+
+    def __call__(self, *arguments: str, code: int = 0) -> str:
+        self._capsys.readouterr()
+        found = main(list(arguments))
+        out, err = self._capsys.readouterr()
+        assert found == code, (out, err)
+        return out + err
+
+    def run(self, run_id: str = "one", *options: str, code: int = 0, **command: Any) -> str:
+        return self(*self._project.command(run_id, *options, **command), code=code)
+
+    def resume(self, run_id: str = "one", *, code: int = 0) -> str:
+        return self.run(run_id, "--resume", code=code)
+
+    def retry(self, *options: str, step: str = "fit", code: int = 0) -> str:
+        workspace = str(self._project.workspace)
+        command = ("retry", "one", step, "--workspace", workspace, "--allow-modal")
+        return self(*command, *options, code=code)
+
+    def cancel(self, run_id: str = "one") -> str:
+        return self("cancel", run_id, "--workspace", str(self._project.workspace))
+
+
+def until(condition: Callable[[], bool], timeout: float = 40) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Project]:
+    (tmp_path / "modal.toml").touch()
+    monkeypatch.setenv("MODAL_CONFIG_PATH", str(tmp_path / "modal.toml"))
+    for name in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    project = Project(tmp_path)
+    monkeypatch.setattr(targets, "open_profile", project.open_profile)
+    monkeypatch.setattr(remote_follow, "LOOKUP_SECONDS", 1)
+    yield project
+    project.close()
+
+
+@pytest.fixture
+def forge(project: Project, capsys: pytest.CaptureFixture[str]) -> Forge:
+    return Forge(project, capsys)
+
+
+def remote(operation: str, **settings: Any) -> dict[str, Any]:
+    return {"operation": operation, "compute": {"max_duration": 60}, **settings}
+
+
+def waiting(project: Project, **settings: Any) -> dict[str, Any]:
+    return remote("wait", inputs={"folder": str(project.shared)}, **settings)
+
+
+NUMBERS = {"operation": "numbers"}
+VALUES = {"inputs": {"values": "step://data/result"}}
+
+
+# G1. Completion is an accepted result.
+
+
+def test_g1_run_with_remote_and_local_steps(project: Project, forge: Forge) -> None:
+    project.pipeline(
+        data=NUMBERS,
+        fit=remote("total", **VALUES),
+        again=remote("double", inputs={"value": "step://fit/result"}),
+        report={"operation": "double", "inputs": {"value": "step://again/result"}},
+    )
+    output = forge.run()
+    assert f"sent to fake ({APP_KIND} ap-" in output
+    assert [project.value(step) for step in ("fit", "again", "report")] == [3, 6, 12]
+    assert project.jobs() == 2
+    store = project.workspace / "artifacts"
+    # Only the input of the local step came back, and only that of the local producer went out.
+    (copy,) = (store / "copies").iterdir()
+    assert copy.name == project.result("again").outputs["result"].artifact_id
+    (sent,) = (project.provider.root / "volume/copies").iterdir()
+    assert sent.name == project.result("data").outputs["result"].artifact_id
+    assert project.result("report").location is None
+
+    (attempt,) = project.attempts()
+    assert attempt.adapter == "fake" and attempt.location is not None
+    assert attempt.location == {"kind": "fake-volume", **project.provider.files.identity}
+    assert [entry["kind"] for entry in attempt.provider_ids or ()] == [APP_KIND, CALL_KIND]
+    assert attempt.start_by is not None and attempt.deadline is not None
+    assert attempt.request is not None and attempt.request["settle_seconds"] == 0
+    shown = forge("show", "one", "--workspace", str(project.workspace))
+    assert f"runs at fake, files in fake-volume (id {attempt.location['id']}, volume data)" in shown
+    assert f"{CALL_KIND}  fc-" in shown and "last seen " in shown
+
+    # A saved result needs no job and no second download.
+    forge.resume()
+    assert project.jobs() == 2
+
+
+def test_g1_success_without_a_receipt_is_unknown(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(delays={"receipt.json": None})
+    assert "The provider said" in forge.run(code=1)
+    (attempt,) = project.attempts()
+    assert attempt.status == "unknown" and attempt.ended_at is not None
+    assert "cannot use its files" in forge.resume(code=1)
+    project.provider.change(delays={})
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+def test_g1_late_receipt_needs_no_second_job(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers", replay_safe=True))
+    project.provider.change(delays={"receipt.json": 3}, settle_seconds=20)
+    forge.run()
+    assert project.jobs() == 1
+
+
+def test_g1_unmeasured_wait_is_unknown(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("fail", replay_safe=True))
+    project.provider.change(settle_seconds=None)
+    assert "does not know how long an upload" in forge.run(code=1)
+    assert project.causes() == [("first", "unknown")]
+    # A later measurement settles the step without a new job.
+    project.provider.change(settle_seconds=0)
+    assert "The loss is not a number" in forge.resume(code=1)
+    assert project.attempts()[0].outcome_class == "code-failure"
+    assert project.jobs() == 1
+
+
+def test_g1_missing_file_reads_as_unknown(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(delays={"payload/value.json": None})
+    assert "missing or has the wrong size" in forge.run(code=1)
+    assert project.causes() == [("first", "unknown")]
+    project.provider.change(delays={})
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+def test_g1_receipt_of_a_replaced_attempt_is_ignored(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(delays={"receipt.json": None})
+    forge.run(code=1)
+    old = project.attempts()[0].attempt_id
+    (receipt,) = (project.provider.root / "volume/attempts" / old).glob("gen-*/receipt.json")
+    project.provider.change(delays={f"{receipt.parent.name}/receipt.json": None})
+    forge.retry("--yes")
+    project.provider.change(delays={})
+    forge.resume()
+    assert project.causes() == [("first", "failed"), ("approved", "succeeded")]
+    assert project.result().attempt_id == project.attempts()[1].attempt_id
+    assert project.jobs() == 2
+
+
+def test_g1_silent_provider_is_no_failure(project: Project) -> None:
+    project.pipeline(fit=waiting(project))
+    with project.start(*project.command("one")) as forge:
+        project.until_ran()
+        project.provider.change(silent=("status", "list", "read"))
+        project.go()
+        until(lambda: bool(project.events("waiting")))
+        time.sleep(3)
+        project.provider.change(silent=())
+        _, err = forge.communicate(timeout=60)
+    assert forge.returncode == 0, err
+    assert err.count("Forge cannot see the job of the step now") == 1
+    assert project.jobs() == 1
+
+
+# G2. One accepted result per run and result key.
+
+
+def test_g2_one_accepted_result(project: Project) -> None:
+    project.pipeline(fit=waiting(project, replay_safe=True))
+    with project.start(*project.command("one")) as forge:
+        project.until_ran()
+        project.provider.start_again(project.call())
+        project.until_ran(2)
+        project.go()
+        _, err = forge.communicate(timeout=60)
+    assert forge.returncode == 0, err
+    folder = project.provider.root / "volume/attempts" / project.attempts()[0].attempt_id
+    assert len(list(folder.glob("gen-*/receipt.json"))) == 2
+    with StateStore(project.workspace).connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM results").fetchone()[0] == 1
+
+
+# G3. Verify before use, and reuse across runs.
+
+
+def _gated(project: Project, consumer: dict[str, Any], **producer: Any) -> None:
+    """Plan a consumer that fails until ``ready`` exists, so a test can change its input."""
+    inputs = {"value": "step://fit/result", "folder": str(project.shared)}
+    project.pipeline(
+        data=NUMBERS,
+        fit=remote("total", **VALUES, replay_safe=True, **producer),
+        use={**consumer, "operation": "gate", "inputs": inputs},
+    )
+
+
+@pytest.mark.parametrize("consumer", [{"compute": {"max_duration": 60}}, {}])
+def test_g3_changed_remote_file_is_not_used(
+    project: Project, forge: Forge, consumer: dict[str, Any]
+) -> None:
+    _gated(project, {**consumer, "replay_safe": True})
+    assert "The gate is closed" in forge.run(code=1)
+    (project.shared / "ready").touch()
+    payload = project.payload()
+    payload.write_text("4")
+    for copy in (project.workspace / "artifacts/copies").glob("*/payload/*"):
+        copy.write_text("4")  # A bad copy is made again from the bad file.
+    jobs = project.jobs()
+    forge.resume(code=1)
+    fit = Workspace(project.workspace).run("one").steps["fit"]
+    assert fit.status == "invalid" or fit.result is None
+    # Only a remote consumer needed a job to find the problem.
+    assert project.jobs() == jobs + ("compute" in consumer)
+    forge.resume()
+    assert project.jobs() == jobs + (3 if "compute" in consumer else 1)
+    assert project.value("use") == 3
+
+
+def test_g3_missing_remote_file_is_a_miss(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers", cache="reuse"))
+    forge.run("one")
+    forge.run("two")
+    assert project.jobs() == 1
+    assert project.result(run_id="two").origin_id == project.result().result_id
+    project.payload().unlink()
+    forge.run("three")
+    assert project.jobs() == 2
+    assert project.result(run_id="one").invalid_reason == "missing"
+
+
+def test_g3_missing_input_starts_no_job(project: Project, forge: Forge) -> None:
+    _gated(project, {"compute": {"max_duration": 60}, "replay_safe": True})
+    forge.run(code=1)
+    jobs = project.jobs()
+    (project.shared / "ready").touch()
+    project.payload().unlink()
+    forge.resume()  # The producer runs again, because its file is gone.
+    assert project.causes() == [("first", "succeeded"), ("resume", "succeeded")]
+    assert project.jobs() == jobs + 2
+
+
+def test_g3_corrupt_copy_is_written_again(project: Project, forge: Forge) -> None:
+    inputs = {"value": "step://data/result", "folder": str(project.shared)}
+    project.pipeline(
+        first=NUMBERS,
+        data={"operation": "total", "inputs": {"values": "step://first/result"}},
+        fit=remote("gate", inputs=inputs),
+    )
+    forge.run(code=1)
+    (project.shared / "ready").touch()
+    (copy,) = (project.provider.root / "volume/copies").glob("*/payload/*")
+    copy.write_text("4")
+    assert "Unverified artifact at copies/" in forge.retry(code=1)
+    assert project.attempts()[-1].outcome_class == "input-corrupt"
+    assert copy.read_text() == "3"
+    # The local result was good, so it stays.
+    assert project.result("data").invalid_at is None
+    forge.retry()
+    assert project.value() == 3
+    assert project.jobs() == 3
+
+
+def test_g3_unfinished_copy_is_completed(project: Project, forge: Forge) -> None:
+    project.pipeline(data=NUMBERS, fit=remote("total", **VALUES))
+    project.provider.change(refuse="artifact.json")
+    assert "refuses" in forge.run(code=1)
+    assert project.jobs() == 0
+    (payload,) = (project.provider.root / "volume/copies").glob("*/payload/*")
+    payload.write_text("half")
+    project.provider.change(refuse=None)
+    forge.resume()
+    assert project.value() == 3
+
+
+# G4. Result identity excludes placement and execution.
+
+
+def test_g4_resume_in_another_region_and_volume(project: Project, forge: Forge) -> None:
+    _gated(project, {"compute": {"max_duration": 60}})
+    project.profile(placement={"region": "us-east"})
+    forge.run(code=1)
+    (project.shared / "ready").touch()
+    project.profile(placement={"region": "eu-west"}, volume="other")
+    forge.retry(step="use")
+    assert project.jobs() == 3
+    assert project.causes("fit") == [("first", "succeeded")]
+    location = project.result("use").location
+    assert location is not None and location["volume"] == "other"
+    request = project.attempts("use")[-1].request
+    assert request is not None and request["placement"]["region"] == "eu-west"  # type: ignore[index,call-overload]  # JSON
+    assert project.value("use") == 3
+
+
+# G6. Job IDs are saved before Forge waits.
+
+
+def test_g6_ids_saved_before_wait(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    assert project.causes() == [("first", "running")]
+    assert project.status() == "interrupted"
+    project.go()
+    assert "Forge looks for the job of an earlier process" in forge.run()
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+# G7. An ambiguous submit is found or reported unresolved.
+
+
+def test_g7_lost_submit_response(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers", replay_safe=True))
+    project.provider.change(drop_submit="after-call")
+    assert "did not confirm the start" in forge.run()
+    assert project.jobs() == 1
+
+
+@pytest.mark.parametrize("point", ["submit", APP_KIND])
+def test_g7_death_before_the_submit_is_unresolved(
+    project: Project, forge: Forge, point: str
+) -> None:
+    project.pipeline(fit=remote("numbers", replay_safe=True))
+    project.die(point)
+    until(lambda: _age(project) > 1)
+    error = forge.resume(code=1)
+    (attempt,) = project.attempts()
+    assert attempt.status == "unresolved" and attempt.attempt_id in error
+    assert "Forge found no job" in error and "forge retry one fit" in error
+    for entry in attempt.provider_ids or ():
+        assert str(entry["id"]) in error
+    assert "Add --yes" in forge.retry(code=1)
+    assert project.jobs() == 0
+    forge.retry("--yes")
+    assert project.causes() == [("first", "failed"), ("approved", "succeeded")]
+    assert project.jobs() == 1
+
+
+def _age(project: Project) -> float:
+    created = datetime.fromisoformat(project.attempts()[0].created_at)
+    return (datetime.now(UTC) - created).total_seconds()
+
+
+def test_g7_hidden_job_is_found_later(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(
+        drop_submit="after-call", hidden_from_lookup=True, delays={"receipt.json": None}
+    )
+    messages = [forge.run(code=1)]
+    project.provider.change(silent=("lookup",))
+    messages.append(forge.resume(code=1))
+    project.provider.change(silent=(), extra_matches=("fc-1", "fc-2"))
+    messages.append(forge.resume(code=1))
+    for text, message in zip(
+        ("Forge found no job", "could not look for the job", "has 2 jobs"), messages, strict=True
+    ):
+        assert text in message
+    assert project.causes() == [("first", "unresolved")]
+    project.provider.change(hidden_from_lookup=False, extra_matches=(), delays={})
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+# G8. Unaccepted work replays only when the rules allow.
+
+
+@pytest.mark.parametrize("replay_safe", [True, False])
+def test_g8_replay_rules(project: Project, forge: Forge, replay_safe: bool) -> None:
+    project.pipeline(fit=remote("numbers", replay_safe=replay_safe))
+    project.provider.change(clock_offset=5000)  # Every worker starts too late.
+    forge.run(code=1)
+    assert project.jobs() == (3 if replay_safe else 1)
+    assert {item.outcome_class for item in project.attempts()} == {"infrastructure-failure"}
+    # The limit counts for the whole run.
+    if replay_safe:
+        forge.resume(code=1)
+        assert project.jobs() == 4
+        return
+    project.provider.change(clock_offset=0)
+    assert "does not permit replay" in forge.resume(code=1)
+    forge.retry()
+    assert project.causes() == [("first", "failed"), ("approved", "succeeded")]
+
+
+def test_g8_code_failure_is_not_repeated(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("fail", replay_safe=True))
+    error = forge.run(code=1)
+    assert "The loss is not a number" in error and "log.txt" in error
+    assert project.attempts()[0].outcome_class == "code-failure"
+    assert project.jobs() == 1
+
+
+def test_g8_failure_while_forge_is_away_counts(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers", replay_safe=True))
+    project.provider.change(clock_offset=5000)
+    project.die(CALL_KIND)
+    forge.run(code=1)
+    assert [cause for cause, _ in project.causes()] == ["first", "automatic", "automatic"]
+    assert project.jobs() == 3
+
+
+def test_g8_retry_refuses_while_the_job_can_run(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    project.until_ran()
+    assert "still runs" in forge.retry("--yes", code=1)
+    project.provider.change(silent=("status",))
+    assert "cannot see whether the earlier job still runs" in forge.retry("--yes", code=1)
+    project.provider.change(silent=())
+    call = project.call()
+    project.go()
+    project.provider.wait(call)
+    forge.retry()  # The receipt is there now, so nothing starts.
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+def test_g8_new_volume_with_the_same_name(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    project.until_ran()
+    call = project.call()
+    (project.provider.root / "volume-id").write_text("vo-new")
+    assert "created again" in forge.retry("--yes", code=1)
+    project.go()
+    project.provider.wait(call)
+    assert "created again" in forge.resume(code=1)
+    assert project.causes() == [("first", "unknown")]
+    assert project.jobs() == 1
+
+
+# G9. A provider restart of an attempt.
+
+
+def test_g9_refused_restart_starts_no_new_attempt(project: Project) -> None:
+    project.pipeline(fit=waiting(project))
+    project.provider.change(restarts=1)
+    with project.start(*project.command("one")) as forge:
+        project.until_ran()
+        project.provider.signal(project.call(), signal.SIGKILL)
+        _, err = forge.communicate(timeout=60)
+    assert forge.returncode == 1, err
+    assert project.attempts()[0].outcome_class == "replay-refused"
+    assert project.jobs() == 1 and project.ran() == 1
+
+
+# G10. Ctrl-C and cancel.
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_g10_ctrl_c_leaves_the_job_running(
+    project: Project, forge: Forge, concurrency: int
+) -> None:
+    project.pipeline(concurrency=concurrency, fit=waiting(project))
+    with project.start(*project.command("one")) as process:
+        project.until_ran()
+        process.send_signal(signal.SIGINT)
+        _, err = process.communicate(timeout=30)
+    assert process.returncode == 130, err
+    assert "These steps go on without Forge and cost money: fit" in err
+    assert "--resume --profile" in err and "--allow-modal" in err
+    assert f"forge cancel one --workspace {project.workspace}" in err
+    assert "refuse to replay" not in err
+    assert project.causes() == [("first", "running")]
+    assert "fit  running" in forge("status", "one", "--workspace", str(project.workspace))
+    call = project.call()  # The job still runs.
+    project.go()
+    project.provider.wait(call)
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+@pytest.mark.parametrize("queued", [True, False])
+@pytest.mark.parametrize("away", [True, False])
+def test_g10_cancel_ends_the_job(project: Project, forge: Forge, queued: bool, away: bool) -> None:
+    project.pipeline(fit=waiting(project))
+    project.provider.change(hold_start=queued)
+    process = None
+    if away:
+        project.die(CALL_KIND)
+    else:
+        process = project.start(*project.command("one"))
+    call = project.call()
+    if not queued:
+        project.until_ran()
+    assert "one  cancelled" in forge.cancel()
+    # The command waits until the provider has ended the job.
+    assert (project.provider.root / "jobs" / call / "result.json").exists()
+    if process is not None:
+        with process:
+            process.communicate(timeout=30)
+        assert process.returncode == 3
+    (attempt,) = project.attempts()
+    assert (attempt.status, attempt.cancel_reason) == ("cancelled", "user")
+    assert project.jobs() == 1
+
+
+@pytest.mark.parametrize("point", ["submit", APP_KIND])
+def test_g10_cancel_without_a_job_id(project: Project, forge: Forge, point: str) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.die(point)
+    assert "one  cancelled" in forge.cancel()
+    assert project.causes() == [("first", "cancelled")]
+
+
+def test_g10_failed_step_cancels_the_other_job(project: Project, forge: Forge) -> None:
+    project.pipeline(
+        concurrency=2,
+        fit=waiting(project),
+        bad=remote("fail", inputs={"folder": str(project.shared)}),
+    )
+    assert "The loss is not a number" in forge.run(code=1)
+    assert project.status() == "failed"
+    (attempt,) = project.attempts()
+    assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
+    assert project.jobs() == 2
+
+
+def test_g10_failed_step_cancels_the_jobs_of_an_earlier_process(
+    project: Project, forge: Forge
+) -> None:
+    project.pipeline(
+        concurrency=2,
+        fit=waiting(project),
+        bad=remote("fail_late", inputs={"folder": str(project.shared)}),
+    )
+    with project.start(*project.command("one")) as process:
+        project.until_ran(2)
+        process.kill()
+        process.communicate()
+    (project.shared / "stop").touch()
+    assert "The loss is not a number" in forge.resume(code=1)
+    (attempt,) = project.attempts()
+    assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
+    assert project.jobs() == 2
+
+
+def test_g10_resume_goes_on_after_an_old_cancel_request(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project, replay_safe=True))
+    project.die(CALL_KIND)
+    project.until_ran()
+    StateStore(project.workspace).cancel("one")
+    with project.start(*project.command("one", "--resume")) as process:
+        project.until_ran(2)
+        project.go()
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 0, err
+    assert project.causes() == [("first", "cancelled"), ("resume", "succeeded")]
+    assert project.jobs() == 2
+
+
+def test_g10_cancel_works_without_the_old_volume(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    call = project.call()
+    (project.provider.root / "volume-id").write_text("vo-new")
+    assert "one  cancelled" in forge.cancel()
+    assert (project.provider.root / "jobs" / call / "result.json").exists()
+
+
+def test_g10_unresolved_step_does_not_cancel_the_other_job(project: Project) -> None:
+    project.pipeline(
+        concurrency=2,
+        fit=waiting(project),
+        lost=remote("numbers"),
+        last=remote("numbers", needs=["fit"]),
+    )
+    project.provider.change(hidden_from_lookup=True, drop_submit="after-call")
+    with project.start(*project.command("one")) as forge:
+        until(lambda: bool(project.events("unresolved")))
+        project.go()
+        _, err = forge.communicate(timeout=60)
+    assert forge.returncode == 1, err
+    assert project.causes("last") == []
+    assert project.jobs() == 2
+
+
+# G11. Time limits.
+
+
+def test_g11_deadline_passes_while_forge_is_away(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project, replay_safe=True))
+    project.die(CALL_KIND)
+    project.until_ran()
+    _move_deadline(project)
+    assert "reached its deadline" in forge.run(code=1)
+    (attempt,) = project.attempts()
+    assert (attempt.outcome_class, attempt.cancel_reason) == ("timed-out", "deadline")
+    assert project.status() == "failed"
+    assert project.jobs() == 1
+
+
+def test_g11_result_from_before_the_deadline_counts(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project), other=remote("fail"))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.go()
+    project.provider.wait(call)
+    _move_deadline(project)
+    forge.run(code=1)
+    assert project.causes() == [("first", "succeeded")]
+
+
+def test_g11_provider_timeout_is_not_repeated(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project, replay_safe=True))
+    project.provider.change(function_timeout=2)
+    forge.run(code=1)
+    assert project.attempts()[0].outcome_class == "timed-out"
+    assert project.jobs() == 1
+
+
+def test_g11_silence_after_the_deadline_ends_the_wait(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(remote_follow, "SILENCE_SECONDS", 1)
+    project.pipeline(fit=waiting(project, replay_safe=True))
+    project.die(CALL_KIND)
+    call = project.call()
+    _move_deadline(project)
+    project.provider.change(silent=("status", "list"))
+    assert "does not say how the job ended" in forge.resume(code=1)
+    (attempt,) = project.attempts()
+    assert attempt.status == "unknown" and attempt.ended_at is None
+    project.go()
+    project.provider.change(silent=())
+    project.provider.wait(call)
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+def _move_deadline(project: Project) -> None:
+    past = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    with StateStore(project.workspace).connection(write=True) as db:
+        db.execute("UPDATE attempts SET deadline=?", (past,))
+
+
+# Several runs, the Python API and the command line.
+
+
+def test_open_job_does_not_stop_a_local_run(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.pipeline("local", data=NUMBERS, sum={"operation": "total", **VALUES})
+    project.die(CALL_KIND)
+    forge.run("two", name="local", remote=False)
+    assert project.status("two") == "succeeded"
+    assert project.causes() == [("first", "running")]
+    # The run that holds the workspace also acts on the cancel request of the other one.
+    StateStore(project.workspace).cancel("one")
+    forge.run("three", name="local", remote=False)
+    assert project.attempts()[0].cancel_reason == "user"
+    forge.cancel()
+    assert project.status() == "cancelled"
+    assert project.jobs() == 1
+
+
+def test_missing_provider_does_not_stop_a_local_run(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(fit=waiting(project))
+    project.pipeline("local", data=NUMBERS)
+    project.die(CALL_KIND)
+    StateStore(project.workspace).cancel("one")
+
+    def fail(_: ModalProfile) -> RemoteTarget:
+        raise RuntimeError("The provider cannot be opened")
+
+    monkeypatch.setattr(targets, "open_profile", fail)
+    forge.run("two", name="local", remote=False)
+    command = ("cancel", "one", "--workspace", str(project.workspace))
+    assert "The provider cannot be opened" in forge(*command, code=1)
+    assert project.status() != "cancelled"
+
+
+def test_python_result_downloads_on_request(project: Project) -> None:
+    project.pipeline(fit=remote("numbers"))
+    pipeline = load_pipeline(project.root / "x.yaml")
+    profile = ModalProfile(provider="modal", volume="data", image=IMAGE, max_queue_time=60)
+    result = pipeline.run(project.workspace, run_id="one", profile=profile)
+    copies = project.workspace / "artifacts/copies"
+    assert not copies.exists()
+    assert result["fit"].value == [1, 2]
+    assert result["fit"].path.is_relative_to(copies)
+    (copy,) = copies.glob("*/payload/*")
+    copy.write_text("[3]")
+    assert result["fit"].value == [1, 2]
+
+    copy.write_text("[3]")
+    project.payload().write_text("[4,4]")
+    with pytest.raises(ValueError, match="Unverified artifact"):
+        _ = result["fit"].value
+    assert project.result().invalid_reason == "corrupt"
+    with pytest.raises(ValueError, match="does not permit replay"):
+        pipeline.run(project.workspace, run_id="one", resume=True, profile=profile)
+    pipeline.retry("fit", project.workspace, run_id="one", profile=profile)
+    assert project.jobs() == 2
+
+
+def test_plan_shows_targets_without_a_provider(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(
+        data=NUMBERS,
+        fit=remote("total", **VALUES, cache="reuse"),
+        report={"operation": "double", "inputs": {"value": "step://fit/result"}},
+    )
+
+    def fail(_: ModalProfile) -> RemoteTarget:
+        raise AssertionError("A plan must not open the provider")
+
+    plan = ("plan", str(project.root / "x.yaml"), "--profile", str(project.root / "profile.yaml"))
+    with monkeypatch.context() as patch:
+        patch.setattr(targets, "open_profile", fail)
+        output = forge(*plan)
+    assert "fit runs on Modal, with its files in Volume data (CPU only)" in output
+    assert "Forge uploads input values of fit" in output
+    assert "Forge downloads input value of report" in output
+    assert "Note for step fit" in output
+    assert "Add --allow-modal" in forge(*project.command("one", remote=False), *plan[2:], code=1)
+    assert not project.workspace.exists()
+
+    forge.run()
+    with monkeypatch.context() as patch:
+        patch.setattr(targets, "open_profile", fail)
+        found = main([*plan, "--workspace", str(project.workspace)])
+    assert found == 0
+
+
+def test_unchecked_remote_result_in_a_preview(
+    project: Project, capsys: pytest.CaptureFixture[str], forge: Forge
+) -> None:
+    project.pipeline(fit=remote("numbers", cache="reuse"))
+    forge.run()
+    profile = str(project.root / "profile.yaml")
+    capsys.readouterr()
+    main(
+        [
+            *("plan", str(project.root / "x.yaml"), "--profile", profile),
+            *("--workspace", str(project.workspace)),
+        ]
+    )
+    preview = json.loads(capsys.readouterr().out)["reuse_preview"]["fit"]
+    assert (preview["status"], preview["reason"]) == ("reuses", "unchecked_remote_result")
+
+
+def test_profile_without_the_modal_package(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.undo()
+    monkeypatch.setenv("MODAL_CONFIG_PATH", str(project.root.parent / "modal.toml"))
+    monkeypatch.setitem(sys.modules, "modal", None)
+    project.pipeline(fit=remote("numbers"))
+    assert "Install mivern-forge[modal]" in forge.run(code=1)
+    assert not (project.workspace / "control.sqlite").exists()

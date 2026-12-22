@@ -1,14 +1,14 @@
 # Compute contract
 
-This page is a specification. [Local compute](#local-compute) and [The wrapper on a
-worker](#the-wrapper-on-a-worker) are Done. The rest is not built yet, except where a statement is
-labelled Done. The operations of the Modal adapter are Done, and tested only offline with native
-SDK payloads. The runner does not use them yet. This page defines what a compute adapter must
-provide so that Forge can place one step on a machine, watch it, stop it and collect its result. It
-implements the decisions recorded in [issue
-#10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps every field and operation to
-Modal and to SkyPilot. Local compute has its own section. Writing it against both providers first
-keeps the contract from taking Modal's shape.
+This page is a specification. [Local compute](#local-compute),
+[The wrapper on a worker](#the-wrapper-on-a-worker) and
+[Remote steps in a run](#remote-steps-in-a-run) are Done. The operations of the Modal adapter are
+Done too, and tested only offline with native SDK payloads. The rest is not built yet, except where
+a statement is labelled Done. This page defines what a compute adapter must provide so that Forge can
+place one step on a machine, watch it, stop it and collect its result. It implements the decisions
+recorded in [issue #10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps every field
+and operation to Modal and to SkyPilot. Local compute has its own section. Writing it against both
+providers first keeps the contract from taking Modal's shape.
 
 Modal is one compute adapter among several, not a requirement. The local adapter came first (the
 authoring rule in issue #10). The Modal one is next in phase 3a, and phase 3b builds the SkyPilot
@@ -100,10 +100,11 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L560) or
+through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L578) or
 [`compile_pipeline_spec`](../../src/mivern_forge/pipeline/planning.py#L221). The
 [profile loader](../../src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
-unknown fields. The SkyPilot profile and the `--profile` flag are Planned.
+unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
+([cli.py](../../src/mivern_forge/cli.py)). The SkyPilot profile is Planned.
 
 A step in the pipeline:
 
@@ -138,8 +139,9 @@ placement: {provider: aws, region: us-east-1}
 image: ghcr.io/me/train@sha256:...
 ```
 
-The planned command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing
-rule stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.md)).
+The command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing rule
+stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.md)). `forge plan` with a
+profile asks no provider, so it needs no such flag.
 
 - `gpus` sets `gpus_per_node` in the request below. The other step fields keep the names in that
   table.
@@ -242,7 +244,8 @@ settings are Planned. Durations are written like `30m` or `4h`.
 | `resume_checkpoint` | One verified checkpoint to resume from (G12). | None | No. It is execution state for the same result. |
 
 Placement also sets the file location of the step's outputs. `forge plan` reports each input that
-must be copied from another location first.
+must be copied from another location first. The report is Done
+([cli.py](../../src/mivern_forge/cli.py)).
 
 ## Device type
 
@@ -268,9 +271,9 @@ names.
 
 The offline Modal check is Done ([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L60)).
 The compiler reports every failing step and field together
-([planning.py](../../src/mivern_forge/pipeline/planning.py#L180)). The adapter's Volume check is Done
-([ModalVolume._open](../../src/mivern_forge/compute/modal.py#L96)). The SkyPilot checks and
-`forge plan` support for profiles are Planned.
+([planning.py](../../src/mivern_forge/pipeline/planning.py#L180)), and `forge plan` prints each note
+on a step. The adapter's Volume check is Done
+([ModalVolume._open](../../src/mivern_forge/compute/modal.py#L82)). The SkyPilot checks are Planned.
 
 | Check | Modal | SkyPilot |
 | --- | --- | --- |
@@ -401,8 +404,8 @@ its receipt. The adapter waits for zero containers, calls `App.stop()`, and retu
 through `App.info(refresh=True)` and lists containers with
 `python -P -m modal container list --app-id <id> --json` in the profile environment. The command has
 a 10-second timeout. Tests replace the SDK transport and the command.
-([modal.py](../../src/mivern_forge/compute/modal.py#L385),
-[test_g11_attempt_limits](../../tests/test_modal_compute.py#L551))
+([modal.py](../../src/mivern_forge/compute/modal.py#L374),
+[test_g11_attempt_limits](../../tests/test_modal_compute.py#L529))
 
 On SkyPilot, routine status calls pass `refresh=False`, because `refresh=True` restarts a stopped
 jobs controller
@@ -593,6 +596,51 @@ The step process sees these variables and no others.
 Forge refuses to build a job that holds a path in the workspace, or the value of `HF_TOKEN` or
 `HUGGING_FACE_HUB_TOKEN` on the Forge machine
 ([remote_job.py, lines 225 to 252](../../src/mivern_forge/compute/remote_job.py#L225-L252)).
+
+## Remote steps in a run
+
+This section is Done on a fake backend
+([test_remote_steps.py](../../tests/test_remote_steps.py)). `test_run_sends_a_step_to_modal` runs it
+with the Modal adapter and a stubbed Modal server
+([test_modal_compute.py](../../tests/test_modal_compute.py)). A run on Modal itself is `unverified`.
+[targets.py](../../src/mivern_forge/compute/targets.py) opens the adapter for a profile. Without the
+`modal` package, a run with a profile stops with a message before it saves anything.
+
+With a profile, Forge sends each step with a compute request to the provider. The other steps run in
+the Forge process.
+
+1. Forge makes sure that the file location has every input
+   ([copies.py](../../src/mivern_forge/compute/copies.py)). An input that is there already stays in
+   place, after a check that its files exist. Forge verifies any other input and uploads it to
+   `copies/<artifact_id>/`, with `artifact.json` last.
+2. One transaction saves the attempt with its adapter, its whole request, its file location and both
+   time limits. Forge then submits the job, and saves each provider ID on its own as it arrives (G6).
+3. Forge follows the job with the [order of checks](guarantees.md#order-of-checks)
+   ([remote_follow.py](../../src/mivern_forge/compute/remote_follow.py)). It looks every 0.5 seconds
+   at first, and the time between two looks grows to 15 seconds.
+4. Forge accepts the result from the receipt and the list of files, without a download.
+
+A step in the Forge process that reads a remote output gets a copy in `copies/<artifact_id>/` of the
+workspace's store. Forge checks its digests first. The output of a remote step in Python downloads
+when the program reads `path` or `value`.
+
+| Event | What Forge does |
+| --- | --- |
+| The provider does not answer. | It says so once and keeps trying. It gives up once the deadline has passed and the provider has been silent for 10 minutes. The step is then `unknown`. |
+| The submit gets no answer. | It looks the job up by its execution key for 60 seconds. If it does not find exactly one, the step is `unresolved` (G7). |
+| Ctrl-C, or the Forge process dies. | The job goes on. After Ctrl-C, Forge prints the command that follows it again and the one that cancels it. |
+| Forge starts the run again. | It follows every open job of the run to its end before it starts a step. |
+| A step fails for its own reason. | It cancels the other jobs with the reason `run-failed`. |
+| A step is `unresolved` or `unknown`. | It starts no further step and lets the running jobs finish, because they are paid for. |
+| The user cancels. | It cancels the jobs at the provider and waits until they have ended. |
+| The deadline passes. | It cancels the job with the reason `deadline`, and the attempt is `timed-out`. |
+| An infrastructure failure of a replay-safe step. | It starts at most 2 new attempts for one step in one run. Failures that it finds after a restart count too. |
+
+A run follows only its own jobs. An open job of another run does not stop it. Forge acts on a cancel
+request of another run, and a problem there does not stop the active run.
+
+If the Volume was deleted and created again under the same name, Forge does not read its files as
+those of the attempt. The step ends as `unknown`. A cancel still reaches the job.
 
 ## Mapping summary
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import inspect
 import re
+import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -61,7 +62,7 @@ from mivern_forge.pipeline.values import (
 from mivern_forge.pipeline.verification import StepCompletion
 
 if TYPE_CHECKING:
-    from mivern_forge.adapters.execution import ExecutionAdapter
+    from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
 
 
 @dataclass(frozen=True)
@@ -326,12 +327,16 @@ def _call_operation(
 
 @dataclass(frozen=True)
 class ArtifactValue:
+    """An output of a step. ``path`` and ``value`` download an output of a remote step."""
+
     ref: ArtifactRef
     store: FileArtifactStore
+    # Copies a remote output into ``store``.
+    fetch: Callable[[], ArtifactRef] | None = None
 
     @property
     def path(self) -> Path:
-        return self.store.read(self.ref)[0]
+        return self.store.read(self.ref if self.fetch is None else self.fetch())[0]
 
     @property
     def value(self) -> object:
@@ -406,6 +411,19 @@ class PipelineResult:
         if not isinstance(result, dict):
             raise ValueError("Invalid pipeline result")
         return result
+
+
+def _say(message: str) -> None:
+    """Tell what happens to a job that costs money and that this process only watches."""
+    print(f"forge: {message}", file=sys.stderr, flush=True)
+
+
+def _local_executor(executor: ExecutionAdapter | None) -> LocalExecutor:
+    from mivern_forge.adapters.execution import LocalExecutor
+
+    if executor is not None and not isinstance(executor, LocalExecutor):
+        raise ValueError("A compute profile requires the local pipeline executor")
+    return executor or LocalExecutor()
 
 
 class Pipeline:
@@ -562,10 +580,7 @@ class Pipeline:
     ) -> CompiledPlan:
         """Plan locally or check a Modal compute profile without starting any work."""
         if profile is not None:
-            from mivern_forge.adapters.execution import LocalExecutor
-
-            if self.executor is not None and not isinstance(self.executor, LocalExecutor):
-                raise ValueError("A compute profile requires the local pipeline executor")
+            _local_executor(self.executor)
             plan, _ = self._compile_local_plan(workspace, profile=profile)
             return plan
         if self.executor is not None:
@@ -591,8 +606,22 @@ class Pipeline:
         executor: ExecutionAdapter | None = None,
         run_id: str | None = None,
         resume: bool = False,
+        profile: ModalProfile | None = None,
     ) -> PipelineResult:
+        """Run the pipeline.
+
+        With a ``profile``, each step with a compute request runs at its provider, which costs
+        money. A stopped Forge process leaves such a step running, and ``resume`` follows it again.
+        """
         selected = self._select_executor(executor)
+        if profile is not None:
+            return self._run_local(
+                workspace,
+                concurrency=_local_executor(selected).concurrency,
+                run_id=run_id,
+                resume=resume,
+                profile=profile,
+            )
         return selected.run(self, workspace=workspace, run_id=run_id, resume=resume)
 
     def retry(
@@ -603,12 +632,14 @@ class Pipeline:
         executor: ExecutionAdapter | None = None,
         run_id: str | None = None,
         confirmed: bool = False,
+        profile: ModalProfile | None = None,
     ) -> PipelineResult:
         """Approve one more attempt of a step in a local run, and resume the run.
 
         The step can be one that is not replay-safe. Results that the run has stay accepted.
         UnsettledStep means that the step finished, but Forge cannot use its files. Restore the
-        files, or pass ``confirmed=True`` to repeat the work.
+        files, or pass ``confirmed=True`` to repeat the work. A run that started with a ``profile``
+        needs one here too.
         """
         from mivern_forge.adapters.execution import LocalExecutor
 
@@ -622,6 +653,7 @@ class Pipeline:
             run_id=run_id,
             resume=True,
             retry=StepRetry(name, confirmed),
+            profile=profile,
         )
 
     def _select_executor(self, executor: ExecutionAdapter | None) -> ExecutionAdapter:
@@ -643,11 +675,12 @@ class Pipeline:
         run_id: str | None,
         resume: bool,
         retry: StepRetry | None = None,
+        profile: ModalProfile | None = None,
     ) -> PipelineResult:
         from mivern_forge.pipeline.provenance import collect_provenance
 
         inventory = SourceInventory(self.base_dir)
-        spec, registry = self._compile(inventory)
+        spec, registry = self._compile(inventory, profile=profile)
 
         def describe(plan: CompiledPlan) -> dict[str, JsonValue]:
             source = (spec._source or {}).get("pipeline")
@@ -670,14 +703,24 @@ class Pipeline:
             resume=resume,
             on_step_completed=completed.append,
             retry=retry,
+            profile=profile,
+            log=None if profile is None else _say,
         )
         # A reused result can be in another store than the one this run writes to. The status comes
         # from before the run let go of the workspace, so it names the store of these outputs.
-        stores = {task["name"]: runner.open_store(task["store"]) for task in status["tasks"]}
-        outputs = {}
-        for step in completed:
-            store = stores[step.step]
-            outputs[step.step] = StepResult(
-                {port: ArtifactValue(ref, store) for port, ref in step.outputs.items()}
+        tasks = {task["name"]: task for task in status["tasks"]}
+
+        def value(step: str, ref: ArtifactRef) -> ArtifactValue:
+            if tasks[step]["location_kind"] in (None, "local"):
+                return ArtifactValue(ref, runner.open_store(tasks[step]["store"]))
+            return ArtifactValue(
+                ref, runner.store, lambda: runner.fetch_output(status["run_id"], step, ref)
             )
+
+        outputs = {
+            step.step: StepResult(
+                {port: value(step.step, ref) for port, ref in step.outputs.items()}
+            )
+            for step in completed
+        }
         return PipelineResult(status["run_id"], status["plan_key"], status["status"], outputs)

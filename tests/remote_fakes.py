@@ -154,7 +154,8 @@ class FakeFiles:
 
     @property
     def identity(self) -> Mapping[str, JsonValue]:
-        return {"name": self._root.name, "id": (self._root / "volume-id").read_text()}
+        # The names of a real location, so that Forge can open a saved one again.
+        return {"volume": self._root.name, "id": (self._root / "volume-id").read_text()}
 
     @property
     def settle_seconds(self) -> float | None:

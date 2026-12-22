@@ -87,7 +87,7 @@ A step with a compute request and any processes it started end at once without h
 ## `forge retry`
 
 ```bash
-forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] RUN STEP
+forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--profile FILE] [--allow-modal] RUN STEP
 ```
 
 | Argument or flag | Type | Default | Meaning |
@@ -96,7 +96,9 @@ forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] RUN STEP
 | `STEP` | Positional string | Required | Step name in that run to approve for one more attempt. |
 | `--workspace WORKSPACE` | Option | `.forge` | Local workspace directory. |
 | `--pipeline FILE` | Option | Saved path | Path to the `mivern.forge/v1` YAML pipeline file. Omit to use the file that the run started from. Pass this option if the file moved or the run started from Python. |
-| `--yes` | Boolean flag | Off | Repeat the step without a prompt if an earlier attempt finished and Forge cannot use its files. Required when stdin is not a terminal. |
+| `--yes` | Boolean flag | Off | Repeat the step without a prompt if an earlier attempt finished and Forge cannot use its files, or if Forge cannot find its job at the provider. Required when stdin is not a terminal. |
+| `--profile FILE` | Option | Saved path | [Profile](#run-steps-at-a-provider) of the provider. Omit to use the file that the run started with. |
+| `--allow-modal` | Boolean flag | Off | Authorizes steps on Modal, which cost money. Required when the run has a profile. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
 `forge retry` approves one more attempt of `STEP` in local run `RUN` and continues the run. It works for steps with or without a compute request, including steps with `replay_safe: false`. You judge whether repeating the step is safe.
@@ -120,7 +122,7 @@ If an earlier attempt of `STEP` finished but some of its output files are missin
 ## `forge plan`
 
 ```bash
-forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
+forge plan [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] pipeline
 ```
 
 | Argument or flag | Type | Default | Meaning |
@@ -128,6 +130,7 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | `pipeline` | Positional path | Required | Path to a `mivern.forge/v1` YAML pipeline file. |
 | `--workspace WORKSPACE` | Option | `.forge` | Workspace path. Passing it explicitly for a local pipeline adds a reuse preview. Local planning does not create this directory. |
 | `--allow-modal` | Boolean flag | Off | Authorizes hosted planning for the exact built-in Modal profile and deadline in the YAML file. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
+| `--profile FILE` | Option | None | [Profile](#run-steps-at-a-provider) of the provider that runs the steps with a compute request. Planning asks no provider, so it needs no `--allow-modal`. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
 `forge plan` has no `--run-id` option.
@@ -159,6 +162,7 @@ in the step's code. This field is outside the compiled plan, so it does not affe
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer and lineage. |
+| `unchecked_remote_result` | The saved result is at a provider, which a plan does not ask. The run checks that its files still exist, and the step runs if they do not. |
 | `equal_step` | An earlier step of the plan has the same key, and this step takes its result. If steps run in parallel, Forge can start this one first, and the earlier step then takes its result. |
 | `cache_never` | The step has `cache: never`. |
 | `equal_cache_never` | The plan has a step with `cache: never` and the same registered operation, parameters and `compute` settings that count for the key. This step then does not look for results of other runs. |
@@ -176,7 +180,7 @@ Hosted Modal planning keeps its existing output.
 ## `forge run`
 
 ```bash
-forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resume] pipeline
+forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] [--run-id RUN_ID] [--resume] pipeline
 ```
 
 | Argument or flag | Type | Default | Meaning |
@@ -184,9 +188,37 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resu
 | `pipeline` | Positional path | Required | Path to a `mivern.forge/v1` YAML pipeline file. |
 | `--workspace WORKSPACE` | Option | `.forge` | Workspace directory for local state, locks, work directories, and artifacts (or local Modal controller state). |
 | `--allow-modal` | Boolean flag | Off | Authorizes hosted execution for the exact built-in Modal profile, declaration, run ID, and future deadline. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
+| `--profile FILE` | Option | None | [Profile](#run-steps-at-a-provider) of the provider that runs the steps with a compute request. Needs `--allow-modal`. |
 | `--run-id RUN_ID` | Option | Omitted | Logical run ID within the workspace. Locally, omitting it uses the plan's default run ID (`run-<first 24 hex chars of plan_key>`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files). On built-in Modal, omitting it derives the ID from the declaration (without `deadline`) and the worker `profile.paths.base_dir`, while passing `--run-id custom` selects its own hosted job. |
 | `--resume` | Boolean flag | Off | Explicitly resumes a local run after failure, cancellation, or interruption. Rejected on Modal. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
+
+### Run steps at a provider
+
+With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. This path is tested against a stubbed Modal server only, and no run on Modal has confirmed it yet. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy.
+
+```yaml title="modal.yaml"
+provider: modal
+volume: my-forge-files
+image: ghcr.io/me/train@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `provider` | Required | `modal`. |
+| `volume` | Required | Name of the Modal Volume that holds the files of the steps. |
+| `environment` | `null` | Name of the Modal environment. |
+| `image` | `null` | Container image pinned by digest. A step can set its own in `compute`. |
+| `registry_secret` | `null` | Name of the Modal Secret for a private image. |
+| `placement` | `null` | `region`, the Modal region. |
+| `preemptible` | `true` | Whether Modal can take the machine back. Modal does not support `false` for GPU steps. |
+| `max_queue_time` | `1h` | How long a step can wait before it starts. |
+
+A step at a provider does not need Forge while it runs. Ctrl-C and a closed laptop leave it running, and it costs money until it ends. After Ctrl-C, `forge run` prints the command that follows the step again and the `forge cancel` command that stops it. `forge cancel` cancels the step at the provider and waits until it has ended.
+
+You can change the region or the Volume in the profile and go on with `--resume`. A job that is still running keeps the settings it started with.
+
+If Forge cannot tell whether a job exists, the step becomes `unresolved` and Forge starts nothing in its place. Run the same command again to look once more. `forge retry` starts a new attempt after you confirm it. The old job can still be running then, so look for it at the provider first. `forge show` prints its IDs, its Volume and its last seen status.
 
 ### Run JSON output and artifact paths
 
@@ -204,6 +236,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resu
 The CLI `path` field differs from Python's `.path` property and depends on the executor:
 
 - For **local runs**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` is the full path of `payload/` in the store that holds the result.
+- For **steps at a provider**, `outputs.<step>.<port>.path` is relative to the provider's storage. `forge show` prints which storage that is.
 - For **built-in Modal runs**, `outputs.<step>.<port>.path` is relative to `profile.paths.artifacts` on the worker, not `<workspace>/artifacts/` on the local host.
 
 ## Output streams
@@ -220,7 +253,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 | `1` | Caught errors (`OSError`, `ValueError`, `RuntimeError`) or unhandled ordinary exceptions during loading, planning, validation, execution, resume, Modal authorization, or result serialization. |
 | `2` | CLI usage error (such as a missing subcommand or missing `pipeline` path). |
 | `3` | A local run stopped on cancellation, also if a step failed after the request. `forge logs` shows the error of that step. Stdout still contains one JSON line with `"status": "cancelled"`. |
-| `130` | Ctrl-C interrupted `forge run`, `forge retry`, or `forge cancel`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
+| `130` | Ctrl-C interrupted `forge run`, `forge retry`, or `forge cancel`. For an interrupted local run, stderr reports the run ID and the command to resume it. It also names the steps that go on at a provider and the command that cancels them. |
 
 If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
 
@@ -254,5 +287,7 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |
 | `forge: A result that the run used failed a later check` | A saved file changed while the run was in progress. Resume the run to make that result again. |
 | `forge: Unknown pipeline run: <id>` | Passing `--resume` for a workspace that has `control.sqlite`, but no run with that ID. |
-| `forge: --allow-modal requires a built-in Modal profile` | Passing `--allow-modal` with a local executor or custom Modal factory. |
+| `forge: --allow-modal requires a built-in Modal profile` | Passing `--allow-modal` without `--profile` and with a local executor or custom Modal factory. |
+| `forge: With the profile <file>, steps run on Modal and cost money. Add --allow-modal to allow that` | Running `forge run` or `forge retry` with a profile and without `--allow-modal`. |
+| `forge: Steps on Modal need the modal package. Install mivern-forge[modal]` | Running a pipeline with a profile without the `modal` extra. |
 | `forge: This machine cannot meet the compute request of each step:` | One or more steps request GPUs, CPU, memory, or local disk that this machine cannot provide. Each following line names the step and missing requirement. |

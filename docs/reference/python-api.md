@@ -97,12 +97,17 @@ Returns a `Pipeline` instance. Construction stores the arguments without compili
 #### `Pipeline.plan`
 
 ```python
-Pipeline.plan(workspace: str | Path = ".forge") -> CompiledPlan
+Pipeline.plan(
+    workspace: str | Path = ".forge",
+    *,
+    profile: ModalProfile | None = None,
+) -> CompiledPlan
 ```
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `workspace` | `str \| Path` | `".forge"` | Local artifact and control root, or executor workspace. |
+| `profile` | `ModalProfile \| None` | `None` | Checks the steps with a compute request against this [profile](#compute-profiles) instead of this machine. Asks no provider. |
 
 Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Uses the constructor `executor` when present, otherwise compiles locally. For Modal executors, `CompiledPlan.steps` is an empty tuple `()`, and the compiled step descriptions are in `snapshot["steps"]`. Local planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
 
@@ -118,6 +123,7 @@ Pipeline.run(
     executor: ExecutionAdapter | None = None,
     run_id: str | None = None,
     resume: bool = False,
+    profile: ModalProfile | None = None,
 ) -> PipelineResult
 ```
 
@@ -127,6 +133,7 @@ Pipeline.run(
 | `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `resume` | `bool` | `False` | Explicitly permits resuming a `failed`, `cancelled`, or `cancelling` local run. |
+| `profile` | `ModalProfile \| None` | `None` | Runs the steps with a compute request at the provider of this [profile](#compute-profiles), which costs money. Requires the local executor. |
 
 Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Raises `ValueError` for invalid local run IDs, plan mismatches, missing resume state, disallowed replays, or `resume=True` on Modal. Operation failures propagate their original exception.
 
@@ -140,6 +147,7 @@ Pipeline.retry(
     executor: ExecutionAdapter | None = None,
     run_id: str | None = None,
     confirmed: bool = False,
+    profile: ModalProfile | None = None,
 ) -> PipelineResult
 ```
 
@@ -149,11 +157,26 @@ Pipeline.retry(
 | `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
 | `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Must resolve to `LocalExecutor`. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
-| `confirmed` | `bool` | `False` | Confirms repeating a step that finished without usable output files. When `False`, Forge raises `UnsettledStep` instead of repeating that step. |
+| `confirmed` | `bool` | `False` | Confirms repeating a step that finished without usable output files, or whose job Forge cannot find at the provider. When `False`, Forge raises `UnsettledStep` instead of repeating that step. |
+| `profile` | `ModalProfile \| None` | `None` | [Profile](#compute-profiles) for the steps with a compute request. Pass one if the run started with one. |
 
 Returns `PipelineResult`. Approves one more attempt of `step` in an existing local run, including when `replay_safe` is `False`, and resumes the remaining steps. Results that the run already holds stay accepted. Forge runs `step` and the steps it needs first. Another step that needs approval stops the run afterward with `mivern_forge.ReplayRefused` (a `ValueError`) and needs its own `Pipeline.retry` call.
 
 Raises `mivern_forge.UnsettledStep` (a `ValueError`) when an earlier attempt of `step` finished without usable files and `confirmed` is `False`. Restore the files, or call `Pipeline.retry` again with `confirmed=True` so Forge repeats the work and ignores the earlier attempt. Raises `ValueError` for a non-local executor, a missing workspace or run, a changed plan, an unknown step, a step that already has a verified result, an earlier process that can still be alive, or an unavailable artifact store. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Operation failures propagate their original exception.
+
+#### Compute profiles
+
+`load_profile(path)` in `mivern_forge.compute.profile` reads a [profile file](cli.md#run-steps-at-a-provider) and returns a `ModalProfile`. It raises `ValueError` for invalid YAML or an invalid field.
+
+```python
+from mivern_forge.compute.profile import load_profile
+
+result = pipeline.run("runs", profile=load_profile("modal.yaml"))
+```
+
+`Pipeline.run` and `Pipeline.retry` need the `modal` extra and raise `RuntimeError` without it. `Pipeline.plan` does not need it.
+
+A `KeyboardInterrupt` leaves the steps at the provider running. Call `Pipeline.run` with the same `run_id`, `resume=True` and a profile to follow them again. Forge prints messages about these steps to stderr.
 
 #### `Pipeline.to_document`
 
@@ -247,7 +270,7 @@ Frozen record identifying a run, its semantic plan, its status, and its verified
 | `StepResult` | `value` | `object` | Single decoded output value. Same single-output `ValueError` rule. |
 | `StepResult` | `ref` | `ArtifactRef` | Single immutable artifact reference. Same single-output `ValueError` rule. |
 | `ArtifactValue` | `ref` | `ArtifactRef` | Immutable reference (`artifact_id`, `manifest_sha256`, `kind`, `contract`, `path`). |
-| `ArtifactValue` | `path` | `Path` | Verifies manifest and payload bytes and returns the `payload/` directory. Raises `ValueError` if missing or corrupt. |
+| `ArtifactValue` | `path` | `Path` | Verifies manifest and payload bytes and returns the `payload/` directory. Downloads an output of a step that ran at a provider of a [profile](#compute-profiles) first. Raises `ValueError` if missing or corrupt. |
 | `ArtifactValue` | `value` | `object` | Verifies and decodes via the matching codec (JSON value, `pandas.DataFrame`, `DatasetInput`, `ModelExport`, `FileExport`, or `DirectoryExport`). Raises `ValueError("Use path/ref for an application-owned artifact contract")` for application-owned contracts and `ValueError` on corrupt or missing payloads. |
 | `RemoteArtifactValue` | `ref` | `ArtifactRef` | Immutable remote reference available locally. |
 | `RemoteArtifactValue` | `path`, `value` | `Path`, `object` | Always raise `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. |

@@ -17,12 +17,13 @@ from pydantic import JsonValue
 
 from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
 from mivern_forge.adapters.execution.local import LocalExecutor
-from mivern_forge.config import load_pipeline
+from mivern_forge.compute.profile import ModalProfile, load_profile
+from mivern_forge.config import _DocumentPipeline, load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
 from mivern_forge.pipeline.operations import OperationRegistry
-from mivern_forge.pipeline.planning import CompiledPlan
+from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.runner import (
     ApprovalNeeded,
@@ -51,6 +52,11 @@ def _show_provenance(details: ProvenanceDetails) -> None:
         print(f"Not recorded  {problem}")
 
 
+def _show_location(location: dict[str, JsonValue]) -> str:
+    details = (f"{name} {value}" for name, value in location.items() if name != "kind" and value)
+    return f"{location['kind']} ({', '.join(details)})"
+
+
 def _show_run(run: RunRecord) -> None:
     print(f"{run.run_id}  {run.pipeline or '-'}  {run.status}")
     print(f"Plan key  {run.plan_key}")
@@ -66,10 +72,22 @@ def _show_run(run: RunRecord) -> None:
         print(f"  {name}  {step.status}")
         if step.result:
             for port, ref in step.result.outputs.items():
-                print(f"    {port}  {Path(step.result.store or '', ref.path)}")
+                path = str(Path(step.result.store or "", ref.path))
+                if step.result.location:
+                    path = f"{ref.path} in {_show_location(step.result.location)}"
+                print(f"    {port}  {path}")
         for attempt in step.attempts:
             kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
             print(f"    {attempt.attempt_id}  {attempt.status}{kind}")
+            if attempt.location:
+                print(
+                    f"      runs at {attempt.adapter}, files in {_show_location(attempt.location)}"
+                )
+                for entry in attempt.provider_ids or ():
+                    print(f"      {entry['kind']}  {entry['id']}")
+                if attempt.observed:
+                    seen = attempt.observed
+                    print(f"      last seen {seen['status']} at {seen['time']}")
             if attempt.log_path:
                 print(f"      log  {attempt.log_path}")
             if attempt.error:
@@ -137,7 +155,15 @@ def _show_explanation(record: StepExplanation) -> None:
 
 
 def _show_compute(plan: CompiledPlan) -> None:
-    """Say which steps get their own processes, and what this machine gives them."""
+    """Say where each step with a compute request runs, and which files that moves."""
+    where = "on this machine in its own process"
+    if plan.profile is not None:
+        environment = plan.profile.environment
+        place = f" of environment {environment}" if environment else ""
+        where = f"on Modal, with its files in Volume {plan.profile.volume}{place}"
+    remote = {
+        step.name for step in plan.steps if plan.profile is not None and step.compute is not None
+    }
     for step in plan.steps:
         if step.compute is not None:
             request = step.compute.request
@@ -145,10 +171,21 @@ def _show_compute(plan: CompiledPlan) -> None:
             devices = f"{count} {request.device_type} GPU{'s' if count > 1 else ''}"
             if not count:
                 devices = "CPU only"
-            print(
-                f"forge: {step.name} runs on this machine in its own process ({devices})",
-                file=sys.stderr,
-            )
+            print(f"forge: {step.name} runs {where} ({devices})", file=sys.stderr)
+        for note in step.notes:
+            print(f"forge: Note for step {step.name}. {note}", file=sys.stderr)
+        for copy in _copies(step, remote):
+            print(f"forge: {copy}", file=sys.stderr)
+
+
+def _copies(step: PlannedStep, remote: set[str]) -> Iterator[str]:
+    """Name each input that the step reads somewhere else than where it was made."""
+    for name, value in step.spec.inputs.items():
+        producer = step_reference(value)[0] if isinstance(value, str) else None
+        if step.name in remote and producer not in remote:
+            yield f"Forge uploads input {name} of {step.name} to the Volume, unless it is there"
+        elif step.name not in remote and producer in remote:
+            yield f"Forge downloads input {name} of {step.name} from the Volume"
 
 
 def _show_code_notes(plan: CompiledPlan) -> None:
@@ -221,7 +258,7 @@ def _cancel(workspace: str, run_id: str) -> int:
     # A cancel checks digests only, so it needs no operations and no contracts.
     runner = LocalRunner(workspace, OperationRegistry(ContractRegistry()))
     try:
-        runner.cancel(run_id)
+        runner.cancel(run_id, log=lambda message: print(f"forge: {message}", file=sys.stderr))
         print(f"{run_id}  {Workspace(workspace).run(run_id).status}")
     except KeyboardInterrupt:
         print(
@@ -233,6 +270,29 @@ def _cancel(workspace: str, run_id: str) -> int:
         print(f"forge: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _profile_path(arguments: argparse.Namespace) -> Path | None:
+    """Return the profile file of the command, or for a retry the one the run started with."""
+    path = arguments.profile
+    if path is None and arguments.command == "retry":
+        path = (Workspace(arguments.workspace).run(arguments.run).source or {}).get("profile")
+    if path is None:
+        return None
+    if arguments.command != "plan" and not arguments.allow_modal:
+        raise ValueError(
+            f"With the profile {path}, steps run on Modal and cost money. Add --allow-modal to "
+            "allow that"
+        )
+    return Path(path).absolute()
+
+
+def _load(path: Path, profile_path: Path | None) -> Pipeline:
+    pipeline = load_pipeline(path)
+    if profile_path is not None and isinstance(pipeline, _DocumentPipeline):
+        # A later retry finds the profile here.
+        pipeline._source = {**(pipeline._source or {}), "profile": str(profile_path)}
+    return pipeline
 
 
 def _saved_pipeline(workspace: str, run_id: str) -> Path:
@@ -252,11 +312,20 @@ def _saved_pipeline(workspace: str, run_id: str) -> Path:
 
 
 def _retry(
-    pipeline: Pipeline, path: Path, arguments: argparse.Namespace, *, confirmed: bool
+    pipeline: Pipeline,
+    path: Path,
+    arguments: argparse.Namespace,
+    profile_path: Path | None,
+    *,
+    confirmed: bool,
 ) -> PipelineResult:
     try:
         return pipeline.retry(
-            arguments.step, arguments.workspace, run_id=arguments.run, confirmed=confirmed
+            arguments.step,
+            arguments.workspace,
+            run_id=arguments.run,
+            confirmed=confirmed,
+            profile=None if profile_path is None else load_profile(profile_path),
         )
     except PlanChanged as error:
         raise ValueError(
@@ -273,11 +342,16 @@ def _retry(
         if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
             raise ValueError("Nothing was started") from error
     # The file and the state can be different after the wait, so this checks everything again.
-    return _retry(load_pipeline(path), path, arguments, confirmed=True)
+    return _retry(_load(path, profile_path), path, arguments, profile_path, confirmed=True)
 
 
-def _retry_command(refused: ApprovalNeeded, workspace: str) -> str:
+def _profile_options(profile_path: Path | None) -> list[str]:
+    return [] if profile_path is None else ["--profile", str(profile_path), "--allow-modal"]
+
+
+def _retry_command(refused: ApprovalNeeded, workspace: str, profile_path: Path | None) -> str:
     options = [] if workspace == ".forge" else ["--workspace", workspace]
+    options += _profile_options(profile_path)
     return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
 
 
@@ -301,7 +375,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument(
             "--allow-modal",
             action="store_true",
-            help="Authorize hosted planning/execution for this exact built-in Modal profile and deadline",
+            help=(
+                "Authorize hosted planning/execution for this exact built-in Modal profile and "
+                "deadline, or a run with --profile"
+            ),
+        )
+        command.add_argument(
+            "--profile",
+            metavar="FILE",
+            help="YAML profile of the provider that runs the steps with a compute request",
         )
         if name == "run":
             command.add_argument("--run-id")
@@ -338,6 +420,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Repeat the step without a question if it finished and its files are not usable",
     )
+    command.add_argument(
+        "--profile", metavar="FILE", help="YAML profile (default: the file of the first start)"
+    )
+    command.add_argument(
+        "--allow-modal", action="store_true", help="Authorize steps on Modal, which cost money"
+    )
     command = commands.add_parser("cancel", help="Cancel a run and wait until it has ended")
     command.add_argument("run")
     command.add_argument("--workspace", default=".forge")
@@ -357,13 +445,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     exit_code = 0
     workspace = ".forge" if arguments.workspace is None else arguments.workspace
+    profile_path: Path | None = None
     try:
+        profile_path = _profile_path(arguments)
+        profile: ModalProfile | None = None if profile_path is None else load_profile(profile_path)
         pipeline_path = Path(
             arguments.pipeline or _saved_pipeline(workspace, arguments.run)
         ).absolute()
         with contextlib.redirect_stdout(sys.stderr):
-            pipeline = load_pipeline(pipeline_path)
-            if arguments.command != "retry" and arguments.allow_modal:
+            pipeline = _load(pipeline_path, profile_path)
+            if arguments.command != "retry" and arguments.allow_modal and profile is None:
                 if not isinstance(pipeline.executor, ConfiguredModalExecutor):
                     raise ValueError("--allow-modal requires a built-in Modal profile")
                 pipeline.executor.authorize_launch(
@@ -371,10 +462,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             if arguments.command == "plan":
                 if isinstance(pipeline.executor, LocalExecutor) and arguments.workspace is not None:
-                    plan, runner = pipeline._compile_local_plan(workspace)
+                    plan, runner = pipeline._compile_local_plan(workspace, profile=profile)
                     preview = preview_reuse(plan, runner)
                 else:
-                    plan = pipeline.plan(workspace=workspace)
+                    plan = pipeline.plan(workspace=workspace, profile=profile)
                     preview = None
                 if isinstance(pipeline.executor, LocalExecutor):
                     _show_code_notes(plan)
@@ -391,12 +482,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     }
             else:
                 if arguments.command == "retry":
-                    run_result = _retry(pipeline, pipeline_path, arguments, confirmed=arguments.yes)
+                    run_result = _retry(
+                        pipeline, pipeline_path, arguments, profile_path, confirmed=arguments.yes
+                    )
                 else:
                     run_result = pipeline.run(
                         workspace=workspace,
                         run_id=arguments.run_id,
                         resume=arguments.resume,
+                        profile=profile,
                     )
                 result = run_result.as_dict()
                 if run_result.status == "cancelled" and isinstance(
@@ -420,10 +514,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "--run-id",
                     interruption.run_id,
                     "--resume",
+                    *_profile_options(profile_path),
                 ]
             )
             print(f"forge: Run {interruption.run_id} interrupted. To resume:", file=sys.stderr)
             print(resume_command, file=sys.stderr)
+            if interruption.remote_steps:
+                cancel_command = shlex.join(
+                    [
+                        "forge",
+                        "cancel",
+                        interruption.run_id,
+                        "--workspace",
+                        str(interruption.workspace),
+                    ]
+                )
+                print(
+                    f"forge: These steps go on without Forge and cost money: "
+                    f"{', '.join(interruption.remote_steps)}. The command above follows them "
+                    f"again. To stop them:\n{cancel_command}",
+                    file=sys.stderr,
+                )
             if interruption.non_replay_safe_steps:
                 steps = ", ".join(interruption.non_replay_safe_steps)
                 print(
@@ -445,7 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if isinstance(error, ApprovalNeeded):
             print(
                 "forge: If it is safe to run the step again, approve one more attempt with: "
-                f"{_retry_command(error, workspace)}",
+                f"{_retry_command(error, workspace, profile_path)}",
                 file=sys.stderr,
             )
         return 1
