@@ -27,7 +27,7 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | Method | Return value |
 | --- | --- |
 | `runs(limit=50, before=None, pipeline=None, status=None)` | A tuple of `RunSummary` records in reverse registration order. Pass the last run ID from a page as `before`. The optional filters match the pipeline name and displayed status. |
-| `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, provenance details and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
+| `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, [what the run was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run) as `details`, and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
 | `reusable(result_key)` | A `ResultRecord` for the cache entry the runner would try, or `None` when the cache has no entry. `outputs` maps output names to saved `ArtifactRef` records. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 

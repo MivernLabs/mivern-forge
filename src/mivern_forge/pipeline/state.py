@@ -174,6 +174,11 @@ class StateStore:
                 [(run_id, name) for name in steps],
             )
 
+    def has_run(self, run_id: str) -> bool:
+        with self.connection() as db:
+            row = db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return row is not None
+
     def status(self, run_id: str) -> dict[str, Any]:
         with self.connection() as db:
             run = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()

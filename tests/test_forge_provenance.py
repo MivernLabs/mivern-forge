@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 from collections.abc import Callable
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from mivern_forge import Pipeline, Step, Workspace
 from mivern_forge.pipeline import provenance
 from mivern_forge.pipeline.provenance import (
     CodeSnapshot,
@@ -456,3 +458,72 @@ def test_reader_rejects_a_changed_archive(tmp_path: Path) -> None:
     _archive(tmp_path, snapshot).write_bytes(b"changed")
     with pytest.raises(ValueError, match="checksum"):
         read_snapshot(tmp_path, snapshot)
+
+
+_PIPELINE = """
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: example
+steps:
+  number:
+    operation: {python: ./steps.py:number}
+"""
+
+
+def _forge(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        [sys.executable, "-m", "mivern_forge", *args, "--workspace", str(repo.parent / "runs")],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_run_saves_its_record_once(repo: Path) -> None:
+    (repo / "steps.py").write_text("def number() -> int:\n    return 1\n")
+    (repo / "pipeline.yaml").write_text(_PIPELINE)
+    _commit(repo, "steps.py", "pipeline.yaml")
+    (repo / "number.py").write_bytes(b"return 2\n")
+    _forge(repo, "run", "pipeline.yaml", "--run-id", "first")
+
+    workspace = repo.parent / "runs"
+    first = Workspace(workspace).run("first")
+    details = read_provenance(first.details)
+    assert details is not None and details.problems == ()
+    assert details.step_sources is not None and details.pipeline_file is not None
+    assert [(step.step, [file.path for file in step.files]) for step in details.step_sources] == [
+        ("number", ["steps.py"])
+    ]
+    assert details.pipeline_file.path == "pipeline.yaml" and details.pipeline_file.in_snapshot
+    assert details.git is not None and details.snapshot is not None
+    files = {file.path: file.content for file in read_snapshot(workspace, details.snapshot)}
+    assert files["number.py"] == b"return 2\n"
+
+    shown = _forge(repo, "show", "first")
+    assert f"Git       main {details.git.commit}"[:27] in shown
+    assert "with uncommitted changes" in shown
+    assert f"Code      {details.snapshot.path}\n" in shown
+
+    (repo / "number.py").write_bytes(b"return 3\n")
+    _forge(repo, "run", "pipeline.yaml", "--run-id", "first")
+    assert Workspace(workspace).run("first").details == first.details
+    assert len(list((workspace / "code-snapshots").iterdir())) == 1
+    _forge(repo, "run", "pipeline.yaml", "--run-id", "second")
+    assert Workspace(workspace).run("second").details != first.details
+
+
+def _one() -> int:
+    return 1
+
+
+def test_run_outside_a_repository(tmp_path: Path) -> None:
+    result = Pipeline("example", [Step("one", _one)], base_dir=tmp_path).run(tmp_path / "runs")
+    assert result.status == "succeeded"
+    details = read_provenance(Workspace(tmp_path / "runs").run(result.run_id).details)
+    assert details is not None and details.step_sources is not None
+    assert details.problems == ("git: not_a_git_repository",)
+    (source,) = details.step_sources[0].files
+    assert source.path == __file__ and source.sha256 is not None

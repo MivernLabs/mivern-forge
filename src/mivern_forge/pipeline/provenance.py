@@ -29,6 +29,10 @@ _GIT_TIMEOUT = 30
 _FORGE = Path(__file__).resolve().parents[1]
 
 
+def _archive_name(tree: str, sha256: str) -> str:
+    return f"{tree}-{sha256}.tar"
+
+
 class DistributionVersion(Record):
     name: str
     version: str
@@ -70,6 +74,11 @@ class CodeSnapshot(Record):
     tree: str = Field(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
     sha256: str = Field(pattern=SHA256)
     missing: tuple[str, ...] = ()
+
+    @property
+    def path(self) -> str:
+        """The archive's path in the workspace."""
+        return f"{SNAPSHOTS}/{_archive_name(self.tree, self.sha256)}"
 
 
 class ProvenanceDetails(Record):
@@ -241,10 +250,6 @@ class _Blob:
     size: int
 
 
-def _archive_name(tree: str, sha256: str) -> str:
-    return f"{tree}-{sha256}.tar"
-
-
 def _saved_archive(folder: Path, tree: str) -> str | None:
     """Return the digest of an earlier archive of the same files, if it is still intact."""
     for archive in folder.glob(f"{tree}-*.tar"):
@@ -390,8 +395,7 @@ def read_provenance(details: Mapping[str, object] | None) -> ProvenanceDetails |
 
 def read_snapshot(workspace: Path, snapshot: CodeSnapshot) -> tuple[SnapshotFile, ...]:
     """Verify a code snapshot and return its files, without extracting them to disk."""
-    name = _archive_name(snapshot.tree, snapshot.sha256)
-    content = (workspace / SNAPSHOTS / name).read_bytes()
+    content = (workspace / snapshot.path).read_bytes()
     if hashlib.sha256(content).hexdigest() != snapshot.sha256:
         raise ValueError("Code snapshot checksum mismatch")
     files: dict[str, SnapshotFile] = {}

@@ -37,14 +37,31 @@ Moving or changing `workspace` does not change how Forge resolves declared input
 
 A run is one logical execution of a compiled plan inside a workspace, identified by a `run_id`. One workspace can hold multiple named runs of the same plan, and runs with `cache="reuse"` can share verified artifacts across run IDs.
 
-Inside a local workspace, Forge creates four top-level locations:
+Inside a local workspace, Forge creates these top-level locations:
 
 - `control.sqlite` stores runs, tasks, attempts, shared cache entries, and events.
 - `controller.lock` holds a nonblocking exclusive POSIX file lock so only one local controller manages the workspace at a time.
+- `active-run` names the run that a controller drives. The controller keeps it locked, so `forge status` can tell a live run from an interrupted one.
+- `code-snapshots/<tree>-<sha256>.tar` stores the tracked files of the Git repository that a run started from. See [What Forge records about a run](#what-forge-records-about-a-run).
 - `work/<attempt-id>/` gives each fresh step attempt a private working directory.
 - `artifacts/attempts/<attempt-id>/<port>/` stores each verified output's `artifact.json` manifest and `payload/` directory.
 
 Each step inside a run maps to a task record keyed by its semantic task key. If Forge executes the step, it creates a new attempt with a unique attempt ID and a private work directory.
+
+## What Forge records about a run
+
+When a new local run starts, Forge saves a record of what it was made from. `forge show RUN` prints a summary, and `forge show RUN --json` prints all of it under `details`.
+
+- The Python version, the platform and the version of each installed package.
+- The path and SHA-256 of each step's source file and `code_dependencies`, and of the pipeline file.
+- The Git commit and branch, and whether tracked files had uncommitted changes.
+- An archive of the repository's tracked files, with their uncommitted changes. Runs that start from the same files share one archive.
+
+The archive leaves out symlinks, submodules and files over 10 MiB, and the record names them. Forge never copies untracked files, such as an ignored `.env`. If a step uses an untracked file, the record names it and its SHA-256. The archive holds files as Git stores them, so a Git LFS file is its pointer.
+
+The record is for you to read. It does not change plan keys, step reuse or results. If Forge cannot record a part, for example because the folder is not in a Git repository, the run starts anyway and the record says what is missing. Attaching to an existing run keeps its first record. Hosted runs have no record.
+
+Forge does not delete archives. You can delete `code-snapshots/` when you no longer need the code of old runs.
 
 ## Run states
 

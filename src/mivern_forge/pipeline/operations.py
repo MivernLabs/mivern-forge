@@ -61,6 +61,8 @@ class Operation:
     replay_safe: bool = False
     funded: bool = False
     default_cache: Literal["reuse", "never"] = "never"
+    # For the record of a run. code_sha256 already covers these files.
+    source_paths: tuple[Path, ...] = ()
 
     def identity(self) -> dict[str, Any]:
         return {
