@@ -257,6 +257,108 @@ def test_identity_tells_the_classes_of_an_inherited_method_apart(project: Projec
         assert project.events(name) == ["started", "succeeded"]
 
 
+_RETRY = """from functools import wraps
+
+
+def retry(times):
+    def decorate(function):
+        @wraps(function)
+        def call(*args, **kwargs):
+            for _ in range(times):
+                try:
+                    return function(*args, **kwargs)
+                except OSError:
+                    pass
+
+        return call
+
+    return decorate
+"""
+
+
+@pytest.mark.parametrize(
+    ("change", "events"),
+    [
+        (lambda p: p.edit("helper.py", "OFFSET = 1", "OFFSET = 2"), ["started", "succeeded"]),
+        (lambda p: p.edit("retrying.py", "OSError", "KeyError"), ["started", "succeeded"]),
+        (lambda p: p.edit("steps.py", "@retry(2)", "@retry(3)"), ["started", "succeeded"]),
+        (lambda p: p.edit("steps.py", "def unused", "# A comment.\ndef unused"), ["reused"]),
+        (_move, ["reused"]),
+    ],
+    ids=["helper", "decorator", "setting", "comment", "moved"],
+)
+def test_identity_of_a_decorated_step(
+    project: Project, change: Callable[[Project], None], events: list[str]
+) -> None:
+    project.write("retrying.py", _RETRY)
+    project.edit("steps.py", "def count", "@retry(2)\ndef count")
+    project.edit(
+        "steps.py", "from helper import add", "from helper import add\nfrom retrying import retry"
+    )
+    project.run("yaml")
+    assert project.events("yaml") == ["started", "succeeded"]
+    program = _function("python").replace("{edit}", "").replace("cache=", "{'value': 1}, cache=")
+    assert project.python(program) == "2\n"
+    assert project.events("python") == ["reused"]
+    change(project)
+    project.run("changed")
+    assert project.events("changed") == events
+
+
+def test_identity_of_a_plain_function_that_calls_a_decorated_one(project: Project) -> None:
+    """The way out that the message about an object in a decorator gives."""
+    project.write(
+        "retrying.py",
+        "from functools import wraps\n\n\nclass Policy:\n    def __init__(self, times):\n"
+        "        self.times = times\n\n    def __call__(self, function):\n"
+        "        @wraps(function)\n        def call(*args):\n"
+        "            return function(*args) * self.times\n\n        return call\n",
+    )
+    source = (
+        "from helper import add\nfrom retrying import Policy\n\n\n"
+        "@Policy(2)\ndef count(value: int) -> int:\n    return add(value)\n"
+    )
+    project.write("steps.py", source)
+    error = project.run("refused", code=1)
+    assert "'self', which step function count uses" in error and "Policy" in error
+    project.write(
+        "steps.py",
+        source.replace("def count", "def fetch")
+        + "\n\ndef count(value: int) -> int:\n    return fetch(value)\n",
+    )
+    project.run("first")
+    project.run("second")
+    assert project.events("second") == ["reused"]
+    for number, (name, old, new) in enumerate(
+        [
+            ("helper.py", "OFFSET = 1", "OFFSET = 2"),
+            ("retrying.py", "* self", "+ self"),
+            ("steps.py", "Policy(2)", "Policy(3)"),
+        ]
+    ):
+        project.edit(name, old, new)
+        project.run(f"edit-{number}")
+        assert project.events(f"edit-{number}") == ["started", "succeeded"]
+
+
+def test_identity_of_a_class_method(project: Project) -> None:
+    project.write(
+        "steps.py",
+        "class First:\n    VALUE = 1\n\n    @classmethod\n    def count(cls) -> int:\n"
+        "        return cls.VALUE\n\n\nclass Second(First):\n    VALUE = 2\n",
+    )
+    for name, value in (("First", "1\n"), ("Second", "2\n")):
+        assert project.python(_function(name, f"{name}.count").replace("{edit}", "")) == value
+        assert project.events(name) == ["started", "succeeded"]
+        project.declare(operation={"python": f"./steps.py:{name}.count"}, inputs={})
+        project.run(f"yaml-{name}")
+        assert project.events(f"yaml-{name}") == ["reused"]
+    project.edit("steps.py", "VALUE = 1", "VALUE = 3")
+    project.declare(operation={"python": "./steps.py:First.count"}, inputs={})
+    project.run("edited")
+    assert project.events("edited") == ["started", "succeeded"]
+
+
 @pytest.mark.parametrize("held", ["object", "default"])
 def test_identity_does_not_share_results_of_classes_with_one_name(
     project: Project, held: str

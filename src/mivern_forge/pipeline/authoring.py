@@ -24,12 +24,8 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
-from mivern_forge.pipeline.identity_code import (
-    DECLARED_MODULES,
-    CodeTrace,
-    callable_index,
-    trace_code,
-)
+from mivern_forge.pipeline.identity_callable import callable_state
+from mivern_forge.pipeline.identity_code import CodeTrace, python_function, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import (
     BoundParameters,
@@ -108,57 +104,6 @@ class _Arguments(Record):
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-def _call_state(
-    function: Callable[..., object], inventory: SourceInventory
-) -> dict[str, JsonValue]:
-    target = getattr(function, "__func__", function)
-    if not inspect.isfunction(target):
-        raise ValueError("Use a Python function or an adapter's bound method")
-    closure = {
-        name: {"class": value.__qualname__}
-        if name == "__class__" and isinstance(value, type)
-        else value
-        for name, value in inspect.getclosurevars(target).nonlocals.items()
-    }
-    hints = get_type_hints(function)
-    defaults: dict[str, JsonValue] = {}
-    for name, parameter in inspect.signature(function).parameters.items():
-        if parameter.default is inspect.Parameter.empty:
-            continue
-        serialized = TypeAdapter(hints.get(name, Any)).dump_python(
-            parameter.default, mode="json", warnings="error"
-        )
-        defaults[name] = {
-            "value": json_value(serialized),
-            "type": inventory.class_name(
-                type(parameter.default), target.__globals__.get(DECLARED_MODULES)
-            ),
-        }
-    owner = getattr(function, "__self__", None)
-    configuration: object = {}
-    if isinstance(owner, Adapter):
-        configuration = owner.configuration()
-    elif owner is not None:
-        configuration = vars(owner)
-    # An inherited method can use what the class of the object defines.
-    owner_class = owner if owner is None or isinstance(owner, type) else type(owner)
-    source = Path(target.__code__.co_filename).resolve()
-    result = json_value(
-        {
-            "origin": inventory.origin(source, str(target.__globals__.get("__name__"))),
-            "function": target.__qualname__,
-            "index": callable_index(function),
-            "owner": None if owner_class is None else inventory.class_name(owner_class),
-            "defaults": defaults,
-            "closure": closure,
-            "configuration": configuration,
-        }
-    )
-    if not isinstance(result, dict):
-        raise ValueError("Invalid callable state")
-    return result
-
-
 def _typed_argument(value: object, annotation: object) -> object:
     if annotation is DatasetInput and not isinstance(value, DatasetInput):
         return _dataset_input(value)
@@ -204,13 +149,17 @@ def _call_operation(
         raise ValueError("Expected a callable")
     if step.params:
         raise ValueError("Callable steps take arguments through inputs, not params")
+    python_function(function)
     signature = inspect.signature(function)
     if any(
         parameter.kind
         in (parameter.POSITIONAL_ONLY, parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
         for parameter in signature.parameters.values()
     ):
-        raise ValueError("Step functions require explicit keyword-compatible parameters")
+        raise ValueError(
+            "Step functions require explicit keyword-compatible parameters. "
+            "A decorator must use functools.wraps to show those of the function"
+        )
     hints = get_type_hints(function)
     result_kind = output_kind(hints.get("return", inspect.Signature.empty))
     limits = step.limits
@@ -229,7 +178,7 @@ def _call_operation(
         return trace_code(traced, base_dir=base_dir, code_dependencies=listed, inventory=inventory)
 
     planned = trace()
-    state = _call_state(function, inventory)
+    state = callable_state(function, inventory)
     owner = getattr(function, "__self__", None)
     adapter = owner if isinstance(owner, Adapter) else None
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
@@ -244,8 +193,10 @@ def _call_operation(
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
-        if _call_state(function, inventory) != state:
-            raise ValueError("Callable defaults or configuration changed after planning")
+        if callable_state(function, inventory) != state:
+            raise ValueError(
+                "Callable defaults, held values or configuration changed after planning"
+            )
         checked: dict[str, JsonValue] = {}
         for name, value in arguments.items():
             checked[name] = _json_argument(value, hints.get(name, object))

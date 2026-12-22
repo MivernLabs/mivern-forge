@@ -32,7 +32,7 @@ from mivern_forge.pipeline.bindings import (
     Resolve,
 )
 from mivern_forge.pipeline.files import ArtifactLimits
-from mivern_forge.pipeline.identity_code import trace_code
+from mivern_forge.pipeline.identity_code import PLAIN_STEP, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import Operation
 
@@ -229,6 +229,11 @@ class _Exporter:
                 )
             return operation.name
         target = getattr(operation, "__func__", operation)
+        if inspect.isfunction(target) and "__wrapped__" in vars(target):
+            raise ValueError(
+                f"Remote declarations cannot carry the decorated function {target.__qualname__}. "
+                f"{PLAIN_STEP}"
+            )
         if inspect.isfunction(target) and target.__qualname__ != target.__code__.co_qualname:
             raise ValueError("Callable code no longer matches its declared public name")
         # A reference names the file, so a loaded function that is not in it cannot be declared.

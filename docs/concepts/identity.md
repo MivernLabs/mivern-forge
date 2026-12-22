@@ -62,6 +62,26 @@ Forge also records where the function comes from, its qualified name, typed defa
 
 Step functions must live in a `.py` file. Forge refuses a function typed into a notebook cell or a Python prompt.
 
+### Decorated functions and class methods
+
+A step function can have decorators, such as a timer or a retry. Each decorator must use `functools.wraps`, so that Forge sees the parameters of your function. The step runs again if you change the function, the code of a decorator, or a setting such as the 3 in `@retry(3)`. A class method also works as a step.
+
+A decorator can hold plain values, functions, classes and tuples of these. Some decorators hold another object, such as a client, a logger or the policy object of a retry library. Forge cannot tell when such an object changes, so it refuses to plan the step and names the object. The same holds for `functools.partial`, `functools.lru_cache` and an object with `__call__`. Write a plain function that calls the decorated one, and use that function as the step:
+
+```python
+@retry_policy
+def fetch(url: str) -> str: ...
+
+
+def download(url: str) -> str:
+    return fetch(url)
+
+
+step = Step("download", download, inputs={"url": "https://example.com/data"})
+```
+
+Forge follows `download` to `fetch` and to the line that made `retry_policy`. An edit to any of them runs the step again.
+
 ### Files that Forge cannot find
 
 Some code or data is found only while the step runs. List such files in `code_dependencies`:
