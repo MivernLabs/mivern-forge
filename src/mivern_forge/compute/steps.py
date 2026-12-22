@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import fcntl
+import os
 import socket
 import subprocess
 import sys
@@ -109,17 +110,23 @@ class _LogReader:
     def __init__(self, path: Path) -> None:
         self._path = path
         self._stream: BinaryIO | None = None
+        self._broken = False
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def forward(self) -> None:
+        if self._broken:
+            return
         if self._stream is None:
             try:
                 self._stream = self._path.open("rb")
             except OSError:
                 return  # The log is a best effort, and it does not exist before the start.
-        while content := self._stream.read(1024 * 1024):
-            sys.stdout.write(self._decoder.decode(content))
-            sys.stdout.flush()
+        try:
+            while content := self._stream.read(1024 * 1024):
+                sys.stdout.write(self._decoder.decode(content))
+                sys.stdout.flush()
+        except (OSError, ValueError):
+            self._broken = True  # The reader of the output is gone. The log file has it all.
 
     def close(self) -> None:
         self.forward()
@@ -262,6 +269,15 @@ def new_attempt(run_id: str, step: str, result_key: str, execution_key: str) -> 
 def generations(store: Path, execution_key: str) -> list[Path]:
     """Return the directory of each start of an attempt."""
     return sorted((store / "attempts" / execution_key).glob("gen-*"))
+
+
+def unreadable_path(store: Path, execution_key: str) -> Path | None:
+    """Return a file or folder of an attempt that exists and that this process cannot read."""
+    for directory in generations(store, execution_key):
+        for path in (directory, *directory.rglob("*")):
+            if not os.access(path, os.R_OK):
+                return path
+    return None
 
 
 def accepted_receipt(

@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 import yaml
+from forge_state_fixture import Numbers, number
+from forge_state_fixture import numbers as numbers_spec
 from test_compute_steps import Project
 
 from mivern_forge import Compute, Pipeline, Step, Workspace
@@ -266,7 +268,7 @@ def test_error_of_the_caller_is_no_infrastructure_failure(tmp_path: Path) -> Non
     local = runner.LocalRunner(tmp_path / "runs", registry)
 
     def check() -> None:
-        if StateStore(tmp_path / "runs").attempted("one", "fit"):
+        if StateStore(tmp_path / "runs").task("one", "fit")["task_key"]:
             raise OSError("The caller lost its connection")
 
     with pytest.raises(OSError, match="lost its connection"):
@@ -441,3 +443,100 @@ def test_retry_needs_the_store_of_the_earlier_work(tmp_path: Path) -> None:
     away.rename(disk)
     assert pipeline.run(runs, run_id="one", resume=True).status == "succeeded"
     assert len(_attempts(runs, "numbers")) == 1
+
+
+def test_unreadable_receipt_needs_no_new_attempt(project: Project) -> None:
+    payload, away = _lose_the_output(project)
+    away.rename(payload)
+    receipt = payload.parents[3] / "receipt.json"
+    receipt.chmod(0)
+    assert f"Forge cannot read {receipt}" in _retry(project, "fit", "--yes", code=1)
+    receipt.chmod(0o644)
+    _retry(project)
+    assert _causes(project.workspace) == [("first", "succeeded")]
+
+
+class _Closed(io.StringIO):
+    def write(self, text: str, /) -> int:
+        raise BrokenPipeError("Nobody reads the output")
+
+
+def hello() -> int:
+    print("hello")
+    return 3
+
+
+def test_step_keeps_its_result_when_nobody_reads_its_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = Pipeline("x", [Step("fit", hello, compute=Compute(), replay_safe=True)])
+    monkeypatch.setattr(sys, "stdout", _Closed())
+    assert pipeline.run(tmp_path, run_id="one")["fit"].value == 3
+    (attempt,) = _attempts(tmp_path)
+    assert attempt.log_path is not None and "hello" in Path(attempt.log_path).read_text()
+
+
+def test_receipt_counts_when_forge_failed_after_the_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = LocalCompute.run
+
+    def fail_last(self: LocalCompute, *args: Any, **kwargs: Any) -> None:
+        run(self, *args, **kwargs)
+        raise OSError("Too many open files")
+
+    monkeypatch.setattr(LocalCompute, "run", fail_last)
+    pipeline = Pipeline("x", [Step("fit", hello, compute=Compute(), replay_safe=True)])
+    assert pipeline.run(tmp_path, run_id="one")["fit"].value == 3
+    assert _causes(tmp_path) == [("first", "succeeded")]
+
+
+def _changing(file: str) -> str:
+    return Path(file).read_text()
+
+
+def _change(file: Path, output: Path, text: str) -> None:
+    file.write_text(text)
+    (payload,) = output.iterdir()
+    payload.unlink()
+
+
+def test_new_input_does_not_approve_a_step_that_failed(tmp_path: Path) -> None:
+    file, runs = tmp_path / "value", tmp_path / "runs"
+    file.write_text("a")
+    data = Step("data", _changing, inputs={"file": str(file)})
+    fit = Step("fit", _ready_value, inputs={"folder": str(tmp_path), "name": data.output})
+    pipeline = Pipeline("x", [data, fit])
+    for name in ("one.started", "two.started"):
+        (tmp_path / name).touch()
+    with pytest.raises(ValueError, match="a is not ready"):
+        pipeline.run(runs, run_id="one")
+    for name in ("a", "b", "c"):
+        (tmp_path / name).touch()
+    result = Workspace(runs).run("one").steps["data"].result
+    assert result is not None
+    _change(file, runs / "artifacts" / result.outputs["result"].path / "payload", "b")
+    with pytest.raises(runner.ReplayRefused, match="Step fit"):
+        pipeline.retry("data", runs, run_id="one")
+    finished = pipeline.retry("fit", runs, run_id="one")
+    assert finished["fit"].value == "b"
+    # A step that finished runs again for its new input, as before.
+    _change(file, finished["data"].path, "c")
+    assert pipeline.retry("data", runs, run_id="one")["fit"].value == "c"
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_retry_of_a_step_that_took_an_equal_result(tmp_path: Path, concurrency: int) -> None:
+    operations = Numbers()
+    local = runner.LocalRunner(tmp_path, operations.registry, concurrency=concurrency)
+    spec = numbers_spec(a=number(1, once=True), b=number(1, once=True))
+    local.run_spec(spec, base_dir=tmp_path, run_id="one")
+    result = Workspace(tmp_path).run("one").steps["b"].result
+    assert result is not None and _attempts(tmp_path, "b") == ()
+    (tmp_path / "artifacts" / result.outputs["number"].path / "payload/number.json").unlink()
+    retry = runner.StepRetry("b")
+    assert local.run_spec(spec, base_dir=tmp_path, run_id="one", retry=retry)["status"] == (
+        "succeeded"
+    )
+    assert operations.calls == {1: 2}
+    assert _causes(tmp_path, "b") == [("approved", "succeeded")]

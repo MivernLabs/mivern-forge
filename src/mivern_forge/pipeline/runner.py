@@ -33,6 +33,7 @@ from mivern_forge.compute.steps import (
     read_end,
     recover_attempt,
     recovered_end,
+    unreadable_path,
 )
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.checkpoint_publication import (
@@ -306,13 +307,13 @@ class LocalRunner:
         if retry.step not in tasks:
             raise ValueError(f"Run {run_id} has no step {retry.step}")
         unchecked = self._check_held_results(run_id)
-        result = self.state.task(run_id, retry.step)["result_id"]
-        if result is not None and result not in unchecked:
+        task = self.state.task(run_id, retry.step)
+        if task["result_id"] is not None and task["result_id"] not in unchecked:
             raise ValueError(
                 f"Step {retry.step} already has a result in run {run_id}, so there is nothing to "
                 "retry"
             )
-        if not self.state.attempted(run_id, retry.step):
+        if task["task_key"] is None:
             raise ValueError(
                 f"Step {retry.step} has not started in run {run_id}, so there is nothing to "
                 "retry. Resume the run instead"
@@ -320,10 +321,16 @@ class LocalRunner:
 
     def _check_confirmed(self, run_id: str, retry: StepRetry) -> None:
         """Ask for a confirmation if the step finished and Forge cannot use its files."""
-        if retry.confirmed:
-            return
         for attempt in self.state.open_attempts(ADAPTER):
-            if (attempt.run_id, attempt.step) == (run_id, retry.step):
+            if (attempt.run_id, attempt.step) != (run_id, retry.step):
+                continue
+            path = unreadable_path(self.open_store(attempt.identity).root, attempt.attempt_id)
+            if path is not None:
+                raise ValueError(
+                    f"Step {retry.step} finished, and Forge cannot read {path}. Make it readable, "
+                    "then try again"
+                )
+            if not retry.confirmed:
                 raise UnsettledStep(
                     f"Step {retry.step} finished, but Forge cannot use its files. "
                     f"{attempt.error}. A new attempt repeats its work, and Forge then ignores the "
@@ -812,6 +819,7 @@ class LocalRunner:
         """Follow the processes of an attempt to their end, then accept its receipt or fail."""
         step, attempt = launch.step, launch.attempt.execution_key
         stopped: Exception | None = None
+        problem: Exception | None = None
         cancel_reason: CancelReason | None = None
 
         def check() -> None:
@@ -836,15 +844,8 @@ class LocalRunner:
             )
         except LiveProcessesError:
             raise
-        except Exception as error:
-            # A step can finish before a cancel reaches it, and its receipt then counts.
-            if error is not stopped:
-                self.state.fail_attempt(
-                    run_id, step.name, attempt, str(error), outcome_class="infrastructure-failure"
-                )
-                if isinstance(error, (OSError, subprocess.SubprocessError)):
-                    raise _InfrastructureFailure(str(error)) from error
-                raise
+        except Exception as error:  # noqa: BLE001 - the code below raises it, unless the step finished
+            problem = None if error is stopped else error
 
         end = read_end(
             self.store.root,
@@ -863,9 +864,15 @@ class LocalRunner:
             raise ValueError(f"Step {step.name}: {end.message}")
         if stopped is not None:
             end = replace(end, message=str(stopped))
+        elif problem is not None and end.failure == "infrastructure-failure":
+            end = replace(end, message=str(problem))
         self._fail_compute(run_id, step.name, attempt, end)
         if stopped is not None:
             raise stopped
+        if problem is not None and end.failure == "infrastructure-failure":
+            if isinstance(problem, (OSError, subprocess.SubprocessError)):
+                raise _InfrastructureFailure(end.message) from problem
+            raise problem
         if end.outcome is not None and end.outcome.input is not None:
             source = self._sources(run_id, step, launch.inputs)[end.outcome.input]
             self._read_input(run_id, source)  # Marks the result that the input came from.
