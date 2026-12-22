@@ -34,8 +34,9 @@ status and a map from step names to statuses.
 
 By default, `explain` compares the step with the newest earlier run of the same
 pipeline that contains the step. Use `--against RUN` to pick another run that has
-the step. The comparison shows the operation, code and environment digests, semantic
+the step. The comparison covers the operation, code and environment digests, semantic
 parameters, inputs, cache policy, and the keys and artifact IDs from upstream inputs.
+The text output names only what changed. Use `--json` to see every part.
 When a digest changes, Forge uses the saved provenance to list source files or
 package versions that changed. If provenance is missing, Forge reports that gap.
 

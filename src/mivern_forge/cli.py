@@ -6,10 +6,11 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import shlex
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -60,51 +61,54 @@ def _show_run(run: RunRecord) -> None:
                 print(f"      {attempt.error}")
 
 
-def _plain(value: JsonValue) -> str:
+def _short(value: JsonValue) -> str:
     if value is None:
         return "(absent)"
-    return ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    return text[:12] if re.fullmatch("[0-9a-f]{64}", text) else text
+
+
+def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iterator[str]:
+    """Describe each changed value inside a part, with the names that lead to it."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in sorted(before.keys() | after.keys()):
+            path = f"{name}.{key}" if name else key
+            yield from _changed_values(before.get(key), after.get(key), path)
+    elif before != after:
+        yield f"{name}  {_short(before)} to {_short(after)}".strip()
 
 
 def _show_explanation(record: StepExplanation) -> None:
     print(f"{record.run_id}  {record.step}  {record.status}")
-    print(f"Result key  {record.task_key or 'not recorded'}")
-    if record.against is None:
-        print("No comparison run is available.")
-    else:
-        print(f"Compared with  {record.against}  {record.previous_task_key or 'no recorded key'}")
-        if record.task_key and record.previous_task_key:
-            if record.task_key == record.previous_task_key:
-                print("The result key is unchanged.")
-            elif not record.changed_parts:
-                print("The result key changed without a difference in the saved parts.")
     print(record.reason)
+    if record.against is None:
+        print("There is no earlier run to compare with.")
+        return
+    same_key = record.task_key is not None and record.task_key == record.previous_task_key
+    if same_key:
+        print(f"The result key is the same as in run {record.against}.")
+    elif not record.changed_parts:
+        print(f"The saved parts of the result key are the same as in run {record.against}.")
+    if not record.changed_parts:
+        return
+    print(f"Changed since run {record.against}:")
     previous = record.previous_parts or {}
-    for name in sorted(record.parts.keys() | previous.keys()):
-        if name in record.changed_parts:
-            before = json.dumps(previous[name], sort_keys=True) if name in previous else "(absent)"
-            print(f"  {name}  changed from {before}")
-        after = (
-            json.dumps(record.parts[name], sort_keys=True) if name in record.parts else "(absent)"
-        )
-        print(f"  {name}  {after}")
-
-    for part, label, changes in (
-        ("code_sha256", "Source file digests", record.source_files),
-        ("environment_sha256", "Package versions", record.packages),
-    ):
-        if part not in record.changed_parts:
-            continue
-        if changes is None:
-            print(f"{label} were not recorded for both runs.")
-        elif not changes:
-            print(f"The saved {label.lower()} match.")
-        else:
-            print(label)
-            for change in changes:
-                print(f"  {change.name}  {_plain(change.before)} to {_plain(change.after)}")
-    if record.python is not None:
-        print(f"Python  {record.python.before} to {record.python.after}")
+    details = {"code_sha256": record.source_files, "environment_sha256": record.packages}
+    for part in record.changed_parts:
+        print(f"  {part}")
+        if part in details:
+            changes = details[part]
+            if part == "environment_sha256" and record.python is not None:
+                changes = (record.python, *(changes or ()))
+            if changes:
+                for change in changes:
+                    print(f"    {change.name}  {_short(change.before)} to {_short(change.after)}")
+                continue
+            what = "source files" if part == "code_sha256" else "packages"
+            state = "were not recorded for both runs" if changes is None else "did not change"
+            print(f"    The {what} {state}.")
+        for line in _changed_values(previous.get(part), record.parts.get(part)):
+            print(f"    {line}")
 
 
 def _inspect(arguments: argparse.Namespace) -> None:

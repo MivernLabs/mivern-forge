@@ -165,10 +165,14 @@ def test_changed_upstream_key_in_parallel_run(
         (file,) = source.source_files
         assert Path(file.name) == (files.source if change == "source" else files.dependency)
         assert file.before != file.after
+        assert files.execute("explain", "second", "source") == 0
+        shown = capsys.readouterr().out
+        assert f"\nChanged since run first:\n  code_sha256\n    {file.name}  " in shown
+        assert "\n  inputs\n" not in shown
     if change == "missing_details":
         assert source.source_files is None
         assert files.execute("explain", "second", "source", *options) == 0
-        assert "Source file digests were not recorded for both runs." in capsys.readouterr().out
+        assert "The source files were not recorded for both runs." in capsys.readouterr().out
     assert "upstream" in files.explain("second", "collect", capsys, *options).changed_parts
     ordered = files.explain("second", "ordered", capsys, *options)
     assert ordered.changed_parts == ()
@@ -244,7 +248,7 @@ def test_changed_package_version(
     assert record.python is None
     assert files.execute("explain", "second", "source") == 0
     shown = capsys.readouterr().out
-    assert f"\nPackage versions\n  {package}  700" in shown and " to 701" in shown
+    assert f"\n  environment_sha256\n    {package}  " in shown and '"701"' in shown
 
     current, previous = (Workspace(files.workspace).run(name) for name in ("second", "first"))
     assert current.details is not None and previous.details is not None
@@ -395,7 +399,7 @@ def test_comparison_selection_and_errors(
     assert files.explain("second", "collect", capsys).against == "first"
     assert files.explain("first", "collect", capsys).against is None
     assert files.execute("explain", "second", "collect", "--against", "later") == 0
-    assert "Compared with  later" in capsys.readouterr().out
+    assert "The result key is the same as in run later." in capsys.readouterr().out
     for run, step, options, message in (
         ("absent", "collect", [], "Unknown pipeline run: absent"),
         ("second", "absent", [], "Unknown pipeline step: absent in run second"),
