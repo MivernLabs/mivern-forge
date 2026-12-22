@@ -1,6 +1,6 @@
 # Inspect a run and its artifacts
 
-Use this guide to list saved local runs, check a run's status, and verify its output files.
+Use this guide to inspect saved local runs, explain why a step ran, and verify its output files.
 
 ## Prerequisites
 
@@ -111,7 +111,27 @@ and prefix it with `cli-runs/artifacts/` to locate the files on disk:
 - `cli-runs/control.sqlite` stores run and task state, and `cli-runs/controller.lock` guards local controller access.
 - `cli-runs/work/<attempt-id>/` holds the step's working directory, where `<attempt-id>` matches the attempt folder inside `outputs.summary.result.path`.
 
-## Step 3. Verify tamper detection on a modified payload
+## Step 3. Preview and explain reuse
+
+Preview what Forge can reuse for a second run, then give the run its own ID.
+
+```bash
+forge plan inspect.yaml --workspace cli-runs
+forge run inspect.yaml --workspace cli-runs --run-id second
+forge explain second summary --workspace cli-runs
+```
+
+For this example, the preview shows `summary` as `runs` because its policy
+defaults to `cache: never`. The explanation compares `second` with `first`
+and shows the same result key and the policy that caused Forge to run the step.
+Use `--against RUN` to select a different comparison run, or `--json` to read
+the full comparison in a script.
+
+The [reuse preview](../reference/cli.md#local-reuse-preview) also reports when
+a cached result fails verification or a step must wait for a producer's output
+before Forge can compute its key.
+
+## Step 4. Verify tamper detection on a modified payload
 
 Reading `payload/value.json` directly from the raw CLI JSON path performs no manifest or digest verification. Reading through `StepResult.path` or `StepResult.value` verifies the manifest and payload bytes against the recorded size and SHA-256 digest.
 

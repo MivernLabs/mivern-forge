@@ -13,6 +13,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge show` | Show a saved run's pipeline, plan key, Git state, code archive, steps, output references and attempts. |
 | `forge status` | Show a saved run's status and the status of each step. |
 | `forge logs` | List saved events for a run in sequence order. |
+| `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
 
 ## Inspect saved runs
 
@@ -21,14 +22,29 @@ forge runs [--before RUN] [--pipeline NAME] [--status STATUS] [--limit LIMIT]
 forge show RUN
 forge status RUN
 forge logs RUN [--step STEP] [--after SEQUENCE] [--limit LIMIT]
+forge explain RUN STEP [--against RUN]
 ```
 
-All four commands accept `--workspace WORKSPACE` and `--json`. The workspace
+All inspection commands accept `--workspace WORKSPACE` and `--json`. The workspace
 defaults to `.forge`.
 The default output is a text table or list. With `--json`, Forge prints one
 JSON line with sorted keys. `runs` and `logs` return arrays. `show` returns the
 full run record, including its saved plan and [what it was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run). `status` returns the run ID, run
 status and a map from step names to statuses.
+
+By default, `explain` compares the step with the newest earlier run of the same
+pipeline that contains the step. Use `--against RUN` to pick another run that has
+the step. The comparison shows the operation, code and environment digests, semantic
+parameters, inputs, cache policy, and the keys and artifact IDs from upstream inputs.
+When a digest changes, Forge uses the saved provenance to list source files or
+package versions that changed. If provenance is missing, Forge reports that gap.
+
+`explain --json` returns the run ID and step status, the current and previous task
+keys, `parts`, `previous_parts`, `changed_parts`, and any available differences
+in `source_files`, `packages`, or `python`. The `decision` and `reason` fields
+describe what the saved execution records establish. Forge uses `null` for
+missing details or when there is no comparison run. An empty list of file or
+package changes means the recorded values match.
 
 | Option | Behavior |
 | --- | --- |
@@ -39,8 +55,8 @@ status and a map from step names to statuses.
 | `logs --after SEQUENCE` | Include events with sequence numbers greater than this number. Defaults to 0. |
 | `logs --limit LIMIT` | Return up to this many matching events. Defaults to 100. |
 
-The inspection commands use existing local SQLite state. A missing workspace or
-run ID prints `forge: <message>` to stderr and exits with code 1. If a crash left a
+The inspection commands use existing local SQLite state. A missing workspace,
+run ID, or step for `explain` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
 SQLite journal, the first read needs write access to the workspace to recover it. See
 [Inspect a run](../how-to/inspect-a-run.md) for how Forge displays an interrupted run.
 
@@ -53,7 +69,7 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | Argument or flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `pipeline` | Positional path | Required | Path to a `mivern.forge/v1` YAML pipeline file. |
-| `--workspace WORKSPACE` | Option | `.forge` | Local workspace path (or Modal controller workspace). Local `forge plan` does not create this directory. |
+| `--workspace WORKSPACE` | Option | `.forge` | Workspace path. Passing it explicitly for a local pipeline adds a reuse preview. Local planning does not create this directory. |
 | `--allow-modal` | Boolean flag | Off | Authorizes hosted planning for the exact built-in Modal profile and deadline in the YAML file. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
@@ -69,6 +85,28 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
 | `apiVersion` | `"mivern.pipeline/v1"`, the internal compiled format rather than authoring `"mivern.forge/v1"`. |
 | `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. |
+| `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace` for a local pipeline. |
+
+### Local reuse preview
+
+The preview describes a new run with a fresh run ID. For each step it reports
+`status` as `reuses`, `runs` or `depends`, a `reason`, the `task_key` when Forge can
+compute it, and an `upstream` list of the steps that must run before Forge can
+compute that key. This field is outside the compiled plan, so it does not affect the plan key.
+
+| Reason | Meaning |
+| --- | --- |
+| `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer and lineage. |
+| `cache_never` | The step has `cache: never`. |
+| `no_saved_result` | The workspace has no reusable result for the step's key. |
+| `invalid_result` | The saved result failed verification. |
+| `upstream_runs` | A step in `upstream` has to run first, so the status is `depends` and the key is unset. Forge reuses this step if those steps make the same outputs again and a saved result exists. |
+
+An ordering dependency alone does not prevent verification during planning. When
+the workspace has no saved state, no step shows `reuses`. Planning verifies
+saved files without launching local work or invalidating any result. A run checks
+again before reuse. A run that reattaches to an existing run ID can also reuse that run's own outputs.
+Hosted Modal planning keeps its existing output.
 
 ## `forge run`
 
@@ -105,7 +143,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 
 ## Output streams
 
-- **stdout** receives `--help` text or the one sorted JSON line that `forge plan` or `forge run` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
+- **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan` or `forge run` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
 - **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), and argparse usage errors.
 - Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) on local runs, and hosted workers publish bounded log records (up to `profile.resources.max_log_entries`).
 

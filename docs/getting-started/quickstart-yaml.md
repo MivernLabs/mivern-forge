@@ -46,10 +46,11 @@ forge plan quickstart.yaml --workspace yaml-runs | python -m json.tool
 What each argument and flag changes:
 
 - `quickstart.yaml` chooses the YAML pipeline file to compile.
-- `--workspace yaml-runs` selects `yaml-runs` instead of the default `.forge` workspace. Local `forge plan` does not create this folder on disk.
+- `--workspace yaml-runs` selects `yaml-runs` and adds a reuse preview. Local planning leaves a missing workspace absent.
 - `-m json.tool` runs Python's built-in JSON formatter so the single-line JSON output prints across indented lines.
 
 `forge plan` compiles the graph and writes one sorted JSON line to stdout without running any step bodies. In the output, `steps` lists `sum` and `doubled` along with their `inputs`, `needs` (`doubled` depends on `sum`), `cache` policy, and step identities.
+The `reuse_preview` field shows whether a new run would reuse saved results.
 
 Your exact plan and operation identifiers depend on your Python version, installed package versions, and source files. See [Identity](../concepts/identity.md) and [CLI reference](../reference/cli.md) for the full plan JSON schema and identity rules.
 

@@ -15,8 +15,10 @@ from pathlib import Path
 from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
 from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.config import load_pipeline
+from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.runner import LocalRunInterruption
+from mivern_forge.preview import preview_reuse
 from mivern_forge.workspace import RunRecord, Workspace
 
 
@@ -56,6 +58,46 @@ def _show_run(run: RunRecord) -> None:
                 print(f"      {attempt.error}")
 
 
+def _show_explanation(record: StepExplanation) -> None:
+    print(f"{record.run_id}  {record.step}  {record.status}")
+    print(f"Result key  {record.task_key or 'not recorded'}")
+    if record.against is None:
+        print("No comparison run is available.")
+    else:
+        print(f"Compared with  {record.against}  {record.previous_task_key or 'no recorded key'}")
+        if record.task_key and record.previous_task_key and not record.changed_parts:
+            if record.task_key == record.previous_task_key:
+                print("The result key is unchanged.")
+            else:
+                print("The result key changed without a difference in the saved parts.")
+    print(record.reason)
+    previous = record.previous_parts or {}
+    for name in sorted(record.parts.keys() | previous.keys()):
+        if name in record.changed_parts:
+            before = json.dumps(previous[name], sort_keys=True) if name in previous else "(absent)"
+            print(f"  {name}  changed from {before}")
+        after = (
+            json.dumps(record.parts[name], sort_keys=True) if name in record.parts else "(absent)"
+        )
+        print(f"  {name}  {after}")
+
+    for part, label, changes in (
+        ("code_sha256", "Source file digests", record.source_files),
+        ("environment_sha256", "Package versions", record.packages),
+    ):
+        if part not in record.changed_parts:
+            continue
+        if changes is None:
+            print(f"  {label} were not recorded for both runs.")
+        elif not changes:
+            print(f"  The saved {label.lower()} match.")
+        else:
+            for change in changes:
+                print(f"    {change.name}  {change.before} to {change.after}")
+    if record.python is not None:
+        print(f"    Python  {record.python.before} to {record.python.after}")
+
+
 def _inspect(arguments: argparse.Namespace) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
@@ -87,6 +129,14 @@ def _inspect(arguments: argparse.Namespace) -> None:
                 )
             return
         result = [event.model_dump(mode="json") for event in events]
+    elif arguments.command == "explain":
+        explanation = explain_step(
+            workspace, arguments.run, arguments.step, against=arguments.against
+        )
+        if not arguments.json:
+            _show_explanation(explanation)
+            return
+        result = explanation.model_dump(mode="json")
     else:
         run = workspace.run(arguments.run)
         if arguments.command == "show":
@@ -113,7 +163,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in ("run", "plan"):
         command = commands.add_parser(name)
         command.add_argument("pipeline", help="Path to a mivern.forge/v1 YAML pipeline")
-        command.add_argument("--workspace", default=".forge")
+        command.add_argument(
+            "--workspace",
+            default=".forge" if name == "run" else None,
+            help=(
+                "Workspace directory (default: .forge)"
+                if name == "run"
+                else "Workspace directory for a local reuse preview (default directory: .forge)"
+            ),
+        )
         command.add_argument(
             "--allow-modal",
             action="store_true",
@@ -122,7 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "run":
             command.add_argument("--run-id")
             command.add_argument("--resume", action="store_true")
-    for name in ("runs", "show", "status", "logs"):
+    for name in ("runs", "show", "status", "logs", "explain"):
         command = commands.add_parser(name)
         command.add_argument("--workspace", default=".forge")
         command.add_argument("--json", action="store_true")
@@ -137,8 +195,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             command.add_argument("--step")
             command.add_argument("--after", type=int, default=0, metavar="SEQUENCE")
             command.add_argument("--limit", type=int, default=100)
+        if name == "explain":
+            command.add_argument("step")
+            command.add_argument("--against", metavar="RUN")
     arguments = parser.parse_args(argv)
-    if arguments.command in {"runs", "show", "status", "logs"}:
+    if arguments.command in {"runs", "show", "status", "logs", "explain"}:
         try:
             _inspect(arguments)
             sys.stdout.flush()
@@ -150,6 +211,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         return 0
     exit_code = 0
+    workspace = ".forge" if arguments.workspace is None else arguments.workspace
     try:
         if arguments.command == "run":
             pipeline_path = Path(arguments.pipeline).absolute()
@@ -162,16 +224,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                     pipeline, run_id=arguments.run_id if arguments.command == "run" else None
                 )
             if arguments.command == "plan":
-                plan = pipeline.plan(workspace=arguments.workspace)
+                if isinstance(pipeline.executor, LocalExecutor) and arguments.workspace is not None:
+                    plan, store = pipeline._compile_local_plan(workspace)
+                    preview = preview_reuse(plan, store, workspace)
+                else:
+                    plan = pipeline.plan(workspace=workspace)
+                    preview = None
                 run_id = plan.default_run_id
                 if isinstance(pipeline.executor, ConfiguredModalExecutor):
                     if pipeline.executor.planned_run_id is None:
                         raise RuntimeError("Modal planning returned no owned logical run identity")
                     run_id = pipeline.executor.planned_run_id
                 result = {"plan_key": plan.key, "run_id": run_id, **plan.snapshot}
+                if preview is not None:
+                    result["reuse_preview"] = {
+                        name: step.model_dump(mode="json") for name, step in preview.items()
+                    }
             else:
                 run_result = pipeline.run(
-                    workspace=arguments.workspace,
+                    workspace=workspace,
                     run_id=arguments.run_id,
                     resume=arguments.resume,
                 )
@@ -216,7 +287,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print("forge: Interrupted", file=sys.stderr)
         return 130
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         print(f"forge: {error}", file=sys.stderr)
         return 1
 

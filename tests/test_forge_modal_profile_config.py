@@ -135,6 +135,7 @@ def test_cli_plan_reports_the_owned_run_id_and_run_reuses_that_preparation(
     workspace = str(harness.workspace)
     assert main(["plan", str(path), "--workspace", workspace, "--allow-modal"]) == 0
     planned = json.loads(capsys.readouterr().out)
+    assert "reuse_preview" not in planned
     envelope = harness.transports[0].envelope
     assert envelope is not None
     assert planned["run_id"] == envelope.intent.request.action.document.run_id

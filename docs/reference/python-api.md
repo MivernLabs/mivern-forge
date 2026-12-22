@@ -39,7 +39,31 @@ lock to roll back an unfinished SQLite transaction when a crash leaves a hot
 journal. This recovery needs write access.
 
 The catalog reads saved metadata. Artifact stores verify files when the runner
-opens a saved output or tries to reuse a result.
+opens a saved output or tries to reuse a result. The local CLI reuse preview also
+verifies files before it predicts a cache hit.
+
+#### Compare saved steps
+
+```python
+from mivern_forge import Workspace
+from mivern_forge.explanation import compare_step
+
+workspace = Workspace(".forge")
+record = compare_step(
+    workspace.run("second"),
+    "summary",
+    workspace.run("first"),
+    events=workspace.logs("second", step="summary"),
+)
+print(record.changed_parts, record.reason)
+```
+
+`compare_step(run, step, previous=None, *, events=())` returns a frozen
+`StepExplanation` from saved records. It compares with `previous` when supplied.
+Pass the step's saved events in sequence order to include the runner's cache
+decision. Use the `after` cursor on `Workspace.logs` for additional pages.
+`explain_step(workspace, run_id, step, *, against=None)` loads the events and
+selects the same comparison run as [the CLI](cli.md#inspect-saved-runs).
 
 ### `Pipeline`
 
@@ -77,6 +101,9 @@ Pipeline.plan(workspace: str | Path = ".forge") -> CompiledPlan
 | `workspace` | `str \| Path` | `".forge"` | Local artifact and control root, or executor workspace. |
 
 Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Uses the constructor `executor` when present, otherwise compiles locally. For Modal executors, `CompiledPlan.steps` is an empty tuple `()`, and the compiled step descriptions are in `snapshot["steps"]`. Local planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
+
+The [CLI reuse preview](cli.md#local-reuse-preview) is additional CLI output.
+`Pipeline.plan()` returns the compiled plan.
 
 #### `Pipeline.run`
 
