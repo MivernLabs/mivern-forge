@@ -49,23 +49,23 @@ _CONTAINER_LIST_TIMEOUT = 10
 _BOOTSTRAP_LOCK = Lock()
 
 
-@contextmanager
-def _provider_call() -> Iterator[None]:
+def _lost_connection() -> tuple[type[Exception], ...]:
     from aiohttp import ClientError
     from grpclib.exceptions import StreamTerminatedError
     from modal import exception as sdk
 
     # Python's own ConnectionError and TimeoutError are not parents of the SDK's.
-    lost = (ConnectionError, TimeoutError, ClientError, StreamTerminatedError)
+    python_errors = (ConnectionError, TimeoutError, ClientError, StreamTerminatedError)
+    sdk_errors = (sdk.ConnectionError, sdk.TimeoutError, sdk.InternalError, sdk.ServiceError)
+    return (*python_errors, *sdk_errors)
+
+
+@contextmanager
+def _provider_call(*also: type[Exception]) -> Iterator[None]:
+    """Report a lost connection as ``ProviderUnavailable``, and the errors in ``also`` too."""
     try:
         yield
-    except (
-        *lost,
-        sdk.ConnectionError,
-        sdk.TimeoutError,
-        sdk.InternalError,
-        sdk.ServiceError,
-    ) as error:
+    except (*_lost_connection(), *also) as error:
         raise ProviderUnavailable("Modal did not confirm the operation") from error
 
 
@@ -102,22 +102,25 @@ class ModalVolume:
     def identity(self) -> Mapping[str, JsonValue]:
         return {
             "environment": self._profile.environment,
-            "name": self._profile.volume,
+            "volume": self._profile.volume,
             "id": self._open().object_id,
             "root": "/",
         }
 
     def list(self, path: str) -> dict[str, int]:
+        from h2.exceptions import ProtocolError
         from modal.exception import NotFoundError
         from modal.types import FileEntryType
 
         path = relative_path(path)
         volume = self._open()
-        try:
-            with _provider_call():
+        # The SDK does not translate the network errors of a stream. grpclib raises AttributeError
+        # for a connection that has closed.
+        with _provider_call(OSError, ProtocolError, AttributeError):
+            try:
                 entries = volume.listdir(path, recursive=True)
-        except (FileNotFoundError, NotFoundError):
-            return {}
+            except (FileNotFoundError, NotFoundError):
+                return {}
         return {
             name: entry.size
             for entry in entries
@@ -132,6 +135,8 @@ class ModalVolume:
         _upload(self._open(), files, overwrite=overwrite)
 
     def download(self, path: str, target: Path) -> None:
+        from modal.exception import ExecutionError
+
         path = relative_path(path)
         volume = self._open()
         root = target.resolve()
@@ -142,30 +147,35 @@ class ModalVolume:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=destination.parent) as scratch:
                 temporary = Path(scratch) / "download"
-                with _provider_call(), temporary.open("wb") as output:
+                with _provider_call(ExecutionError), temporary.open("wb") as output:
                     for chunk in volume.read_file(name):
                         output.write(chunk)
                 temporary.replace(destination)
 
 
 def _read(volume: modal.Volume, path: str) -> bytes | None:
+    from modal.exception import ExecutionError
+
     path = relative_path(path)
     try:
-        with _provider_call():
+        # The SDK raises ExecutionError when the storage of the blocks answers with an error.
+        with _provider_call(ExecutionError):
             return b"".join(volume.read_file(path))
     except FileNotFoundError:
         return None
 
 
 def _upload(volume: modal.Volume, files: Mapping[str, Content], *, overwrite: bool = False) -> None:
-    from modal.exception import InvalidError
+    from modal.exception import ConflictError, ExecutionError, InvalidError
 
     if not files:
         return
     for path in files:
         relative_path(path)
     try:
-        with _provider_call(), volume.batch_upload(force=overwrite) as batch:
+        # RuntimeError says that blocks are still missing after the SDK sent them.
+        unsaved = _provider_call(ExecutionError, RuntimeError, ConflictError)
+        with unsaved, volume.batch_upload(force=overwrite) as batch:
             for path, source in files.items():
                 if isinstance(source, bytes):
                     batch.put_file(BytesIO(source), path)
@@ -230,6 +240,8 @@ def _run_in_container(
     from datetime import UTC, datetime
 
     sys.path.insert(0, forge_path)
+    # The function takes no pickled arguments, which also stops its container from reading a Dict.
+    os.environ["MODAL_ALLOW_PICKLE"] = "1"
 
     import modal
 
@@ -274,6 +286,7 @@ class ModalProvider:
 
     def submit(self, job: RemoteJob, save_id: SaveId) -> None:
         import modal
+        from modal.exception import ExecutionError
 
         checked = check_modal_request(job.request, self._profile)
         request = checked.request
@@ -336,8 +349,8 @@ class ModalProvider:
                         del sys.modules[entrypoint.stem]
                     else:
                         sys.modules[entrypoint.stem] = previous
-            interrupted = False
-            with _provider_call(), app.run(detach=True, environment_name=environment):
+            interrupted, call = False, None
+            with _provider_call(ExecutionError), app.run(detach=True, environment_name=environment):
                 try:
                     assert app.app_id is not None
                     save_id(APP_KIND, app.app_id)
@@ -351,6 +364,8 @@ class ModalProvider:
                     raise
             if interrupted:
                 raise KeyboardInterrupt
+            if call is None:  # App.run can also consume a lost connection.
+                raise ProviderUnavailable("Modal did not confirm the function call")
 
     def lookup(self, execution_key: str) -> tuple[str, ...]:
         marker = _ModalStartMarkers(self._profile.environment).read(execution_key)
@@ -359,12 +374,15 @@ class ModalProvider:
     def status(self, ids: Mapping[str, str], cancel_requested: bool) -> JobStatus:
         import modal
         from modal.exception import (
+            Error,
+            ExecutionError,
             FunctionTimeoutError,
             InternalFailure,
             NotFoundError,
             OutputExpiredError,
             RemoteError,
         )
+        from modal.types import AppState
 
         app_id, call_id = ids.get(APP_KIND), ids.get(CALL_KIND)
         if app_id is None or (call_id is None and not cancel_requested):
@@ -390,18 +408,31 @@ class ModalProvider:
             except OutputExpiredError:
                 result = JobStatus("exited", "OutputExpiredError", result_lost=True)
             except TimeoutError:
-                name = app.info(refresh=True).description
-                if not name.startswith(_APP_PREFIX):
-                    return JobStatus("unknown", "The Modal app has no Forge execution key")
-                started = call_id in self.lookup(name.removeprefix(_APP_PREFIX))
-                return JobStatus("running" if started else "queued", "The Modal call has no output")
+                info = app.info(refresh=True)
+                if info.lifecycle.state != AppState.STOPPED:
+                    name = info.description
+                    if not name.startswith(_APP_PREFIX):
+                        return JobStatus("unknown", "The Modal app has no Forge execution key")
+                    started = call_id in self.lookup(name.removeprefix(_APP_PREFIX))
+                    return JobStatus(
+                        "running" if started else "queued", "The Modal call has no output"
+                    )
+                result = JobStatus("exited", "The Modal app stopped before the call had an output")
             except NotFoundError:
                 return JobStatus("unknown", "Modal did not find the function call")
-            except (InternalFailure, RemoteError) as error:
+            except (InternalFailure, RemoteError, ExecutionError) as error:
+                result = JobStatus("exited", type(error).__name__)
+            except _lost_connection():
+                raise
+            except Error:
+                raise
+            except Exception as error:  # noqa: BLE001 - Modal raises what a container start raised
                 result = JobStatus("exited", type(error).__name__)
             else:
                 result = JobStatus("exited", "success", succeeded=True)
 
+            if self._ended(app, app_id):
+                return result
             # An older container can still upload its receipt after another one settled the call.
             if _container_count(app_id, self._profile.environment) == 0:
                 app.stop()
@@ -432,11 +463,14 @@ class ModalProvider:
                     with suppress(NotFoundError):
                         modal.FunctionCall.from_id(call_id).cancel(terminate_containers=True)
             finally:
-                modal.App.lookup(app_id).stop()
+                with suppress(NotFoundError):
+                    modal.App.lookup(app_id).stop()
 
 
 def _container_count(app_id: str, environment: str | None) -> int:
-    command = [sys.executable, "-m", "modal", "container", "list", "--app-id", app_id, "--json"]
+    # -P keeps a modal.py in the current folder from hiding the SDK.
+    command = [sys.executable, "-P", "-m", "modal"]
+    command.extend(("container", "list", "--app-id", app_id, "--json"))
     if environment is not None:
         command.extend(("--env", environment))
     try:

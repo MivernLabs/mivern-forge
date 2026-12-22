@@ -76,10 +76,10 @@ owns the graph and the state. The adapter owns one provider.
 | `reattach(job)` | When Forge runs again (G10). | A handle that supports `status` and `cancel`. |
 
 Every operation is bounded by a timeout and reports `unknown` when the provider does not answer.
-The timeout is Planned for Modal, where only the container list has one and the other calls rely on
-the retries of the SDK. No operation other than `submit` starts work. Before any of them is used to
-judge an attempt, Forge applies the order of checks in the guarantees. An accepted result, or a
-receipt that Forge can accept, wins.
+The timeout is Planned for Modal. There, only the container list has a time limit, and Forge sets
+none on the calls of the SDK. No operation other than `submit` starts work. Before any of them is
+used to judge an attempt, Forge applies the order of checks in the guarantees. An accepted result,
+or a receipt that Forge can accept, wins.
 
 The adapter also reads and writes one file location for its provider. The Modal operations are
 Done and tested with native SDK payloads offline. A version 2 Volume gives Forge a 30-second wait
@@ -288,7 +288,7 @@ The compiler reports every failing step and field together
 | Non-preemptible capacity | Reject `preemptible=false` for a GPU step. "The `nonpreemptible` parameter is not supported for GPU Functions" ([Modal preemption](https://modal.com/docs/guide/preemption)). | Accept it as on-demand capacity. `use_spot` defaults to on-demand ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
 | Placement | Accept one documented container region through `region=`. It adds a price multiplier of 1.15 for broad regions and 1.75 for narrow ones ([Modal region selection](https://modal.com/docs/guide/region-selection)). Reject a pinned instance type or provider other than Modal, because Modal takes no instance type. | Map provider and region to `infra`, and instance type to `instance_type` ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
 | Container image | Require a digest-pinned registry image from the step or profile ([images.py](../../src/mivern_forge/compute/images.py#L15), [modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L111)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
-| File location | Done. Resolve the named Volume in the profile environment and require version 2 ([modal.py](../../src/mivern_forge/compute/modal.py#L82)). The SDK rejects uploads that exceed the Volume limits ([Modal Volumes](https://modal.com/docs/guide/volumes)). | Reject a step whose placement has no file location. OQ-C3 defines them. |
+| File location | Done. Resolve the named Volume in the profile environment and require version 2 ([modal.py](../../src/mivern_forge/compute/modal.py#L82)). Version 2 holds at most 262,144 files in one directory, and each file must be under 1 TiB ([Modal Volumes](https://modal.com/docs/guide/volumes)). Planned: the wrapper fails a step whose output exceeds either limit. Forge does not check them yet. | Reject a step whose placement has no file location. OQ-C3 defines them. |
 | Worker access | Done in the job builder. Check that the job request holds no hub token and no workspace path ([remote_job.py](../../src/mivern_forge/compute/remote_job.py#L225-L255), G13). | Same. Also require the credential settings under "Worker access". |
 | Controller survives a closed laptop | Not applicable. | Reject a local API server with consolidation mode forced on, because the controller would then stop with the laptop. A remote API server, or a local API server with the default separate controller, qualifies. Consolidation mode is on by default only for remote API servers ([SkyPilot config](https://docs.skypilot.ai/en/latest/reference/config.html)). |
 
@@ -315,7 +315,7 @@ both the function timeout and the marker lifetime
 | --- | --- | --- |
 | Wrapper | Starts the trainer in its own process group, and kills that group at the stop time. | Same wrapper. |
 | Queue | Modal documents no limit on queue time. Its timeout "does not include scheduling time" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). The wrapper runs no step code on a first start after `start_by`. | `job.wait_for_scheduling_timeout`, set from `max_queue_time`, cancels a job that has not started. Recovery does not arm it again ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
-| Second limit | Done in [submit](../../src/mivern_forge/compute/modal.py#L275). Function `timeout` is the smaller of `max_duration` plus the margin and the time to `deadline`, rounded down to seconds. Each restart gets the full timeout again, and a function can run "a handful of seconds longer" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). | `timeout -k` around the wrapper, set at each start. It ends the wrapper, grace period included, by the stop time plus the margin. If no time is left, the job exits first, because GNU `timeout` reads 0 as no limit ([GNU coreutils](https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html)). |
+| Second limit | Done in [submit](../../src/mivern_forge/compute/modal.py#L287). Function `timeout` is the smaller of `max_duration` plus the margin and the time to `deadline`, rounded down to seconds. Each restart gets the full timeout again, and a function can run "a handful of seconds longer" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). | `timeout -k` around the wrapper, set at each start. It ends the wrapper, grace period included, by the stop time plus the margin. If no time is left, the job exits first, because GNU `timeout` reads 0 as no limit ([GNU coreutils](https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html)). |
 | Forge | Calls `cancel` at the deadline when it is running. | Same. |
 
 The second limit matters only when the wrapper itself hangs. The two providers differ.
@@ -358,14 +358,14 @@ digest. The [state and receipt format](state-format.md) defines the tables and f
 ### Provider job identity
 
 The Modal adapter is Done. Its SDK tests use native response payloads offline.
-([submit](../../src/mivern_forge/compute/modal.py#L275),
-[lookup](../../src/mivern_forge/compute/modal.py#L355),
+([submit](../../src/mivern_forge/compute/modal.py#L287),
+[lookup](../../src/mivern_forge/compute/modal.py#L370),
 [test_modal_compute.py](../../tests/test_modal_compute.py))
 
 | Item | Modal | SkyPilot |
 | --- | --- | --- |
-| Provider IDs | The adapter calls the runner to save the ephemeral app ID before `spawn` and the function call ID as soon as `spawn` returns ([modal.py](../../src/mivern_forge/compute/modal.py#L343)). | `sky.jobs.launch` returns a request ID, and the result of that request holds the job IDs ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Between the two, Forge resolves the stored request ID first and falls back to the name lookup. |
-| Caller-chosen name | The app name is `forge-<execution key>`. The adapter uses the app description to find the marker when it polls a saved call ([modal.py](../../src/mivern_forge/compute/modal.py#L393)). | The job name, set with `-n` or `name` ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)) and derived from the execution key. Name length, characters and uniqueness are `unverified`. |
+| Provider IDs | The adapter calls the runner to save the ephemeral app ID before `spawn` and the function call ID as soon as `spawn` returns ([modal.py](../../src/mivern_forge/compute/modal.py#L356)). | `sky.jobs.launch` returns a request ID, and the result of that request holds the job IDs ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Between the two, Forge resolves the stored request ID first and falls back to the name lookup. |
+| Caller-chosen name | The app name is `forge-<execution key>`. The adapter uses the app description to find the marker when it polls a saved call ([modal.py](../../src/mivern_forge/compute/modal.py#L413)). | The job name, set with `-n` or `name` ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)) and derived from the execution key. Name length, characters and uniqueness are `unverified`. |
 | Lookup by execution key | Forge reads the start marker. The wrapper put the ID from `modal.current_function_call_id()` in it ([Modal reference](https://modal.com/docs/reference/modal.current_function_call_id)). A job that has not started has no marker, so its step stays unresolved until it starts. | `sky.jobs.queue_v2` with `name_match` ([sdk.py at v0.15.0, lines 346 to 374](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/jobs/client/sdk.py#L346-L374)). It matches substrings ([state.py at v0.15.0, line 1932](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/jobs/state.py#L1932)), so Forge keeps only exact names. Several exact matches make the step unresolved (G7). |
 
 An app ID without a function call ID is an ambiguous submit. Forge does not stop that app on its
@@ -384,7 +384,7 @@ states come from `ManagedJobStatus` in
 | `running` | A start marker exists, and `get(timeout=0)` has no output. | `RUNNING`, and `WINDING_DOWN`. |
 | `restarting` | Not reported. Forge shows `running`. | `RECOVERING`. |
 | `cancelling` | Forge requested cancel and the app is not yet stopped with zero tasks. | `CANCELLING`. |
-| `exited` | `get` returns a value or raises the step's exception, and the app is stopped with zero tasks. While a task still runs, the status stays `running`. `get` can also raise `OutputExpiredError`, because results are kept for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). The call has then ended with an unknown cause. A receipt means success. Otherwise the outcome record gives the class. | `SUCCEEDED` and `FAILED`, classified by the receipt or the outcome record. `FAILED_SETUP` and `FAILED_PRECHECKS`, which can have no outcome record and are deterministic failures, so they count as code-class. `FAILED_NO_RESOURCE`, which is infrastructure-class. `FAILED_CONTROLLER`, which is infrastructure-class and also triggers a check that the cluster was released. |
+| `exited` | `get` returns a value or raises the step's exception, and the app is stopped with zero tasks. While a task still runs, the status stays `running`. An app that stopped without an output, or whose container failed to start, is `exited` too. `get` can also raise `OutputExpiredError`, because results are kept for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). The call has then ended with an unknown cause. A receipt means success. Otherwise the outcome record gives the class. | `SUCCEEDED` and `FAILED`, classified by the receipt or the outcome record. `FAILED_SETUP` and `FAILED_PRECHECKS`, which can have no outcome record and are deterministic failures, so they count as code-class. `FAILED_NO_RESOURCE`, which is infrastructure-class. `FAILED_CONTROLLER`, which is infrastructure-class and also triggers a check that the cluster was released. |
 | `timed_out` | `get` raises `modal.exception.FunctionTimeoutError` ([Modal timeouts](https://modal.com/docs/guide/timeouts)), and the app is stopped with zero tasks. | Not a SkyPilot status. See "Retry classes". |
 | `cancelled` | Forge requested cancel and the app is stopped with zero tasks, as today ([_modal_contracts.py, lines 270 to 272](../../src/mivern_forge/execution/_modal_contracts.py#L270-L272)). | `CANCELLED`. The v0.15.0 source says the cluster "has been cleaned up" in that state. A scheduling timeout also "ends CANCELLED" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). If Forge did not ask for the cancel, it records no capacity, which is infrastructure-class. |
 | `unknown` | The provider did not answer. | The API server did not answer. |
@@ -399,10 +399,10 @@ Done in the Modal adapter. One container can settle the call while an older one 
 its receipt. The adapter waits for zero containers, calls `App.stop()`, and returns `exited` or
 `timed_out` once the app is stopped with zero containers. It reads app state
 through `App.info(refresh=True)` and lists containers with
-`python -m modal container list --app-id <id> --json` in the profile environment. The command has
+`python -P -m modal container list --app-id <id> --json` in the profile environment. The command has
 a 10-second timeout. Tests replace the SDK transport and the command.
-([modal.py](../../src/mivern_forge/compute/modal.py#L359),
-[test_g11_attempt_limits](../../tests/test_modal_compute.py#L424))
+([modal.py](../../src/mivern_forge/compute/modal.py#L374),
+[test_g11_attempt_limits](../../tests/test_modal_compute.py#L512))
 
 On SkyPilot, routine status calls pass `refresh=False`, because `refresh=True` restarts a stopped
 jobs controller
@@ -415,7 +415,7 @@ Planned by the issue #10 defaults and G10.
 
 | Operation | Modal | SkyPilot |
 | --- | --- | --- |
-| Cancel | Done in the adapter. Call `FunctionCall.cancel(terminate_containers=True)`, then stop the attempt's app ([modal.py](../../src/mivern_forge/compute/modal.py#L420)). With only the app ID recorded, an explicit cancel still stops the app. Forge reports `cancelled` only after the app shows stopped with zero tasks. | `sky.jobs.cancel(job_ids=[...])`, or by `name`. It returns a request ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Forge records that request ID and reports `cancelled` only after `status` shows `CANCELLED`. |
+| Cancel | Done in the adapter. Call `FunctionCall.cancel(terminate_containers=True)`, then stop the attempt's app ([modal.py](../../src/mivern_forge/compute/modal.py#L451)). With only the app ID recorded, an explicit cancel still stops the app. Forge reports `cancelled` only after the app shows stopped with zero tasks. | `sky.jobs.cancel(job_ids=[...])`, or by `name`. It returns a request ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Forge records that request ID and reports `cancelled` only after `status` shows `CANCELLED`. |
 | Reattach | Done in the adapter. `modal.FunctionCall.from_id(call_id)` rebuilds the handle ([Modal FunctionCall](https://modal.com/docs/reference/modal.FunctionCall)). The output stays readable for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). Forge does not depend on that output, because the result is in the receipt. | `sky.jobs.queue_v2` with `job_ids`, and `sky.jobs.tail_logs` by job ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). The managed-jobs controller keeps the job running without Forge ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). |
 
 ## Retry classes
@@ -497,20 +497,21 @@ That step must settle three rules first.
 ## Worker access
 
 Planned by the worker access rules in issue #10 and by Q6 as revised. G13 states the promise. It
-covers mistakes in step code, not hostile code. The mechanisms are Proposed.
+covers mistakes in step code, not hostile code. The Modal mechanisms are Done, and the SkyPilot ones
+are Proposed.
 
 Done in the Modal adapter and tested with native SDK payloads offline. The function mounts the
 Volume read-only and uses one container per start. The step writes to local disk. The wrapper
 reloads the mount and uses a separate SDK handle for uploads. It uploads without overwrite and
 treats both SDK forms of a duplicate path as `FileExistsError`.
-([function options](../../src/mivern_forge/compute/modal.py#L317),
-[Volume uploads](../../src/mivern_forge/compute/modal.py#L160),
-[worker file access](../../src/mivern_forge/compute/modal.py#L180))
+([function options](../../src/mivern_forge/compute/modal.py#L330),
+[Volume uploads](../../src/mivern_forge/compute/modal.py#L168),
+[worker file access](../../src/mivern_forge/compute/modal.py#L190))
 
 The container imports the Forge package sent with the job. The step process inherits the image
 environment with `MODAL_*` variables removed. The wrapper captures step output in `log.txt` and
 uploads it before the final record. See the
-[worker entry point](../../src/mivern_forge/compute/modal.py#L225),
+[worker entry point](../../src/mivern_forge/compute/modal.py#L235),
 [log capture](../../src/mivern_forge/compute/local.py#L250), and
 [receipt upload](../../src/mivern_forge/compute/remote_worker.py#L304).
 
@@ -525,7 +526,7 @@ therefore reach the rest of the Modal workspace too.
 | Rule | Modal | SkyPilot |
 | --- | --- | --- |
 | The worker cannot reach Forge's state or the run's code snapshot. | Both stay on the Forge machine. The job carries only the step's own source files (G4). | Same. |
-| The worker writes only in its attempt directory. | The three steps above. | Set in phase 3b, because the file location is open (OQ-C3). |
+| The worker writes only in its attempt directory. | The step writes to local disk, and the wrapper uploads to the attempt directory. | Set in phase 3b, because the file location is open (OQ-C3). |
 | The worker cannot change its inputs. | The read-only mount. | Set in phase 3b (OQ-C3). Digest checks apply in every case. |
 | The worker reads only its declared inputs. | Not enforced, as issue #10 accepts. The step gets only the declared paths, but the mount shows the whole Volume. A read of another file does not show in the result key. A local step can do the same today. | Set in phase 3b (OQ-C3). |
 | Hub tokens stay on the Forge machine. | Never put in a Modal Secret or the job environment. Hub publication runs on the Forge machine after it accepts the result. | Never put in `envs` or `secrets`. |
@@ -556,7 +557,7 @@ a node, and `check` rejects a cloud until that probe passes.
 
 This section is Done on a fake backend
 ([test_remote_worker.py](../../tests/test_remote_worker.py)). The Modal adapter calls this
-wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L225). The full
+wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L235). The full
 adapter run is unverified on Modal.
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
