@@ -477,6 +477,31 @@ def test_identity_of_a_default_from_a_helper_is_the_same_in_python_and_yaml(
     assert project.events("python") == ["reused"]
 
 
+def test_identity_of_a_set_is_the_same_in_each_process(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.write(
+        "steps.py",
+        "from pydantic import BaseModel\n\n\n"
+        "class Filter(BaseModel):\n    groups: dict[str, list[frozenset[str]]]\n\n\n"
+        "def count(\n    names: set[str], chosen: Filter, extra: object, marks: set[str] = set('abcdefgh')\n"
+        ") -> int:\n    return len(names) + len(marks)\n",
+    )
+    program = (
+        "from mivern_forge import Pipeline, Step\n"
+        "from steps import Filter, count\n"
+        "words = frozenset('abcdefgh')\n"
+        "chosen = Filter(groups={'a': [words]})\n"
+        "inputs = {'names': set(words), 'chosen': chosen, 'extra': chosen}\n"
+        "print(Pipeline('demo', [Step('count', count, inputs=inputs)]).plan('runs').key)\n"
+    )
+    keys = set()
+    for seed in ("1", "2", "3"):
+        monkeypatch.setenv("PYTHONHASHSEED", seed)
+        keys.add(project.python(program))
+    assert len(keys) == 1
+
+
 def test_identity_does_not_offer_the_result_of_an_old_listed_file(project: Project) -> None:
     project.write("settings.json", '{"value": 1}')
     project.write(

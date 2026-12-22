@@ -8,7 +8,7 @@ from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import Any, get_type_hints
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, ValidationError
 from pydantic.errors import PydanticSchemaGenerationError
 from pydantic_core import PydanticSerializationError
 
@@ -21,7 +21,7 @@ from mivern_forge.pipeline.identity_code import (
     python_function,
 )
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.values import JSON_VALUE, json_value
+from mivern_forge.pipeline.values import JSON_VALUE, dump_typed, json_value
 
 # A Pydantic model can hold an object that it cannot write.
 _NOT_JSON = (ValidationError, PydanticSerializationError)
@@ -144,7 +144,7 @@ class _Description:
 
     def _default(self, place: str, value: object, annotation: Any) -> JsonValue:
         try:
-            serialized = TypeAdapter(annotation).dump_python(value, mode="json", warnings="error")
+            serialized = dump_typed(value, annotation)
         except (PydanticSchemaGenerationError, PydanticSerializationError) as error:
             raise self._refuse(place, value) from error
         return {
