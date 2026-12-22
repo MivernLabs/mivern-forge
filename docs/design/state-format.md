@@ -115,7 +115,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 | `location_id` | Where the files are. |
 | `outputs_json` | One artifact reference per output, with the fields of today's `ArtifactRef`. Paths are relative to the location. |
 | `receipt_json` | The receipt as accepted. Empty for a step that ran in-process. |
-| `reusable` | 1 if other runs may take this result (G3). Forge sets it for an executed result of a step with `cache="reuse"`. |
+| `reusable` | 1 if other runs may take this result (G3). Forge sets it for an executed result of a step with `cache="reuse"`. It stays 0 when the receipt has `untraced_files`, or when Forge could not tell which code the step runs ([Code](identity.md#code)). In the second case the step takes no saved result either. |
 | `accepted_at` | When Forge accepted it. Empty for a row from version 1. |
 | `invalid_at`, `invalid_reason` | Set once, when the files turn out `corrupt` or `missing`. |
 | `migrated` | 1 for a row that came from version 1. |
@@ -261,7 +261,8 @@ version of itself. The start marker has no digest, because the provider either a
 | `api_version` | `mivern.receipt/v1`. |
 | `run_id`, `step`, `result_key`, `execution_key`, `generation` | Which attempt and which start wrote it. |
 | `outputs` | An object with one entry per declared output, under the output's name. Each has `ref`, today's `ArtifactRef`, and `manifest`, the content of its `artifact.json`. |
-| `code_sha256`, `image` | The code digest the wrapper checked, and the image digest if there is one. |
+| `code_sha256`, `image` | The code digest from the request, and the image digest if there is one. The wrapper writes the code digest only after each source file matched the SHA-256 in the request. |
+| `untraced_files` | Optional. The user's own source files that the step loaded and that its code digest does not cover ([Code](identity.md#what-forge-cannot-see)). |
 | `device` | Device type, device count and world size that the step really had. |
 | `resumed_from` | The [checkpoint reference](#checkpoint-reference) it started from, or nothing. |
 | `started_at`, `finished_at` | When this start began and when the receipt was written. |

@@ -1,0 +1,312 @@
+# Identity version 2
+
+This page is a proposed specification. Nothing in it is built yet, except where a statement is
+labelled Done. It defines when Forge runs a step again and when it reuses a saved result. The labels
+and terms are explained in [How to read this page](guarantees.md#how-to-read-this-page) and
+[Terms](guarantees.md#terms).
+
+Five rules behind the page are Planned. Three come from issue #9 and issue #10. The trainer-visible
+compute settings enter the result key and placement does not (Q3). The image digest enters it for a
+step that runs in an image. Forge sends a step's own source files to a remote worker. The owner
+settled the other two for this page. The installed packages stand for the environment of a local
+step, and `replay_safe` leaves the result key. Everything else is Proposed.
+
+## What is wrong today
+
+This section is Done, in the sense that it describes the code as it is.
+
+- Forge hashes the whole file that defines a step ([authoring.py, lines 102 to
+  140](../../src/mivern_forge/pipeline/authoring.py#L102-L140)). A new comment or an edit to another
+  function in that file runs the step again.
+- Forge does not hash a helper module that the step imports, unless the user lists it in
+  `code_dependencies` ([identity.md](../concepts/identity.md#callable-code-identity)). An edit to
+  such a helper reuses the old result without a word.
+- The environment part covers the Python version, Forge, Pydantic, the packages that the user or an
+  adapter names, and the packages of the data formats ([authoring.py, lines 246 to
+  251](../../src/mivern_forge/pipeline/authoring.py#L246-L251)). An upgrade of any other package
+  reuses the old result.
+
+## What the user sees
+
+| Change | Local step | Step in an image |
+| --- | --- | --- |
+| A helper that the step imports, directly or through another helper | Runs again | Runs again |
+| A comment, a blank line, or a plain function that nothing in the step's code names | Reused | Reused |
+| A class, a constant or a decorated function in a file that the step reaches | Runs again | Runs again |
+| A default value of the step function | Runs again | Runs again |
+| Any package added, removed or upgraded on the Forge machine | Runs again | Reused |
+| A new image digest | Does not apply | Runs again |
+| A new Forge version | Runs again | Runs again |
+| The project folder moved to another place | Reused | Reused |
+| A renamed callable step | Runs again, as today | Runs again, as today |
+| `replay_safe` turned on or off | Reused under a new run ID | Reused under a new run ID |
+
+"Reused" needs `cache="reuse"` on the step, as today.
+
+## The parts of the result key
+
+Forge computes the digest as today, over the operation, the semantic parameters and the input
+identities ([tasks.py, lines 38 to 50](../../src/mivern_forge/pipeline/tasks.py#L38-L50)). The table
+shows what version 2 puts in each part.
+
+| Part | Callable step | Registered operation |
+| --- | --- | --- |
+| Name and ports | As in version 1. | As in version 1. |
+| `code_sha256` | The digest from [Code](#code). | The operation's own digest. Forge does not trace it. |
+| `environment_sha256` on the Forge machine | The digest from [Environment](#environment), with or without a compute request. | The operation's own digest. |
+| `environment_sha256` in an image | A digest of the image digest and the Forge identity. | A digest of the operation's own digest, the image digest and the Forge identity. |
+| Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. | As in version 1. |
+| `compute` | Only with a compute request. A fourth field next to `operation`, `params` and `inputs`, with `world_size`, `device_type` and `precision`. A precision that is not set is `null`. | Same. |
+
+- `callable` no longer holds the bytecode fingerprint, because the code digest covers the function.
+  The fingerprint holds line numbers ([callables.py, lines 55 to
+  82](../../src/mivern_forge/pipeline/callables.py#L55-L82)), so a line added above a function
+  changes it. It also differs between Python versions.
+- `callable` gets `index` instead. It tells apart two functions with the same qualified name in one
+  file, such as two lambdas or a function that is defined twice. Forge numbers them from 0 in the
+  order of the file and finds the right one by the line and column that Python keeps for the code.
+  If it cannot find exactly one, the step takes and offers no saved result.
+- The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
+  holds `callable` in the new form, and it hands over the user's files as starting files, not as
+  listed ones ([lowering.py, lines 41 to 48](../../src/mivern_forge/pipeline/lowering.py#L41-L48)).
+- An input identity is that of the verified artifact. Forge knows it once the producer is done, so
+  it forms the result key when the step is ready to run, as today ([runner.py, lines 112 to
+  125](../../src/mivern_forge/pipeline/runner.py#L112-L125)).
+
+The plan key covers the same parts, with two differences. An input that another step makes enters as
+a reference to that step, as today. The entry of a callable step or a step with a compute request
+also holds `replay_safe`, next to `needs` and `cache` ([planning.py, lines 140 to
+149](../../src/mivern_forge/pipeline/planning.py#L140-L149)). A plan that has only registered
+operations and no compute request keeps its version 1 plan key and its default run ID.
+
+## Code
+
+For a callable step, Forge reads the step's source files and the files they import. It does not run
+them. It hashes each file as a whole and in order, and leaves out only the functions that the step
+cannot be using. When Forge is not sure, the code counts.
+
+### Which files count
+
+1. Forge starts at the file that defines the function. For a bound method, it adds the file of the
+   object's class and of each parent class. For a decorated function, it adds the file of the
+   wrapper and of each function it wraps.
+2. It follows every `import` in the code that counts, at the top of the file or inside a function. A
+   package's `__init__.py` counts when anything in the package is imported.
+   `importlib.import_module` with a plain string is an import too.
+3. It follows an import only into the user's own source, as defined below. Installed packages belong
+   to the environment part.
+4. A file in `code_dependencies` counts with nothing left out. If it is a Python file, Forge follows
+   its imports, and the usual rules hold for the files it reaches that way.
+
+To find a module, Forge does what Python would do, without running code. If the module is already
+loaded, its file counts. Otherwise Forge looks in the folder of the step's file and then in the
+folders of `sys.path`, in order, and takes the first match.
+
+A Python file is the user's own source in these two cases.
+
+- It is outside the standard library and outside every installed package.
+- It belongs to a package installed in editable mode, and that package's folder is in the same Git
+  repository as the pipeline or contains the pipeline. That is the normal state of a project that
+  `uv sync` has installed.
+
+Any other editable package, such as a fork of a library in its own checkout, belongs to the
+environment part. So does Forge.
+
+### What counts in a file
+
+Forge parses the file and takes its top-level statements in order. Everything counts as written,
+with three exceptions.
+
+1. A plain function that no counted code names, in any of the files.
+2. The body of `if TYPE_CHECKING:`, if the file imports that name from `typing` and binds it nowhere
+   else. An `else` branch counts.
+3. The body of `if __name__ == "__main__":`, unless Python runs that file as the script.
+
+The first exception needs exact terms, because it decides the key.
+
+- A plain function has no decorator. Its defaults and evaluated annotations are only literals and
+  names. Attributes, `[...]` and operators such as `|` are fine too when every name in them is a
+  builtin or comes from an installed package or the standard library. Anything else could run the
+  user's code when the file is loaded.
+- Code names a function if the word appears in it as a variable, an attribute, an imported name, or
+  a word in a string that is not a docstring. Forge compares spelling only and ignores scopes.
+- A function called `_Name__other` always counts, because Python turns `__other` inside a class
+  `Name` into that name.
+- Forge starts with all statements except the plain functions, plus the step's own function. It adds
+  each plain function that counted code names, and repeats until nothing changes. Two unused
+  functions that name each other therefore stay out.
+- If the name of an imported module appears without a dot after it, as in
+  `inspect.getmembers(helpers)`, every function of that module counts.
+- If counted code looks something up by a computed name, every function in every file counts. That
+  means `getattr` with a name that is not a plain string, `globals`, `locals`, `vars`, `dir`,
+  `eval`, `exec`, `__import__`, a computed `import_module`, `sys.modules`, `__dict__`, `__globals__`
+  and `f_globals`.
+
+Two effects are worth knowing.
+
+- An edit to an unrelated class or constant in a reached file runs the step again. Moving it to a
+  file that the step does not import avoids that.
+- When a pipeline is started with `python pipeline.py`, the code under the main guard can change
+  what the steps in that file see. It counts, and it usually names most of the file. Steps in a file
+  of their own avoid that, and the quickstart is written that way.
+
+### How the digest is formed
+
+`code_sha256` is the SHA-256 of canonical JSON, in the form that Forge uses for every digest
+([artifacts.py, lines 16 to 23](../../src/mivern_forge/pipeline/artifacts.py#L16-L23)).
+
+```json
+{"files": [
+  {"path": "../configs/lora.yaml", "sha256": "<digest of its bytes>"},
+  {"path": "steps.py", "statements": [["Import", {"names": [["alias", {"name": "torch"}]]}]]}
+]}
+```
+
+- The list is sorted by `path`. A path is relative to the pipeline's folder, with `/` and with `..`
+  where needed, so a moved project keeps its keys.
+- A listed file that is not Python has `sha256`. Every Python file has `statements`.
+- A syntax node is a list of its type name and an object with its fields. A field that is absent or
+  an empty list is left out, because newer Python versions add empty fields such as `type_params`.
+  The fields `ctx`, `kind` and `type_comment` and all positions are left out too. A field that holds
+  a plain string or number, such as the name in `Name`, keeps it as it is.
+- A constant is `["Constant", <type name>, <repr of the value>]`. A missing entry inside a list,
+  such as the key of `**extra` in a dictionary, is `null`.
+- Comments, blank lines and formatting do not count. Docstrings do, because code can read them.
+- The digest must be the same on every Python version that Forge supports. A test compares them.
+
+Step functions must live in a `.py` file, as today. A function typed into a notebook cell has no
+such file, and Forge refuses it.
+
+### Code already loaded in the process
+
+A local step without a compute request runs in the user's own process. In a notebook, that process
+may have loaded `helpers.py` before an edit, so it runs the old code while the file shows the new
+code. Today's check compares functions with their files and does not see a changed constant
+([callables.py, lines 92 to 150](../../src/mivern_forge/pipeline/callables.py#L92-L150)).
+
+- Forge keeps the check of functions and ignores line numbers in it. The raw file digests that Forge
+  saves when it loads a file are replaced by the code digest, so a new comment no longer stops a
+  run.
+- If a counted file changed after the process started, and its module is loaded, Forge cannot tell
+  which version is in memory. The step runs, but it neither takes a saved result nor offers its own
+  (`reusable` 0). Forge names the file and says that a restart of Python brings reuse back.
+- Forge uses the file's change time for this (`st_ctime`), not its modification time. Tools that
+  copy files can set the modification time back. A process made by `fork` counts from the start of
+  the process it came from.
+- Forge computes the code digest again before the step runs. If it differs from the plan, the run
+  stops, as today.
+
+A step with a compute request starts in a new process, so only the last point applies to it.
+
+### What Forge cannot see
+
+Forge reads source text. It misses code and data that a step finds only while it runs.
+
+| Case | What the user does |
+| --- | --- |
+| A computed `import_module` or `__import__`, or `exec`, `eval` or `runpy` | List the files in `code_dependencies`. |
+| A script that the step starts in a new process, such as a `torchrun` script | List the script. Forge then follows its imports. |
+| A data or configuration file that the step opens by path | Pass it as an input, or list it. |
+| A class that a library looks up by name | List the file. |
+
+Three checks make some of these cases visible.
+
+- If counted code uses a call from the first row and `code_dependencies` is empty, the step takes
+  and offers no saved result. `forge plan` names the line. Listing a file says that the list is
+  complete, and reuse is back. A step that needs no other file can list the file it is defined in.
+- If counted code starts a process and the step lists no file, Forge only warns. Many steps start a
+  tool such as `nvidia-smi` that has nothing to do with their own code.
+- After a step with a compute request on the Forge machine, the wrapper compares the user's own
+  modules that were loaded with the files that counted. If one was not counted, the receipt names it
+  in `untraced_files`, and Forge saves the result with `reusable` 0. The run goes on. The check does
+  not see into processes that the step started.
+
+### Files sent to a worker
+
+Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
+folder that holds them all, they keep their places. The folders in which Forge found the modules go
+first on the worker's import path, in the order in which Forge searched them.
+
+- The job holds the SHA-256 of each file sent. The wrapper checks them before step code runs. It
+  does not compute the code digest again, so the image may have another Python version than the
+  Forge machine.
+- The wrapper also checks that each module name leads to the file that was sent. If an installed
+  module of the same name wins, the attempt fails with `code-failure` before step code runs.
+- A helper that Forge could not see is absent on the worker. The import fails, or it finds an
+  installed module of that name in the image. The step may then do something else than on the Forge
+  machine, but a saved result still matches its key, because the image digest covers that module.
+
+## Environment
+
+### On the Forge machine
+
+This part is the SHA-256 of canonical JSON with these fields.
+
+| Field | Value |
+| --- | --- |
+| `python` | `sys.implementation.name`, `platform.python_version()` and `sys.flags.optimize`, as a list. |
+| `system` | `sys.platform` and `platform.machine()`, as a list, such as `["linux", "x86_64"]`. The version of the operating system does not count. |
+| `packages` | One list of name, version and origin per installed package, sorted. Names are normalized as in PEP 503. If a name is installed twice, the first on `sys.path` counts, as for Python. |
+
+This needs no lockfile and works the same with uv, pip, Poetry or conda.
+
+The origin matters for a package that can change without a new version.
+
+| Installed from | Origin |
+| --- | --- |
+| A package index | `null`. The version is enough. |
+| A Git commit or an archive URL | The commit or the archive digest that the installer recorded. |
+| A folder, not editable | A digest of the installed files, from the SHA-256 values in the package's `RECORD`. |
+| A folder, editable, and the user's own source | `null`. The code part covers it. |
+| A folder, editable, anything else | A digest of every file in that folder that Git does not ignore. Without Git, every file except caches and virtual environments. |
+
+The Forge identity is the entry of the `mivern-forge` package in that list. A Forge checkout
+therefore enters through its files, for a step in an image too.
+
+- Forge saves the full list in `run_details`, so `forge explain` can name the package that changed.
+- If the project has a lockfile, Forge records its digest for display. It does not enter the key.
+- `packages` on a step or an adapter no longer affects the key. Forge still refuses to plan a local
+  step when a named package is missing. For a step in an image it does not look.
+- Some things are not covered: system libraries, GPU drivers, environment variables, and a file that
+  someone edited by hand inside an installed package. A user who depends on one of them passes it as
+  an input.
+
+The strict rule has one explicit way around it. The phase 1 item for carrying a selected result into
+a new run lets the user keep a chosen result after an upgrade.
+
+### In an image
+
+The packages of the Forge machine do not run the step, so their list is left out. The part is the
+SHA-256 of canonical JSON with `image`, the image digest, and `forge`, the Forge identity. For a
+registered operation it also has `operation`, the operation's own digest. The Forge identity stays,
+because Forge can reach the worker outside the image.
+
+## Moving from version 1
+
+- Each run keeps the identity version it was created with (see [`runs`](state-format.md#runs)). Old
+  runs, results and artifacts stay readable.
+- Each callable step runs once more after the upgrade. A version 1 key cannot prove that a helper
+  stayed the same, so Forge does not translate it. A registered operation keeps its results.
+- An unfinished version 1 run that has only registered operations and no compute request can go on,
+  because its plan key stays the same.
+- An unfinished version 1 run with a callable step cannot go on under version 2. The user finishes
+  it before the upgrade. After it, the choices are a new run, or the older Forge on the copy from
+  before the migration ([Migration](state-format.md#migration-from-version-1-to-version-2)). When
+  Forge migrates a workspace, it lists such runs next to the name of the copy. It names the Forge
+  version that made a run if `run_details` holds it.
+- The historical compatibility fixture keeps its version 1 keys and stays unchanged.
+
+## Tests
+
+| Test | Checks | Phase |
+| --- | --- | --- |
+| `test_identity_code_trace` | One small project per case. A helper edit changes the key for a plain import, an import inside the function, a helper of a helper, a constant, a parent class, a method of a subclass, a decorator, a closure, a second function with the same name, a private name, an operator in a default value, a rebound `TYPE_CHECKING`, the main guard of a script, a function registered on import and one replaced on import. Swapping two imports, two assignments or two re-exported names changes it. An edit to a function that nothing names, a comment and a moved line do not. | 2 |
+| `test_identity_code_digest_is_portable` | The same files give the same digest on each supported Python version and in a moved project. | 2 |
+| `test_identity_trace_covers_examples` | Every step function in `examples/` is traced. The offline ones run under a profiler, and none of the user's functions that ran was left out. | 2 |
+| `test_identity_dynamic_code` | A computed import without a listed file gives no reuse, for lookup and for saving. A started process gives the warning. Once a file is listed, an edit to it changes the key. A listed script brings its helpers. | 2 |
+| `test_identity_stale_module` | A helper constant edited after it was loaded gives no reuse in that process, also when the edit keeps the modification time. The result is not offered to another run. | 2 |
+| `test_identity_environment` | A package change, a changed editable library, a changed Git commit and `-O` each change the key. A changed lockfile alone does not. An edit to an unused function in the user's own editable package does not. | 2 |
+| `test_identity_replay_safe` | Changing `replay_safe` on a callable step keeps the result key and changes the plan key. | 2 |
+| `test_identity_untraced_files` | A local compute step that loads a file Forge did not see completes, and another run does not reuse its result. | 3a |
+| `test_identity_image` | Two image digests give two keys, for a callable step and for a registered operation. A package change on the Forge machine does not change the key of a callable step in an image. An installed module that hides a sent one stops the attempt. | 3a |
+| `test_g4_placement_does_not_change_result_key` | See [G4](guarantees.md#g4-result-identity-excludes-placement-and-execution). | 2, then 3a |
