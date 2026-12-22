@@ -1,14 +1,14 @@
 # Compute contract
 
-This page is a specification. [Local compute](#local-compute),
-[The wrapper on a worker](#the-wrapper-on-a-worker) and
-[Remote steps in a run](#remote-steps-in-a-run) are Done. The operations of the Modal adapter are
-Done too, and tested only offline with native SDK payloads. The rest is not built yet, except where
-a statement is labelled Done. This page defines what a compute adapter must provide so that Forge can
-place one step on a machine, watch it, stop it and collect its result. It implements the decisions
-recorded in [issue #10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps every field
-and operation to Modal and to SkyPilot. Local compute has its own section. Writing it against both
-providers first keeps the contract from taking Modal's shape.
+This page is a specification. [Local compute](#local-compute), [The wrapper on a
+worker](#the-wrapper-on-a-worker) and [Remote steps in a run](#remote-steps-in-a-run) are Done. The
+operations of the Modal adapter are Done too, and tested only offline with native SDK payloads. The
+rest is not built yet, except where a statement is labelled Done. This page defines what a compute
+adapter must provide so that Forge can place one step on a machine, watch it, stop it and collect
+its result. It implements the decisions recorded in [issue
+#10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps every field and operation to
+Modal and to SkyPilot. Local compute has its own section. Writing it against both providers first
+keeps the contract from taking Modal's shape.
 
 Modal is one compute adapter among several, not a requirement. The local adapter came first (the
 authoring rule in issue #10). The Modal one is next in phase 3a, and phase 3b builds the SkyPilot
@@ -614,7 +614,8 @@ the Forge process.
    place, after a check that its files exist. Forge verifies any other input and uploads it to
    `copies/<artifact_id>/`, with `artifact.json` last.
 2. One transaction saves the attempt with its adapter, its whole request, its file location and both
-   time limits. Forge then submits the job, and saves each provider ID on its own as it arrives (G6).
+   time limits. Forge then submits the job, and saves each provider ID on its own when it
+   arrives (G6).
 3. Forge follows the job with the [order of checks](guarantees.md#order-of-checks)
    ([remote_follow.py](../../src/mivern_forge/compute/remote_follow.py)). It looks every 0.5 seconds
    at first, and the time between two looks grows to 15 seconds.
