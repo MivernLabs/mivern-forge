@@ -161,6 +161,41 @@ def test_parallel_python_and_yaml(example: Callable[[str], Path]) -> None:
     assert json_output(folder, "yaml-runs", yaml.stdout, "summary") == {"words": 3, "letters": 14}
 
 
+def test_request_compute_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/request-compute")
+    python = run(folder, sys.executable, "fit.py")
+    assert python.stdout.splitlines() == [
+        "Fitting 4 values, GPUs: none",
+        "{'gpus': 'none', 'mean': 3.0}",
+    ]
+    yaml = run(folder, *FORGE, "run", "fit.yaml", "--workspace", "yaml-runs")
+    assert json_output(folder, "yaml-runs", yaml.stdout, "model") == {"mean": 3.0, "gpus": "none"}
+    assert "Fitting 4 values, GPUs: none" in yaml.stderr
+
+
+@pytest.mark.parametrize("gpus", [0, 1])
+def test_request_a_gpu(
+    example: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, gpus: int
+) -> None:
+    folder = example("how-to/request-compute")
+    smi = folder / "nvidia-smi"
+    smi.write_text("#!/bin/sh\n" + "echo '0, GPU-0, NVIDIA H100'\n" * gpus)
+    smi.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    command = (*FORGE, "run", "fit-gpu.yaml", "--workspace", "gpu-runs")
+    result = run(folder, *command, expected_exit=0 if gpus else 1)
+    if gpus:
+        output = json_output(folder, "gpu-runs", result.stdout, "model")
+        assert output == {"mean": 3.0, "gpus": "GPU-0"}
+    else:
+        assert result.stderr == (
+            "forge: This machine cannot meet the compute request of each step:\n"
+            "  model  gpus: No GPUs are visible\n"
+        )
+        assert not (folder / "gpu-runs/control.sqlite").exists()
+
+
 def test_ready_branches_overlap(example: Callable[[str], Path]) -> None:
     folder = example("how-to/run-parallel-steps")
     pipeline_file = folder / "branches.py"

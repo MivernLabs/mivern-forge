@@ -44,6 +44,8 @@ Within a run, each step receives a `task_key` derived from its operation identit
 
 Renaming a callable step changes its `task_key`, because Forge synthesizes the operation name from the step name (`python.<digest>@1`).
 
+For a step with a compute request, the device type, GPU count, and precision are part of the result key, so a result from an `h100` is not reused on an `a100-80gb`. `cpu`, `memory`, `local_disk`, and `max_duration` are outside both the result key and the plan key, so you can change them and keep saved results, or raise a limit and resume the same run if the step has `replay_safe=True`. A step without `compute` keeps its existing key, and adding `compute` gives it a different key.
+
 ## Callable code identity
 
 For a step made from a Python function or an adapter method, Forge reads the source files that the step uses and hashes them into `code_sha256`. It does not run them. An edit that the step can see runs it again, and other edits do not:
@@ -95,6 +97,8 @@ A listed file counts as a whole. In Python, `code_dependencies` accepts `Path` o
 If the step's code uses a call from the first bullet above and lists no file, Forge cannot tell which code runs. The step then always runs, and other runs do not reuse its result. If the step has `cache="reuse"`, `forge plan` names the line and says what to list. If the step needs no other file, list the file that defines it.
 
 If a step with `cache="reuse"` starts a process and lists no file, `forge plan` prints a warning. Reuse stays on.
+
+When a step with a compute request loads one of your files that Forge did not find during planning, the step still succeeds. Forge does not offer that result to other runs and adds a `warning` event naming those files. List them in `code_dependencies`.
 
 ## Environment identity
 

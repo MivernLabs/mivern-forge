@@ -81,7 +81,7 @@ Forge records the request, waits until the run has ended, and prints the run ID 
 
 If an older Forge is running in a workspace that is not [converted](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) yet, the command fails and records nothing. Stop the older Forge or wait until it ends, then try again.
 
-See [Cancellation](../concepts/reuse-and-recovery.md#cancellation-and-current-limits) for how a running step stops.
+A step with a compute request and any processes it started end at once without help from step code. Steps without a compute request stop when they reach a cancellation check. See [Cancellation](../concepts/reuse-and-recovery.md#cancellation-and-current-limits).
 
 ## `forge plan`
 
@@ -107,10 +107,12 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | `plan_key` | SHA-256 digest of the compiled semantic plan. |
 | `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
 | `apiVersion` | `"mivern.pipeline/v1"`, the internal compiled format rather than authoring `"mivern.forge/v1"`. |
-| `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. |
+| `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. A step with a compute request also has `compute` with `device_type`, `precision`, and `world_size`. |
 | `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace` for a local pipeline. |
 
 For a local pipeline, `forge plan` also writes one line to stderr for each problem or warning about the code of a step with `cache: reuse`, with and without `--workspace`.
+
+When a local step has a compute request, `forge plan` compares the request with the machine without starting any step. If the machine meets every request, `forge plan` prints one line on stderr per step with a compute request, such as `forge: model runs on this machine in its own process (1 h100 GPU)`. If the machine cannot meet a request, `forge plan` and `forge run` exit with code `1` and print one line on stderr per missing requirement.
 
 ### Local reuse preview
 
@@ -207,3 +209,4 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: A result that the run used failed a later check` | A saved file changed while the run was in progress. Resume the run to make that result again. |
 | `forge: Unknown pipeline run: <id>` | Passing `--resume` for a workspace that has `control.sqlite`, but no run with that ID. |
 | `forge: --allow-modal requires a built-in Modal profile` | Passing `--allow-modal` with a local executor or custom Modal factory. |
+| `forge: This machine cannot meet the compute request of each step:` | One or more steps request GPUs, CPU, memory, or local disk that this machine cannot provide. Each following line names the step and missing requirement. |

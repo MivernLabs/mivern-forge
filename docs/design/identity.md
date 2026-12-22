@@ -1,16 +1,17 @@
 # Identity version 2
 
-This page says when Forge runs a step again and when it reuses a saved result. The rules for a local
-step without a compute request are Done. Every new local run uses them and saves `identity_version`
-2 ([authoring.py, lines 141 to 285](../../src/mivern_forge/pipeline/authoring.py#L141-L285)).
-The rules for compute requests, images and remote workers are Proposed and come with phase 3a. The
-labels and terms are explained in
-[How to read this page](guarantees.md#how-to-read-this-page) and [Terms](guarantees.md#terms).
+This page says when Forge runs a step again and when it reuses a saved result. The rules for a
+local step are Done, with and without a compute request. Every new local run uses them and saves
+`identity_version` 2
+([authoring.py, lines 161 to 312](../../src/mivern_forge/pipeline/authoring.py#L161-L312)). The
+rules for images and remote workers are Proposed and come with phase 3a. The labels and terms are
+explained in [How to read this page](guarantees.md#how-to-read-this-page) and
+[Terms](guarantees.md#terms).
 
-The owner decided five rules behind the page. Two of them are Done. The installed packages stand for
-the environment of a local step, and `replay_safe` leaves the result key. Three are Planned and come
-from issue #9 and issue #10. The trainer-visible compute settings enter the result key and placement
-does not (Q3). The image digest enters it for a step that runs in an image. Forge sends a step's own
+The owner decided five rules behind the page. Three of them are Done. The installed packages stand
+for the environment of a local step, `replay_safe` leaves the result key, and the trainer-visible
+compute settings enter it while placement does not (Q3). Two are Planned and come from issue #9 and
+issue #10. The image digest enters it for a step that runs in an image. Forge sends a step's own
 source files to a remote worker.
 
 ## What version 1 missed
@@ -47,7 +48,7 @@ The column for a step in an image is Proposed.
 ## The parts of the result key
 
 Forge computes the digest as today, over the operation, the semantic parameters and the input
-identities ([tasks.py, lines 38 to 50](../../src/mivern_forge/pipeline/tasks.py#L38-L50)). The table
+identities ([tasks.py, lines 39 to 53](../../src/mivern_forge/pipeline/tasks.py#L39-L53)). The table
 shows what version 2 puts in each part.
 
 | Part | Callable step | Registered operation |
@@ -90,13 +91,13 @@ shows what version 2 puts in each part.
   are starting files, not listed ones ([lowering.py, line
   226](../../src/mivern_forge/pipeline/lowering.py#L226)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
-  it forms the result key when the step is ready to run, as today ([runner.py,
-  lines 75 to 79](../../src/mivern_forge/pipeline/runner.py#L75-L79)).
+  it forms the result key when the step is ready to run, as today ([planning.py,
+  lines 103 to 109](../../src/mivern_forge/pipeline/planning.py#L103-L109)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 184 to 195](../../src/mivern_forge/pipeline/planning.py#L184-L195)). A plan that has only registered
+lines 249 to 269](../../src/mivern_forge/pipeline/planning.py#L249-L269)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Code

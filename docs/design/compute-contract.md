@@ -1,14 +1,14 @@
 # Compute contract
 
-This page is a proposed specification. Nothing in it is built yet, except where a statement is
-labelled Done. It defines what a compute adapter must provide so that Forge can place one step on
-a machine, watch it, stop it and collect its result. It implements the decisions recorded in
-[issue #10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps every field and
-operation to Modal and to SkyPilot. Local compute has its own section. Writing it against both
-providers first keeps the contract from taking Modal's shape.
+This page is a specification. [Local compute](#local-compute) is Done. The rest is not built yet,
+except where a statement is labelled Done. It defines what a compute adapter must provide so that
+Forge can place one step on a machine, watch it, stop it and collect its result. It implements the
+decisions recorded in [issue #10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps
+every field and operation to Modal and to SkyPilot. Local compute has its own section. Writing it
+against both providers first keeps the contract from taking Modal's shape.
 
-Modal is one compute adapter among several, not a requirement. Phase 3a builds the local adapter
-first (the authoring rule in issue #10) and then the Modal one, and phase 3b builds the SkyPilot
+Modal is one compute adapter among several, not a requirement. The local adapter came first (the
+authoring rule in issue #10). The Modal one is next in phase 3a, and phase 3b builds the SkyPilot
 adapter (Q7). The [execution guarantees](guarantees.md) define the promises these operations
 support, with IDs G1 to G14.
 
@@ -32,7 +32,10 @@ This section is Done.
 
 - The execution adapter interface takes a whole pipeline. It has `plan` and `run` and no per-step
   operations
-  ([adapters/execution/base.py, lines 14 to 23](../../src/mivern_forge/adapters/execution/base.py#L14-L23)).
+  ([adapters/execution/base.py, lines 31 to 40](../../src/mivern_forge/adapters/execution/base.py#L31-L40)).
+- A step can have a compute request, `Compute` in Python or `compute` in YAML
+  ([records.py](../../src/mivern_forge/compute/records.py)). It runs on the Forge machine only, as
+  described in [Local compute](#local-compute). The Modal executors refuse such a pipeline.
 - Modal limits are CPU, memory and three timeouts, with no GPU field
   ([_modal_contracts.py, lines 79 to 86](../../src/mivern_forge/execution/_modal_contracts.py#L79-L86)).
   The built-in profile rejects any model device other than `cpu`
@@ -89,7 +92,8 @@ workspace and environment. On SkyPilot it needs the same API server.
 Planned by the authoring rule in issue #10. A step says what compute it needs. A separate profile
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
-profile. The field names, the file format and the `--profile` flag are Proposed.
+profile. The step fields without a profile are Done. The profile's field names, its file format and
+the `--profile` flag are Proposed.
 
 A step in the pipeline:
 
@@ -133,28 +137,34 @@ stands that a hosted Modal run needs `--allow-modal` ([cli.md](../reference/cli.
 
 ## Local compute
 
-Planned by the authoring rule in issue #10. The details are Proposed. The Forge machine is a
-compute target like any other, and Forge needs no cloud account to use it. Steps without a
-compute request keep running in the local runner as they do today
-([runner.py, line 500](../../src/mivern_forge/pipeline/runner.py#L500)). A local step with a
-compute request goes through a local adapter, which phase 3a builds before the Modal one.
+This section is Done, by the authoring rule in issue #10. The Forge machine is a compute target like
+any other, and Forge needs no cloud account to use it. Steps without a compute request run in the
+Forge process. A step with one goes through the local adapter
+([steps.py](../../src/mivern_forge/compute/steps.py)), and
+[test_compute_steps.py](../../tests/test_compute_steps.py) covers it.
 
 - The adapter runs each such step under the same wrapper as a remote step, in its own process
   group. Forge can then choose the GPUs the step sees and stop the step at its limit.
+- The new process builds the step from a declaration of that one step, and compares its source
+  files, packages and parameters with the plan before step code runs
+  ([worker.py](../../src/mivern_forge/compute/worker.py)). A Python step function therefore needs a
+  name at the top level of a file, and a registered operation needs YAML with a registry.
 - `check` compares the request with the GPUs, CPU, memory and disk that the machine has. A
-  request for an `h100` on a machine without one fails at plan time.
+  request for an `h100` on a machine without one fails at plan time. Forge does not hold the step to
+  its CPU, memory and disk floors, and does not reserve them.
 - A local step may leave out `device_type`. Forge then uses the GPU it finds, and that model
   enters the result key. A mixed machine needs the field.
 - Within one workspace, Forge never gives one GPU to two steps at once. A step waits until enough
-  GPUs are free. Forge does not coordinate two workspaces on one machine. To split the GPUs
-  between them, set `CUDA_VISIBLE_DEVICES` for each, which the adapter respects.
+  GPUs are free, and uses one of the `concurrency` slots of the run while it waits. Forge does not
+  coordinate two workspaces on one machine. To split the GPUs between them, set
+  `CUDA_VISIBLE_DEVICES` for each, which the adapter respects.
 - Two steps that run at the same time get different values of `FORGE_MAIN_PORT`.
-- `image` does not apply. The step runs in the current Python environment, and the result key of a
+- The step runs in the current Python environment, without an image. The result key of a
   callable step covers the packages installed there. A registered operation keeps its own
   environment digest ([Environment](identity.md#environment)). A local result and a result from an
   image have different keys.
-- `max_duration` is optional, because nothing bills. `max_queue_time`, `placement` and
-  `preemptible` do not apply.
+- `max_duration` is optional, because nothing bills. `image`, `max_queue_time`, `placement` and
+  `preemptible` do not apply, so `Compute` does not have them until a remote adapter needs them.
 - Files stay in the workspace, so nothing is uploaded.
 - The step runs as the same user as Forge and inherits its environment, as local steps do today.
   G13 covers remote workers only.
@@ -171,7 +181,12 @@ covers remote jobs only.
    those that carry the execution key. The key tells them apart from an unrelated group that got
    the same ID later. This works even when the first process of the group has exited.
 4. If Forge cannot read the environment of a process in that group, the attempt is `unknown`.
-   Forge kills nothing, keeps the GPUs reserved and prints the process IDs.
+   Forge kills nothing, keeps the GPUs reserved, prints the process IDs and does not go on with that
+   run.
+
+The next Forge then applies the [order of checks](guarantees.md#order-of-checks) to each attempt
+that a stopped Forge left. A step that finished keeps its result, also when the next command is a
+cancel. A step that failed for its own reason fails its run, so a plain restart does not repeat it.
 
 Forge does not reuse the GPUs or start another attempt until the old processes are gone. A process
 that leaves the group or clears its environment escapes this, and Forge does not look for it.
@@ -361,7 +376,8 @@ Planned by the issue #10 defaults and G10.
 ## Retry classes
 
 Planned by the issue #10 defaults, which separate infrastructure and code failures. The other
-classes and the defaults are Proposed. Forge reads the outcome only after the order of checks
+classes and the defaults are Proposed. A local step gets its class today, but Forge does not start
+a new attempt by itself yet. Forge reads the outcome only after the order of checks
 finds no receipt that it can accept. Any automatic new attempt also needs a replay-safe step (G8).
 If a receipt has an unknown version, or fails check 6 under [Receipt](state-format.md#receipt)
 because a file is missing or has the wrong size, the step is `unknown` and gets no class. Otherwise

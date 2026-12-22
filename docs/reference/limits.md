@@ -66,6 +66,17 @@ Publication needs free disk space for a second copy of the output. Forge also re
 | `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory with at most 64 files, 128 entries, and 256 MiB total. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Symlinks, configurations requiring external weights, remote model IDs, and any non-`None` `revision` are rejected. |
 | `SentenceTransformersAdapter` Hub export | Does not upload to Hugging Face Hub (`push_to_hub=False`). |
 
+## Compute requests
+
+- Compute requests run on the local machine only. Modal refuses any pipeline that has a step with `compute`.
+- `gpus` discovers NVIDIA GPUs through `nvidia-smi` and accepts up to `8` GPUs per step. Apple GPUs and AMD GPUs are not supported.
+- Forge starts one process per step, not one per GPU. A multi-GPU step starts its own launcher.
+- `cpu`, `memory`, and `local_disk` are lower limits checked at planning time. Forge does not limit a step to them or reserve them.
+- Inside one workspace, two steps never hold the same GPU at the same time. Two workspaces on one machine do not coordinate GPU assignments. Give each workspace a different `CUDA_VISIBLE_DEVICES` when you start Forge.
+- A step waiting for GPUs uses one of the `concurrency` slots.
+- A process that leaves its process group, for example with `setsid`, escapes Forge's automatic cleanup.
+- If a prior Forge process was killed and Forge cannot tell whether a leftover process belongs to the step, the attempt becomes `unknown`, its GPUs stay reserved, Forge prints the process IDs, and that run stops.
+
 ## Modal execution limits
 
 - Built-in Modal profiles are CPU-only and execute one serial graph on a single worker. There is no GPU field and no per-step mixed placement field.
@@ -94,10 +105,10 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 
 - `forge cancel` works on local runs only. Forge has no public `Pipeline.cancel()` method.
 - Forge looks for requests of other runs between steps, so a long step delays them.
-- Step code that calls `current_task_context().check_cancelled()` stops at those checks when a cancellation is recorded.
+- For a step without a compute request, step code stops on cancellation only when it calls `current_task_context().check_cancelled()`. A step with a compute request and the processes it started end at once without help from step code.
 - A cancelled local `forge run` exits `3` and reports `"status": "cancelled"` on stdout.
 - Ctrl-C interrupts a local `forge run`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The run and its unfinished steps then show as `interrupted` in the run catalog. Python callers of `Pipeline.run()` receive `KeyboardInterrupt`.
-- In parallel local runs, Forge stops scheduling steps, signals active steps through `current_task_context().check_cancelled()`, and waits for its worker threads to exit. A step that blocks or ignores the interruption can delay exit. Forge cannot forcibly stop in-process Python threads. Steps that start subprocesses must stop and reap them as part of their own cleanup.
+- In parallel local runs, Forge stops scheduling steps and ends active steps with a compute request along with their child processes. For active steps without a compute request, Forge signals them through `current_task_context().check_cancelled()` and waits for their worker threads to exit. An in-process step that blocks or ignores the interruption can delay exit, because Forge cannot forcibly stop in-process Python threads, and those steps must stop and reap any subprocesses they start.
 - A run also shows as `interrupted` when its controller was killed. In a workspace that is not converted yet, runs from Forge versions without `active-run` show the saved status.
 - Forge reads and hashes every result that a run already has when you resume it or attach to it again. The time grows with the size of the saved files.
 - On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.

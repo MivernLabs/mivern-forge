@@ -37,6 +37,7 @@ const sidebars: SidebarsConfig = {
         'docs/how-to/publish-step-files',
         'docs/how-to/pass-files-between-steps',
         'docs/how-to/run-parallel-steps',
+        'docs/how-to/request-compute',
         'docs/how-to/bind-a-dataset',
         'docs/how-to/resume-a-run',
         'docs/how-to/inspect-a-run',
