@@ -183,9 +183,9 @@ class FileArtifactStore:
     def verify(self, ref: ArtifactRef) -> tuple[Path, ArtifactManifest]:
         """Verify the digests only. This also works for a contract that is not registered."""
         self._reload()
-        directory = self._directory(ref.path)
-        manifest_path = directory / "artifact.json"
         try:
+            directory = self._directory(ref.path)
+            manifest_path = directory / "artifact.json"
             checksum, _ = file_digest(manifest_path)
             if checksum != ref.manifest_sha256:
                 raise ValueError("Artifact manifest digest mismatch")
@@ -207,9 +207,9 @@ class FileArtifactStore:
         """Inspect only the attempt/output recorded by its owner, never scan for hits."""
         path = f"attempts/{relative_path(attempt_id)}/{relative_path(output)}"
         self._reload()
-        directory = self._directory(path)
-        manifest_path = directory / "artifact.json"
         try:
+            directory = self._directory(path)
+            manifest_path = directory / "artifact.json"
             checksum, _ = file_digest(manifest_path)
             manifest = ArtifactManifest.model_validate_json(manifest_path.read_bytes())
         except (OSError, ValueError) as error:

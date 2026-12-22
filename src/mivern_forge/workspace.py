@@ -195,7 +195,11 @@ def _log_path(folder: Path, attempt: AttemptRecord, stores: Mapping[int, str]) -
         return None
     store = folder / json.loads(stores[attempt.location_id])["path"]
     logs = (store / "attempts" / attempt.attempt_id).glob("gen-*/log.txt")
-    return str(max(logs, key=lambda path: path.stat().st_mtime_ns, default="")) or None
+    try:
+        return str(max(logs, key=lambda path: path.stat().st_mtime_ns, default="")) or None
+    except OSError:
+        # The log is no proof of anything, so the rest of the run stays readable without it.
+        return None
 
 
 def _steps(

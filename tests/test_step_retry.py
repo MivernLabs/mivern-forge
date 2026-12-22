@@ -459,6 +459,7 @@ def test_unreadable_files_need_no_new_attempt(project: Project, parent: int | No
     try:
         for command in (["fit", "--yes"], ["fit"]):
             assert f"Forge cannot read {path}" in _retry(project, *command, code=1)
+        assert _attempts(project.workspace)[0].status == "unknown"
         project.run("one", code=1)
     finally:
         path.chmod(mode)
