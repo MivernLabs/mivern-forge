@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread
+from typing import Any
 
 import pytest
 from forge_state_fixture import (
@@ -24,9 +25,10 @@ from forge_state_fixture import (
     version_1_workspace,
 )
 
-from mivern_forge import Workspace
+from mivern_forge import Pipeline, Step, Workspace
 from mivern_forge.cli import main
-from mivern_forge.pipeline.artifacts import ArtifactRef
+from mivern_forge.explanation import explain_step
+from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.operations import TaskContext
 from mivern_forge.pipeline.planning import PipelineSpec, compile_pipeline_spec
 from mivern_forge.pipeline.runner import LocalRunner
@@ -74,6 +76,11 @@ def _runner(
 ) -> LocalRunner:
     artifacts = FileArtifactStore(path / store, steps.registry.contracts) if store else None
     return LocalRunner(path, steps.registry, artifacts, concurrency=concurrency)
+
+
+def _outside(path: Path, steps: Numbers, disk: Path) -> LocalRunner:
+    """Open a runner whose store is on a disk that a test can take away."""
+    return LocalRunner(path, steps.registry, FileArtifactStore(disk, steps.registry.contracts))
 
 
 def _crash_copies(job: str, folder: Path) -> Iterator[Path]:
@@ -284,6 +291,26 @@ def test_workspace_migration_copies_again_after_a_version_1_run(
     assert [run.run_id for run in Workspace(path).runs(limit=1)] == ["legacy"]
 
 
+def test_workspace_migration_keeps_an_older_cancel_out_of_the_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = version_1_workspace(tmp_path / "workspace")
+    version_1 = _dump(path / "control.sqlite")
+    copied: list[Path] = []
+
+    def flush(folder: Path) -> None:
+        if folder == path:  # The copy has its final name now, and the conversion comes next.
+            with closing(sqlite3.connect(path / "control.sqlite", timeout=0)) as db:
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    db.execute("UPDATE runs SET cancel_requested=1")
+            copied.append(folder)
+
+    monkeypatch.setattr("mivern_forge.pipeline.state_schema._flush", flush)
+    prepare_state(path / "control.sqlite")
+    assert copied == [path]
+    assert _dump(path / "control.v1.sqlite") == version_1
+
+
 def test_workspace_migration_without_run_details(tmp_path: Path) -> None:
     path = version_1_workspace(tmp_path / "workspace")
     _change(path, "DROP TABLE run_details")
@@ -291,8 +318,11 @@ def test_workspace_migration_without_run_details(tmp_path: Path) -> None:
     record = Workspace(path).run("executed")
     assert (record.pipeline, record.details, record.status) == (None, None, "succeeded")
     steps = Numbers()
-    run_numbers(_runner(path, steps), VERSION_1_RUNS["executed"], "executed")
-    assert Workspace(path).run("executed").pipeline == "numbers"
+    # A later start does not know what the run was made from.
+    renamed = VERSION_1_RUNS["executed"].model_copy(update={"name": "renamed"})
+    assert run_numbers(_runner(path, steps), renamed, "executed") == "succeeded"
+    again = Workspace(path).run("executed")
+    assert (again.pipeline, again.source, again.details) == (None, None, None)
     assert not steps.calls
 
 
@@ -313,8 +343,8 @@ def test_workspace_migration_names_runs_that_cannot_go_on(
     prepare_state(path / "control.sqlite")
     assert capsys.readouterr().err == (
         "forge: Converted the workspace state to version 2. The old state is in "
-        f"{path / 'control.v1.sqlite'}. These unfinished runs have Python function steps and "
-        "cannot go on in this version of Forge: interrupted, mixed (Forge 0.4.0).\n"
+        f"{path / 'control.v1.sqlite'}. These unfinished runs have Python function or adapter "
+        "steps and cannot go on in this version of Forge: interrupted, mixed (Forge 0.4.0).\n"
     )
 
 
@@ -457,6 +487,61 @@ def test_cancel_takes_over_when_the_other_process_exits(tmp_path: Path) -> None:
     assert answer == ["cancelled"]
 
 
+def test_cancel_leaves_a_version_1_workspace_to_the_older_forge(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = version_1_workspace(tmp_path / "workspace")
+    before = _dump(path / "control.sqlite")
+    with controller_lock(path):
+        assert main(["cancel", "interrupted", "--workspace", str(path)]) == 1
+    message = capsys.readouterr().err
+    assert message.startswith("forge: An older Forge is running in this workspace")
+    assert "Stop the older Forge with Ctrl-C or wait until it ends, then try again" in message
+    assert _dump(path / "control.sqlite") == before
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_cancel_wins_over_an_error_of_the_running_step(tmp_path: Path, concurrency: int) -> None:
+    def fail(value: int, _: TaskContext) -> None:
+        runner.state.cancel("run")
+        raise RuntimeError("the step failed")
+
+    runner = _runner(tmp_path, Numbers(fail), concurrency=concurrency)
+    assert run_numbers(runner, numbers(a=number(1)), "run") == "cancelled"
+    run = Workspace(tmp_path).run("run")
+    assert (run.status, run.steps["a"].attempts[0].error) == ("cancelled", "the step failed")
+    last = runner.state.logs("run")[-1]
+    assert (last["event"], last["detail"]) == ("cancelled", "the step failed")
+
+
+def test_cancel_after_a_store_came_back_is_too_late(tmp_path: Path) -> None:
+    """The first check of the run finds no store. The step then verifies the same result."""
+    disk, away = tmp_path / "disk", tmp_path / "away"
+    path = tmp_path / "workspace"
+    steps = Numbers()
+    runner = _outside(path, steps, disk)
+    spec = numbers(a=number(1))
+    run_numbers(runner, spec, "run")
+    disk.rename(away)
+
+    def mount() -> None:
+        if away.exists():
+            away.rename(disk)
+
+    def cancel_and_stop(_: StepCompletion) -> None:
+        runner.state.cancel("run")
+
+    status = runner.run_spec(
+        spec,
+        base_dir=tmp_path,
+        run_id="run",
+        check_cancelled=mount,
+        on_step_completed=cancel_and_stop,
+    )
+    assert status["status"] == "succeeded"
+    assert steps.calls == {1: 1}
+
+
 def test_cancel_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(KeyboardInterrupt):
         run_numbers(_runner(tmp_path, Numbers(_die)), numbers(a=number(1)), "old")
@@ -474,6 +559,12 @@ def test_cancel_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert Workspace(tmp_path).run("old").status == "cancelled"
     assert main(arguments) == 0
     assert capsys.readouterr().out == "old  cancelled\n"
+    # It shows the status that `forge status` shows.
+    _damage(tmp_path, "other", "a")
+    run_numbers(_runner(tmp_path, Numbers()), numbers(a=number(2)), "later")
+    assert Workspace(tmp_path).run("other").status == "invalid"
+    assert main(["cancel", "other", "--workspace", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == "other  invalid\n"
     assert main(["cancel", "unknown", "--workspace", str(tmp_path)]) == 1
     assert main(["cancel", "old", "--workspace", str(tmp_path / "absent")]) == 1
     assert not (tmp_path / "absent").exists()
@@ -647,15 +738,163 @@ def test_g3_result_that_cannot_be_made_again_survives_an_unmounted_disk(tmp_path
     runner = LocalRunner(tmp_path / "workspace", steps.registry, store)
     spec = numbers(a=number(1, once=True))
     run_numbers(runner, spec, "run")
+    # Another run holds the same result without an attempt of its own.
+    run_numbers(runner, spec, "reused")
     disk.rename(away)
-    with pytest.raises(ValueError, match="does not permit replay"):
-        run_numbers(runner, spec, "run")
+    for run_id in ("run", "reused"):
+        with pytest.raises(ValueError, match="Step a: .* does not permit replay"):
+            run_numbers(runner, spec, run_id)
+        *_, skipped, failed = runner.state.logs(run_id)
+        assert (skipped["step"], skipped["event"]) == ("a", "skipped")
+        assert failed["event"] == "failed" and failed["detail"].startswith("Step a: ")
     away.rename(disk)
-    assert run_numbers(runner, spec, "run", resume=True) == "succeeded"
+    for run_id in ("run", "reused"):
+        assert run_numbers(runner, spec, run_id, resume=True) == "succeeded"
     assert steps.calls == {1: 1}
 
 
-@pytest.mark.parametrize("problem", ["unmounted", "unreadable"])
+@pytest.mark.parametrize("replacement", ["executed", "reused"])
+def test_g3_unavailable_result_makes_room_for_its_replacement(
+    tmp_path: Path, replacement: str
+) -> None:
+    disk, away = tmp_path / "disk", tmp_path / "away"
+    path = tmp_path / "workspace"
+    steps = Numbers()
+    spec = numbers(a=number(1))
+    run_numbers(_outside(path, steps, disk), spec, "run")
+    disk.rename(away)
+    inside = _runner(path, steps)
+    if replacement == "reused":
+        run_numbers(inside, spec, "other")
+    assert run_numbers(inside, spec, "run") == "succeeded"
+    assert steps.calls == {1: 2}
+    assert _query(path, "SELECT result_id, run_id, invalid_reason FROM results")[0] == (
+        1,
+        "run",
+        "missing",
+    )
+    assert _result(path, "run", "a").invalid_at is None
+    events = [event["event"] for event in inside.state.logs("run") if event["step"] == "a"]
+    accepted = "succeeded" if replacement == "executed" else "reused"
+    assert events[-2:] == ["invalidated", accepted] and "skipped" in events
+
+
+def test_g3_unavailable_result_survives_a_cancelled_replacement(tmp_path: Path) -> None:
+    disk, away = tmp_path / "disk", tmp_path / "away"
+    path = tmp_path / "workspace"
+
+    def stop(value: int, context: TaskContext) -> None:
+        if away.exists():
+            inside.state.cancel("run")
+            context.check_cancelled()
+
+    steps = Numbers(stop)
+    inside = _runner(path, steps)
+    spec = numbers(a=number(1))
+    run_numbers(_outside(path, steps, disk), spec, "run")
+    disk.rename(away)
+    assert run_numbers(inside, spec, "run") == "cancelled"
+    assert _query(path, "SELECT result_id, invalid_at FROM results") == [(1, None)]
+    away.rename(disk)
+    assert run_numbers(inside, spec, "run", resume=True) == "succeeded"
+    assert steps.calls == {1: 2}
+    assert _result(path, "run", "a").result_id == 1
+
+
+def test_g3_missing_artifacts_folder(tmp_path: Path) -> None:
+    path = tmp_path / "workspace"
+    steps = Numbers()
+    spec = numbers(a=number(1), b=number(2, needs="a"))
+    run_numbers(_runner(path, steps), spec, "old")
+    # A link can lead to a disk that is not mounted.
+    (path / "artifacts").rename(tmp_path / "away")
+    (path / "artifacts").symlink_to(tmp_path / "disk")
+    run_numbers(_runner(path, steps, store="elsewhere"), spec, "meanwhile")
+    assert Workspace(path).run("old").status == "succeeded"
+    _change(path, "UPDATE results SET reusable=0 WHERE run_id='meanwhile'")
+    # The folder itself does not go away and come back.
+    (path / "artifacts").unlink()
+    reasons = _check_preview(_runner(path, steps), spec, "new")
+    assert reasons == {"a": "invalid_result", "b": "invalid_result"}
+    old = Workspace(path).run("old")
+    assert [step.status for step in old.steps.values()] == ["invalid", "invalid"]
+
+
+def _seventeen() -> int:
+    return 17
+
+
+def test_g3_output_keeps_its_store_when_another_process_replaces_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disk, away = tmp_path / "disk", tmp_path / "away"
+    path = tmp_path / "workspace"
+    step = Step("a", _seventeen, cache="reuse", replay_safe=True)
+    pipeline = Pipeline("example", [step], base_dir=TESTS)
+    spec, registry = pipeline._compile()
+    outside = LocalRunner(path, registry, FileArtifactStore(disk, registry.contracts))
+    outside.run_spec(spec, base_dir=TESTS, run_id="run")
+    run_plan = LocalRunner._run_plan
+
+    def then_replace(self: LocalRunner, *args: Any, **options: Any) -> dict[str, Any]:
+        status = run_plan(self, *args, **options)
+        monkeypatch.undo()
+        disk.rename(away)
+        assert pipeline.run(path, run_id="run").status == "succeeded"
+        away.rename(disk)
+        return status
+
+    monkeypatch.setattr(LocalRunner, "_run_plan", then_replace)
+    result = pipeline.run(path, run_id="run")
+    assert result["a"].path.is_relative_to(disk)
+    assert result["a"].value == 17
+    assert _result(path, "run", "a").result_id != 1
+
+
+def test_reattach_reads_each_saved_output_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = _runner(tmp_path, Numbers())
+    spec = numbers(a=number(1), b=after("a", 2))
+    run_numbers(runner, spec, "run")
+    reads: list[str] = []
+    verify = FileArtifactStore.verify
+
+    def count(self: FileArtifactStore, ref: ArtifactRef) -> tuple[Path, ArtifactManifest]:
+        reads.append(ref.path)
+        return verify(self, ref)
+
+    def ignore(_: StepCompletion) -> None:
+        pass
+
+    monkeypatch.setattr(FileArtifactStore, "verify", count)
+    runner.run_spec(spec, base_dir=tmp_path, run_id="run", on_step_completed=ignore)
+    a, b = (_result(tmp_path, "run", name).outputs["number"].path for name in "ab")
+    # Once before any step, and once for the step. The step `b` also checks its input.
+    assert sorted(reads) == sorted([a, a, a, b, b])
+
+
+def test_show_names_a_store_outside_the_workspace(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, disk = tmp_path / "workspace", tmp_path / "disk"
+    steps = Numbers()
+    run_numbers(_outside(path, steps, disk), numbers(a=number(1)), "made")
+    run_numbers(_runner(path, steps), numbers(a=number(1), b=number(2)), "reused")
+    a, b = (_result(path, "reused", name) for name in "ab")
+    assert (a.store, b.store) == (str(disk), None)
+    assert main(["show", "reused", "--workspace", str(path)]) == 0
+    shown = capsys.readouterr().out
+    assert f"    number  {disk / a.outputs['number'].path}\n" in shown
+    assert f"    number  {b.outputs['number'].path}\n" in shown
+    assert main(["show", "reused", "--json", "--workspace", str(path)]) == 0
+    saved = json.loads(capsys.readouterr().out)["steps"]
+    assert [saved[name]["result"]["store"] for name in "ab"] == [str(disk), None]
+    reusable = Workspace(path).reusable(a.task_key)
+    assert reusable is not None and reusable.store == str(disk)
+
+
+@pytest.mark.parametrize("problem", ["unmounted", "unreadable", "denied"])
 def test_g3_unavailable_files_are_not_marked(tmp_path: Path, problem: str) -> None:
     path, away = tmp_path / "workspace", tmp_path / "away"
     disk = tmp_path / "disk"
@@ -668,19 +907,25 @@ def test_g3_unavailable_files_are_not_marked(tmp_path: Path, problem: str) -> No
     if problem == "unmounted":
         disk.rename(away)
     else:
-        file.chmod(0)
+        # Forge may not read the file, or may not even look into its folder.
+        locked = file if problem == "unreadable" else file.parent
+        mode = locked.stat().st_mode
+        locked.chmod(0)
         if os.access(file, os.R_OK):
+            locked.chmod(mode)
             pytest.skip("This user can read every file")
     inside = _runner(path, steps)
-    assert run_numbers(inside, spec, "meanwhile") == "succeeded"
+    assert _check_preview(inside, spec, "meanwhile") == {"a": "invalid_result"}
     assert steps.calls == {1: 2}
     assert _query(path, "SELECT 1 FROM results WHERE invalid_at IS NOT NULL") == []
     if problem == "unmounted":
         away.rename(disk)
     else:
-        with pytest.raises(ValueError, match="Unverified artifact"):
-            run_numbers(outside, spec, "made")
-        file.chmod(0o644)
+        try:
+            with pytest.raises(ValueError, match="Step a: Unverified artifact"):
+                run_numbers(outside, spec, "made")
+        finally:
+            locked.chmod(mode)
     assert run_numbers(inside, spec, "made", resume=True) == "succeeded"
     assert steps.calls == {1: 2}
 
@@ -704,6 +949,17 @@ def test_g5_duplicate_steps_submit_once(tmp_path: Path, concurrency: int) -> Non
     assert len(results) == 1
 
 
+# What `forge explain` says after a run did what the preview said.
+_EXPLAINED = {
+    "verified_saved_result": "Forge reused a verified saved result.",
+    "equal_step": "of this run has the same result key",
+    "cache_never": 'The step uses cache="never".',
+    "equal_cache_never": 'A step with the same operation and parameters uses cache="never"',
+    "no_saved_result": "No reusable saved result was available.",
+    "invalid_result": "A saved result failed verification.",
+}
+
+
 def _check_preview(runner: LocalRunner, spec: PipelineSpec, run_id: str) -> dict[str, str]:
     """Compare what the preview says with what a new run does."""
     plan = compile_pipeline_spec(spec, runner.workspace, runner.registry, runner.store)
@@ -714,7 +970,10 @@ def _check_preview(runner: LocalRunner, spec: PipelineSpec, run_id: str) -> dict
     workspace = Workspace(runner.workspace)
     for name, step in preview.items():
         events = {event.event for event in workspace.logs(run_id, step=name)}
+        if step.status == "depends":
+            continue
         assert ("reused" if step.status == "reuses" else "started") in events
+        assert _EXPLAINED[step.reason] in explain_step(workspace, run_id, name).reason
     return {name: step.reason for name, step in preview.items()}
 
 
@@ -726,7 +985,17 @@ def test_preview_matches_the_run(tmp_path: Path) -> None:
     run_numbers(runner, one, "first")
     assert _check_preview(runner, never, "never") == {"a": "cache_never", "b": "equal_step"}
     both = numbers(a=number(1), b=number(1))
-    assert set(_check_preview(runner, both, "both").values()) == {"verified_saved_result"}
+    assert _check_preview(runner, both, "both") == {
+        "a": "verified_saved_result",
+        "b": "equal_step",
+    }
+    # The step `a` could reuse, but `b` must not get files of another run through it.
+    mixed = numbers(a=number(1), b=number(1, cache="never"))
+    assert _check_preview(runner, mixed, "mixed") == {"a": "equal_cache_never", "b": "equal_step"}
+    # Version 1 did not have that rule, and it saved no cause.
+    _change(tmp_path, "UPDATE attempts SET cause=NULL WHERE run_id='mixed'")
+    explained = explain_step(Workspace(tmp_path), "mixed", "a").reason
+    assert explained == _EXPLAINED["no_saved_result"]
 
     # The newest result is damaged, and an older one in another store is not.
     other = _runner(tmp_path, steps, store="other")
@@ -741,6 +1010,35 @@ def test_preview_matches_the_run(tmp_path: Path) -> None:
     assert _check_preview(runner, one, "older") == {"a": "verified_saved_result"}
     _damage(tmp_path, "other", "a", store="other")
     assert _check_preview(runner, one, "none") == {"a": "invalid_result"}
+
+
+def test_preview_of_equal_steps_behind_a_step_that_runs(tmp_path: Path) -> None:
+    runner = _runner(tmp_path, Numbers())
+    run_numbers(runner, numbers(a=number(9)), "earlier")
+    spec = numbers(
+        u=number(1, cache="never"),
+        v=number(1, cache="never"),
+        mixed_a=after("u", 2, cache="reuse"),
+        mixed_b=after("u", 2),
+        never_a=after("u", 3),
+        never_b=after("v", 3),  # The steps `u` and `v` share one result.
+        reuse_a=after("u", 4, cache="reuse"),
+        reuse_b=after("v", 4, cache="reuse"),
+        last_a=after("reuse_a", 5),
+        last_b=after("reuse_b", 5),
+    )
+    assert _check_preview(runner, spec, "run") == {
+        "u": "cache_never",
+        "v": "equal_step",
+        "mixed_a": "equal_cache_never",
+        "mixed_b": "equal_step",
+        "never_a": "cache_never",
+        "never_b": "equal_step",
+        "reuse_a": "upstream_runs",
+        "reuse_b": "equal_step",
+        "last_a": "cache_never",
+        "last_b": "equal_step",
+    }
 
 
 def test_preview_reads_version_1(tmp_path: Path) -> None:

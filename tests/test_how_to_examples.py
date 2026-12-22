@@ -414,7 +414,8 @@ def test_resume_refuses_unsafe_replay(example: Callable[[str], Path]) -> None:
     (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
     blocked = run(folder, *command, "--run-id", "first", "--resume", expected_exit=1)
     assert (
-        blocked.stderr == "forge: No verified output/checkpoint; operation does not permit replay\n"
+        blocked.stderr
+        == "forge: Step double: No verified output/checkpoint; operation does not permit replay\n"
     )
     new_run = run(folder, *command, "--run-id", "second")
     assert new_run.stderr.splitlines() == ["Preparing input", "Doubling input"]
@@ -555,7 +556,7 @@ show_result(result)
         reattached = run(folder, *command, "first", expected_exit=1)
         assert reattached.stdout == ""
         assert reattached.stderr == (
-            "forge: No verified output/checkpoint; operation does not permit replay\n"
+            "forge: Step summary: No verified output/checkpoint; operation does not permit replay\n"
         )
         new_run = run(folder, *command, "second")
         assert json_output(folder, workspace, new_run.stdout, "summary") == {"rows": 3}

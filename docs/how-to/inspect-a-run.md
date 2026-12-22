@@ -104,7 +104,12 @@ if summary.result is not None:
 
 Use `forge show first --workspace cli-runs --json` to get the full saved record
 as JSON. Read `steps.summary.result.outputs.result.path` from that record
-and prefix it with `cli-runs/artifacts/` to locate the files on disk:
+and prefix it with `cli-runs/artifacts/` to locate the files on disk. If
+`steps.summary.result.store` is set, the files are in another artifact store. Prefix
+the path with that folder instead. The text output of `forge show` then prints the full
+path.
+
+The default store and the workspace hold these files:
 
 - `cli-runs/artifacts/<path>/artifact.json` holds the manifest with contract `mivern.forge.json/v1`, producer metadata, payload file digests, and lineage.
 - `cli-runs/artifacts/<path>/payload/value.json` holds the JSON payload `{"rows": 3}`.
@@ -158,7 +163,7 @@ The command exits with status `1` and ends with an error of this form:
 ValueError: Unverified artifact at attempts/<attempt-id>/result: Artifact payload digest/size mismatch: value.json
 ```
 
-If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: No verified output/checkpoint; operation does not permit replay`. Leave files under `artifacts/` unmodified. Start a run with a new `run_id` or a fresh workspace to regenerate the output and recover.
+If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: Step summary: No verified output/checkpoint; operation does not permit replay`. Leave files under `artifacts/` unmodified. Start a run with a new `run_id` or a fresh workspace to regenerate the output and recover.
 
 ## Common errors
 

@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes
-from mivern_forge.pipeline.planning import step_reference
+from mivern_forge.pipeline.planning import NoReuse, step_reference, steps_without_reuse
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.workspace import LogRecord, RunRecord, StepRecord, Workspace
 
@@ -119,39 +119,59 @@ def _detail_changes(
     )
 
 
+def _no_reuse(run: RunRecord, step: StepRecord) -> NoReuse | None:
+    """Say why the step did not look for results of other runs, with the rule of the planner."""
+    steps = run.plan.get("steps")
+    reason = steps_without_reuse(steps).get(step.name) if isinstance(steps, dict) else None
+    if reason == "equal_cache_never" and not any(attempt.cause for attempt in step.attempts):
+        return None  # State version 1 has no cause, and its runner did not have this rule.
+    return reason
+
+
 def _execution(
-    step: StepRecord, cache: JsonValue, events: Iterable[LogRecord]
+    step: StepRecord, cache: JsonValue, no_reuse: NoReuse | None, events: Iterable[LogRecord]
 ) -> tuple[Literal["ran", "reused", "unknown"], str]:
-    invalidated = False
+    # A skipped result failed its check too, but its files can still be intact.
+    rejected = False
     failed_check = False
     started = False
     reused = False
     for event in events:
-        if event.event == "invalidated":
-            invalidated = True
+        if event.event in {"invalidated", "skipped"}:
+            rejected = True
             reused = False
         elif event.event == "started":
             started = step.attempt_id is not None and step.attempt_id in (
                 event.detail,
                 event.attempt_id,
             )
-            failed_check = invalidated
-            invalidated = False
+            failed_check = rejected
+            rejected = False
             reused = False
-        elif event.event == "reused":
-            reused = True
-            invalidated = False
+        elif event.event in {"reused", "succeeded"}:
+            reused = event.event == "reused"
+            rejected = False
 
     # A resumed run keeps the attempt that it made itself. Only a step without one took the
-    # result of another run.
+    # result of another step or run.
     if step.attempt_id is None:
         if reused and step.result is not None:
+            if step.result.step != step.name:
+                return "reused", (
+                    f"Step {step.result.step} of this run has the same result key, and Forge "
+                    "shared its result."
+                )
             return "reused", "Forge reused a verified saved result."
         return "unknown", "Forge did not record an execution decision for this step."
     if started and failed_check:
         return "ran", "A saved result failed verification."
-    if cache == "never":
+    if no_reuse == "cache_never":
         return "ran", 'The step uses cache="never".'
+    if no_reuse == "equal_cache_never":
+        return "ran", (
+            'A step with the same operation and parameters uses cache="never", so Forge did not '
+            "look for results of other runs."
+        )
     if started and cache == "reuse":
         return "ran", "No reusable saved result was available."
     return "ran", "Forge recorded an attempt without recording why it ran."
@@ -183,7 +203,7 @@ def compare_step(
             if old and new and old != new:
                 python = DetailChange(name="Python", before=old, after=new)
     step_events = (event for event in events if (event.run_id, event.step) == (run.run_id, step))
-    decision, reason = _execution(current, parts.get("cache"), step_events)
+    decision, reason = _execution(current, parts.get("cache"), _no_reuse(run, current), step_events)
     return StepExplanation(
         run_id=run.run_id,
         step=step,

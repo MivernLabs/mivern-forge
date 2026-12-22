@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from collections import defaultdict
@@ -50,6 +51,8 @@ class ResultRecord(Record):
     result_id: int | None = None
     origin_id: int | None = None
     location_id: int | None = None
+    # The folder that the output paths start from, if it is not the workspace's `artifacts`.
+    store: str | None = None
     receipt: dict[str, JsonValue] | None = None
     reusable: bool | None = None
     accepted_at: str | None = None
@@ -166,6 +169,9 @@ def _json(row: sqlite3.Row, column: str) -> JsonValue:
 
 def _result(row: sqlite3.Row) -> ResultRecord:
     columns = dict(row)
+    # Files that state version 1 saved have a location without an identity.
+    path = json.loads(columns["identity_json"] or "{}").get("path", "artifacts")
+    columns["store"] = None if path == "artifacts" else path
     return ResultRecord.model_validate(
         {name: columns[name] for name in ResultRecord.model_fields if name in columns}
         | {"outputs": _json(row, "outputs_json"), "receipt": _json(row, "receipt_json")}
@@ -191,7 +197,8 @@ def _steps(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> dict[st
     results = {}
     if version != 1:
         for row in db.execute(
-            "SELECT * FROM results WHERE result_id IN (SELECT result_id FROM tasks WHERE run_id=?)",
+            "SELECT results.*, identity_json FROM results JOIN locations USING (location_id) "
+            "WHERE result_id IN (SELECT result_id FROM tasks WHERE run_id=?)",
             (run_id,),
         ):
             results[row["result_id"]] = _result(row)

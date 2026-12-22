@@ -158,8 +158,13 @@ row names.
 
 If the folder of a store is gone, its disk may only be unmounted, so a file that is missing there is
 only a miss. Forge writes no `missing` mark for the result. It marks one row in one case: the run
-that holds the row is about to run the step again, and the row has to make room for the new result.
-A file that Forge has no permission to read is not marked either.
+that holds the row accepts a new result for the step, and the row has to make room for it. Forge
+marks the old row and adds the new one in one transaction. A file that Forge has no permission to
+read is not marked either.
+
+The workspace's own `artifacts` folder is not on a removable disk. If nothing has that name any
+more, its files are missing and Forge marks them. If the name is a link to a folder that is gone,
+the rule above holds.
 
 Version 1 did not save which store it used. Location 1 of a migrated workspace therefore means the
 store that the runner was opened with, as today. A file that is missing there is only a miss, and
@@ -423,7 +428,9 @@ That the workspace migrates by itself is Planned by Q6 in issue #9. The first co
 Forge that takes the workspace lock does it, and prints one line that names the copy. Reading never
 does. `test_workspace_migration` in the guarantees covers this section.
 
-1. Forge takes the workspace lock.
+1. Forge takes the workspace lock, and then SQLite's write lock until step 3 ends. An older Forge
+   can write a cancel request without the workspace lock, and this keeps it out between the copy and
+   the conversion.
 2. It copies the database with SQLite's backup call
    ([SQLite backup](https://www.sqlite.org/backup.html)) to a temporary file, flushes it and
    renames it to `control.v1.sqlite`. It does so on every try, so an old or partial copy never

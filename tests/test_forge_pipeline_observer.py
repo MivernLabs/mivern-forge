@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from mivern_forge.pipeline.operations import (
     TaskContext,
 )
 from mivern_forge.pipeline.planning import PipelineSpec, PlannedStep, StepSpec
-from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.runner import LocalRunner, _InputSource
 from mivern_forge.pipeline.verification import StepCompletion, verify_task_outputs
 
 
@@ -174,16 +174,19 @@ def test_observer_reverifies_returned_outputs_even_with_step_override(tmp_path: 
     scenario = Scenario()
 
     class CorruptingRunner(LocalRunner):
-        def _step(
+        def _execute(
             self,
             run_id: str,
             step: PlannedStep,
-            inputs: dict[str, ArtifactRef],
+            sources: Mapping[str, _InputSource],
             *,
+            replaced: Mapping[int, str],
             check_cancelled: Callable[[], None] | None = None,
             log: Callable[[str], None] | None = None,
         ) -> dict[str, ArtifactRef]:
-            refs = super()._step(run_id, step, inputs, check_cancelled=check_cancelled, log=log)
+            refs = super()._execute(
+                run_id, step, sources, replaced=replaced, check_cancelled=check_cancelled, log=log
+            )
             ref = refs["dataset"]
             payload = self.store.root / ref.path / "payload/data.json"
             payload.write_bytes(b"changed after step finish")

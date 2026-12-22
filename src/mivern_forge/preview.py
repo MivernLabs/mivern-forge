@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from mivern_forge.pipeline.artifacts import ArtifactRef, Record
+from mivern_forge.pipeline.artifacts import ArtifactRef, Record, digest
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
@@ -23,6 +23,7 @@ class StepPreview(Record):
         "verified_saved_result",
         "equal_step",
         "cache_never",
+        "equal_cache_never",
         "upstream_runs",
         "no_saved_result",
         "invalid_result",
@@ -55,49 +56,58 @@ def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPrev
 
     results: dict[str, StepPreview] = {}
     outputs: dict[str, dict[str, ArtifactRef]] = {}
-    running: set[str] = set()
+    # Equal steps share one result in a run. The first step with a key gets it for all of them.
+    first_with: dict[str, str] = {}
+    result_of: dict[str, str] = {}
     for step in plan.steps:
         inputs: dict[str, ArtifactRef] = {}
+        unknown: dict[str, str] = {}
         upstream: set[str] = set()
         for name, value in step.spec.inputs.items():
             if isinstance(value, str):
                 producer, port = step_reference(value)
                 if producer not in outputs:
                     upstream.add(producer)
+                    unknown[name] = f"step://{result_of[producer]}/{port}"
                     continue
                 value = outputs[producer][port]
             inputs[name] = value
-        if upstream:
-            never = step.cache == "never"
+
+        identity = OperationIdentity.from_operation(step.operation)
+        key = semantic_task_key(identity, step.parameters.semantic, inputs)
+        task_key = None if upstream else key
+        waits_for = tuple(sorted(upstream))
+        # Steps with the same unknown inputs get the same key, whatever that key will be.
+        first = first_with.setdefault(digest([key, unknown]), step.name)
+        result_of[step.name] = first
+        if first != step.name:
+            if first in outputs:
+                outputs[step.name] = outputs[first]
             results[step.name] = StepPreview(
-                status="runs" if never else "depends",
-                reason="cache_never" if never else "upstream_runs",
-                upstream=tuple(sorted(upstream)),
+                status="reuses", reason="equal_step", task_key=task_key, upstream=waits_for
+            )
+            continue
+        if step.no_reuse is not None:
+            results[step.name] = StepPreview(
+                status="runs", reason=step.no_reuse, task_key=task_key, upstream=waits_for
+            )
+            continue
+        if upstream:
+            results[step.name] = StepPreview(
+                status="depends", reason="upstream_runs", upstream=waits_for
             )
             continue
 
-        task_key = semantic_task_key(
-            OperationIdentity.from_operation(step.operation), step.parameters.semantic, inputs
+        offered, verified = (
+            _saved_outputs(runner, step, key, inputs) if has_state else (False, None)
         )
-        if task_key in running:
-            results[step.name] = StepPreview(
-                status="reuses", reason="equal_step", task_key=task_key
-            )
-            continue
-        offered, verified = False, None
-        if has_state and step.reuses_other_runs:
-            offered, verified = _saved_outputs(runner, step, task_key, inputs)
         if verified is not None:
             outputs[step.name] = verified
             results[step.name] = StepPreview(
-                status="reuses", reason="verified_saved_result", task_key=task_key
+                status="reuses", reason="verified_saved_result", task_key=key
             )
             continue
-        running.add(task_key)
-        reason: Literal["cache_never", "invalid_result", "no_saved_result"]
-        if not step.reuses_other_runs:
-            reason = "cache_never"
-        else:
-            reason = "invalid_result" if offered else "no_saved_result"
-        results[step.name] = StepPreview(status="runs", reason=reason, task_key=task_key)
+        results[step.name] = StepPreview(
+            status="runs", reason="invalid_result" if offered else "no_saved_result", task_key=key
+        )
     return results

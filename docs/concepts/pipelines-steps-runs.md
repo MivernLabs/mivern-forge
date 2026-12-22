@@ -70,11 +70,13 @@ Forge does not delete archives. You can delete `code-snapshots/` when you no lon
 
 ## Upgrade a workspace
 
-The first `forge run`, `forge cancel` or `Pipeline.run()` of a newer Forge converts a workspace that an older Forge made. It copies the old state to `control.v1.sqlite`, converts the state in one transaction, and prints one line on stderr that names the copy. If the conversion stops halfway, the old state stays in place and the next command tries again. Artifact files and keys do not change.
+The first `forge run`, `forge cancel` or `Pipeline.run()` of a newer Forge converts a workspace that an older Forge made. It copies the old state to `control.v1.sqlite`, converts the state in one transaction, and prints one line on stderr that names the copy. If the conversion stops halfway, the old state stays in place and the next command tries again. Saved artifact files and saved keys do not change.
 
-The line also lists the unfinished runs with Python function steps. These cannot go on in the newer Forge. Start a new run, or finish them with the older Forge on the copy.
+Python function steps and adapter steps get new keys in this version of Forge. They run once more after the upgrade, because the saved results have the old keys. Registered operations keep their keys and reuse their results.
 
-An older Forge refuses a converted workspace. To go back, replace `control.sqlite` with the copy. The copy has no run from after the upgrade. `forge runs`, `forge show`, `forge status` and `forge logs` read both formats and never convert a workspace.
+The line on stderr also lists the unfinished runs with Python function or adapter steps. These cannot go on in the newer Forge. Start a new run, or finish them with the older Forge on the copy.
+
+An older Forge refuses a converted workspace. To go back, replace `control.sqlite` with the copy. The copy has no run from after the upgrade. `forge runs`, `forge show`, `forge status`, `forge logs`, `forge explain` and `forge plan --workspace` read both formats and never convert a workspace.
 
 ## Run states
 

@@ -171,12 +171,15 @@ def prepare_state(path: Path) -> None:
             raise ValueError("Unsupported pipeline state version")
         if version == 0 and db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
             raise ValueError("Refusing an unrelated SQLite database")
-        copy = _copy_version_1(db, path) if version == 1 else None
+        # An older Forge can write a cancel request without the workspace lock. The write lock
+        # keeps such a request out until the copy and the conversion have the same content.
         # A failure closes the connection, and SQLite then drops the open transaction.
         db.execute("BEGIN IMMEDIATE")
-        if copy is None:
+        copy = None
+        if version == 0:
             _create(db)
         else:
+            copy = _copy_version_1(path)
             _convert(db)
         db.execute(f"PRAGMA user_version={STATE_VERSION}")
         db.execute("COMMIT")
@@ -184,14 +187,15 @@ def prepare_state(path: Path) -> None:
             print(_migration_notice(db, copy), file=sys.stderr)
 
 
-def _copy_version_1(db: sqlite3.Connection, path: Path) -> Path:
+def _copy_version_1(path: Path) -> Path:
     copy = path.with_name("control.v1.sqlite")
     temporary = path.with_name("control.v1.sqlite.tmp")
     temporary.unlink(missing_ok=True)
-    with closing(sqlite3.connect(temporary)) as target:
+    # SQLite does not back up a connection that is in a write transaction, so read with another.
+    with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(temporary)) as target:
         # The rename makes the copy whole. A journal would only be one more file to clean up.
         target.execute("PRAGMA journal_mode=OFF")
-        db.backup(target)
+        source.backup(target)
     shutil.copymode(path, temporary)
     _flush(temporary)
     os.replace(temporary, copy)
@@ -228,7 +232,7 @@ def _convert(db: sqlite3.Connection) -> None:
 
 
 def _migration_notice(db: sqlite3.Connection, copy: Path) -> str:
-    """Name the copy, and the unfinished runs whose Python steps have new keys."""
+    """Name the copy, and the unfinished runs whose Python or adapter steps have new keys."""
     blocked = []
     for run_id, plan_json, details_json in db.execute(
         "SELECT run_id, plan_json, details_json FROM runs LEFT JOIN run_details USING (run_id) "
@@ -242,7 +246,7 @@ def _migration_notice(db: sqlite3.Connection, copy: Path) -> str:
     notice = f"forge: Converted the workspace state to version 2. The old state is in {copy}."
     if blocked:
         notice += (
-            " These unfinished runs have Python function steps and cannot go on in this version of"
-            f" Forge: {', '.join(blocked)}."
+            " These unfinished runs have Python function or adapter steps and cannot go on in this"
+            f" version of Forge: {', '.join(blocked)}."
         )
     return notice

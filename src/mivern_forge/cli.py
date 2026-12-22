@@ -56,7 +56,7 @@ def _show_run(run: RunRecord) -> None:
         print(f"  {name}  {step.status}")
         if step.result:
             for port, ref in step.result.outputs.items():
-                print(f"    {port}  {ref.path}")
+                print(f"    {port}  {Path(step.result.store or '', ref.path)}")
         for attempt in step.attempts:
             print(f"    {attempt.attempt_id}  {attempt.status}")
             if attempt.error:
@@ -174,7 +174,8 @@ def _cancel(workspace: str, run_id: str) -> int:
     # A cancel checks digests only, so it needs no operations and no contracts.
     runner = LocalRunner(workspace, OperationRegistry(ContractRegistry()))
     try:
-        print(f"{run_id}  {runner.cancel(run_id)}")
+        runner.cancel(run_id)
+        print(f"{run_id}  {Workspace(workspace).run(run_id).status}")
     except KeyboardInterrupt:
         print(
             f"forge: Stopped waiting. A cancel request for run {run_id} stays in the workspace.",
