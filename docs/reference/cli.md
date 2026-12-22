@@ -218,7 +218,7 @@ A step at a provider does not need Forge while it runs. Ctrl-C and a closed lapt
 
 You can change the region or the Volume in the profile and go on with `--resume`. A job that is still running keeps the settings it started with.
 
-If Forge cannot tell whether a job exists, the step becomes `unresolved` and Forge starts nothing in its place. Run the same command again to look once more. `forge retry` starts a new attempt after you confirm it. The old job can still be running then, so look for it at the provider first. `forge show` prints its IDs, its Volume and its last seen status.
+If Forge cannot tell whether a job exists, the step becomes `unresolved` and Forge starts nothing in its place. Run the same command again to look once more. `forge retry` starts a new attempt after you confirm it. The old job can still be running then, so look for it at the provider first. Until the step is settled, Forge starts no step other than the one you approve and the steps that it needs. `forge show` prints its IDs, its Volume and its last seen status.
 
 ### Run JSON output and artifact paths
 

@@ -407,7 +407,7 @@ def test_request_without_sizes_leaves_them_to_modal(transport: Transport, projec
     transport.bind("SecretGetOrCreate", secret)
     transport.bind("FunctionCreate", define)
     profile = PROFILE.model_copy(update={"placement": None, "registry_secret": "registry"})
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(ConnectionError, match="no job started"):
         ModalProvider(profile).submit(_job(project, sized=False), lambda kind, value: None)
     assert secrets == ["registry"] and "FunctionCreate" in transport.events
 
@@ -489,7 +489,7 @@ def test_refused_login_is_no_ending(transport: Transport) -> None:
         raise AuthError("the token is not valid")
 
     transport.bind("FunctionGetOutputs", refuse)
-    with pytest.raises(AuthError):
+    with pytest.raises(RuntimeError, match="the token is not valid"):
         ModalProvider(PROFILE).status({APP_KIND: APP, CALL_KIND: CALL}, False)
 
 
@@ -523,7 +523,7 @@ def test_lost_connection_during_an_image_build(
     transport.bind("ImageGetOrCreate", lambda request: a.ImageGetOrCreateResponse(image_id="im-1"))
     transport.stub.ImageJoinStreaming = SimpleNamespace(unary_stream=join)
     ids: dict[str, str] = {}
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(ConnectionError, match="no job started"):
         ModalProvider(PROFILE).submit(_job(project), ids.__setitem__)
     assert ids == {} and "FunctionMap" not in transport.events
 
@@ -956,7 +956,37 @@ def test_run_sends_a_step_to_modal(
     ids = {str(entry["kind"]): entry["id"] for entry in attempt.provider_ids or ()}
     assert ids == {APP_KIND: APP, CALL_KIND: CALL}
     assert transport.events.count("FunctionMap") == 1
+    # The receipt is the last file, so Forge does not leave the app to its time limit.
+    assert transport.app_state == transport.api.APP_STATE_STOPPED
     forge.resume()
+    assert transport.events.count("FunctionMap") == 1
+
+
+def test_expired_login_leaves_the_job_running(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from modal.exception import AuthError
+
+    server = Server(transport, runs.provider, monkeypatch)
+    runs.pipeline(fit=waiting(runs))
+    forge = Forge(runs, capsys)
+
+    def refuse(request: object) -> None:
+        raise AuthError("the token has expired")
+
+    transport.bind("FunctionGetOutputs", refuse)
+    message = forge.run(code=1)
+    assert "the token has expired" in message and "can still run and cost money" in message
+    assert APP in message
+    (attempt,) = runs.attempts()
+    assert (attempt.status, attempt.ended_at, attempt.cancel_reason) == ("unknown", None, None)
+    transport.bind("FunctionGetOutputs", server._outputs)
+    runs.go()
+    forge.resume()
+    assert runs.causes() == [("first", "succeeded")]
     assert transport.events.count("FunctionMap") == 1
 
 

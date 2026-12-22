@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from mivern_forge.compute.copies import Check, answered, check_files
 from mivern_forge.compute.records import Receipt
 from mivern_forge.compute.remote import FileLocation
-from mivern_forge.compute.remote_follow import AttemptRecords, read_records
+from mivern_forge.compute.remote_follow import AttemptRecords, read_records, same_storage
 from mivern_forge.compute.steps import UnreadableReceipt, new_attempt
 from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
@@ -31,7 +31,7 @@ class RemoteResults:
     def same_storage(self, location: Location, check: Check) -> bool:
         """Say whether the saved storage still exists and was not created again."""
         target = self._targets.saved(location)
-        return answered(lambda: target.location, check) == location
+        return answered(lambda: same_storage(target, location), check)
 
     def is_away(self, location: Location, check: Check) -> bool:
         """Say whether files that are missing can still exist.

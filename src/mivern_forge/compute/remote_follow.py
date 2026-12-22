@@ -31,7 +31,7 @@ from mivern_forge.compute.steps import AttemptEnd
 from mivern_forge.compute.targets import RemoteTarget
 from mivern_forge.pipeline.artifacts import Producer
 from mivern_forge.pipeline.operations import Port
-from mivern_forge.pipeline.state import CancelReason, OpenAttempt
+from mivern_forge.pipeline.state import CancelReason, Location, OpenAttempt
 
 # How long Forge looks for a job whose ID it does not have, from the start of the attempt.
 LOOKUP_SECONDS = 60.0
@@ -171,7 +171,10 @@ class JobFollower:
         return f"{ids or 'no provider ID'}, execution key {self.attempt.attempt_id}"
 
     def submit(self, job: RemoteJob) -> None:
-        """Start the job. A lost answer is no failure, because the provider can have the job."""
+        """Start the job. A lost answer is no failure, because the provider can have the job.
+
+        Any other error without an ID means that the provider has nothing that could run.
+        """
         try:
             self._target.provider.submit(job, self._keep_id)
         except ProviderUnavailable as error:
@@ -221,9 +224,12 @@ class JobFollower:
             if self._ids:
                 provider.cancel(self._ids)
             self._cancel_sent = True
-        same_files = self._target.location == self.attempt.location
-        if same_files and (end := self._accepted(self._records())) is not None:
-            return end
+        try:
+            same_files = same_storage(self._target, self.attempt.location)
+            if same_files and (end := self._accepted(self._records())) is not None:
+                return end
+        except ProviderUnavailable:
+            pass  # The job must still stop at its deadline. Forge reads the files again at its end.
 
         status = self._status()
         if status is None:
@@ -239,10 +245,10 @@ class JobFollower:
         if self._ended_at is None:
             self._ended_at = datetime.now(UTC)
             self._interval = _FIRST_POLL_SECONDS  # The last upload shows up soon.
-        if not same_files:
+        if not same_storage(self._target, self.attempt.location):
             message = (
-                f"The storage {self.attempt.location} was created again, so the files of "
-                "the attempt are gone"
+                f"The storage {self.attempt.location} was deleted or created again, so the files "
+                "of the attempt are gone"
             )
             return AttemptEnd(None, "unknown", message)
         # The job can have saved its receipt after the look above.
@@ -284,10 +290,24 @@ class JobFollower:
             producer=self._producer,
         )
 
-    @staticmethod
-    def _accepted(records: AttemptRecords) -> AttemptEnd | None:
+    def _accepted(self, records: AttemptRecords) -> AttemptEnd | None:
         accepted = records.accepted
-        return None if accepted is None else AttemptEnd(accepted.receipt, None, "")
+        if accepted is None:
+            return None
+        self._stop_finished_job()
+        return AttemptEnd(accepted.receipt, None, "")
+
+    def _stop_finished_job(self) -> None:
+        """Stop what is left of a job that saved its receipt, which is the last file it uploads."""
+        if not self._ids or self._ended_at is not None:
+            return
+        try:
+            self._target.provider.cancel(self._ids)
+        except Exception as error:  # noqa: BLE001 - the result counts, whatever the provider says
+            self._notify(
+                f"The step finished, but Forge could not stop its job ({self.names}). It can cost "
+                f"money until its time limit. {error}"
+            )
 
     def _status(self) -> JobStatus | None:
         """Ask for the status, or look for a job whose ID Forge does not have."""
@@ -369,6 +389,14 @@ class JobFollower:
         return AttemptEnd(None, failure, message, outcome)
 
 
+def same_storage(target: RemoteTarget, location: Location) -> bool:
+    """Say whether the saved storage still exists and was not created again."""
+    try:
+        return target.location == location
+    except ValueError:  # The provider answered that it has no such storage.
+        return False
+
+
 def follow_jobs(
     followers: Iterable[JobFollower],
     *,
@@ -379,7 +407,8 @@ def follow_jobs(
     """Follow jobs until Forge knows the end of each, and return the error that stopped them.
 
     An exception from ``check``, or one that ``finish`` returns, cancels the jobs that are left for
-    its ``reason``. A KeyboardInterrupt leaves them running.
+    its ``reason``. A KeyboardInterrupt leaves them running. So does an error of the provider, such
+    as a login that expired, because it says nothing about the job.
     """
     left = list(followers)
     stopped: Exception | None = None
@@ -403,6 +432,9 @@ def follow_jobs(
                 end = follower.advance()
             except LostJob as lost:
                 end = lost
+            except Exception as error:  # noqa: BLE001 - the job goes on, whatever this process meets
+                end = LostJob("unknown", f"Forge cannot follow the job. {error} ({follower.names})")
+                end.__cause__ = error
             if end is not None:
                 left.remove(follower)
                 if (failure := finish(follower.attempt, end)) is not None:

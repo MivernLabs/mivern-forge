@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_type_hints
 
@@ -47,7 +48,7 @@ from mivern_forge.pipeline.planning import (
     compile_pipeline_spec,
 )
 from mivern_forge.pipeline.runner import LocalRunner, StepRetry
-from mivern_forge.pipeline.state import IDENTITY_VERSION
+from mivern_forge.pipeline.state import IDENTITY_VERSION, Location
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
     LIMITED_KINDS,
@@ -711,11 +712,15 @@ class Pipeline:
         tasks = {task["name"]: task for task in status["tasks"]}
 
         def value(step: str, ref: ArtifactRef) -> ArtifactValue:
-            if tasks[step]["location_kind"] in (None, "local"):
-                return ArtifactValue(ref, runner.open_store(tasks[step]["store"]))
-            return ArtifactValue(
-                ref, runner.store, lambda: runner.fetch_output(status["run_id"], step, ref)
+            task = tasks[step]
+            if task["location_kind"] in (None, "local"):
+                return ArtifactValue(ref, runner.open_store(task["store"]))
+            fetch = partial(
+                runner.fetch_output,
+                *(status["run_id"], step, ref, task["result_id"]),
+                Location(task["location_kind"], task["store"]),
             )
+            return ArtifactValue(ref, runner.store, fetch)
 
         outputs = {
             step.step: StepResult(
