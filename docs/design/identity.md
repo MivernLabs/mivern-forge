@@ -2,9 +2,9 @@
 
 This page is a proposed specification. The code that traces a step and builds its keys exists
 ([identity_code.py](../../src/mivern_forge/pipeline/identity_code.py)), but no run uses it yet, so
-every run still has version 1 keys. It defines when Forge runs a step again and when it reuses a saved result. The labels
-and terms are explained in [How to read this page](guarantees.md#how-to-read-this-page) and
-[Terms](guarantees.md#terms).
+every run still has version 1 keys. It defines when Forge runs a step again and when it reuses a
+saved result. The labels and terms are explained in
+[How to read this page](guarantees.md#how-to-read-this-page) and [Terms](guarantees.md#terms).
 
 Five rules behind the page are Planned. Three come from issue #9 and issue #10. The trainer-visible
 compute settings enter the result key and placement does not (Q3). The image digest enters it for a
@@ -100,8 +100,12 @@ cannot be using. When Forge is not sure, the code counts.
    its imports, and the usual rules hold for the files it reaches that way.
 
 To find a module, Forge does what Python would do, without running code. If the module is already
-loaded, its file counts. Otherwise Forge looks in the folder of the step's file and then in the
-folders of `sys.path`, in order, and takes the first match.
+loaded, its file counts. Otherwise Forge looks in these places, in order, and takes the first match.
+
+1. The folder of the step's file, unless the step was imported from a package.
+2. The folders of `sys.path`.
+3. The folder of each listed file, because Python runs a script with its own folder on the path.
+4. The finder that setuptools installs for some editable packages.
 
 If Forge finds no such module, it may still exist while the step runs, for example after the step
 changes `sys.path`. The step then takes and offers no saved result until `code_dependencies` lists a
@@ -116,7 +120,8 @@ A Python file is the user's own source in these two cases.
   `uv sync` has installed.
 
 Any other editable package, such as a fork of a library in its own checkout, belongs to the
-environment part. So does Forge.
+environment part. So does Forge. A file in such a folder that the package's digest leaves out, for
+example because Git ignores it, is the user's own source again.
 
 ### What counts in a file
 
@@ -125,7 +130,7 @@ with three exceptions.
 
 1. A plain function that no counted code names, in any of the files.
 2. The body of `if TYPE_CHECKING:`, if the file imports that name from `typing` and binds it nowhere
-   else. An `else` branch counts.
+   else. `typing.TYPE_CHECKING` and another name for either one work too. An `else` branch counts.
 3. The body of `if __name__ == "__main__":`, unless Python runs that file as the script.
 
 The first exception needs exact terms, because it decides the key.
@@ -142,7 +147,8 @@ The first exception needs exact terms, because it decides the key.
   each plain function that counted code names, and repeats until nothing changes. Two unused
   functions that name each other therefore stay out.
 - If the name of an imported module appears without a dot after it, as in
-  `inspect.getmembers(helpers)`, every function of that module counts.
+  `inspect.getmembers(helpers)` or `inspect.getmembers(package.helpers)`, every function of that
+  module counts.
 - If counted code looks something up by a computed name, every function in every file counts. That
   means `getattr` with a name that is not a plain string, `globals`, `locals`, `vars`, `dir`,
   `eval`, `exec`, `__import__`, a computed `import_module`, `sys.modules`, `__dict__`, `__globals__`
@@ -210,7 +216,7 @@ Forge reads source text. It misses code and data that a step finds only while it
 
 | Case | What the user does |
 | --- | --- |
-| A computed `import_module` or `__import__`, or `exec`, `eval` or `runpy` | List the files in `code_dependencies`. |
+| A computed `import_module` or `__import__`, `exec`, `eval`, `runpy`, or a file loaded by path with `spec_from_file_location` or `SourceFileLoader` | List the files in `code_dependencies`. |
 | A script that the step starts in a new process, such as a `torchrun` script | List the script. Forge then follows its imports. |
 | A data or configuration file that the step opens by path | Pass it as an input, or list it. |
 | A class that a library looks up by name | List the file. |
@@ -262,9 +268,9 @@ The origin matters for a package that can change without a new version.
 | --- | --- |
 | A package index | `null`. The version is enough. |
 | A Git commit or an archive URL | The commit or the archive digest that the installer recorded. |
-| A folder, not editable, or a URL without a recorded digest | A digest of the installed files, from the SHA-256 values in the package's `RECORD`. Scripts outside the package folder do not count, because they name the Python of one machine. |
+| A folder, not editable, or a URL without a recorded digest | A digest of the installed files, from the SHA-256 values in the package's `RECORD`. Scripts outside the package folder do not count, because they name the Python of one machine. If `RECORD` has no such values, as in many conda packages, the origin is `null` and the version has to be enough. |
 | A folder, editable, and the user's own source | `null`. The code part covers it. |
-| A folder, editable, anything else | A digest of every file in that folder that Git does not ignore. Without Git, or if Git refuses to read the folder, every file except caches and virtual environments. |
+| A folder, editable, anything else | A digest of every file in that folder that Git does not ignore. Without Git, or if Git refuses to read the folder, every file except caches and virtual environments. A link counts with its target, and also with the content if it leads to a file. |
 
 The Forge identity is the entry of the `mivern-forge` package in that list. A Forge checkout
 therefore enters through its files, for a step in an image too.

@@ -66,6 +66,7 @@ class SourceInventory:
         self._packages: dict[str, _Package] = {}
         self._installed: dict[Path, list[metadata.Distribution]] = {}
         self._owned_paths: dict[Path, set[Path]] = {}
+        self._folder_paths: dict[Path, set[Path]] = {}
         self._library = tuple(
             Path(sysconfig.get_path(kind)).resolve()
             for kind in ("stdlib", "platstdlib", "purelib", "platlib")
@@ -96,14 +97,15 @@ class SourceInventory:
     def is_user_source(self, path: Path) -> bool:
         if any(path.is_relative_to(root) for root in self._library):
             return False
-        editable = [
-            package
-            for package in self._packages.values()
-            if package.editable is not None and path.is_relative_to(package.editable)
-        ]
-        if editable:
-            # A nested external editable install still belongs to the environment.
-            return all(package.own for package in editable)
+        for package in self._packages.values():
+            folder = package.editable
+            if folder is None or package.own or not path.is_relative_to(folder):
+                continue
+            # The environment covers exactly the files in this package's digest.
+            if folder not in self._folder_paths:
+                self._folder_paths[folder] = {file.resolve() for file in _folder_files(folder)}
+            if path in self._folder_paths[folder]:
+                return False
         for parent in path.parents:
             if parent not in self._installed:
                 continue
@@ -116,14 +118,6 @@ class SourceInventory:
             if path in self._owned_paths[parent]:
                 return False
         return True
-
-    def editable_search_paths(self) -> tuple[Path, ...]:
-        """Find source used by editable finders that place no directory on sys.path."""
-        paths: list[Path] = []
-        for package in self._packages.values():
-            if package.editable is not None:
-                paths.extend((package.editable, package.editable / "src"))
-        return tuple(dict.fromkeys(paths))
 
     def require(self, names: Sequence[str]) -> None:
         for name in names:
@@ -195,12 +189,9 @@ def _origin(package: _Package) -> str | None:
     return _record_digest(package.distribution) if direct else None
 
 
-def _record_digest(dist: metadata.Distribution) -> str:
+def _record_digest(dist: metadata.Distribution) -> str | None:
     # Leave out what differs between two installs of the same package. Those are the installer's
     # own files, and the scripts outside the package folder, which name the Python of one machine.
-    record = dist.read_text("RECORD")
-    if record is None:
-        raise ValueError(f"Reinstall {dist.name} with a package RECORD.")
     files = [
         (file.as_posix(), file.hash.value)
         for file in dist.files or ()
@@ -212,15 +203,16 @@ def _record_digest(dist: metadata.Distribution) -> str:
             and file.name in {"direct_url.json", "INSTALLER", "REQUESTED"}
         )
     ]
-    if not files:
-        raise ValueError(f"Reinstall {dist.name} with SHA-256 hashes in its RECORD.")
-    return digest(sorted(files))
+    # Conda installs many packages without hashes. Their version has to be enough.
+    return digest(sorted(files)) if files else None
 
 
 def _walk_files(folder: Path) -> list[Path]:
     files: list[Path] = []
     for path in folder.iterdir():
-        if path.name in _CACHES or (path.is_dir() and (path / "pyvenv.cfg").is_file()):
+        if path.name in _CACHES or any(
+            (path / marker).exists() for marker in ("pyvenv.cfg", "conda-meta")
+        ):
             continue
         if path.is_symlink() or not path.is_dir():
             files.append(path)
@@ -229,32 +221,33 @@ def _walk_files(folder: Path) -> list[Path]:
     return files
 
 
-def _folder_digest(folder: Path) -> str:
+def _folder_files(folder: Path) -> list[Path]:
     listing = None
     if _git_root(folder) is not None:
         listing = _git(
             folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."
         )
-    paths = (
-        _walk_files(folder)
-        if listing is None
-        else [folder / os.fsdecode(name) for name in set(listing.split(b"\0")) if name]
-    )
+    if listing is None:
+        return sorted(_walk_files(folder))
+    files: list[Path] = []
+    for name in sorted(set(listing.split(b"\0")) - {b""}):
+        path = folder / os.fsdecode(name)
+        # Git lists a submodule or a nested repository as one entry.
+        nested = not path.is_symlink() and (path / ".git").exists()
+        files.extend(_folder_files(path) if nested else [path])
+    return files
+
+
+def _folder_digest(folder: Path) -> str:
     files: dict[str, object] = {}
-    for path in sorted(paths):
-        name = path.relative_to(folder).as_posix()
-        if path.is_symlink():
-            if not path.is_file():
-                raise ValueError(f"Cannot fingerprint editable package link {path}.")
-            files[name] = [os.readlink(path), hashlib.sha256(path.read_bytes()).hexdigest()]
-        elif path.is_file():
+    for path in _folder_files(folder):
+        link = os.readlink(path) if path.is_symlink() else None
+        checksum = None
+        # A link can lead to a folder or nowhere, and Git lists deleted files too.
+        if path.is_file():
             with path.open("rb") as source:
-                files[name] = hashlib.file_digest(source, "sha256").hexdigest()
-        elif path.is_dir() and (path / ".git").exists():
-            files[name] = _folder_digest(path)
-        elif path.exists():
-            raise ValueError(f"Cannot fingerprint editable package entry {path}.")
-        # Git can list a tracked file that is missing from the working tree.
+                checksum = hashlib.file_digest(source, "sha256").hexdigest()
+        files[path.relative_to(folder).as_posix()] = [link, checksum]
     return digest(files)
 
 

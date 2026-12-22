@@ -16,8 +16,26 @@ from mivern_forge.pipeline.identity_imports import ImportSources, absolute_impor
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 _WORD = re.compile(r"[^\W\d]\w*")
 _PRIVATE = re.compile(r"_\w+__\w")
-_DYNAMIC = {"eval", "exec", "__import__", "run_module", "run_path"}
-_REFLECTION = {"globals", "locals", "vars", "dir"}
+_DYNAMIC = {
+    "eval",
+    "exec",
+    "__import__",
+    "builtins.eval",
+    "builtins.exec",
+    "builtins.__import__",
+    "runpy.run_module",
+    "runpy.run_path",
+    "importlib.util.spec_from_file_location",
+    "importlib.machinery.SourceFileLoader",
+}
+_REFLECTION = {
+    "sys.modules",
+    *(
+        prefix + name
+        for prefix in ("", "builtins.")
+        for name in ("globals", "locals", "vars", "dir")
+    ),
+}
 _PROCESS = {
     "subprocess.run",
     "subprocess.Popen",
@@ -114,7 +132,7 @@ def _imports(node: ast.Import | ast.ImportFrom, package: str) -> tuple[ImportBin
         return tuple(ImportBinding(alias.name, alias.asname or alias.name) for alias in node.names)
     base = absolute_import(node.module or "", node.level, package)
     if base is None:
-        return ()
+        return (ImportBinding("." * node.level + (node.module or ""), ""),)
     return (
         ImportBinding(base, ""),
         *(ImportBinding(f"{base}.{a.name}", a.asname or a.name, True) for a in node.names),
@@ -136,21 +154,13 @@ class SourceSyntax:
         bindings: Counter[str] = Counter()
         foreign = set(dir(builtins))
         rebound: set[str] = set()
-        typing_from: int | None = None
+        typing_guards: dict[str, str] = {}
         lazy_annotations = False
-        reflective_binding = False
         for node in ast.walk(tree):
             name = _bound_name(node)
             if name is not None:
                 bindings[name] += 1
                 rebound.add(name)
-            if isinstance(node, ast.Name) and node.id in {"exec", "eval", "globals"}:
-                reflective_binding = True
-            if isinstance(node, ast.Attribute) and (
-                node.attr in {"__dict__", "__globals__"}
-                or (node.attr == "TYPE_CHECKING" and isinstance(node.ctx, (ast.Store, ast.Del)))
-            ):
-                reflective_binding = True
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             for alias in node.names:
@@ -164,29 +174,25 @@ class SourceSyntax:
                     foreign.add(name)
                 else:
                     rebound.add(name)
-                if node in tree.body and isinstance(node, ast.ImportFrom) and not node.level:
-                    if (
-                        node.module == "typing"
-                        and alias.name == name == "TYPE_CHECKING"
-                        and sources.is_external("typing")
-                    ):
-                        typing_from = node.lineno
-                    lazy_annotations |= node.module == "__future__" and name == "annotations"
+                if node not in tree.body:
+                    continue
+                if module == "typing" and isinstance(node, ast.Import):
+                    typing_guards[f"{name}.TYPE_CHECKING"] = name
+                elif module == "typing" and alias.name == "TYPE_CHECKING":
+                    typing_guards[name] = name
+                lazy_annotations |= module == "__future__" and name == "annotations"
             for binding in _imports(node, package):
                 if binding.binding:
                     self.aliases.setdefault(binding.binding, set()).add(binding.name)
         foreign -= rebound
-        if bindings["*"] or reflective_binding:
+        if bindings["*"]:
             foreign.clear()
 
-        typing_module = sources.modules.get("typing")
-        if bindings["TYPE_CHECKING"] != 1 or (
-            typing_module is not None and vars(typing_module).get("TYPE_CHECKING") is not False
-        ):
-            typing_from = None
-        if not listed and not reflective_binding and not bindings["*"]:
-            _ImportGuards(typing_from, not script and not bindings["__name__"]).visit(tree)
+        if not listed:
+            skipped = {test for test, name in typing_guards.items() if bindings[name] == 1}
+            _ImportGuards(skipped, not script and not bindings["__name__"]).visit(tree)
 
+        self.docstring = _docstring(tree)
         self.statements: list[ast.stmt] = []
         self.optional: dict[int, Function] = {}
         for statement in tree.body:
@@ -200,17 +206,12 @@ class SourceSyntax:
 
 
 class _ImportGuards(ast.NodeTransformer):
-    def __init__(self, typing_from: int | None, skip_main: bool) -> None:
-        self.typing_from = typing_from
+    def __init__(self, skipped: Collection[str], skip_main: bool) -> None:
+        self.skipped = skipped
         self.skip_main = skip_main
 
     def visit_If(self, node: ast.If) -> ast.If:
-        skip_typing = (
-            self.typing_from is not None
-            and node.lineno > self.typing_from
-            and _dotted(node.test) == "TYPE_CHECKING"
-        )
-        if skip_typing or (self.skip_main and _main_guard(node.test)):
+        if _dotted(node.test) in self.skipped or (self.skip_main and _main_guard(node.test)):
             node.body = []
         self.generic_visit(node)
         return node
@@ -282,7 +283,7 @@ class StatementUses:
 
 def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
     nodes = list(ast.walk(statement))
-    docs = {_docstring(node) for node in nodes}
+    docs = {source.docstring, *(_docstring(node) for node in nodes)}
     dotted_bases = {node.value for node in nodes if isinstance(node, ast.Attribute)}
     direct_calls = {node.func for node in nodes if isinstance(node, ast.Call)}
     optional = _optional_imports(nodes)
@@ -310,23 +311,25 @@ def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
             if (
                 node not in direct_calls
                 and isinstance(node.ctx, ast.Load)
-                and any(
-                    target == "importlib.import_module" or _dynamic_reference(target)
-                    for target in targets
-                )
+                and targets & {"importlib.import_module", *_DYNAMIC}
             ):
                 uses.dynamic.append(CodeNotice(node.lineno, qualified))
                 uses.reflection = True
             uses.reflection |= bool(
-                name in {"__dict__", "__globals__", "f_globals"}
-                or targets & {"sys.modules", "globals", "locals", "vars", "dir"}
+                name in {"__dict__", "__globals__", "f_globals"} or targets & _REFLECTION
             )
         elif isinstance(node, ast.Constant) and node not in docs and isinstance(node.value, str):
             uses.words.update(_WORD.findall(node.value))
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             uses.words.update(node.names)
         elif isinstance(node, ast.Call):
-            _call_uses(node, uses, source.aliases, node not in dotted_bases)
+            _call_uses(
+                node,
+                uses,
+                source.aliases,
+                loose=node not in dotted_bases,
+                optional=node in optional,
+            )
     return uses
 
 
@@ -335,7 +338,8 @@ def _optional_imports(nodes: Sequence[ast.AST]) -> set[ast.AST]:
     return {
         child
         for node in nodes
-        if isinstance(node, ast.Try) and any(_handles_import_error(h) for h in node.handlers)
+        if isinstance(node, (ast.Try, ast.TryStar))
+        and any(_handles_import_error(h) for h in node.handlers)
         for statement in node.body
         for child in ast.walk(statement)
     }
@@ -358,15 +362,6 @@ def _aliases(name: str, aliases: dict[str, set[str]]) -> set[str]:
     return targets
 
 
-def _dynamic_reference(name: str) -> bool:
-    head, _, tail = name.rpartition(".")
-    return (
-        (not head or head == "builtins")
-        and tail in _DYNAMIC
-        or (head == "runpy" and tail in {"run_module", "run_path"})
-    )
-
-
 def _string_argument(
     args: Sequence[ast.expr], keywords: Sequence[ast.keyword], index: int, name: str
 ) -> str | None:
@@ -382,12 +377,13 @@ def _call_uses(
     node: ast.Call,
     uses: StatementUses,
     aliases: dict[str, set[str]],
+    *,
     loose: bool,
+    optional: bool,
 ) -> None:
     name = _dotted(node.func)
     targets = _aliases(name, aliases)
-    tail = node.func.attr if isinstance(node.func, ast.Attribute) else name
-    if tail == "import_module" or "importlib.import_module" in targets:
+    if "importlib.import_module" in targets:
         module = _string_argument(node.args, node.keywords, 0, "name")
         if module and module.startswith("."):
             package = _string_argument(node.args, node.keywords, 1, "package")
@@ -395,31 +391,17 @@ def _call_uses(
                 module.lstrip("."), len(module) - len(module.lstrip(".")), package or ""
             )
         if module:
-            uses.imports.append(ImportBinding(module, module if loose else ""))
+            uses.imports.append(ImportBinding(module, module if loose else "", optional=optional))
             if loose:
                 uses.loose.add(module)
         else:
-            uses.dynamic.append(CodeNotice(node.lineno, name or "import_module"))
+            uses.dynamic.append(CodeNotice(node.lineno, name))
             uses.reflection = True
-    if any(_dynamic_reference(target) for target in targets) or tail in _DYNAMIC:
-        uses.dynamic.append(CodeNotice(node.lineno, name or tail))
+    if targets & _DYNAMIC:
+        uses.dynamic.append(CodeNotice(node.lineno, name))
         uses.reflection = True
-    if tail in _REFLECTION or any(target.rsplit(".", 1)[-1] in _REFLECTION for target in targets):
-        uses.reflection = True
-    if tail == "getattr" or "builtins.getattr" in targets:
-        attr = _string_argument(node.args, node.keywords, 1, "name")
-        if attr is None:
-            uses.reflection = True
-        if (
-            node.args
-            and (_aliases(_dotted(node.args[0]), aliases) & {"importlib", "builtins", "runpy"})
-            and (attr is None or attr in _DYNAMIC or attr == "import_module")
-        ):
-            uses.dynamic.append(CodeNotice(node.lineno, name or "getattr"))
-    if "operator.attrgetter" in targets and any(
-        not isinstance(arg, ast.Constant) or not isinstance(arg.value, str) for arg in node.args
-    ):
-        uses.reflection = True
+    if targets & {"getattr", "builtins.getattr"}:
+        uses.reflection |= _string_argument(node.args, node.keywords, 1, "name") is None
     if targets & _PROCESS or any(
         target.startswith(("os.exec", "os.spawn", "os.posix_spawn")) for target in targets
     ):

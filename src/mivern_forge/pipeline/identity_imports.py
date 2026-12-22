@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -19,14 +20,24 @@ def module_file(module: ModuleType) -> Path | None:
 
 
 class ImportSources:
-    def __init__(self, step_dir: Path, inventory: SourceInventory) -> None:
+    def __init__(
+        self, home: Path | None, inventory: SourceInventory, script_dirs: Sequence[Path] = ()
+    ) -> None:
         self.inventory = inventory
-        self.search_path = list(dict.fromkeys([str(step_dir), *inventory.search_path]))
         self.modules = {
             name: module
             for name, module in sys.modules.copy().items()
             if isinstance(module, ModuleType)
         }
+        # Python does not search the folder of a module that it imported from a package.
+        packaged = home is None or any(
+            module_file(module) == home
+            for module in self.modules.values()
+            if vars(module).get("__package__")
+        )
+        first = [] if home is None or packaged else [str(home.parent)]
+        self.roots = [*first, *inventory.search_path]
+        self.search_path = list(dict.fromkeys([*self.roots, *map(str, script_dirs)]))
         self._specs: dict[str, importlib.machinery.ModuleSpec | None] = {}
         self._inferred: dict[Path, str] = {}
         self._shadowed: dict[str, bool] = {}
@@ -54,10 +65,13 @@ class ImportSources:
                 name
             ) or importlib.machinery.FrozenImporter.find_spec(name)
         if spec is None and search is not None:
-            spec = importlib.machinery.PathFinder.find_spec(name, search)
+            # Python finds a nested namespace package only after it loaded the parent. The search
+            # path names the parent already, so the last part of the name is enough.
+            spec = importlib.machinery.PathFinder.find_spec(name.rpartition(".")[2], search)
+            if spec is not None and spec.submodule_search_locations is not None:
+                spec.submodule_search_locations = list(spec.submodule_search_locations)
         if spec is None and not parent:
-            roots = [str(path) for path in self.inventory.editable_search_paths()]
-            spec = importlib.machinery.PathFinder.find_spec(name, roots)
+            spec = _editable_spec(name)
         self._specs[name] = spec
         return spec
 
@@ -128,9 +142,24 @@ class ImportSources:
         while (folder / "__init__.py").is_file():
             names.insert(0, folder.name)
             folder = folder.parent
+        # The folders between an import root and the first __init__.py form a namespace package.
+        roots = [root for root in map(Path, self.roots) if folder.is_relative_to(root.resolve())]
+        if roots:
+            nearest = max((root.resolve() for root in roots), key=lambda root: len(root.parts))
+            names = [*folder.relative_to(nearest).parts, *names]
         if path.name == "__init__.py":
             return ".".join(names)
         return ".".join(names[:-1])
+
+
+def _editable_spec(name: str) -> importlib.machinery.ModuleSpec | None:
+    # Setuptools finds some editable packages through a finder instead of a folder on sys.path.
+    for finder in sys.meta_path:
+        if getattr(finder, "__module__", "").startswith("__editable__"):
+            spec = finder.find_spec(name, None)
+            if spec is not None:
+                return spec
+    return None
 
 
 def absolute_import(name: str, level: int, package: str) -> str | None:

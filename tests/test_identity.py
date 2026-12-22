@@ -4,9 +4,11 @@ import json
 import platform
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from dataclasses import replace
+from importlib import import_module
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_file_location
 from pathlib import Path
 from types import CodeType, FunctionType
 from typing import cast
@@ -222,6 +224,40 @@ def project(
             id="module-escape",
         ),
         pytest.param(
+            "import inspect\nimport trace_pkg\ndef step(): return inspect.getmembers(trace_pkg.nested)\n",
+            {
+                "trace_pkg/__init__.py": "from . import nested\n",
+                "trace_pkg/nested.py": "def hidden(): return 1\n",
+            },
+            {"trace_pkg/nested.py": "def hidden(): return 2\n"},
+            id="module-escape-attribute",
+        ),
+        pytest.param(
+            "import inspect\nimport trace_pkg.nested\ndef step(): return inspect.getmembers(trace_pkg)\n",
+            {"trace_pkg/__init__.py": "def hidden(): return 1\n", "trace_pkg/nested.py": ""},
+            {"trace_pkg/__init__.py": "def hidden(): return 2\n"},
+            id="module-escape-parent",
+        ),
+        pytest.param(
+            "import inspect\nfrom trace_pkg import left as right\n"
+            "def step(): return inspect.getmembers(right)\n",
+            {
+                "trace_pkg/__init__.py": "import trace_h as left\n",
+                "trace_h.py": "def hidden(): return 1\n",
+            },
+            {"trace_h.py": "def hidden(): return 2\n"},
+            id="module-escape-renamed",
+        ),
+        pytest.param(
+            "def step():\n from trace_ns.inner.nested import helper\n return helper()\n",
+            {
+                "trace_ns/inner/nested.py": "from .base import helper\n",
+                "trace_ns/inner/base.py": "def helper(): return 1\n",
+            },
+            {"trace_ns/inner/base.py": "def helper(): return 2\n"},
+            id="namespace-package",
+        ),
+        pytest.param(
             "def step():\n from importlib import import_module as load\n return load('trace_h').helper()\n",
             {"trace_h.py": "def helper(): return 1\n"},
             {"trace_h.py": "def helper(): return 2\n"},
@@ -248,14 +284,14 @@ def test_identity_code_trace(
             first = trace_code(step(project, namespace=namespace), base_dir=project)
         finally:
             for name in tuple(sys.modules):
-                if name.startswith(("trace_h", "trace_pkg", "trace_target", "trace_registry")):
+                if name.startswith("trace_"):
                     sys.modules.pop(name)
     write(project, changed)
     try:
         second = trace_code(step(project, namespace=namespace), base_dir=project)
     finally:
         for name in tuple(sys.modules):
-            if name.startswith(("trace_h", "trace_pkg", "trace_target", "trace_registry")):
+            if name.startswith("trace_"):
                 sys.modules.pop(name)
     assert first.code_sha256 != second.code_sha256
     assert first.callable_index is not None
@@ -264,6 +300,7 @@ def test_identity_code_trace(
 
 def test_identity_code_trace_ignores_unused_functions_and_formatting(project: Path) -> None:
     source = (
+        '"""Mentions ignored."""\n'
         "from pathlib import Path\nfrom typing import TYPE_CHECKING\n"
         "if TYPE_CHECKING:\n import static_types\n"
         "else:\n from trace_else import X\n"
@@ -288,6 +325,120 @@ def test_identity_code_trace_ignores_unused_functions_and_formatting(project: Pa
         assert second.files[0].definitions == ("step",)
     finally:
         sys.modules.pop("trace_else", None)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def step(model): return model.eval(), model.exec('SELECT 1'), model.run_path()\n",
+        "import typing as t\nif t.TYPE_CHECKING:\n import trace_absent\ndef step(): pass\n",
+        "from typing import TYPE_CHECKING as TC\nif TC:\n import trace_absent\ndef step(): pass\n",
+        "import importlib\ntry:\n importlib.import_module('trace_absent')\n"
+        "except ImportError: pass\ndef step(): pass\n",
+        "try:\n import trace_absent\nexcept* ImportError: pass\ndef step(): pass\n",
+    ],
+    ids=["methods", "typing-module", "typing-alias", "import-module", "exception-group"],
+)
+def test_identity_code_trace_keeps_reuse(project: Path, source: str) -> None:
+    write(project, {"step.py": source})
+    trace = trace_code(step_without_imports(project), base_dir=project, execution="new-process")
+    assert trace.reusable, trace.no_reuse
+
+
+def test_identity_code_trace_package_module_named_like_the_library(project: Path) -> None:
+    write(
+        project,
+        {
+            "trace_pkg/__init__.py": "",
+            "trace_pkg/step.py": "def step():\n import antigravity\n",
+            "trace_pkg/antigravity.py": "",
+        },
+    )
+    try:
+        function = import_module("trace_pkg.step").step
+        trace = trace_code(function, base_dir=project, execution="new-process")
+    finally:
+        for name in ("trace_pkg", "trace_pkg.step"):
+            sys.modules.pop(name, None)
+    assert trace.reusable, trace.no_reuse
+    assert [file.path for file in trace.files] == ["trace_pkg/__init__.py", "trace_pkg/step.py"]
+
+
+def test_identity_code_trace_starts_at_the_wrapped_function(project: Path) -> None:
+    sibling = "def value(): return 1\n"
+    write(
+        project,
+        {
+            "tools/trace_decorator.py": "from functools import wraps\n"
+            "def decorate(f):\n @wraps(f)\n def wrapped(): return f()\n return wrapped\n",
+            "tools/trace_sibling.py": sibling,
+            "steps/trace_sibling.py": sibling,
+            "steps/step.py": "import sys\nsys.path.insert(0, 'tools')\n"
+            "from trace_decorator import decorate\n"
+            "@decorate\ndef step():\n from trace_sibling import value\n return value()\n",
+        },
+    )
+    program = """
+from pathlib import Path
+from step import step
+from mivern_forge.pipeline.identity_code import trace_code
+print([file.path for file in trace_code(step, base_dir=Path.cwd()).files])
+"""
+    program = f"import sys\nsys.path.insert(0, 'steps')\n{program}"
+    files = ["steps/step.py", "steps/trace_sibling.py", "tools/trace_decorator.py"]
+    assert child(project, program).strip() == str(files)
+
+
+def test_identity_code_trace_installed_parent_class(project: Path) -> None:
+    site = project / "site"
+    distribution(site, "trace_base", "1", record="trace_base.py,sha256=abc,3\n")
+    own = project / "own"
+    write(site, {"trace_base.py": "class Base:\n def run(self): return self.work()\n"})
+    write(
+        own,
+        {
+            "step.py": "from trace_base import Base\nclass Own(Base):\n def work(self):\n"
+            "  import trace_sibling\nstep = Own().run\n",
+            "trace_sibling.py": "",
+        },
+    )
+    inventory = SourceInventory(own, search_path=[str(site)])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(site))
+        try:
+            trace = trace_code(
+                step(own), base_dir=own, execution="new-process", inventory=inventory
+            )
+        finally:
+            sys.modules.pop("trace_base", None)
+    assert trace.reusable, trace.no_reuse
+    assert [file.path for file in trace.files] == ["step.py", "trace_sibling.py"]
+    assert trace.callable_index == 0
+
+
+def test_identity_code_trace_editable_finder(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(
+        project,
+        {
+            "step.py": "def step():\n import trace_editable\n",
+            "python/trace_editable/__init__.py": "N = 1\n",
+        },
+    )
+    package = project / "python/trace_editable/__init__.py"
+
+    class Finder:
+        @classmethod
+        def find_spec(cls, name: str, path: object, target: object = None) -> ModuleSpec | None:
+            return spec_from_file_location(name, package) if name == "trace_editable" else None
+
+    # Setuptools gives the module of its finder a name of this form.
+    Finder.__module__ = "__editable___trace_finder"
+    monkeypatch.setattr(sys, "meta_path", [*sys.meta_path, Finder])
+    trace = trace_code(step(project), base_dir=project, execution="new-process")
+    assert trace.reusable, trace.no_reuse
+    assert [file.path for file in trace.files] == ["python/trace_editable/__init__.py", "step.py"]
 
 
 def test_identity_code_trace_same_line_lambdas(project: Path) -> None:
@@ -349,6 +500,10 @@ def test_identity_code_digest_is_portable(project: Path) -> None:
         "import importlib\nload = importlib.import_module\ndef step(name): return load(name)\n",
         "from runpy import run_path as run\ndef step(path): return run(path)\n",
         "def step(code): return eval(code)\n",
+        "from importlib.util import spec_from_file_location as find\n"
+        "def step(path): return find('name', path)\n",
+        "import importlib.machinery\n"
+        "def step(path): return importlib.machinery.SourceFileLoader('name', path)\n",
     ],
 )
 def test_identity_dynamic_code(project: Path, body: str) -> None:
@@ -384,6 +539,34 @@ def test_identity_dynamic_code(project: Path, body: str) -> None:
     assert with_dependency().code_sha256 != changed.code_sha256
 
 
+def test_identity_dynamic_code_follows_listed_files(project: Path) -> None:
+    write(
+        project,
+        {
+            "step.py": "def step(): pass\n",
+            "scripts/train.py": "import trace_model\n",
+            "scripts/trace_model.py": "N = 1\n",
+            "trace_ns/inner/worker.py": "from . import base\n",
+            "trace_ns/inner/base.py": "N = 1\n",
+        },
+    )
+    function = step(project)
+
+    def files(path: str) -> list[str]:
+        trace = trace_code(
+            function, base_dir=project, code_dependencies=(Path(path),), execution="new-process"
+        )
+        assert trace.reusable, trace.no_reuse
+        return [file.path for file in trace.files]
+
+    assert files("scripts/train.py") == ["scripts/trace_model.py", "scripts/train.py", "step.py"]
+    assert files("trace_ns/inner/worker.py") == [
+        "step.py",
+        "trace_ns/inner/base.py",
+        "trace_ns/inner/worker.py",
+    ]
+
+
 def test_identity_missing_imports(project: Path) -> None:
     optional = "try:\n import trace_absent\nexcept ImportError: pass\n"
     write(
@@ -393,6 +576,7 @@ def test_identity_missing_imports(project: Path) -> None:
                 "winreg_or_not", "winreg" if sys.platform != "win32" else "pwd"
             ),
             "required.py": "import trace_absent\n",
+            "relative.py": "from . import trace_absent\n",
         },
     )
     function = step_without_imports(project)
@@ -412,6 +596,7 @@ def test_identity_missing_imports(project: Path) -> None:
         "required.py:1 imports 'trace_absent', which Forge cannot find. "
         "List its file in code_dependencies to enable reuse.",
     )
+    assert not trace(start="relative.py").reusable
     assert trace("required.py", start="required.py").reusable
     before = trace().code_sha256
     write(project, {"trace_absent.py": "N = 1\n"})
@@ -467,8 +652,6 @@ print(json.dumps([step(), trace.reusable, trace.no_reuse, fresh.reusable, fresh.
     value, reusable, reasons, fresh, key = json.loads(child(project, check))
     assert value == 1 and not reusable and fresh
     assert "trace_stale.py changed after Python started. Restart Python to enable reuse." in reasons
-    # Process start measurements may have one-second resolution.
-    time.sleep(1.1)
     restarted = """
 import json
 from pathlib import Path
@@ -497,7 +680,7 @@ from pathlib import Path
 from step import step
 
 Path('trace_stale.py').write_text('N = 2\\n')
-time.sleep(1.1)
+time.sleep(0.05)
 pid = os.fork()
 if pid:
     _, status = os.waitpid(pid, 0)
@@ -640,6 +823,59 @@ def test_identity_environment_in_a_repository_of_another_user(
     first = key()
     write(library, {"logic.py": "VALUE = 2\n"})
     assert key() != first
+
+
+def test_identity_environment_covers_unusual_installs(project: Path) -> None:
+    site, library = project / "site", project / "fork"
+    write(
+        library,
+        {
+            "docs/v1/page.md": "one\n",
+            "vendor/.keep": "",
+            ".gitignore": "scratch/\n",
+            "scratch/trace_h.py": "N = 1\n",
+            "logic.py": "",
+        },
+    )
+    (library / "docs/latest").symlink_to("v1", target_is_directory=True)
+    (library / "broken").symlink_to("absent")
+    write(library, {".conda/conda-meta/history": "", ".conda/lib/a.py": ""})
+    (library / ".conda/lib64").symlink_to("lib", target_is_directory=True)
+    editable: dict[str, object] = {"url": library.as_uri(), "dir_info": {"editable": True}}
+    distribution(site, "mivern_forge", "1", origin=editable)
+    # Conda records the build folder and leaves out the hashes.
+    built: dict[str, object] = {"url": "file:///croot/numpy", "dir_info": {}}
+    distribution(site, "numpy", "2", origin=built, record="numpy/__init__.py,,\n")
+
+    def inventory() -> SourceInventory:
+        return SourceInventory(library / "scratch", search_path=[str(site)])
+
+    def origins() -> dict[str, str | None]:
+        return {item.name: item.origin for item in inventory().environment().packages}
+
+    plain = origins()
+    assert plain["numpy"] is None and plain["mivern-forge"] is not None
+    write(library, {".conda/lib/a.py": "changed = 1\n"})
+    assert origins() == plain
+
+    # An empty submodule folder is one entry of the index without a repository of its own.
+    subprocess.run(["git", "init", "-q", str(library)], check=True, timeout=5)
+    commit = "160000," + "1" * 40 + ",vendor"
+    (library / "vendor/.keep").unlink()
+    subprocess.run(
+        ["git", "-C", str(library), "update-index", "--add", "--cacheinfo", commit],
+        check=True,
+        timeout=5,
+    )
+    tracked = origins()
+    assert tracked["mivern-forge"] is not None
+    (library / "docs/latest").unlink()
+    (library / "docs/latest").symlink_to("..", target_is_directory=True)
+    assert origins() != tracked
+
+    # Each file belongs to the package's digest or to the code of the step.
+    assert not inventory().is_user_source(library / "logic.py")
+    assert inventory().is_user_source(library / "scratch/trace_h.py")
 
 
 def test_identity_replay_safe(project: Path) -> None:
