@@ -28,6 +28,8 @@ is labelled Done. They define what later work on compute must build and test.
   covers and one test per guarantee.
 - [Compute contract](design/compute-contract.md) lists the fields and operations of a compute
   adapter, covers local compute, and maps each item to Modal and SkyPilot.
+- [State and receipt format](design/state-format.md) defines what Forge saves about runs, what a
+  worker writes when it finishes, and the calls that read saved runs.
 
 ## Internals
 
