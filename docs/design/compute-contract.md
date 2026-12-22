@@ -362,13 +362,14 @@ Planned by the issue #10 defaults and G10.
 Planned by the issue #10 defaults, which separate infrastructure and code failures. The other
 classes and the defaults are Proposed. Forge reads the outcome only after the order of checks
 finds no receipt that it can accept. Any automatic new attempt also needs a replay-safe step (G8).
-The first rule that applies gives the class.
+If a receipt has an unknown version, or fails check 6 under [Receipt](state-format.md#receipt)
+because a file is missing or has the wrong size, the step is `unknown` and gets no class. Otherwise
+the first rule that applies gives the class.
 
 - If Forge cancelled the job at its deadline, or the provider reports a timeout, it is `timed-out`.
 - If the user cancelled the job, or Forge cancelled it because the run failed, it is `cancelled`.
 - If a receipt fails one of checks 2 to 5 under [Receipt](state-format.md#receipt), it is
-  `receipt-invalid`. A receipt of an unknown version, or with a missing file, leaves the step
-  `unknown` instead.
+  `receipt-invalid`.
 - If there is an outcome record, the newest one gives the class.
 - A SkyPilot status that the status table ties to a class keeps that class.
 - If the provider no longer holds the call's result, the step is `unknown`.
