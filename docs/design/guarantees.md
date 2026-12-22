@@ -216,17 +216,22 @@ in order.
    it accepts the result. It skips a receipt whose result state already marks as corrupt.
 3. Forge checks whether the attempt has ended. While it has not, Forge waits.
 4. Once the attempt has ended, Forge reads the attempt directory again, a bounded number of times.
-   Only if no read finds a whole receipt may Forge use the outcome record, mark the attempt failed
-   or start another.
+   Only if no read finds a receipt that rule 2 accepts may Forge use the outcome record, mark the
+   attempt failed or start another.
 
 A job can finish between rules 2 and 3, and its last upload can become visible late, so rule 4
 reads again. An outcome record alone never ends an attempt.
 
-A missing or truncated receipt counts as final only when Forge knows that its view holds every
-upload that finished before the end. Each file location must say how Forge knows. The workspace
-needs no wait. On Modal it is `unverified`, and the first probe of phase 3a measures how long an
-upload takes to show up on the Forge machine. If the probe finds no bound, a Modal attempt that
-ends without a receipt stays `unknown`, and Forge starts no new attempt on its own.
+Each file location sets how long Forge keeps reading before a missing or truncated receipt counts
+as final. The workspace needs no wait. On Modal the first probe of phase 3a measures how long an
+upload takes to show up on the Forge machine, and the wait is set well above that. Without a
+measured wait, an attempt that ends without a receipt stays `unknown`. Phase 3b sets the wait for
+SkyPilot in the same way.
+
+A measurement is not a guarantee, so a receipt can still appear after the wait. The cost is
+limited. Forge starts a new attempt on its own only for a replay-safe step, so the worst case is
+one repeated run of a step that the user marked safe to repeat. Forge ignores the late receipt and
+still accepts one result.
 
 | Target | An attempt has ended when |
 | --- | --- |
@@ -237,7 +242,7 @@ ends without a receipt stays `unknown`, and Forge starts no new attempt on its o
 The step stays `unknown`, and Forge starts nothing, in these cases.
 
 - Forge cannot read the provider status or the attempt directory.
-- Forge cannot tell whether its view of the files is complete, as described above.
+- The file location has no measured wait yet, and the attempt ended without a receipt.
 - Forge cannot tell whether a local process belongs to the attempt.
 - The Volume's ID differs from the saved one. Forge saves the ID, not only the name.
 - A receipt is whole but a listed file is still missing after the bounded reads.
@@ -268,7 +273,7 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 | Mechanism | The order of checks above. |
 | Covers | A worker that saves its files and dies before the receipt. A provider that reports success for a job with no receipt. A Forge process that stops before it accepts the result. A receipt that appears between two of Forge's reads. |
 | Does not cover | Files that disappear after acceptance. |
-| Test | `test_g1_completion_requires_accepted_result`. Phase 3a, fake backend. Neither files without a receipt nor a provider success without a receipt may complete the step. Such a provider success must read as `unknown`. A receipt that appears between the first directory read and the status read, or only after the attempt has ended, must be accepted with no second submission. If the fake file location never confirms a complete view, the step must stay `unknown`, even after an error. When a second generation settles the call while the first one still uploads, Forge must wait for the first. A whole receipt with one file still missing must read as `unknown`, then complete when the file appears. A receipt from a replaced attempt must be ignored. A Modal dry run and a SkyPilot dry run repeat the provider cases. |
+| Test | `test_g1_completion_requires_accepted_result`. Phase 3a, fake backend. Neither files without a receipt nor a provider success without a receipt may complete the step. Such a provider success must read as `unknown`. A receipt that appears between the first directory read and the status read, or only after the attempt has ended, must be accepted with no second submission. If the fake file location has no wait set, the step must stay `unknown`, even after an error. A receipt that appears after the wait must be ignored, and the run must still hold one accepted result. When a second generation settles the call while the first one still uploads, Forge must wait for the first. A whole receipt with one file still missing must read as `unknown`, then complete when the file appears. A receipt from a replaced attempt must be ignored. A Modal dry run and a SkyPilot dry run repeat the provider cases. |
 
 ### G2. One accepted result per run and result key
 
@@ -389,8 +394,8 @@ Planned by the restart rule. The command form is Proposed.
 - Forge refuses while the old attempt runs. It also refuses when it cannot read the provider or
   the files, or when the Volume's ID has changed.
 - Forge asks the user to confirm in the cases that it cannot settle. They are an unresolved step
-  (G7), a receipt with a missing file, a provider success without a receipt, and an ended attempt
-  whose files or cause Forge cannot confirm. It prints the app or job name first.
+  (G7), a receipt with a missing file, a provider success without a receipt, and any other
+  attempt that ended but reads as `unknown`. It prints the app or job name first.
 - Forge also refuses while it cannot tell whether local processes belong to the old attempt. It
   prints their IDs and keeps their GPUs reserved until they are gone.
 - One approval creates one attempt row with a new execution key, in one transaction. If Forge dies
@@ -402,11 +407,11 @@ Planned by the restart rule. The command form is Proposed.
 
 | Part | Content |
 | --- | --- |
-| Promise | Forge treats a restart that the provider starts on its own as a replay of the same attempt. Step code that is not replay-safe runs only in the generation that won the start marker. A restart after the receipt ends with success. |
+| Promise | Forge treats a restart that the provider starts on its own as a replay of the same attempt. Step code that is not replay-safe runs only in the generation that won the start marker. A restart that sees the receipt of an earlier generation ends with success. |
 | Decision | Q4, and the scope of issue #9 on provider retries. |
 | Mechanism | The wrapper follows the steps below on every start. |
 | Covers | Modal preemption. A container crash that Modal reschedules. A new container that starts while the old one still runs. SkyPilot managed-job recovery, once phase 3b sets a file location and a marker. |
-| Does not cover | A crash between the marker and the first line of step code. Forge then refuses a restart that would have been safe. |
+| Does not cover | A crash between the marker and the first line of step code. Forge then refuses a restart that would have been safe. A restart that cannot see an earlier receipt yet. A replay-safe step then runs again, and Forge accepts one result. |
 | Test | `test_g9_provider_restart_follows_replay_rule`. Phase 3a, fake backend. A restart of a replay-safe step must finish and give one accepted result. A restart of any other step must report `replay-refused` and run no step code. A restart after the receipt must exit with success. A late first start must run no step code, and neither may a restart that overlaps or follows it. Two overlapping starts of a step that is not replay-safe must run step code once. If the first one then leaves a receipt, Forge must accept it although the second one refused. A Modal dry run repeats these, and the live tests are below. Phase 3b, SkyPilot dry run, repeats them for its marker. |
 
 On every start, the wrapper does the following.
@@ -466,7 +471,7 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
 | --- | --- |
 | Promise | When Forge stops, running remote jobs continue. A job that finishes meanwhile leaves its files and its receipt in its file location. Nothing dispatches the next step until Forge runs again. The next Forge process on that machine accepts the results and dispatches the steps that became ready. |
 | Decision | Q4, the scope of issue #9, Q6 as revised and default 9 (no Forge server). |
-| Mechanism | The worker needs nothing from the Forge machine after submit. Ctrl-C stops Forge and its local steps, leaves remote jobs running and prints how to resume. A remote job stops early only on a user cancel, on a failure of the run or at its deadline. On SkyPilot, the jobs controller must survive the laptop, and the compute contract states which modes qualify. |
+| Mechanism | The worker needs nothing from the Forge machine after submit. Ctrl-C stops Forge and its local steps, leaves remote jobs running and prints how to resume. Forge cancels a remote job only on a user cancel, on a failure of the run or at its deadline. The wrapper still ends step work at the stop time (G11). On SkyPilot, the jobs controller must survive the laptop, and the compute contract states which modes qualify. |
 | Covers | A closed or suspended laptop, a killed Forge process and a lost network on the Forge machine. |
 | Does not cover | Progress while Forge is not running. Return on a different machine, unless the user moved the workspace there. |
 | Test | `test_g10_client_loss_stalls_and_recovers`. Phase 3a, fake backend. The test kills Forge while step A runs. Step A must leave a whole receipt, and step B must not start. The next process must accept A's result, start B once and finish the run. A second case suspends the process past A's deadline and resumes it, and expects the same. A third case sends Ctrl-C and expects A to finish. Phase 3a repeats the first case as an opt-in live acceptance test on Modal, and phase 3b on SkyPilot. |
@@ -480,7 +485,7 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
 | Mechanism | `start_by` is submit time plus `max_queue_time`. `deadline` is `start_by` plus `max_duration`. The stop time is the earlier of `deadline` and first start plus `max_duration`, minus a finish margin. The first start time comes from the start marker. At the stop time the wrapper kills the trainer's process group, writes a `timed-out` outcome and leaves no receipt. A second limit from the provider or the shell stops a hung wrapper. The compute contract says how late that can be. A local step has a limit only if it sets `max_duration`, which then counts from the start of its process. |
 | Covers | A closed laptop, which can no longer cancel. A trainer stuck in a native call. A restart after `start_by`, which may use the time that is left. |
 | Does not cover | Wall time spent waiting for capacity. Charges outside step work. A stop on time when the wrapper hangs. |
-| Test | `test_g11_attempt_limits`. Phase 3a, fake backend. A trainer that ignores signals must be killed at the stop time and must leave `timed-out`. A step that starts at once must stop after `max_duration`, not after the queue limit plus `max_duration`. A first start after `start_by` must run no step code, in any generation. A restart after `start_by` must run and stop at the shared limit. A restart after the stop time must run no step code. A hung wrapper must be ended by the second limit, or by Forge's cancel at the deadline, and neither may lead to an automatic new attempt. The same holds for a user cancel. Phase 3a, local adapter, repeats the first case with `max_duration` set. Phase 3a and phase 3b dry runs check the limits that Forge sends to the provider. |
+| Test | `test_g11_attempt_limits`. Phase 3a, fake backend. A trainer that ignores signals must be killed at the stop time and must leave `timed-out`. A step that starts at once must stop after `max_duration`, not after the queue limit plus `max_duration`. A first start after `start_by` must run no step code, in any generation. A restart after `start_by` must run and stop at the shared limit. A restart after the stop time must run no step code. A hung wrapper must be ended by the second limit, or by Forge's cancel at the deadline, and neither may lead to an automatic new attempt. The same holds for a user cancel, and for a cancel after an earlier generation left an `infrastructure-failure` outcome. Phase 3a, local adapter, repeats the first case with `max_duration` set. Phase 3a and phase 3b dry runs check the limits that Forge sends to the provider. |
 
 ### G12. A checkpoint counts only with a verified completion manifest
 
