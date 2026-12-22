@@ -7,11 +7,13 @@ import importlib
 import math
 import subprocess
 import sys
+import warnings
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import pytest
@@ -99,18 +101,18 @@ class _Mounted:
     object_id = "vo-owned"
 
     def __init__(self, stub: _Stub) -> None:
-        self.client = SimpleNamespace(stub=stub)
+        self.client = SimpleNamespace(_stub=stub)
         self.lock: asyncio.Lock | None = None
 
     async def _get_lock(self) -> asyncio.Lock:
         if self.lock is None:
             self.lock = asyncio.Lock()
-            self.client.stub.lock = self.lock
+            self.client._stub.lock = self.lock
         return self.lock
 
 
 def _client(stub: _Stub) -> object:
-    return SimpleNamespace(stub=stub)
+    return SimpleNamespace(_stub=stub)
 
 
 def test_raw_reload_supplies_server_metadata_through_the_actual_sdk_wrapper(
@@ -124,6 +126,7 @@ def test_raw_reload_supplies_server_metadata_through_the_actual_sdk_wrapper(
     from grpclib.exceptions import GRPCError
     from modal._grpc_client import UnaryUnaryWrapper
     from modal.client import _Client
+    from modal.exception import InternalAPIWarning
 
     received: list[dict[str, str]] = []
 
@@ -160,10 +163,11 @@ def test_raw_reload_supplies_server_metadata_through_the_actual_sdk_wrapper(
         monkeypatch.setattr(client, "_call_unary", require_metadata)
         method = UnaryUnaryMethod(channel, "/VolumeReload", api.VolumeReloadRequest, Empty)
         wrapped = UnaryUnaryWrapper(method, client, "http://unused")
-        stub_client = SimpleNamespace(stub=SimpleNamespace(VolumeReload=wrapped))
+        monkeypatch.setattr(client, "_control_plane_stub", SimpleNamespace(VolumeReload=wrapped))
         try:
-            await boundary._reload_volume(stub_client, "vo-owned", timeout=1.25)
-            await boundary._reload_volume(stub_client, "vo-owned", timeout=1.25)
+            with warnings.catch_warnings(action="error", category=InternalAPIWarning):
+                await boundary._reload_volume(client, "vo-owned", timeout=1.25)
+                await boundary._reload_volume(client, "vo-owned", timeout=1.25)
         finally:
             channel.close()
 
@@ -245,45 +249,65 @@ def test_real_sdk_compose_never_hydrates_or_runs(
 
 
 def test_real_sdk_dockerfile_and_context_factories_offline(
-    tmp_path: object,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pytest.importorskip("modal")
-    from pathlib import Path
-
+    from modal import _image
     from modal._image import DockerfileSpec, _Image
+    from modal._load_context import LoadContext
+    from modal._resolver import Resolver
+    from modal.client import _Client
+    from modal.mount import _Mount
+    from modal_proto import api_pb2
 
-    assert isinstance(tmp_path, Path)
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text("FROM python:3.11-slim\nCOPY included.txt /app/included.txt\n")
     (tmp_path / "included.txt").write_text("bounded fixture")
     (tmp_path / "excluded.txt").write_text("excluded fixture")
     base = _Image.debian_slim(python_version="3.11")
+    client = _Client("http://unused", api_pb2.CLIENT_TYPE_CLIENT, None)
+    version = "2026.10"
     specs: list[DockerfileSpec] = []
     contexts: list[object] = []
 
     def capture(**kwargs: object) -> _Image:
         factory = kwargs["dockerfile_function"]
         assert callable(factory)
-        spec = factory("2025.06")
+        spec = factory(version)
         assert isinstance(spec, DockerfileSpec)
         specs.append(spec)
         context = kwargs.get("context_mount_function")
         if context is not None:
             assert callable(context)
-            mount = context()
+            mount = context(version)
             if mount is not None:
                 contexts.append(mount)
         return base
 
+    async def builder_version(context: LoadContext) -> str:
+        return version
+
+    async def resolve_locally(image: _Image, context: LoadContext) -> None:
+        assert image is base
+        image._hydrate("im-offline", client, None)
+
+    async def load_recipe(image: _Image) -> None:
+        load = image._load
+        assert load is not None
+        # Recipe construction needs only the resolver's final image load.
+        resolver = cast(Resolver, SimpleNamespace(load=resolve_locally))
+        await load(image, resolver, LoadContext.empty(), None)
+
     monkeypatch.setattr(_Image, "_from_args", staticmethod(capture))
-    _Image.from_dockerfile(dockerfile, context_dir=tmp_path, ignore=[])
-    assert specs[0].commands == [
-        "FROM python:3.11-slim",
-        "COPY included.txt /app/included.txt",
-        "",
+    monkeypatch.setattr(_image, "_resolve_image_builder_version", builder_version)
+    image = _Image.from_dockerfile(dockerfile, context_dir=tmp_path, ignore=[])
+    assert specs == []
+    asyncio.run(load_recipe(image))
+    assert [spec.commands for spec in specs] == [
+        ["FROM python:3.11-slim"],
+        ["FROM base", "COPY included.txt /app/included.txt", ""],
     ]
-    from modal.mount import _Mount
 
     assert len(contexts) == 1
     mount = contexts[0]
@@ -716,7 +740,7 @@ def test_startup_failure_records_only_known_app_and_preserves_primary(
                 raise primary
                 yield
             finally:
-                # Like SDK 1.5.5, failed setup retains its public app_id.
+                # Modal retains its public app_id after failed setup.
                 events.append("setup_exit")
 
     class Worker:

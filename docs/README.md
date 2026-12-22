@@ -94,6 +94,7 @@ current installation instructions. JSON receipts retain their historical bytes.
   and [live Modal validation](validation/forge-composed-minilm-modal-validation.md).
 - [Interruption/recovery protocol](validation/forge-modal-recovery-validation.md) and
   [completed live exercise](validation/forge-modal-recovery-live-validation.md).
+- [Modal Volume and restart probe](validation/forge-modal-volume-probe.md).
 
 Tiny authored data and bounded live tests do not establish production capacity or
 scientific model quality. The examples declare their own resource, storage and

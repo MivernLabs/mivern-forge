@@ -19,7 +19,7 @@ CPU integration, without establishing production capacity or permission to spend
 [public pipeline execution](forge-pipelines.md#modal-and-the-public-pipeline-interface).
 
 The base Forge installation still needs only Pydantic and PyYAML. The optional
-`mivern-forge[modal]` extra pins Modal 1.5.5 because the transport uses that SDK's
+`mivern-forge[modal]` extra pins Modal 1.7.0 because the transport uses that SDK's
 private shared-loop and raw RPC interfaces. Importing the provider, contracts or
 mounted worker does not import Modal. Initial framework package separation is
 complete; broader live provider validation is a separate scope. Existing Embed

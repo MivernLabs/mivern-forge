@@ -65,8 +65,8 @@ def run_profiled_pipeline(envelope_json: str) -> str:
         admit_network=admit_mounted,
     )
     mount = Path(profile.volume.mount_path)
-    # SDK 1.5.5 exposes a named mount as an alias to this exact Volume's
-    # physical root. The worker checks the mapping again after every reload.
+    # A symlinked mount must lead to this Volume's physical root.
+    # The worker checks the mapping again after every reload.
     namespace = MountedNamespace(
         str(mount),
         canonical_root=modal_volume_root(profile.volume.id) if mount.is_symlink() else None,

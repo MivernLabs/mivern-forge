@@ -176,10 +176,12 @@ def test_actual_sdk_composes_private_registry_without_secret_hydration(
     profile, _ = profile_document(tmp_path)
     image = modal_application._image(_with_secret(profile, "registry-secret"))
     assert isinstance(image, modal.Image)
-    assert not image.is_hydrated
+    with pytest.raises(AttributeError, match="unhydrated"):
+        _ = image.object_id
     assert len(captured) == 1
     secret = captured[0].secret
     assert isinstance(secret, _Secret)
-    assert not secret.is_hydrated
+    with pytest.raises(AttributeError, match="unhydrated"):
+        _ = secret.object_id
     assert secret._name == "registry-secret"
     assert secret._load_context_overrides.environment_name == profile.volume.environment

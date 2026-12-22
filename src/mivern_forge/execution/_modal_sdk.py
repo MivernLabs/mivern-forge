@@ -2,7 +2,7 @@
 
 The private RPC routines accept injected clients for offline contract checks.
 Their deadlines are cooperative and do not establish a hard wall-clock bound.
-Admission gates Forge's explicit calls. SDK 1.5.5 can independently commit mounted
+Admission gates Forge's explicit calls. Modal can independently commit mounted
 writes during container teardown, including after an explicit commit failed.
 """
 
@@ -273,7 +273,7 @@ class _SdkBoundary:
         except BaseException as primary:
             if startup_entered and not app_callback_attempted and volume_id is not None:
                 try:
-                    # SDK 1.5.5 retains its public app_id after failed setup.
+                    # Modal retains its public app_id after failed setup.
                     # Record this exact ownership evidence, without retrying setup.
                     app_id = app.app_id
                     if app_id is not None:
@@ -322,7 +322,7 @@ class _SdkBoundary:
     @staticmethod
     async def rpc(client: object, method: str, request: object, *, timeout: float) -> object:
         _positive_timeout(timeout)
-        stub = getattr(client, "stub", None)
+        stub = getattr(client, "_stub", None)
         call = getattr(stub, method, None)
         if not callable(call):
             raise TypeError(f"Modal client lacks {method}")
@@ -537,7 +537,7 @@ class ModalMountedVolumeIO:
     that declared ID before SDK access; hydration shares the operation deadline,
     and the resolved ID must match before any commit/reload request. Without an
     expected ID, the supplied handle must already expose its hydrated identity.
-    SDK 1.5.5's normal mounts enable teardown commits with no public opt-out. An
+    Normal writable Modal mounts enable teardown commits. An
     application uncertainty latch cannot stop those implicit commits; unpublished
     bytes must never become completion evidence solely because they are visible.
     """

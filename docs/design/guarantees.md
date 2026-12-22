@@ -161,7 +161,7 @@ Forge never downloads a remote result to accept it.
 2. Forge reads only the receipt and lists the attempt directory. It checks that the receipt is
    whole, that it names a current attempt, that it covers every declared output, and that every
    listed file exists with the listed size. Modal's `FileEntry` carries a size (`modal/types.py`,
-   lines 157 to 164, in the 1.5.5 package).
+   lines 448 to 455 in the 1.7.0 package).
 3. The consumer hashes each input before the step opens it, where the consumer runs. On a remote
    worker, GPU time is billed while it does. The wrapper hashes the inputs again after the step,
    as the local runner does today
@@ -225,10 +225,11 @@ A job can finish between rules 2 and 3, and its last upload can become visible l
 reads again. An outcome record alone never ends an attempt.
 
 Each file location sets how long Forge keeps reading before a missing or truncated receipt counts
-as final. The workspace needs no wait. On Modal the first probe of phase 3a measures how long an
-upload takes to show up on the Forge machine, and the wait is set well above that. Without a
-measured wait, an attempt that ends without a receipt stays `unknown`. Phase 3b sets the wait for
-SkyPilot in the same way.
+as final. The workspace needs no wait. On Modal it is 30 seconds. A
+[probe](../validation/forge-modal-volume-probe.md) saw 10 of 10 receipts on the Forge machine at
+most 1.1 seconds after the upload returned, and the wait is set well above that. Without a measured
+wait, an attempt that ends without a receipt stays `unknown`. Phase 3b sets the wait for SkyPilot in
+the same way.
 
 A measurement is not a guarantee, so a receipt can still appear after the wait. The cost is
 limited. Forge starts a new attempt on its own only for a replay-safe step, so the worst case is
@@ -237,7 +238,7 @@ still accepts one result.
 
 | Target | An attempt has ended when |
 | --- | --- |
-| Modal | The function call has settled and the app is stopped with zero tasks. A second container can settle the call while the first one still uploads, so Forge first waits for zero tasks. It then stops the app itself and checks again, as today ([modal.py, lines 426 to 429](../../src/mivern_forge/execution/modal.py#L426-L429), [_modal_contracts.py, lines 270 to 272](../../src/mivern_forge/execution/_modal_contracts.py#L270-L272)). Whether a detached app stops on its own is `unverified`. |
+| Modal | The function call has settled and the app is stopped with zero tasks. A second container can settle the call while the first one still uploads, so Forge first waits for zero tasks. It then stops the app itself and checks again, as today ([modal.py, lines 426 to 429](../../src/mivern_forge/execution/modal.py#L426-L429), [_modal_contracts.py, lines 270 to 272](../../src/mivern_forge/execution/_modal_contracts.py#L270-L272)). In the [probe](../validation/forge-modal-volume-probe.md), a detached app stopped on its own within seconds after its calls. |
 | SkyPilot | The job has a final status. |
 | Local compute | No process of the attempt's process group is alive. "Local compute" in the compute contract says how Forge recognizes them. |
 
@@ -440,24 +441,24 @@ On every start, the wrapper does the following.
    new generation, within the time that is left (G11). The step resumes from a checkpoint (G12).
 
 On Modal the marker is an entry in a named `modal.Dict`, keyed by the execution key. The wrapper
-adds it with `put(key, value, skip_if_exists=True)`, which "Returns True if the key-value pair
-was added and False if it wasn't because the key already existed"
-([Modal Dict reference](https://modal.com/docs/reference/modal.Dict)). Modal documents this use.
-When many containers try the same operation, "you can guarantee "exactly once" semantics using
-`skip_if_exists`" ([Modal blog](https://modal.com/blog/cache-dict-launch)). Forge has not
-exercised it yet. Dicts created before 2025-05-20 keep entries in memory only (`modal/dict.py`,
-lines 265 to 270, in the 1.5.5 package), so Forge creates its own Dict. An entry expires after 7
-days without use (same lines), so `check` keeps each attempt shorter than that. A backend without
-an equal claim gets no step that is not replay-safe, because `check` rejects it.
+adds it with `put(key, value, skip_if_exists=True)`, which "Returns True if the key-value pair was
+added and False if it wasn't because the key already existed" ([Modal Dict
+reference](https://modal.com/docs/reference/modal.Dict)). Modal documents this use. When many
+containers try the same operation, "you can guarantee "exactly once" semantics using
+`skip_if_exists`" ([Modal blog](https://modal.com/blog/cache-dict-launch)). In the
+[probe](../validation/forge-modal-volume-probe.md), the second of two such calls returned `False`
+and the first value stayed. Dicts created before 2025-05-20 keep entries in memory only
+(`modal/dict.py`, lines 265 to 270 in the 1.7.0 package), so Forge creates its own Dict. An entry
+expires after 7 days without use (same lines), so `check` keeps each attempt shorter than that. A
+backend without an equal claim gets no step that is not replay-safe, because `check` rejects it.
 
 The live tests have to cause a restart.
 
-- On Modal, a probe kills the container process on its first start and records whether Modal
-  reran it. Modal retries container crashes in ephemeral apps
-  ([Modal retries](https://modal.com/docs/guide/retries)), which Forge uses
+- On Modal, a [probe](../validation/forge-modal-volume-probe.md) killed the container process on
+  its first start. Modal ran the input again with the same function call ID, although `retries`
+  was 0, so the acceptance test can cause a restart in this way. Modal retries container crashes
+  in ephemeral apps ([Modal retries](https://modal.com/docs/guide/retries)), which Forge uses
   ([_modal_sdk.py, lines 264 to 266](../../src/mivern_forge/execution/_modal_sdk.py#L264-L266)).
-  Whether it does so with `retries=0` is `unverified`. The acceptance test runs only once the
-  probe has shown a rerun.
 - On SkyPilot, `recover_on_exit_codes` triggers recovery for the listed codes
   ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). Only
   this live test sets it, for a replay-safe step.
@@ -526,7 +527,7 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
 | Mechanism | The step sees the Volume through a read-only mount and writes to local disk. Only the wrapper uploads, only into its attempt directory, and an upload never overwrites a file. The compute contract gives the calls under "Worker access". |
 | Covers | Step code that writes to the wrong path or deletes an input. |
 | Does not cover | A local step. It runs as the user on the Forge machine, as local steps do today, so it can reach everything that user can. Forge still checks its input digests before and after the step. Reads of undeclared files on the same Volume, which issue #10 accepts. Hostile step code. A Modal function can reach the other resources of its Modal workspace. A step that writes a wrong result in its own output is not caught. |
-| Test | `test_g13_worker_access_confined`. Phase 3a, fake backend. A write to an input and a write elsewhere on the file location must fail. A second upload to one path must fail. A Modal dry run checks the read-only mount, and that the job request holds no hub token and no workspace path. An opt-in live probe, the first of phase 3a, uploads from inside a container, which is `unverified`, and measures when the Forge machine and a second container see the files. If the upload fails, the rule in issue #10 cannot hold on Modal, and the owner decides again. Phase 3b adds a live probe that lists the credential files on a SkyPilot node. |
+| Test | `test_g13_worker_access_confined`. Phase 3a, fake backend. A write to an input and a write elsewhere on the file location must fail. A second upload to one path must fail. A Modal dry run checks the read-only mount, and that the job request holds no hub token and no workspace path. A live [probe](../validation/forge-modal-volume-probe.md) uploaded from inside a container, measured when the Forge machine and a second container saw the files, and got an error for a write to the mount and for a second upload to one path. Phase 3b adds a live probe that lists the credential files on a SkyPilot node. |
 
 ### G14. No half-written record is ever trusted
 
