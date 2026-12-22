@@ -1,0 +1,144 @@
+{
+  "date": "2026-12-22",
+  "modal_sdk": "1.7.0",
+  "volume_version": 2,
+  "container": {
+    "cpu": [
+      0.25,
+      1.0
+    ],
+    "memory_mib": [
+      512,
+      1024
+    ],
+    "gpu": null,
+    "timeout_seconds": 180,
+    "retries": 0,
+    "max_containers": 1,
+    "single_use_containers": true
+  },
+  "write_to_read_only_mount": "OSError(30, 'Read-only file system')",
+  "upload_to_existing_path": "InvalidError('path \"/a/0/receipt.json\" already exists')",
+  "dict_put_skip_if_exists": [
+    true,
+    false
+  ],
+  "container_sees_the_call_id_of_spawn": true,
+  "uploads": [
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 2.886,
+      "forge_machine_delay_seconds": 1.069,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.131
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.488,
+      "forge_machine_delay_seconds": 0.641,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.043
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.52,
+      "forge_machine_delay_seconds": 0.784,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.141
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.653,
+      "forge_machine_delay_seconds": 0.633,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": -0.041
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.564,
+      "forge_machine_delay_seconds": 0.416,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.123
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.44,
+      "forge_machine_delay_seconds": 0.493,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.155
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.482,
+      "forge_machine_delay_seconds": 0.625,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.004
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.394,
+      "forge_machine_delay_seconds": 0.859,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.104
+    },
+    {
+      "payload_bytes": 2000,
+      "upload_seconds": 1.316,
+      "forge_machine_delay_seconds": 0.859,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": -0.003
+    },
+    {
+      "payload_bytes": 67108864,
+      "upload_seconds": 3.908,
+      "forge_machine_delay_seconds": 0.851,
+      "receipt_whole": true,
+      "payload_listed": true,
+      "second_container_delay_seconds": 0.01
+    }
+  ],
+  "app_every_5_seconds_after_the_calls": [
+    {
+      "state": "detached",
+      "containers": 1
+    },
+    {
+      "state": "stopped",
+      "containers": 0
+    },
+    {
+      "state": "stopped",
+      "containers": 0
+    },
+    {
+      "state": "stopped",
+      "containers": 0
+    },
+    {
+      "state": "stopped",
+      "containers": 0
+    },
+    {
+      "state": "stopped",
+      "containers": 0
+    }
+  ],
+  "killed_container": {
+    "result": {
+      "rerun_with_same_call_id": true
+    },
+    "after": {
+      "state": "detached",
+      "containers": 0
+    }
+  }
+}
