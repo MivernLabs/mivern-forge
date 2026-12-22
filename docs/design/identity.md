@@ -66,7 +66,8 @@ shows what version 2 puts in each part.
 - `callable` gets `index` instead. It tells apart two functions with the same qualified name in one
   file, such as two lambdas or a function that is defined twice. Forge numbers them from 0 in the
   order of the file and finds the right one by the line and column that Python keeps for the code.
-  If it cannot find exactly one, the step takes and offers no saved result.
+  If it cannot find exactly one, the step takes and offers no saved result. Two lambdas with the same
+  text on one line can share a number, because some Python versions compile them into one.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form, and it hands over the user's files as starting files, not as
   listed ones ([lowering.py, lines 41 to 48](../../src/mivern_forge/pipeline/lowering.py#L41-L48)).
