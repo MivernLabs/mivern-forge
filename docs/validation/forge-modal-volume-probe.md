@@ -1,8 +1,9 @@
 # Modal Volume and restart probe
 
-Completed 2026-12-22 with Modal SDK 1.7.0. Three small CPU containers ran once each, plus one restart.
-The run used a new version 2 Volume and a new Dict. The probe deleted both and stopped both apps. The
-[machine-readable result](forge-modal-volume-probe-result.json) holds every measured value.
+Completed 2026-12-22 with Modal SDK 1.7.0. Three small CPU containers ran once each, plus one
+restart. The run used a new version 2 Volume and a new Dict. The probe deleted both and stopped
+both apps. The [machine-readable result](forge-modal-volume-probe-result.json) holds every
+measured value.
 
 The [compute contract](../design/compute-contract.md) depends on the answers.
 
@@ -20,20 +21,20 @@ The [compute contract](../design/compute-contract.md) depends on the answers.
 
 ## Method
 
-One container uploaded ten pairs of files, one second apart. Each pair was a payload and then a small
-receipt in an upload of its own. Nine payloads had 2,000 bytes and the last one had 64 MiB. Meanwhile
-the local process listed the folder every 0.2 seconds, and a second container reloaded the Volume
-every 0.1 seconds. Every receipt that either one saw was there with its payload, and every receipt
-that the local process read was whole.
+One container uploaded ten pairs of files, one second apart. Each pair was a payload and then a
+small receipt in an upload of its own. Nine payloads had 2,000 bytes and the last one had 64 MiB.
+Meanwhile the local process listed the folder every 0.2 seconds, and a second container reloaded
+the Volume every 0.1 seconds. Every receipt that either one saw was there with its payload, and
+every receipt that the local process read was whole.
 
-Another app had one function that killed its own process on the first start, which it recognized by an
-entry in the Dict.
+Another app had one function that killed its own process on the first start, which it recognized
+by an entry in the Dict.
 
 ## Limits
 
 - The delays compare the clocks of two machines. One delay in the second container was slightly
   negative.
 - The probe ran once, in one region that Modal chose, with one uploading container.
-- It used no GPU and caused no preemption. A killed process is not proof of what Modal does after a
-  preemption.
+- It used no GPU and caused no preemption. A killed process is not proof of what Modal does after
+  a preemption.
 - The cost was not read from the bill.

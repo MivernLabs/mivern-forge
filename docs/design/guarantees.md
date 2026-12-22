@@ -441,23 +441,23 @@ On every start, the wrapper does the following.
    new generation, within the time that is left (G11). The step resumes from a checkpoint (G12).
 
 On Modal the marker is an entry in a named `modal.Dict`, keyed by the execution key. The wrapper
-adds it with `put(key, value, skip_if_exists=True)`, which "Returns True if the key-value pair
-was added and False if it wasn't because the key already existed"
-([Modal Dict reference](https://modal.com/docs/reference/modal.Dict)). Modal documents this use.
-When many containers try the same operation, "you can guarantee "exactly once" semantics using
+adds it with `put(key, value, skip_if_exists=True)`, which "Returns True if the key-value pair was
+added and False if it wasn't because the key already existed" ([Modal Dict
+reference](https://modal.com/docs/reference/modal.Dict)). Modal documents this use. When many
+containers try the same operation, "you can guarantee "exactly once" semantics using
 `skip_if_exists`" ([Modal blog](https://modal.com/blog/cache-dict-launch)). In the
-[probe](../validation/forge-modal-volume-probe.md), the second of two such calls returned `False` and
-the first value stayed. Dicts created before 2025-05-20 keep entries in memory only (`modal/dict.py`,
-lines 265 to 270 in the 1.7.0 package), so Forge creates its own Dict. An entry expires after 7
-days without use (same lines), so `check` keeps each attempt shorter than that. A backend without
-an equal claim gets no step that is not replay-safe, because `check` rejects it.
+[probe](../validation/forge-modal-volume-probe.md), the second of two such calls returned `False`
+and the first value stayed. Dicts created before 2025-05-20 keep entries in memory only
+(`modal/dict.py`, lines 265 to 270 in the 1.7.0 package), so Forge creates its own Dict. An entry
+expires after 7 days without use (same lines), so `check` keeps each attempt shorter than that. A
+backend without an equal claim gets no step that is not replay-safe, because `check` rejects it.
 
 The live tests have to cause a restart.
 
-- On Modal, a [probe](../validation/forge-modal-volume-probe.md) killed the container process on its
-  first start. Modal ran the input again with the same function call ID, although `retries` was 0, so
-  the acceptance test can cause a restart in this way. Modal retries container crashes in ephemeral
-  apps ([Modal retries](https://modal.com/docs/guide/retries)), which Forge uses
+- On Modal, a [probe](../validation/forge-modal-volume-probe.md) killed the container process on
+  its first start. Modal ran the input again with the same function call ID, although `retries`
+  was 0, so the acceptance test can cause a restart in this way. Modal retries container crashes
+  in ephemeral apps ([Modal retries](https://modal.com/docs/guide/retries)), which Forge uses
   ([_modal_sdk.py, lines 264 to 266](../../src/mivern_forge/execution/_modal_sdk.py#L264-L266)).
 - On SkyPilot, `recover_on_exit_codes` triggers recovery for the listed codes
   ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). Only
