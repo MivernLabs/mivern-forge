@@ -9,8 +9,40 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge --help` / `forge -h` | Print top-level usage and exit `0`. |
 | `forge plan` | Compile a `mivern.forge/v1` YAML pipeline and print the plan JSON. |
 | `forge run` | Execute (or reattach to / resume) a `mivern.forge/v1` YAML pipeline and print the result JSON. |
+| `forge runs` | List saved local runs, most recently registered first. |
+| `forge show` | Show a saved run's pipeline, plan key, steps, output references and attempts. |
+| `forge status` | Show a saved run's status and the status of each step. |
+| `forge logs` | List saved events for a run in sequence order. |
 
-Forge has no `cancel`, `status`, `logs`, or `--version` CLI commands or flags.
+## Inspect saved runs
+
+```bash
+forge runs [--before RUN] [--pipeline NAME] [--status STATUS] [--limit LIMIT]
+forge show RUN
+forge status RUN
+forge logs RUN [--step STEP] [--after SEQUENCE] [--limit LIMIT]
+```
+
+All four commands accept `--workspace WORKSPACE` and `--json`. The workspace
+defaults to `.forge`.
+The default output is a text table or list. With `--json`, Forge prints one
+JSON line with sorted keys. `runs` and `logs` return arrays. `show` returns the
+full run record, including its saved plan. `status` returns the run ID, run
+status and a map from step names to statuses.
+
+| Option | Behavior |
+| --- | --- |
+| `runs --before RUN` | Start after the specified run ID in reverse registration order. Pass the last run ID on the previous page. |
+| `runs --pipeline NAME`, `runs --status STATUS` | Return only runs with the given pipeline name or displayed status. |
+| `runs --limit LIMIT` | Return up to this many runs. Defaults to 50. |
+| `logs --step STEP` | Include only events for the named step. |
+| `logs --after SEQUENCE` | Include events with sequence numbers greater than this number. Defaults to 0. |
+| `logs --limit LIMIT` | Return up to this many matching events. Defaults to 100. |
+
+The inspection commands use existing local SQLite state. A missing workspace or
+run ID prints `forge: <message>` to stderr and exits with code 1. If a crash left a
+SQLite journal, the first read needs write access to the workspace to recover it. See
+[Inspect a run](../how-to/inspect-a-run.md) for how Forge displays an interrupted run.
 
 ## `forge plan`
 

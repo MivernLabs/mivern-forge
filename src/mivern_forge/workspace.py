@@ -1,0 +1,326 @@
+"""Read saved local runs without loading pipelines or opening artifact stores."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
+
+from pydantic import JsonValue, TypeAdapter
+
+from mivern_forge.pipeline.artifacts import ArtifactRef, Record
+from mivern_forge.pipeline.state import (
+    ControllerBusy,
+    StateStore,
+    active_run_id,
+    cached_outputs,
+    controller_lock,
+)
+
+_T = TypeVar("_T")
+_JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
+_SOURCE = TypeAdapter(dict[str, str])
+_OUTPUTS = TypeAdapter(dict[str, ArtifactRef])
+_SQLITE_MAX_INT = 2**63 - 1
+
+
+class RunSummary(Record):
+    run_id: str
+    pipeline: str | None
+    plan_key: str
+    status: str
+    cancel_requested: bool
+    updated_at: str
+    created_at: str | None = None
+    identity_version: int | None = None
+
+
+class ResultRecord(Record):
+    task_key: str
+    outputs: dict[str, ArtifactRef]
+    run_id: str | None = None
+    step: str | None = None
+    attempt_id: str | None = None
+    result_id: int | None = None
+    origin_id: int | None = None
+    location_id: int | None = None
+    receipt: dict[str, JsonValue] | None = None
+    reusable: bool | None = None
+    accepted_at: str | None = None
+    invalid_at: str | None = None
+    invalid_reason: str | None = None
+    migrated: bool | None = None
+
+
+class AttemptRecord(Record):
+    attempt_id: str
+    run_id: str
+    step: str
+    task_key: str
+    status: str
+    error: str | None
+    created_at: str
+    updated_at: str
+    cause: str | None = None
+    inputs: dict[str, JsonValue] | None = None
+    adapter: str | None = None
+    location_id: int | None = None
+    request: dict[str, JsonValue] | None = None
+    start_by: str | None = None
+    deadline: str | None = None
+    provider_ids: tuple[dict[str, JsonValue], ...] | None = None
+    observed: dict[str, JsonValue] | None = None
+    outcome_class: str | None = None
+    outcome: dict[str, JsonValue] | None = None
+    cancel_reason: str | None = None
+    ended_at: str | None = None
+    log_path: str | None = None
+
+
+class StepRecord(Record):
+    name: str
+    status: str
+    task_key: str | None
+    attempt_id: str | None
+    result: ResultRecord | None
+    attempts: tuple[AttemptRecord, ...]
+
+
+class RunRecord(RunSummary):
+    plan: dict[str, JsonValue]
+    source: dict[str, str] | None
+    details: dict[str, JsonValue] | None
+    steps: dict[str, StepRecord]
+
+
+class LogRecord(Record):
+    sequence: int
+    run_id: str
+    step: str | None
+    event: str
+    detail: str
+    created_at: str
+    attempt_id: str | None = None
+
+
+def _has_details(db: sqlite3.Connection) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_details'"
+        ).fetchone()
+        is not None
+    )
+
+
+def _run_projection(has_details: bool) -> str:
+    details = (
+        "run_details"
+        if has_details
+        else "(SELECT NULL AS run_id, NULL AS pipeline, NULL AS source_json, NULL AS details_json)"
+    )
+    return f"""
+        SELECT runs.rowid AS position, runs.run_id, plan_key, plan_json, cancel_requested,
+               updated_at, pipeline, source_json, details_json,
+               CASE WHEN details.run_id IS NOT NULL AND runs.run_id IS NOT ?
+                         AND status IN ('running', 'cancelling')
+                    THEN 'interrupted' ELSE status END AS status
+        FROM runs LEFT JOIN {details} AS details USING (run_id)
+    """
+
+
+def _run_summary(row: sqlite3.Row) -> RunSummary:
+    return RunSummary(
+        run_id=row["run_id"],
+        pipeline=row["pipeline"],
+        plan_key=row["plan_key"],
+        status=row["status"],
+        cancel_requested=bool(row["cancel_requested"]),
+        updated_at=row["updated_at"],
+    )
+
+
+def _steps(db: sqlite3.Connection, run_id: str, *, interrupted: bool) -> dict[str, StepRecord]:
+    attempts: dict[str, list[AttemptRecord]] = defaultdict(list)
+    for row in db.execute("SELECT * FROM attempts WHERE run_id=? ORDER BY rowid", (run_id,)):
+        attempts[row["step"]].append(AttemptRecord.model_validate(dict(row)))
+
+    steps = {}
+    for row in db.execute("SELECT * FROM tasks WHERE run_id=? ORDER BY name", (run_id,)):
+        name, status = row["name"], row["status"]
+        result = None
+        if row["outputs_json"] is not None:
+            result = ResultRecord(
+                task_key=row["task_key"],
+                outputs=_OUTPUTS.validate_json(row["outputs_json"]),
+                run_id=run_id,
+                step=name,
+                attempt_id=row["attempt_id"],
+            )
+        if interrupted and status in {"running", "cancelling"}:
+            status = "interrupted"
+        steps[name] = StepRecord(
+            name=name,
+            status=status,
+            task_key=row["task_key"],
+            attempt_id=row["attempt_id"],
+            result=result,
+            attempts=tuple(attempts[name]),
+        )
+    return steps
+
+
+class Workspace:
+    """Read version 1 control state from an existing local workspace."""
+
+    def __init__(self, path: str | Path) -> None:
+        self._state = StateStore(path)
+        self._read(lambda db: db.execute("SELECT 1 FROM runs LIMIT 1").fetchone())
+
+    def _read(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
+        try:
+            return self._read_snapshot(query)
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                raise
+
+        self._recover_journal()
+        try:
+            return self._read_snapshot(query)
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode in {sqlite3.SQLITE_READONLY_ROLLBACK, sqlite3.SQLITE_BUSY}:
+                raise ValueError("Workspace journal recovery is pending. Try again.") from error
+            raise
+
+    def _read_snapshot(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
+        with self._state.connection(snapshot=True) as db:
+            return query(db)
+
+    def _recover_journal(self) -> None:
+        # Without this check SQLite can change the database and then fail to delete the journal.
+        if not all(os.access(p, os.W_OK) for p in (self._state.workspace, self._state.path)):
+            raise ValueError("Workspace journal recovery needs write access")
+        try:
+            with (
+                controller_lock(self._state.workspace),
+                self._state.connection(write=True) as db,
+            ):
+                db.execute("SELECT 1 FROM runs LIMIT 1").fetchone()
+        except ControllerBusy:
+            # A controller can finish recovery before the read-only retry.
+            return
+
+    def _read_runs(self, query: Callable[[sqlite3.Connection, str, str | None], _T]) -> _T:
+        def read(db: sqlite3.Connection, *, recheck: bool) -> tuple[_T, bool]:
+            has_details = _has_details(db)
+            active = active_run_id(self._state.workspace) if has_details else None
+            result = query(db, _run_projection(has_details), active)
+            # Another run's row can be old. Its controller may have finished in between.
+            stale = (
+                recheck
+                and has_details
+                and db.execute(
+                    "SELECT 1 FROM runs WHERE status IN ('running', 'cancelling') "
+                    "AND run_id IS NOT ? LIMIT 1",
+                    (active,),
+                ).fetchone()
+            )
+            return result, bool(stale)
+
+        result, recheck = self._read(lambda db: read(db, recheck=True))
+        if recheck:
+            # The writer may have committed a terminal status since the previous snapshot.
+            result, _ = self._read(lambda db: read(db, recheck=False))
+        return result
+
+    def runs(
+        self,
+        limit: int = 50,
+        before: str | None = None,
+        pipeline: str | None = None,
+        status: str | None = None,
+    ) -> tuple[RunSummary, ...]:
+        """List runs in reverse registration order, using a run ID as the page cursor."""
+        if type(limit) is not int or not 1 <= limit <= _SQLITE_MAX_INT:
+            raise ValueError("Run limit must be a positive SQLite integer")
+
+        def query(
+            db: sqlite3.Connection, projection: str, active: str | None
+        ) -> tuple[RunSummary, ...]:
+            position = None
+            if before is not None:
+                row = db.execute("SELECT rowid FROM runs WHERE run_id=?", (before,)).fetchone()
+                if row is None:
+                    raise ValueError(f"Unknown pipeline run: {before}")
+                position = row[0]
+            rows = db.execute(
+                f"""
+                WITH catalog AS ({projection})
+                SELECT run_id, pipeline, plan_key, status, cancel_requested, updated_at
+                FROM catalog WHERE (? IS NULL OR position < ?)
+                   AND (? IS NULL OR pipeline = ?) AND (? IS NULL OR status = ?)
+                ORDER BY position DESC LIMIT ?
+                """,
+                (active, position, position, pipeline, pipeline, status, status, limit),
+            )
+            return tuple(_run_summary(row) for row in rows)
+
+        return self._read_runs(query)
+
+    def run(self, run_id: str) -> RunRecord:
+        """Read one run with its saved plan, details, steps and attempts."""
+
+        def query(db: sqlite3.Connection, projection: str, active: str | None) -> RunRecord:
+            row = db.execute(
+                f"SELECT * FROM ({projection}) WHERE run_id=?", (active, run_id)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Unknown pipeline run: {run_id}")
+            summary = _run_summary(row)
+            return RunRecord(
+                **summary.model_dump(),
+                plan=_JSON_OBJECT.validate_json(row["plan_json"]),
+                source=_SOURCE.validate_json(row["source_json"]) if row["source_json"] else None,
+                details=(
+                    _JSON_OBJECT.validate_json(row["details_json"]) if row["details_json"] else None
+                ),
+                steps=_steps(db, run_id, interrupted=summary.status == "interrupted"),
+            )
+
+        return self._read_runs(query)
+
+    def reusable(self, result_key: str) -> ResultRecord | None:
+        """Read the same cache entry the runner would try to reuse before verifying files."""
+
+        def query(db: sqlite3.Connection) -> ResultRecord | None:
+            outputs = cached_outputs(db, result_key)
+            if outputs is None:
+                return None
+            return ResultRecord(
+                task_key=result_key, outputs=_OUTPUTS.validate_json(outputs), reusable=True
+            )
+
+        return self._read(query)
+
+    def logs(
+        self, run_id: str, step: str | None = None, after: int = 0, limit: int = 100
+    ) -> tuple[LogRecord, ...]:
+        """Read events in sequence order, starting after the supplied sequence number."""
+        if type(after) is not int or not 0 <= after <= _SQLITE_MAX_INT:
+            raise ValueError("Log cursor must be a nonnegative SQLite integer")
+        if type(limit) is not int or not 1 <= limit <= _SQLITE_MAX_INT:
+            raise ValueError("Log limit must be a positive SQLite integer")
+
+        def query(db: sqlite3.Connection) -> tuple[LogRecord, ...]:
+            if db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone() is None:
+                raise ValueError(f"Unknown pipeline run: {run_id}")
+            rows = db.execute(
+                "SELECT * FROM events WHERE run_id=? AND sequence>? "
+                "AND (? IS NULL OR step=?) ORDER BY sequence LIMIT ?",
+                (run_id, after, step, step, limit),
+            )
+            return tuple(LogRecord.model_validate(dict(row)) for row in rows)
+
+        return self._read(query)

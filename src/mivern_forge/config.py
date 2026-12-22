@@ -35,7 +35,7 @@ from mivern_forge.pipeline.authoring import Pipeline, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
 from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
-from mivern_forge.pipeline.planning import step_reference
+from mivern_forge.pipeline.planning import PipelineSpec, step_reference
 
 _IMPORT_LOCK = threading.RLock()
 _SOURCE_PINS = "__mivern_forge_source_pins__"
@@ -156,8 +156,7 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
     return module
 
 
-# PyYAML has no installed type stubs; this subclass is its duplicate-key boundary.
-class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
+class _UniqueKeyLoader(yaml.SafeLoader):
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[object, object]:
         if not isinstance(node, MappingNode):
             raise ValueError("Expected a YAML mapping")
@@ -568,6 +567,15 @@ def _nested_code_dependencies(value: JsonValue, *, training_request: bool = Fals
     return dependencies
 
 
+class _DocumentPipeline(Pipeline):
+    _source: Mapping[str, str] | None = None
+
+    def _compile(self) -> tuple[PipelineSpec, OperationRegistry]:
+        spec, registry = super()._compile()
+        spec._source = self._source
+        return spec, registry
+
+
 def load_pipeline(path: str | Path) -> Pipeline:
     """Load ``mivern.forge/v1`` YAML, resolving explicit Python code beside it.
 
@@ -582,7 +590,7 @@ def load_pipeline(path: str | Path) -> Pipeline:
         raw: object = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
     except yaml.YAMLError as error:
         raise ValueError(f"Invalid Forge pipeline YAML: {error}") from error
-    return load_pipeline_document(raw, base_dir=path.parent)
+    return load_pipeline_document(raw, base_dir=path.parent, _source={"pipeline": str(path)})
 
 
 def load_pipeline_document(
@@ -592,6 +600,7 @@ def load_pipeline_document(
     execution_override: ExecutionAdapter | None = None,
     admit_python: Callable[[str], None] | None = None,
     admit_dependency: Callable[[Path], None] | None = None,
+    _source: Mapping[str, str] | None = None,
 ) -> Pipeline:
     """Construct the same pipeline as YAML from an already parsed document.
 
@@ -675,7 +684,7 @@ def load_pipeline_document(
             for port, value in step.inputs.items()
         }
         steps[name].needs = tuple(steps[dependency] for dependency in step.needs)
-    pipeline = Pipeline(
+    pipeline = _DocumentPipeline(
         spec.name,
         tuple(steps.values()),
         base_dir=base_dir,
@@ -683,5 +692,6 @@ def load_pipeline_document(
         registry=registry,
         document=document,
     )
+    pipeline._source = _source
     pipeline._execution_overridden = execution_override is not None
     return pipeline

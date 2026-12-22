@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
@@ -27,6 +28,7 @@ class PipelineSpec(Record):
     kind: Literal["Pipeline"]
     name: str = Field(min_length=1)
     steps: dict[str, StepSpec] = Field(min_length=1)
+    _source: Mapping[str, str] | None = PrivateAttr(default=None)
 
     @field_validator("steps")
     @classmethod
@@ -60,6 +62,7 @@ class PlannedStep:
 class CompiledPlan:
     steps: tuple[PlannedStep, ...]
     snapshot: dict[str, Any]
+    pipeline: str | None = field(default=None, compare=False, repr=False)
 
     @property
     def key(self) -> str:
@@ -149,4 +152,4 @@ def compile_pipeline_spec(
         }
     snapshot = {"apiVersion": spec.apiVersion, "steps": snapshots}
     digest(snapshot)  # Reject non-JSON/nonfinite semantic parameters during planning.
-    return CompiledPlan(tuple(steps), snapshot)
+    return CompiledPlan(tuple(steps), snapshot, pipeline=spec.name)

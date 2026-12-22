@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import shlex
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,10 +16,82 @@ from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExec
 from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline.runner import LocalRunInterruption
+from mivern_forge.workspace import RunRecord, Workspace
+
+
+def _show_run(run: RunRecord) -> None:
+    print(f"{run.run_id}  {run.pipeline or '-'}  {run.status}")
+    print(f"Plan key  {run.plan_key}")
+    print(f"Updated   {run.updated_at}")
+    for kind, path in (run.source or {}).items():
+        print(f"{kind.title()}  {path}")
+    for name, step in run.steps.items():
+        print(f"  {name}  {step.status}")
+        if step.result:
+            for port, ref in step.result.outputs.items():
+                print(f"    {port}  {ref.path}")
+        for attempt in step.attempts:
+            print(f"    {attempt.attempt_id}  {attempt.status}")
+            if attempt.error:
+                print(f"      {attempt.error}")
+    if run.details:
+        print("Details")
+        print(json.dumps(run.details, indent=2, sort_keys=True))
+
+
+def _inspect(arguments: argparse.Namespace) -> None:
+    workspace = Workspace(arguments.workspace)
+    result: object
+    if arguments.command == "runs":
+        runs = workspace.runs(
+            limit=arguments.limit,
+            before=arguments.before,
+            pipeline=arguments.pipeline,
+            status=arguments.status,
+        )
+        if not arguments.json:
+            print("RUN ID\tPIPELINE\tSTATUS\tUPDATED")
+            for summary in runs:
+                print(
+                    f"{summary.run_id}\t{summary.pipeline or '-'}\t"
+                    f"{summary.status}\t{summary.updated_at}"
+                )
+            return
+        result = [summary.model_dump(mode="json") for summary in runs]
+    elif arguments.command == "logs":
+        events = workspace.logs(
+            arguments.run, step=arguments.step, after=arguments.after, limit=arguments.limit
+        )
+        if not arguments.json:
+            for event in events:
+                print(
+                    f"{event.sequence}\t{event.created_at}\t{event.step or '-'}\t"
+                    f"{event.event}\t{event.detail}"
+                )
+            return
+        result = [event.model_dump(mode="json") for event in events]
+    else:
+        run = workspace.run(arguments.run)
+        if arguments.command == "show":
+            if not arguments.json:
+                _show_run(run)
+                return
+            result = run.model_dump(mode="json")
+        else:
+            steps = {name: step.status for name, step in run.steps.items()}
+            if not arguments.json:
+                print(f"{run.run_id}  {run.status}")
+                for name, status in steps.items():
+                    print(f"  {name}  {status}")
+                return
+            result = {"run_id": run.run_id, "status": run.status, "steps": steps}
+    print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="forge", description="Plan and run Forge pipelines")
+    parser = argparse.ArgumentParser(
+        prog="forge", description="Plan, run and inspect Forge pipelines"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("run", "plan"):
         command = commands.add_parser(name)
@@ -31,7 +105,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "run":
             command.add_argument("--run-id")
             command.add_argument("--resume", action="store_true")
+    for name in ("runs", "show", "status", "logs"):
+        command = commands.add_parser(name)
+        command.add_argument("--workspace", default=".forge")
+        command.add_argument("--json", action="store_true")
+        if name == "runs":
+            command.add_argument("--limit", type=int, default=50)
+            command.add_argument("--before", metavar="RUN")
+            command.add_argument("--pipeline")
+            command.add_argument("--status")
+        else:
+            command.add_argument("run")
+        if name == "logs":
+            command.add_argument("--step")
+            command.add_argument("--after", type=int, default=0, metavar="SEQUENCE")
+            command.add_argument("--limit", type=int, default=100)
     arguments = parser.parse_args(argv)
+    if arguments.command in {"runs", "show", "status", "logs"}:
+        try:
+            _inspect(arguments)
+            sys.stdout.flush()
+        except BrokenPipeError:
+            # A reader such as head has what it needs. Python flushes stdout again at exit.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            print(f"forge: {error}", file=sys.stderr)
+            return 1
+        return 0
     exit_code = 0
     try:
         if arguments.command == "run":

@@ -4,7 +4,7 @@ This page lists the package-root exports in `mivern_forge` and the public datase
 
 ## Package-root exports (`mivern_forge`)
 
-Import these ten classes from `mivern_forge`:
+Import these classes from `mivern_forge`.
 
 - `Pipeline`
 - `Step`
@@ -16,6 +16,30 @@ Import these ten classes from `mivern_forge`:
 - `FileExport`
 - `DirectoryExport`
 - `ArtifactLimits`
+- `Workspace`
+
+### `Workspace`
+
+Import `Workspace` from `mivern_forge`. Open an existing local workspace with
+`Workspace(path)`, where `path` is a `str` or `Path`. A path without local
+pipeline state raises `ValueError` and Forge creates nothing.
+
+| Method | Return value |
+| --- | --- |
+| `runs(limit=50, before=None, pipeline=None, status=None)` | A tuple of `RunSummary` records in reverse registration order. Pass the last run ID from a page as `before`. The optional filters match the pipeline name and displayed status. |
+| `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, provenance details and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
+| `reusable(result_key)` | A `ResultRecord` for the cache entry the runner would try, or `None` when the cache has no entry. `outputs` maps output names to saved `ArtifactRef` records. |
+| `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
+
+The record models are frozen and importable from `mivern_forge.workspace`.
+Fields that the workspace did not record are `None`. For example, a run
+registered by an older Forge has no pipeline name, source paths or details.
+Each call reads its records in a SQLite snapshot. The reader uses the workspace
+lock to roll back an unfinished SQLite transaction when a crash leaves a hot
+journal. This recovery needs write access.
+
+The catalog reads saved metadata. Artifact stores verify files when the runner
+opens a saved output or tries to reuse a result.
 
 ### `Pipeline`
 

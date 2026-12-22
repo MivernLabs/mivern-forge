@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
@@ -267,6 +267,7 @@ class LocalRunner:
         plan = self.plan(config)  # Structural/domain failures create no control state.
         return self._run_plan(
             plan,
+            source={"pipeline": str(Path(config).resolve())},
             run_id=run_id,
             resume=resume,
             expected_plan_key=expected_plan_key,
@@ -295,6 +296,7 @@ class LocalRunner:
         plan = compile_pipeline_spec(spec, base_dir, self.registry, self.store)
         return self._run_plan(
             plan,
+            source=spec._source,
             run_id=run_id,
             resume=resume,
             expected_plan_key=expected_plan_key,
@@ -307,6 +309,7 @@ class LocalRunner:
         self,
         plan: CompiledPlan,
         *,
+        source: Mapping[str, str] | None,
         run_id: str | None,
         resume: bool,
         expected_plan_key: str | None,
@@ -321,11 +324,19 @@ class LocalRunner:
             raise ValueError("Invalid pipeline run ID")
         if resume and not self.state.path.exists():
             raise ValueError("Cannot resume a run without existing local state")
-        with controller_lock(self.workspace):
+        assert plan.pipeline is not None  # Local compilation always names the pipeline.
+        with controller_lock(self.workspace, run_id=run_id):
             self.state.initialize()
             if resume:
                 self.state.status(run_id)
-            self.state.register(run_id, plan.key, plan.snapshot, [step.name for step in plan.steps])
+            self.state.register(
+                run_id,
+                plan.key,
+                plan.snapshot,
+                [step.name for step in plan.steps],
+                pipeline=plan.pipeline,
+                source=source,
+            )
             status = self.state.status(run_id)
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
                 raise ValueError("Run needs an explicit pipeline resume")

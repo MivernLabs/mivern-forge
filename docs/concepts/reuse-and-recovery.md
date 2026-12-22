@@ -67,7 +67,7 @@ If `replay_safe` is `True`, Forge can reuse a verified shared cache hit (when `c
 
 ## Interrupting a run with Ctrl-C
 
-Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and the interrupted task stay `running` in `control.sqlite`. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
+Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and its unfinished steps stay `running` in `control.sqlite`. `forge status` shows them as `interrupted`, because no controller drives the run. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
 
 ## Reattaching to a completed run
 

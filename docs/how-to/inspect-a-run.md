@@ -1,6 +1,6 @@
 # Inspect a run and its artifacts
 
-Use this guide after a local run to read verified outputs in Python, locate on-disk manifests and working directories from CLI JSON output, and check payload integrity.
+Use this guide to list saved local runs, check a run's status, and verify its output files.
 
 ## Prerequisites
 
@@ -77,7 +77,34 @@ Run the pipeline from the CLI:
 forge run inspect.yaml --workspace cli-runs --run-id first
 ```
 
-The CLI JSON exposes the same reference fields as `result.as_dict()`. Read `outputs.summary.result.path` from the printed JSON and prefix it with `cli-runs/artifacts/` to locate the files on disk:
+Once the run starts, use these commands from another terminal or after it exits.
+
+```bash
+forge runs --workspace cli-runs
+forge status first --workspace cli-runs
+forge show first --workspace cli-runs
+forge logs first --workspace cli-runs --step summary
+```
+
+`forge runs` lists the most recently registered runs first. `forge status`
+displays `interrupted` if the controller stopped while the run was still active.
+Runs created by an older Forge show their saved status. To inspect the same state
+from Python, open the workspace by path.
+
+```python
+from mivern_forge import Workspace
+
+workspace = Workspace("cli-runs")
+run = workspace.run("first")
+summary = run.steps["summary"]
+print(run.status, summary.status)
+if summary.result is not None:
+    print(summary.result.outputs["result"].path)
+```
+
+Use `forge show first --workspace cli-runs --json` to get the full saved record
+as JSON. Read `steps.summary.result.outputs.result.path` from that record
+and prefix it with `cli-runs/artifacts/` to locate the files on disk:
 
 - `cli-runs/artifacts/<path>/artifact.json` holds the manifest with contract `mivern.forge.json/v1`, producer metadata, payload file digests, and lineage.
 - `cli-runs/artifacts/<path>/payload/value.json` holds the JSON payload `{"rows": 3}`.
