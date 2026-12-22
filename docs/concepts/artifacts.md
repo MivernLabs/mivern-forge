@@ -6,7 +6,7 @@ Forge stores every step output as an immutable, verified artifact rather than an
 
 A local artifact lives under `<workspace>/artifacts/attempts/<attempt-id>/<port>/` and has two parts:
 
-- `payload/` contains the output files that the step codec produces (for example, `value.json` for JSON values, `data.parquet` for a Pandas DataFrame, Parquet shards plus `table.json` for a sharded table, or model files for a `ModelExport`).
+- `payload/` contains the output files that the step codec produces (for example, `value.json` for JSON values, `data.parquet` for a Pandas DataFrame, Parquet shards plus `table.json` for a sharded table, the file or tree of a `FileExport` or `DirectoryExport`, or model files for a `ModelExport`).
 - `artifact.json` is the completion manifest that Forge writes only after validating the payload files.
 
 The completion manifest records the artifact's `kind`, versioned `contract`, producer identity, task key, payload file paths, SHA-256 digests, byte counts, and ordered input lineage. An artifact manifest can also carry licence records, provenance, dataset split summaries, and metadata.
@@ -30,13 +30,26 @@ Publication happens in two distinct stages:
 
 Because Forge writes the completion manifest last, it can distinguish a partial or interrupted directory from a completed artifact. A staged file in `work/` or a row in `control.sqlite` alone never counts as a valid output.
 
+### Why the store copies files
+
+Forge renames a file, directory or model export inside the step's work directory, where both paths are private scratch. It then copies the bytes into the store in 1 MiB chunks, so memory use does not grow with file size. The work directory keeps its own copy, so a published output takes about twice its size on disk.
+
+The store does not use a hard link or a rename in place of that copy, because either one would weaken immutability:
+
+- A hard link gives the store and the work directory the same file. A later write to the work directory would change the committed bytes.
+- A rename removes the old path, but a thread or child process that the step left running can still write through a descriptor it opened earlier.
+
+Verification would detect either change, but only after the artifact was lost.
+
+For the same reason, the stored files of a file, directory or model output have no write permission. A later step that tries to overwrite its input gets a `PermissionError`, and the stored output stays intact.
+
 ## Verification before read and reuse
 
 Whenever Forge reads an artifact or checks whether a previous output can be reused, it verifies every layer:
 
 1. The manifest exists at the referenced path and its SHA-256 matches `manifest_sha256` and `artifact_id`.
 2. The manifest's `kind` and `contract` match the reference.
-3. For every listed payload file, the generic artifact store verifies that the path is normalized, that the file itself is not a symlink, and that its resolved path stays inside the `payload/` root. Stricter directory-tree and inventory rules (such as rejecting symlinks anywhere in nested directories or rejecting unlisted files) belong to the model and sharded-table codecs.
+3. For every listed payload file, the generic artifact store verifies that the path is normalized, that the file itself is not a symlink, and that its resolved path stays inside the `payload/` root. Stricter directory-tree and inventory rules (such as rejecting symlinks anywhere in nested directories or rejecting unlisted files) belong to the file, directory, model and sharded-table codecs.
 4. Every payload file's byte count and SHA-256 digest match the manifest.
 5. Contract-specific validation passes for the artifact type.
 
@@ -57,8 +70,20 @@ Forge does not pickle arbitrary Python objects. Callable steps use explicit code
 | JSON (`mivern.forge.json/v1`) | `value.json` (canonical JSON, max 1 MiB) | Decoded JSON value |
 | DataFrame (requires `pandas` extra) | `data.parquet` | `pandas.DataFrame` |
 | Sharded table (requires `pandas` extra) | `table.json` and 1 to 4,095 Parquet shards | `DatasetInput` |
-| Model export | Closed ordinary directory (max 512 MiB) | `ModelExport` |
+| File (`mivern.forge.file/v1`) | One file under its own name (max 512 MiB by default) | `FileExport` |
+| Directory (`mivern.forge.directory/v1`) | Closed directory tree (max 4,096 files and 512 MiB by default) | `DirectoryExport` |
+| Model export | Closed ordinary directory (max 4,096 files and 512 MiB by default) | `ModelExport` |
 | Application-owned contract | Custom payload tree | Raises `ValueError` (use `.path` or `.ref`) |
+
+### Files and directories
+
+A step returns `FileExport(path)` or `DirectoryExport(path)` for output that it wrote under `current_task_context().workdir`. A downstream parameter annotated `Path` receives the verified file or directory. A parameter annotated `FileExport` or `DirectoryExport` receives the wrapper instead.
+
+A plain `Path` return annotation keeps its earlier meaning. Forge stores the path text as a JSON value and does not store the file.
+
+Forge records file names, sizes and SHA-256 digests. It does not keep file modes, timestamps or empty subdirectories, and it records every media type as `application/octet-stream`.
+
+To raise the size or file count that a step may publish, set [limits on the step](../reference/limits.md#raise-a-limit).
 
 On a local `PipelineResult`, `result[step].path` verifies the manifest and payload and returns the `payload/` directory directly. By contrast, `result.as_dict()` and `forge run` JSON emit `ArtifactRef` records whose `path` points one level above `payload/`, relative to `<workspace>/artifacts/`.
 
@@ -71,3 +96,4 @@ Hosted executors such as Modal store payloads in remote storage and return `Remo
 - [Identity](identity.md)
 - [Reuse and recovery](reuse-and-recovery.md)
 - [Limits](../reference/limits.md)
+- [Pass files between steps](../how-to/pass-files-between-steps.md)

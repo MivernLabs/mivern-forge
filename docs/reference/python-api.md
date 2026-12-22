@@ -4,7 +4,7 @@ This page lists the package-root exports in `mivern_forge` and the public datase
 
 ## Package-root exports (`mivern_forge`)
 
-Import these seven classes from `mivern_forge`:
+Import these ten classes from `mivern_forge`:
 
 - `Pipeline`
 - `Step`
@@ -13,6 +13,9 @@ Import these seven classes from `mivern_forge`:
 - `DatasetMetadata`
 - `Preparation`
 - `Resolve`
+- `FileExport`
+- `DirectoryExport`
+- `ArtifactLimits`
 
 ### `Pipeline`
 
@@ -93,6 +96,7 @@ Step(
     code_dependencies: Sequence[Path] = (),
     packages: Sequence[str] = (),
     replay_safe: bool = False,
+    limits: ArtifactLimits | None = None,
 ) -> Step
 ```
 
@@ -109,12 +113,13 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `code_dependencies` | `Sequence[Path]` | `()` | Extra source or helper files hashed into the step code identity. Resolved from the current directory at construction. |
 | `packages` | `Sequence[str]` | `()` | Installed distribution names whose versions enter the environment identity. |
 | `replay_safe` | `bool` | `False` | Permits replay of a callable step after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
+| `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 
 Returns a `Step` instance.
 
 Errors raised during construction or compilation:
 
-- `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, or invalid annotations.
+- `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, or `limits` on a step without a file, directory or model output.
 - `OSError` when a referenced file path is missing or unreadable.
 - `TypeError` when `inputs` has missing or unexpected callable argument names.
 - Pydantic `ValidationError` for invalid schema parameters.
@@ -161,7 +166,7 @@ Frozen record identifying a run, its semantic plan, its status, and its verified
 | `StepResult` | `ref` | `ArtifactRef` | Single immutable artifact reference. Same single-output `ValueError` rule. |
 | `ArtifactValue` | `ref` | `ArtifactRef` | Immutable reference (`artifact_id`, `manifest_sha256`, `kind`, `contract`, `path`). |
 | `ArtifactValue` | `path` | `Path` | Verifies manifest and payload bytes and returns the `payload/` directory. Raises `ValueError` if missing or corrupt. |
-| `ArtifactValue` | `value` | `object` | Verifies and decodes via the matching codec (JSON value, `pandas.DataFrame`, `DatasetInput`, or `ModelExport`). Raises `ValueError("Use path/ref for an application-owned artifact contract")` for application-owned contracts and `ValueError` on corrupt or missing payloads. |
+| `ArtifactValue` | `value` | `object` | Verifies and decodes via the matching codec (JSON value, `pandas.DataFrame`, `DatasetInput`, `ModelExport`, `FileExport`, or `DirectoryExport`). Raises `ValueError("Use path/ref for an application-owned artifact contract")` for application-owned contracts and `ValueError` on corrupt or missing payloads. |
 | `RemoteArtifactValue` | `ref` | `ArtifactRef` | Immutable remote reference available locally. |
 | `RemoteArtifactValue` | `path`, `value` | `Path`, `object` | Always raise `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. |
 
@@ -252,6 +257,36 @@ Resolve(
 | `replay_safe` | `bool` | `False` | Replay policy for the resolver step. |
 
 Returns a `Resolve` declaration. Construction pins the callable's source files. Compilation checks for a changed source pin or an `inputs` entry that overwrites `input_name`, raising `ValueError`. Execution validates the returned role-to-column mapping and raises `ValueError` for invalid mapping values or missing columns.
+
+### `FileExport` and `DirectoryExport`
+
+```python
+FileExport(path: Path) -> FileExport
+DirectoryExport(path: Path) -> DirectoryExport
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | `Path` | Required | When a step returns it, a closed file or directory under the current task work directory. When a downstream callable receives it, the verified file or directory in the store. |
+
+Annotate the producing step's return type as `FileExport` or `DirectoryExport`. The class must be the whole annotation. Planning raises `ValueError` for forms such as `FileExport | None` or `list[FileExport]`.
+
+A consuming parameter annotated `Path` receives the path itself. A parameter annotated with the export class, or without an annotation, receives the export object. The stored files are read-only. Forge verifies step inputs again after the step returns and fails the step if they changed.
+
+Publication raises `ValueError` for a missing or symlinked path, a path outside the work directory, an empty directory, a directory that contains a symlink or other nonordinary file, and an output over its limits.
+
+### `ArtifactLimits`
+
+```python
+ArtifactLimits(*, max_bytes: int = 512 * 1024**2, max_files: int = 4096) -> ArtifactLimits
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `max_bytes` | `int` | `536870912` (512 MiB) | Largest total size of the output's files. Must be a positive integer. |
+| `max_files` | `int` | `4096` | Largest number of files. Must be a positive integer. A directory or model may hold twice this many filesystem entries. |
+
+Pass it as `Step(..., limits=...)`. Invalid values raise Pydantic `ValidationError`. Limits do not change plan keys or task keys. See [Limits](limits.md#raise-a-limit).
 
 ## Dataset adapters (`mivern_forge.adapters.datasets`)
 
@@ -486,7 +521,7 @@ Import from `mivern_forge.adapters.base`.
 | --- | --- | --- | --- |
 | `path` | `Path` | Required | When returned by a step, a closed directory strictly inside the current task work directory. When received by a downstream callable, the verified payload tree. |
 
-The model codec rejects empty, oversized, symlinked, or outside directories with `ValueError`.
+The model codec rejects empty, oversized, symlinked, or outside directories with `ValueError`. Raise its size limits with `Step(..., limits=ArtifactLimits(...))`.
 
 ## Task context (`mivern_forge.adapters.base`)
 
@@ -504,7 +539,7 @@ Raises `ValueError("This adapter operation must run inside a Forge task")` if ca
 | `log` | `(message: str) -> None` | Records a task log message (stored in local SQLite, or published as a bounded log record on hosted workers). |
 | `check_cancelled` | `() -> None` | Raises `PipelineCancelled` when a cancellation is recorded for the run. |
 
-Callables that produce a `ModelExport` or `TableExport` create a child directory under `current_task_context().workdir` and return the annotated export:
+Callables that produce a `ModelExport`, `DirectoryExport` or `TableExport` create a child directory under `current_task_context().workdir` and return the annotated export:
 
 ```python
 from mivern_forge.adapters.base import ModelExport, current_task_context

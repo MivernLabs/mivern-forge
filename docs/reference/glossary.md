@@ -24,6 +24,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Executor | Component implementing `ExecutionAdapter` that places, runs, and verifies a compiled pipeline. |
 | Failed | Local run state when a step raises an unhandled exception, or Forge stops the run on a replay refusal or validation error. Resumable with `--resume` or `resume=True`. |
 | File code digest (`code_sha256`) | SHA-256 digest over ordered, length-prefixed whole-file bytes of a callable's source files, `code_dependencies`, and built-in Forge modules. |
+| File or directory export (`FileExport`, `DirectoryExport`) | One closed file or directory that a step publishes and a downstream step receives as a path. |
 | Group | Mapped or default `group` column of nonblank strings or integers checked by `disjoint_groups` so no group appears in more than one split. |
 | Invocation | One hosted phase request (plan, execute, or verify) tracked with an owned job binding and receipt. |
 | Kind | Nonempty artifact category label paired with a versioned contract on a port or manifest. |

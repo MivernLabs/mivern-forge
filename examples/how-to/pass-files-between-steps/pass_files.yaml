@@ -1,0 +1,14 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: pass-files
+steps:
+  predictions:
+    operation: {python: ./pass_files.py:write_predictions}
+    inputs: {count: 5}
+    limits: {max_bytes: 2147483648, max_files: 1}
+  groups:
+    operation: {python: ./pass_files.py:group_by_label}
+    inputs: {predictions: step://predictions/result}
+  counts:
+    operation: {python: ./pass_files.py:count_rows}
+    inputs: {groups: step://groups/result}

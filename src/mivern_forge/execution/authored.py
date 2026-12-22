@@ -182,6 +182,7 @@ def authored_worker_key(
         "pipeline/callables.py",
         "pipeline/checkpoint_publication.py",
         "pipeline/dataset_operations.py",
+        "pipeline/files.py",
         "pipeline/lowering.py",
         "pipeline/operations.py",
         "pipeline/planning.py",

@@ -33,6 +33,7 @@ from mivern_forge.pipeline.bindings import (
     verify_stage,
 )
 from mivern_forge.pipeline.callables import verify_loaded_sources
+from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.operations import Operation, code_identity
 
 if TYPE_CHECKING:
@@ -332,6 +333,10 @@ class _Exporter:
             }
             if step.params:
                 entry["params"] = _object(step.params)
+            if step.limits is not None:
+                if not isinstance(step.limits, ArtifactLimits):
+                    raise ValueError("limits must be an ArtifactLimits value")
+                entry["limits"] = step.limits.model_dump(mode="json")
             steps[step.name] = entry
         result: dict[str, JsonValue] = {
             "apiVersion": "mivern.forge/v1",

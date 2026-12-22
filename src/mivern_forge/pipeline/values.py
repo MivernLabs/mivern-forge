@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
@@ -26,9 +24,23 @@ from mivern_forge.pipeline.artifacts import (
     ContractRegistry,
     canonical_bytes,
 )
+from mivern_forge.pipeline.files import (
+    DIRECTORY_CONTRACT,
+    FILE_CONTRACT,
+    ArtifactLimits,
+    DirectoryExport,
+    FileExport,
+    open_file,
+    stage_directory,
+    stage_file,
+    validate_closed,
+    validate_directory,
+    validate_file,
+)
 from mivern_forge.pipeline.operations import Port
 
-ValueKind = Literal["json", "dataframe", "model", "table"]
+ValueKind = Literal["json", "dataframe", "model", "table", "file", "directory"]
+LIMITED_KINDS: frozenset[ValueKind] = frozenset({"model", "file", "directory"})
 MAX_VALUE_BYTES = 1024 * 1024
 JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 PORTS: dict[ValueKind, Port] = {
@@ -36,6 +48,8 @@ PORTS: dict[ValueKind, Port] = {
     "dataframe": Port(kind="dataset", contract="mivern.forge.dataframe/v1"),
     "model": Port(kind="model", contract="mivern.forge.model/v1"),
     "table": Port(kind="dataset", contract=TABLE_CONTRACT),
+    "file": Port(kind="file", contract=FILE_CONTRACT),
+    "directory": Port(kind="directory", contract=DIRECTORY_CONTRACT),
 }
 
 
@@ -44,12 +58,27 @@ def value_kind(annotation: object) -> ValueKind:
         return "table"
     if annotation is ModelExport:
         return "model"
+    if annotation is FileExport:
+        return "file"
+    if annotation is DirectoryExport:
+        return "directory"
     module = getattr(annotation, "__module__", "")
     if (module == "pandas" or module.startswith("pandas.")) and getattr(
         annotation, "__name__", ""
     ) == "DataFrame":
         return "dataframe"
     return "json"
+
+
+def output_kind(annotation: object) -> ValueKind:
+    """Select a return codec, refusing file exports that JSON would store as a bare path."""
+    pending = list(get_args(annotation))
+    while pending:
+        item = pending.pop()
+        if item in (FileExport, DirectoryExport):
+            raise ValueError("FileExport or DirectoryExport must be the whole return annotation")
+        pending.extend(get_args(item))
+    return value_kind(annotation)
 
 
 def json_value(value: object) -> JsonValue:
@@ -62,33 +91,14 @@ def json_value(value: object) -> JsonValue:
     return result
 
 
-def model_inventory(root: Path) -> dict[str, str]:
-    pending = [root]
-    files: dict[str, str] = {}
-    entries = size = 0
-    while pending:
-        with os.scandir(pending.pop()) as children:
-            for child in children:
-                entries += 1
-                if entries > 8192:
-                    raise ValueError("Model export exceeds 8192 filesystem entries")
-                details = child.stat(follow_symlinks=False)
-                path = Path(child.path)
-                if stat.S_ISDIR(details.st_mode):
-                    pending.append(path)
-                    continue
-                if not stat.S_ISREG(details.st_mode):
-                    raise ValueError("Model exports require ordinary files without symlinks")
-                size += details.st_size
-                files[path.relative_to(root).as_posix()] = "application/octet-stream"
-                if len(files) > 4096 or size > 512 * 1024**2:
-                    raise ValueError("Model export exceeds 4096 files or 512 MiB")
-    if not files:
-        raise ValueError("Model export is empty")
-    return files
-
-
-def dump_value(value: object, kind: ValueKind, destination: Path, workdir: Path) -> ArtifactDraft:
+def dump_value(
+    value: object,
+    kind: ValueKind,
+    destination: Path,
+    workdir: Path,
+    limits: ArtifactLimits | None = None,
+) -> ArtifactDraft:
+    limits = limits or ArtifactLimits()
     if kind == "table":
         if not isinstance(value, TableExport):
             raise ValueError("A table-producing function must return a closed TableExport")
@@ -96,18 +106,21 @@ def dump_value(value: object, kind: ValueKind, destination: Path, workdir: Path)
     if kind == "model":
         if not isinstance(value, ModelExport):
             raise ValueError("Model step must return ModelExport")
-        source = value.path
-        resolved = source.resolve()
-        if (
-            source.is_symlink()
-            or not source.is_dir()
-            or resolved == workdir.resolve()
-            or not resolved.is_relative_to(workdir.resolve())
-        ):
-            raise ValueError("Model export must be a private directory under the task workdir")
-        files = model_inventory(source)
-        if resolved != destination.resolve():
-            source.rename(destination)
+        files = stage_directory(
+            value.path, destination, workdir, limits=limits, label="Model export"
+        )
+        return ArtifactDraft(kind=PORTS[kind].kind, contract=PORTS[kind].contract, files=files)
+    if kind == "directory":
+        if not isinstance(value, DirectoryExport):
+            raise ValueError("Directory step must return DirectoryExport")
+        files = stage_directory(
+            value.path, destination, workdir, limits=limits, label="Directory export"
+        )
+        return ArtifactDraft(kind=PORTS[kind].kind, contract=PORTS[kind].contract, files=files)
+    if kind == "file":
+        if not isinstance(value, FileExport):
+            raise ValueError("File step must return FileExport")
+        files = stage_file(value.path, destination, workdir, limits=limits)
         return ArtifactDraft(kind=PORTS[kind].kind, contract=PORTS[kind].contract, files=files)
     destination.mkdir()
     if kind == "dataframe":
@@ -138,6 +151,10 @@ def load_value(root: Path, kind: ValueKind) -> object:
         return pd.read_parquet(root / "data.parquet")
     if kind == "model":
         return ModelExport(root)
+    if kind == "file":
+        return open_file(root)
+    if kind == "directory":
+        return DirectoryExport(root)
     with (root / "value.json").open("rb") as source:
         payload = source.read(MAX_VALUE_BYTES + 1)
     if len(payload) > MAX_VALUE_BYTES:
@@ -158,8 +175,13 @@ def _validate_dataframe(root: Path, manifest: ArtifactManifest) -> None:
 
 
 def _validate_model(root: Path, manifest: ArtifactManifest) -> None:
-    if set(model_inventory(root)) != {item.path for item in manifest.payloads}:
-        raise ValueError("Model manifest must inventory the complete inference export")
+    # Stored models may hold empty directories, which earlier versions accepted.
+    validate_closed(
+        root,
+        manifest,
+        "Model manifest must inventory the complete inference export",
+        extra_directories=True,
+    )
 
 
 def register_value_contracts(registry: ContractRegistry) -> None:
@@ -168,6 +190,8 @@ def register_value_contracts(registry: ContractRegistry) -> None:
         ("dataframe", _validate_dataframe),
         ("model", _validate_model),
         ("table", validate_table),
+        ("file", validate_file),
+        ("directory", validate_directory),
     )
     for kind, validator in validators:
         registry.ensure(PORTS[kind].contract, validator)

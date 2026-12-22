@@ -197,7 +197,9 @@ def test_corrupt_outputs_follow_declared_replay_policy_without_retraining(
     value = result[step].outputs["result"]
     assert isinstance(value, ArtifactValue)
     _, manifest = value.store.read(value.ref)
-    (value.path / manifest.payloads[0].path).write_bytes(b"corrupt")
+    payload = value.path / manifest.payloads[0].path
+    payload.chmod(0o644)
+    payload.write_bytes(b"corrupt")
     with pytest.raises(ValueError):
         value.store.read(value.ref)
     if step == "training":

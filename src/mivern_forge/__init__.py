@@ -2,10 +2,14 @@
 
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
+from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 
 __all__ = [
+    "ArtifactLimits",
     "DatasetBinding",
     "DatasetMetadata",
+    "DirectoryExport",
+    "FileExport",
     "Pipeline",
     "PipelineResult",
     "Preparation",

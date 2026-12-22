@@ -12,6 +12,7 @@ To train with your own code, publish the model files from a step and score them 
 another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) does.
 
 - [Publish files from a step](how-to/publish-step-files.md)
+- [Pass files between steps](how-to/pass-files-between-steps.md)
 - [Run independent steps in parallel](how-to/run-parallel-steps.md)
 - [Bind a dataset to a consumer](how-to/bind-a-dataset.md)
 - [Resume a failed or interrupted local run](how-to/resume-a-run.md)

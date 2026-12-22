@@ -16,13 +16,45 @@ This page lists the current size bounds, platform constraints, and execution lim
 | Callable JSON artifact | Canonical serialized JSON is capped at 1 MiB. Arbitrary Python objects are not pickled. |
 | Pipeline result (`PipelineResult.as_dict()`) | Canonical serialized JSON of the whole result (also used by `forge run`) is capped at 1 MiB. |
 | DataFrame artifact | Stored as one `data.parquet` file. Does not apply the sharded table limits. |
-| `ModelExport` directory | At least 1 file, at most 4,096 ordinary files, at most 8,192 filesystem entries, and at most 512 MiB total. No symlinks. Must be a private directory strictly inside the task work directory. |
+| `FileExport` file | Exactly 1 ordinary file of at most 512 MiB by default. It may be empty. No symlinks. Must be inside the task work directory. |
+| `DirectoryExport` and `ModelExport` directory | At least 1 file. By default at most 4,096 ordinary files, 8,192 filesystem entries and 512 MiB total. No symlinks. Must be a private directory strictly inside the task work directory. |
 | Sharded Parquet table | 1 through 4,095 Parquet shards, at most 4,096 files total, at most 8,192 filesystem entries, and at most 8 GiB total including `table.json`. All files must be ordinary and all shards must share a compatible schema. |
 | Sharded table descriptor and Parquet footers | `table.json` and each Parquet file footer are capped at 1 MiB each. |
 | `DatasetInput.scan` / `scan_physical` | `batch_size` must be `1` through `65,536`. |
 | `DatasetInput.to_pandas` | Defaults to `max_rows=100,000` and `max_bytes=64 MiB`. Checks both accumulated Arrow buffers and resulting DataFrame size, and both representations can coexist in memory during conversion. |
 | Disjoint-group validation | Exact `disjoint_groups` check caps its index at 1,000,000 groups. |
 | Nested `DatasetBinding` | Cyclic bindings and nesting deeper than 32 levels are rejected. |
+
+### Raise a limit
+
+Set `limits` on a callable step that returns a `FileExport`, `DirectoryExport` or `ModelExport`. A callable step has one output, so the step's limits are that output's limits.
+
+```python
+from mivern_forge import ArtifactLimits, Step
+
+Step("train", train, limits=ArtifactLimits(max_bytes=8 * 1024**3, max_files=10_000))
+```
+
+```yaml
+steps:
+  train:
+    operation: {python: ./train.py:train}
+    limits: {max_bytes: 8589934592, max_files: 10000}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `max_bytes` | `536870912` (512 MiB) | Largest total size of the output's files. |
+| `max_files` | `4096` | Largest number of files. A directory or model may hold twice this many filesystem entries, counting subdirectories. |
+
+Both fields accept any positive integer, and Forge has no upper cap. A lower value makes the limit stricter. Forge rejects `limits` during planning on steps with other output types and on registered operations.
+
+Forge checks limits once, after the step returns and before it writes to the store. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](../concepts/identity.md#plan-keys), which has two effects:
+
+- You can raise a limit and resume the failed run under the same run ID, if the step permits replay.
+- Lowering a limit does not reject an artifact that an earlier run already published. Forge verifies and reuses it.
+
+Publication needs free disk space for a second copy of the output. Forge also reads the whole output again each time it verifies it.
 
 ## Adapter limits
 

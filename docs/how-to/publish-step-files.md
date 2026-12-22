@@ -2,6 +2,8 @@
 
 Use this guide when a Python step produces a directory of model files instead of a JSON value. It shows how to acquire the active `TaskContext`, write files into a private child directory, and return a `ModelExport` so Forge inventories and verifies the files.
 
+For a data file or a directory that is not a model, see [Pass files between steps](pass-files-between-steps.md).
+
 ## Prerequisites
 
 - Install the base Forge package by following [Installation](../getting-started/installation.md).
@@ -59,7 +61,7 @@ Follow these rules in your step function:
 8. Call `context.log(message)` for status updates.
 9. Return `ModelExport(export)` so Forge inventories and verifies the files during publication.
 
-Forge commits only the directory passed to `ModelExport`. Forge leaves files written elsewhere in scratch out of the model payload. The exported directory must be a private child directory under `context.workdir` with at least 1 ordinary file, no symlinks, at most 4,096 files, at most 8,192 filesystem entries, and at most 512 MiB total. Forge checks the file inventory, not the model format. Check the format in your step before you return the `ModelExport`.
+Forge commits only the directory passed to `ModelExport`. Forge leaves files written elsewhere in scratch out of the model payload. The exported directory must be a private child directory under `context.workdir` with at least 1 ordinary file, no symlinks, and by default at most 4,096 files, 8,192 filesystem entries, and 512 MiB total. [Raise the limits](../reference/limits.md#raise-a-limit) on the step for a larger model. Forge checks the file inventory, not the model format. Check the format in your step before you return the `ModelExport`.
 
 ## Step 2. Run the pipeline
 
@@ -116,6 +118,7 @@ See [Limits](../reference/limits.md) for all model export, artifact, and codec b
 
 ## Related pages
 
+- [Pass files between steps](pass-files-between-steps.md)
 - [Artifacts](../concepts/artifacts.md)
 - [Python API reference](../reference/python-api.md)
 - [Limits](../reference/limits.md)

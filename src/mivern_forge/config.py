@@ -33,6 +33,7 @@ from mivern_forge.execution.modal_profile import ModalProfile
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef
 from mivern_forge.pipeline.authoring import Pipeline, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
+from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import step_reference
 
@@ -305,6 +306,8 @@ class _StepSpec(_StrictSpec):
     cache: Literal["reuse", "never"] | None = None
     code_dependencies: list[str] = Field(default_factory=list)
     packages: list[str] = Field(default_factory=list)
+    # Omitted when unset, so documents without limits keep their digest and Modal run ID.
+    limits: ArtifactLimits | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _PipelineSpec(_StrictSpec):
@@ -653,6 +656,7 @@ def load_pipeline_document(
             replay_safe=step.replay_safe,
             code_dependencies=tuple((base_dir / item).resolve() for item in step.code_dependencies),
             packages=tuple(step.packages),
+            limits=step.limits,
         )
     inputs = _InputReferences(steps, adapters, registry, references)
     for name, step in spec.steps.items():
