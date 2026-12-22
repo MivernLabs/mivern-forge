@@ -78,8 +78,8 @@ shows what version 2 puts in each part.
   a value that JSON cannot hold, has `wrapper` instead. It describes the function that Forge calls
   first, with its origin, name, index, own default values, captured values and `__wrapped__`. It
   describes a captured function in the same way, so the entry goes down to the user's own function.
-  Each value carries a tag for its type, and a dictionary keeps its order. Two settings that differ
-  in Python therefore differ in the key
+  Each value carries a tag for its type. A dictionary keeps its order, and a list that is held twice
+  is told from two equal lists. Two settings that differ in Python therefore differ in the key
   ([identity_callable.py](../../src/mivern_forge/pipeline/identity_callable.py)).
 - Forge refuses to plan a step whose function holds another kind of value, such as a client or a
   retry object, because it cannot tell when that object changes. A plain function that calls the
@@ -220,8 +220,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 556 to
-  567](../../src/mivern_forge/pipeline/identity_code.py#L556-L567)). The code digest took the place
+  ([identity_code.py, lines 562 to
+  573](../../src/mivern_forge/pipeline/identity_code.py#L562-L573)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
