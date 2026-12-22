@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Literal, get_args
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
-from pydantic_core import PydanticSerializationError
 
 from mivern_forge.adapters.base import ModelExport
 from mivern_forge.datasets.table import (
@@ -85,42 +83,12 @@ def output_kind(annotation: object) -> ValueKind:
 
 def json_value(value: object) -> JsonValue:
     if isinstance(value, BaseModel):
-        model = value
-        value = _order_sets(model.model_dump(mode="json"), lambda: model.model_dump(warnings=False))
+        value = value.model_dump(mode="json")
     result = JSON_VALUE.validate_python(value, strict=True)
     encoded = canonical_bytes(result)
     if len(encoded) > MAX_VALUE_BYTES:
         raise ValueError("Callable JSON value exceeds 1 MiB; use a dataset artifact")
     return result
-
-
-def dump_typed(value: object, annotation: Any) -> object:
-    """Write a value as JSON. The items of a set get one order, which Python does not give them."""
-    adapter: TypeAdapter[object] = TypeAdapter(annotation)
-    dumped = adapter.dump_python(value, mode="json", warnings="error")
-    return _order_sets(dumped, lambda: adapter.dump_python(value, warnings=False))
-
-
-def _order_sets(dumped: object, dump_objects: Callable[[], object]) -> object:
-    try:
-        objects = dump_objects()
-    except (TypeError, PydanticSerializationError):
-        return dumped  # Pydantic cannot write a set of models as Python objects.
-    return _with_ordered_sets(objects, dumped)
-
-
-def _with_ordered_sets(objects: object, dumped: object) -> object:
-    """Sort each list of ``dumped`` that is a set in ``objects``, the same value as objects."""
-    if isinstance(objects, (set, frozenset)) and isinstance(dumped, list):
-        return sorted(dumped, key=canonical_bytes)
-    if isinstance(objects, (list, tuple, deque)) and isinstance(dumped, list):
-        if len(objects) == len(dumped):
-            return [_with_ordered_sets(*pair) for pair in zip(objects, dumped, strict=True)]
-    elif isinstance(objects, dict) and isinstance(dumped, dict) and len(objects) == len(dumped):
-        # The keys can differ, because JSON has only strings. The order is the same.
-        pairs = zip(objects.values(), dumped.items(), strict=True)
-        return {name: _with_ordered_sets(item, written) for item, (name, written) in pairs}
-    return dumped
 
 
 def dump_value(
