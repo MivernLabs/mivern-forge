@@ -274,6 +274,11 @@ def _replace_results(
 
 def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: int) -> None:
     """Point the step at its result. The attempt is empty if another step or run made it."""
+    before = db.execute(
+        "SELECT result_id FROM tasks WHERE run_id=? AND name=?", (run_id, step)
+    ).fetchone()[0]
+    if before != result_id:
+        _detach_consumers(db, run_id, step)
     db.execute(
         """
         UPDATE tasks SET status='succeeded', result_id=:result,
@@ -289,6 +294,24 @@ def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: in
     ).fetchone()[0]
     _succeed_attempt(db, made_by)
     _settle_unknown(db, run_id, step)
+
+
+def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> None:
+    """Take the results away from the steps that read a step whose result changed.
+
+    A run is only complete with results for its current inputs. The rows stay valid, and the
+    runner gives a step its result back if its input is still the same.
+    """
+    plan = json.loads(
+        db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
+    )
+    for name, step in plan["steps"].items():
+        if any(str(value).startswith(f"step://{producer}/") for value in step["inputs"].values()):
+            db.execute(
+                "UPDATE tasks SET status='pending',result_id=NULL "
+                "WHERE run_id=? AND name=? AND result_id IS NOT NULL",
+                (run_id, name),
+            )
 
 
 def _settle_unknown(db: sqlite3.Connection, run_id: str, step: str) -> None:

@@ -21,11 +21,12 @@ from mivern_forge.adapters.execution import LocalExecutor
 from mivern_forge.adapters.execution.base import ExecutionAdapter
 from mivern_forge.cli import main
 from mivern_forge.compute.recovery import Recovery
-from mivern_forge.compute.steps import AttemptEnd, LocalCompute
+from mivern_forge.compute.steps import AttemptEnd, LocalCompute, recover_attempt
 from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.verification import StepCompletion
 from mivern_forge.workspace import AttemptRecord
 
 _STEPS = """
@@ -447,13 +448,20 @@ def test_retry_needs_the_store_of_the_earlier_work(tmp_path: Path) -> None:
     assert len(_attempts(runs, "numbers")) == 1
 
 
-def test_unreadable_receipt_needs_no_new_attempt(project: Project) -> None:
+@pytest.mark.parametrize("parent", [None, 3, 4, 5])
+def test_unreadable_files_need_no_new_attempt(project: Project, parent: int | None) -> None:
     payload, away = _lose_the_output(project)
     away.rename(payload)
-    receipt = payload.parents[3] / "receipt.json"
-    receipt.chmod(0)
-    assert f"Forge cannot read {receipt}" in _retry(project, "fit", "--yes", code=1)
-    receipt.chmod(0o644)
+    # The receipt, or the folder of the start, of the attempt or of all attempts.
+    path = payload.parents[3] / "receipt.json" if parent is None else payload.parents[parent]
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        for command in (["fit", "--yes"], ["fit"]):
+            assert f"Forge cannot read {path}" in _retry(project, *command, code=1)
+        project.run("one", code=1)
+    finally:
+        path.chmod(mode)
     _retry(project)
     assert _causes(project.workspace) == [("first", "succeeded")]
 
@@ -583,12 +591,26 @@ def test_result_of_another_run_settles_the_old_attempt(
     assert _causes(tmp_path / "runs") == [("first", "failed")]
 
 
+def test_empty_folder_of_a_missing_disk_is_no_proof(project: Project) -> None:
+    """The mount point of a disk stays when the disk is away."""
+    payload, away = _lose_the_output(project)
+    away.rename(payload)
+    store = project.workspace / "artifacts"
+    disk = store.rename(project.shared / "disk")
+    store.mkdir()
+    assert "of the attempt is missing" in _retry(project, code=1)
+    store.rmdir()
+    disk.rename(store)
+    _retry(project, "numbers")  # Its result is marked as missing, as for any lost file.
+    assert _causes(project.workspace) == [("first", "succeeded")]
+
+
 def test_finished_step_waits_for_its_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     disk = tmp_path / "disk"
     step = Step("fit", hello, compute=Compute(), replay_safe=True)
     run, _ = _unsettled(tmp_path, monkeypatch, step, disk)
     away = disk.rename(tmp_path / "away")
-    with pytest.raises(UnsettledStep, match="The artifact store .* is not available"):
+    with pytest.raises(UnsettledStep, match="The folder .* of the attempt is missing"):
         run()
     with pytest.raises(ValueError, match="Forge cannot read the artifact store"):
         run(retry=runner.StepRetry("fit", confirmed=True))
@@ -646,3 +668,86 @@ def test_retry_names_a_step_that_waited_for_an_equal_one(tmp_path: Path) -> None
     retry = runner.StepRetry("b")
     status = local.run_spec(spec, base_dir=tmp_path, run_id="one", retry=retry)["status"]
     assert status == "succeeded" and operations.calls == {1: 2}
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_run_is_not_complete_with_a_result_for_an_old_input(
+    tmp_path: Path, concurrency: int
+) -> None:
+    file, runs = tmp_path / "value", tmp_path / "runs"
+    data = Step("data", _changing, inputs={"file": str(file)})
+    fit = Step("fit", _changing_again, inputs={"value": data.output})
+    last = Step("last", _changing_again, inputs={"value": fit.output})
+    pipeline = Pipeline("x", [data, fit, last])
+    spec, registry = pipeline._compile(SourceInventory(pipeline.base_dir))
+    local = runner.LocalRunner(runs, registry, concurrency=concurrency)
+
+    def run(**options: Any) -> str:
+        status = local.run_spec(spec, base_dir=pipeline.base_dir, run_id="one", **options)
+        return str(status["status"])
+
+    def cancel(completion: StepCompletion) -> None:
+        if completion.step == cancelled_after:
+            local.state.cancel("one")
+
+    file.write_text("a")
+    assert run() == "succeeded"
+    for value, cancelled_after in (("b", "data"), ("c", "fit"), ("c", "last")):
+        file.write_text(value)
+        steps = Workspace(runs).run("one").steps
+        result = steps["data"].result
+        assert result is not None
+        _change(file, runs / "artifacts" / result.outputs["result"].path / "payload", value)
+        retry = runner.StepRetry("data")
+        status = run(retry=retry, on_step_completed=cancel)
+        assert status == ("succeeded" if cancelled_after == "last" else "cancelled")
+        assert run(resume=True) == "succeeded"
+        assert pipeline.run(runs, run_id="one")["last"].value == value * 4
+
+
+def _changing_again(value: str) -> str:
+    return value * 2
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_cancel_during_the_start_of_a_resume_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool
+) -> None:
+    def interrupt(*_: Any, **__: Any) -> None:
+        raise KeyboardInterrupt
+
+    runs = tmp_path / "runs"
+    pipeline = Pipeline("x", [Step("fit", hello, compute=Compute(), replay_safe=True)])
+    state = StateStore(runs)
+
+    def resume() -> str:
+        if approved:
+            return pipeline.retry("fit", runs, run_id="one").status
+        return pipeline.run(runs, run_id="one", resume=True).status
+
+    def cancel(*args: Any) -> Recovery:
+        state.cancel("one")
+        return recover_attempt(*args)
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(LocalCompute, "run", interrupt)
+        pipeline.run(runs, run_id="one")
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "recover_attempt", cancel)
+        assert resume() == "cancelled"
+    assert _causes(runs) == [("first", "failed")]
+    # The request is an old one now.
+    assert resume() == "succeeded"
+
+
+def test_pipeline_that_changes_during_the_question_is_refused(
+    project: Project, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _lose_the_output(project)
+    file = project.root / "pipeline.yaml"
+    changed = file.read_text().replace("numbers:", "numbers:\n    cache: reuse")
+    monkeypatch.setattr(sys, "stdin", _Answer("y\n", lambda: file.write_text(changed)))
+    monkeypatch.chdir(project.root)
+    assert main(["retry", "one", "fit", "--workspace", str(project.workspace)]) == 1
+    assert "The pipeline changed since run one started" in capsys.readouterr().err
+    assert len(_attempts(project.workspace)) == 1
