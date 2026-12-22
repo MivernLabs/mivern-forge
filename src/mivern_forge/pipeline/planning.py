@@ -11,8 +11,11 @@ import yaml
 from pydantic import Field, PrivateAttr, field_validator
 
 from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
-from mivern_forge.compute.records import ComputeRequest, StepSource
+from mivern_forge.compute.modal_limits import check_modal_request
+from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.records import ComputeRequest, Device, StepSource
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_keys import compute_identity
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
 from mivern_forge.pipeline.storage import FileArtifactStore
@@ -80,12 +83,18 @@ def steps_without_reuse(steps: Mapping[str, Any]) -> dict[str, NoReuse]:
 
 @dataclass(frozen=True)
 class PlannedCompute:
-    """A request that this machine can meet, with the device type that the machine has."""
+    """A resolved compute request and the target checked for it."""
 
     request: ComputeRequest
     check: RequestCheck
     source: StepSource
     base_dir: Path
+    target: Literal["local", "modal"] = "local"
+
+    @property
+    def device(self) -> Device:
+        assert self.check.device is not None
+        return self.check.device
 
 
 @dataclass(frozen=True)
@@ -99,6 +108,7 @@ class PlannedStep:
     no_reuse: NoReuse | None = None
     # Without a compute request the step runs in the process that runs Forge.
     compute: PlannedCompute | None = None
+    notes: tuple[str, ...] = ()
 
     def task_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
         return semantic_task_key(
@@ -135,6 +145,7 @@ class CompiledPlan:
     steps: tuple[PlannedStep, ...]
     snapshot: dict[str, Any]
     pipeline: str | None = field(default=None, compare=False, repr=False)
+    profile: ModalProfile | None = field(default=None, repr=False)
     _suffix: str = field(
         init=False, compare=False, repr=False, default_factory=lambda: uuid.uuid4().hex[:8]
     )
@@ -167,29 +178,40 @@ def compile_pipeline(
 
 
 def _plan_compute(
-    sources: Mapping[str, ComputeSource], base_dir: Path, store: FileArtifactStore | None
+    sources: Mapping[str, ComputeSource],
+    base_dir: Path,
+    store: FileArtifactStore | None,
+    profile: ModalProfile | None,
 ) -> dict[str, PlannedCompute]:
-    """Compare each request with this machine, and name every part that it cannot meet."""
+    """Check every request against the selected target and collect every rejection."""
     if not sources:
         return {}
-    folder = base_dir if store is None else store.root
-    while not folder.exists():
-        folder = folder.parent
-    machine = probe_machine(folder)
+    target = "local" if profile is None else profile.provider
+    if profile is None:
+        folder = base_dir if store is None else store.root
+        while not folder.exists():
+            folder = folder.parent
+        machine = probe_machine(folder)
+
     planned: dict[str, PlannedCompute] = {}
     problems: list[str] = []
     for name, source in sources.items():
-        check = check_request(source.request, folder, probe=lambda _: machine)
+        check = (
+            check_request(source.request, folder, probe=lambda _: machine)
+            if profile is None
+            else check_modal_request(source.request, profile)
+        )
         if check.request is None:
             problems.extend(
                 f"  {name}  {'gpus' if field == 'gpus_per_node' else field}: {reason}"
                 for field, reason in check.reasons
             )
         else:
-            planned[name] = PlannedCompute(check.request, check, source.step, base_dir)
+            planned[name] = PlannedCompute(check.request, check, source.step, base_dir, target)
     if problems:
+        label = "This machine" if profile is None else "Modal"
         raise ValueError(
-            "This machine cannot meet the compute request of each step:\n" + "\n".join(problems)
+            f"{label} cannot meet the compute request of each step:\n" + "\n".join(problems)
         )
     return planned
 
@@ -199,6 +221,8 @@ def compile_pipeline_spec(
     base_dir: str | Path,
     registry: OperationRegistry,
     store: FileArtifactStore | None = None,
+    *,
+    profile: ModalProfile | None = None,
 ) -> CompiledPlan:
     """Compile an in-memory specification, resolving parameters against its declaring base."""
     sources = spec._compute
@@ -243,7 +267,8 @@ def compile_pipeline_spec(
         ordered.extend(ready)
         remaining = {name: needs for name, needs in remaining.items() if name not in ready}
 
-    planned_compute = _plan_compute(sources, base_dir, store)
+    planned_compute = _plan_compute(sources, base_dir, store, profile)
+    inventory = SourceInventory(base_dir) if planned_compute and profile is not None else None
     steps: list[PlannedStep] = []
     snapshots: dict[str, dict[str, Any]] = {}
     for name in ordered:
@@ -251,8 +276,22 @@ def compile_pipeline_spec(
         raw = operation.parameters.model_validate(step.params)
         bound = operation.bind(raw, base_dir)
         compute = planned_compute.get(name)
+        notes: tuple[str, ...] = ()
+        if compute is not None and (image := compute.request.image) is not None:
+            assert inventory is not None
+            operation = replace(
+                operation,
+                environment_sha256=inventory.image_environment(
+                    image,
+                    operation_sha256=operation.environment_sha256
+                    if operation.trace is None
+                    else None,
+                ),
+            )
+            if compute.request.gpus_per_node and not operation.replay_safe:
+                notes = ("A Modal GPU preemption may end this step with replay-refused.",)
         needs = tuple(sorted(dependencies[name]))
-        steps.append(PlannedStep(name, step, operation, bound, needs, compute=compute))
+        steps.append(PlannedStep(name, step, operation, bound, needs, compute=compute, notes=notes))
         snapshots[name] = {
             "operation": operation.identity(),
             "params": bound.semantic,
@@ -272,4 +311,4 @@ def compile_pipeline_spec(
     steps = [replace(step, no_reuse=no_reuse.get(step.name)) for step in steps]
     snapshot = {"apiVersion": spec.apiVersion, "steps": snapshots}
     digest(snapshot)  # Reject non-JSON/nonfinite semantic parameters during planning.
-    return CompiledPlan(tuple(steps), snapshot, pipeline=spec.name)
+    return CompiledPlan(tuple(steps), snapshot, pipeline=spec.name, profile=profile)

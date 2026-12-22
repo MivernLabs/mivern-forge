@@ -1050,6 +1050,10 @@ class LocalRunner:
         on_step_completed: Callable[[StepCompletion], None] | None,
         retry: StepRetry | None = None,
     ) -> dict[str, Any]:
+        if plan.profile is not None:
+            raise ValueError(
+                "LocalRunner cannot run a pipeline planned with a Modal compute profile"
+            )
         if expected_plan_key is not None and plan.key != expected_plan_key:
             raise ValueError("Pipeline plan does not match the expected plan key")
         run_id = run_id or plan.default_run_id

@@ -329,12 +329,18 @@ a new run lets the user keep a chosen result after an upgrade.
 
 ### In an image
 
-This section is Proposed.
+Planning this identity is Done. The environment part is the SHA-256 of canonical JSON with
+`image`, the `sha256:…` digest from the selected image reference, and `forge`, the Forge entry
+from the package list above. For a registered operation it also has `operation`, the operation's
+declared environment digest. The compiler uses this environment for both the plan snapshot and
+the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L240),
+[planning.py](../../src/mivern_forge/pipeline/planning.py#L282))
 
-The packages of the Forge machine do not run the step, so their list is left out. The part is the
-SHA-256 of canonical JSON with `image`, the image digest, and `forge`, the Forge identity. For a
-registered operation it also has `operation`, the operation's own digest. The Forge identity stays,
-because Forge can reach the worker outside the image.
+The step's image takes precedence over the Modal profile's default image. A registry mirror
+with the same digest gives the same result key. Forge leaves placement and the controller's
+other packages out of that key.
+([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L111),
+[test_modal_compute_request.py](../../tests/test_modal_compute_request.py))
 
 ## Moving from version 1
 

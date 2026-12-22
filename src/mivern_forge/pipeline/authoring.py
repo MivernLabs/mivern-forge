@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_type_hints
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
 from mivern_forge.adapters.base import Adapter, CallBinding, task_context
+from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline import values
@@ -163,6 +164,8 @@ def _call_operation(
     input_kinds: Mapping[str, ValueKind],
     base_dir: Path,
     inventory: SourceInventory,
+    *,
+    check_local_packages: bool = True,
 ) -> Operation:
     function = step.operation
     if isinstance(function, Operation):
@@ -216,7 +219,8 @@ def _call_operation(
         packages = (*packages, "pandas", "pyarrow")
     if result_kind == "table" or "table" in input_kinds.values():
         packages = (*packages, "pyarrow")
-    inventory.require(("mivern-forge", *packages))
+    if check_local_packages:
+        inventory.require(("mivern-forge", *packages))
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
@@ -426,12 +430,14 @@ class Pipeline:
 
         return export_pipeline(self)
 
-    def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
+    def _compile(
+        self, inventory: SourceInventory, *, profile: ModalProfile | None = None
+    ) -> tuple[PipelineSpec, OperationRegistry]:
         from mivern_forge.pipeline.declarations import step_source
         from mivern_forge.pipeline.lowering import lower_steps
 
         steps = lower_steps(self.steps, inventory)
-        spec, registry = self._compile_steps(steps, inventory)
+        spec, registry = self._compile_steps(steps, inventory, profile=profile)
         lowered = {step.name: step for step in steps}
         spec._compute = {
             step.name: ComputeSource(
@@ -444,7 +450,11 @@ class Pipeline:
         return spec, registry
 
     def _compile_steps(
-        self, steps: Sequence[Step], inventory: SourceInventory
+        self,
+        steps: Sequence[Step],
+        inventory: SourceInventory,
+        *,
+        profile: ModalProfile | None = None,
     ) -> tuple[PipelineSpec, OperationRegistry]:
         """Compile steps whose inputs are only artifacts, step outputs and plain values."""
         if not steps or len({step.name for step in steps}) != len(steps):
@@ -501,7 +511,16 @@ class Pipeline:
                                 break
                         else:
                             raise ValueError("Callable input requires a supported value codec")
-                    operation = _call_operation(step, kinds, self.base_dir, inventory)
+                    check_local_packages = step.compute is None or (
+                        step.compute.image is None and profile is None
+                    )
+                    operation = _call_operation(
+                        step,
+                        kinds,
+                        self.base_dir,
+                        inventory,
+                        check_local_packages=check_local_packages,
+                    )
                     registry.register(operation)
                 operations[step] = operation
                 pending.remove(step)
@@ -538,7 +557,17 @@ class Pipeline:
         )
         return spec, registry
 
-    def plan(self, workspace: str | Path = ".forge") -> CompiledPlan:
+    def plan(
+        self, workspace: str | Path = ".forge", *, profile: ModalProfile | None = None
+    ) -> CompiledPlan:
+        """Plan locally or check a Modal compute profile without starting any work."""
+        if profile is not None:
+            from mivern_forge.adapters.execution import LocalExecutor
+
+            if self.executor is not None and not isinstance(self.executor, LocalExecutor):
+                raise ValueError("A compute profile requires the local pipeline executor")
+            plan, _ = self._compile_local_plan(workspace, profile=profile)
+            return plan
         if self.executor is not None:
             return self.executor.plan(self, workspace=workspace)
         return self._plan_local(workspace)
@@ -547,10 +576,12 @@ class Pipeline:
         plan, _ = self._compile_local_plan(workspace)
         return plan
 
-    def _compile_local_plan(self, workspace: str | Path) -> tuple[CompiledPlan, LocalRunner]:
-        spec, registry = self._compile(SourceInventory(self.base_dir))
+    def _compile_local_plan(
+        self, workspace: str | Path, *, profile: ModalProfile | None = None
+    ) -> tuple[CompiledPlan, LocalRunner]:
+        spec, registry = self._compile(SourceInventory(self.base_dir), profile=profile)
         runner = LocalRunner(workspace, registry)
-        plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store)
+        plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store, profile=profile)
         return plan, runner
 
     def run(

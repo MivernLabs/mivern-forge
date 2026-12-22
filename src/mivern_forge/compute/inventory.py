@@ -48,6 +48,10 @@ _PRECISIONS: Mapping[str, frozenset[str]] = {
 }
 
 
+def supports_precision(device_type: str, precision: str) -> bool:
+    return precision in _PRECISIONS.get(device_type, frozenset())
+
+
 def parse_nvidia_smi(output: str) -> tuple[GPU, ...]:
     devices = []
     for index, uuid, name in csv.reader(output.strip().splitlines(), skipinitialspace=True):
@@ -140,7 +144,9 @@ def check_request(
         reasons.append(("nodes", "Local compute supports one node"))
     if request.gpus_per_node > 8:
         reasons.append(("gpus_per_node", "The compute contract supports at most eight GPUs"))
-    for field in ("image", "max_queue_time", "placement", "preemptible"):
+    if request.image is not None:
+        reasons.append(("image", "A compute image requires a profile"))
+    for field in ("max_queue_time", "placement", "preemptible"):
         if getattr(request, field) is not None:
             reasons.append((field, "This setting does not apply to local compute"))
     if request.resume_checkpoint is not None:
@@ -183,7 +189,7 @@ def check_request(
     if (
         request.precision is not None
         and device_type is not None
-        and request.precision not in _PRECISIONS.get(device_type, frozenset())
+        and not supports_precision(device_type, request.precision)
     ):
         reasons.append(
             ("precision", f"Precision {request.precision} is unsupported for this device")
