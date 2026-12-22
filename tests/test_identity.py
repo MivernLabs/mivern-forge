@@ -679,7 +679,7 @@ def test_identity_missing_imports(project: Path) -> None:
             "step.py": f"{optional}import winreg_or_not, sys\ndef step(): pass\n".replace(
                 "winreg_or_not", "winreg" if sys.platform != "win32" else "pwd"
             ),
-            "required.py": "import trace_absent\n",
+            "required.py": "def load():\n    import trace_absent\n\n\nload()\n",
             "relative.py": "from . import trace_absent\n",
         },
     )
@@ -697,7 +697,7 @@ def test_identity_missing_imports(project: Path) -> None:
     assert trace().reusable
     blocked = trace(start="required.py")
     assert blocked.no_reuse == (
-        "required.py:1 imports 'trace_absent', which Forge cannot find. "
+        "required.py:2 imports 'trace_absent', which Forge cannot find. "
         "List its file in code_dependencies to enable reuse.",
     )
     assert not trace(start="relative.py").reusable
@@ -1013,3 +1013,14 @@ def test_identity_environment_skips_an_installation_without_a_readable_name(
     (site / "leftover-1.dist-info").mkdir()
     environment = SourceInventory(project, search_path=[str(site)]).environment
     assert [package.name for package in environment.packages] == ["whole"]
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"dir_info": {"editable": true}}'])
+def test_identity_environment_names_a_package_with_damaged_metadata(
+    project: Path, content: str
+) -> None:
+    site = project / "site"
+    distribution(site, "broken", "1")
+    write(site / "broken-1.dist-info", {"direct_url.json": content})
+    with pytest.raises(ValueError, match="installed package broken is damaged. Reinstall"):
+        _ = SourceInventory(project, search_path=[str(site)]).environment

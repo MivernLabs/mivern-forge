@@ -105,12 +105,12 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | Field | Meaning |
 | --- | --- |
 | `plan_key` | SHA-256 digest of the compiled semantic plan. |
-| `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
+| `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
 | `apiVersion` | `"mivern.pipeline/v1"`, the internal compiled format rather than authoring `"mivern.forge/v1"`. |
 | `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. |
 | `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace` for a local pipeline. |
 
-For a local pipeline, `forge plan` also writes these problems and warnings to stderr, one line each, with and without `--workspace`.
+For a local pipeline, `forge plan` also writes one line to stderr for each problem or warning about the code of a step with `cache: reuse`, with and without `--workspace`.
 
 ### Local reuse preview
 
@@ -148,7 +148,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resu
 | `pipeline` | Positional path | Required | Path to a `mivern.forge/v1` YAML pipeline file. |
 | `--workspace WORKSPACE` | Option | `.forge` | Workspace directory for local state, locks, work directories, and artifacts (or local Modal controller state). |
 | `--allow-modal` | Boolean flag | Off | Authorizes hosted execution for the exact built-in Modal profile, declaration, run ID, and future deadline. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
-| `--run-id RUN_ID` | Option | Omitted | Logical run ID within the workspace. Locally, omitting it uses the plan's default run ID (`run-<first 24 hex chars of plan_key>`). On built-in Modal, omitting it derives the ID from the declaration (without `deadline`) and the worker `profile.paths.base_dir`, while passing `--run-id custom` selects its own hosted job. |
+| `--run-id RUN_ID` | Option | Omitted | Logical run ID within the workspace. Locally, omitting it uses the plan's default run ID (`run-<first 24 hex chars of plan_key>`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files). On built-in Modal, omitting it derives the ID from the declaration (without `deadline`) and the worker `profile.paths.base_dir`, while passing `--run-id custom` selects its own hosted job. |
 | `--resume` | Boolean flag | Off | Explicitly resumes a local run after failure, cancellation, or interruption. Rejected on Modal. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
@@ -200,7 +200,7 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
 | `forge: Forge <version> made run <id> with older step keys, ...` | Using a run ID of an [older Forge](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) whose plan has Python function or adapter steps. Without a recorded version, the message starts with `An older Forge`. |
 | `forge: The code of step <step> changed after planning. ...` | A source file of the step changed while the run was in progress. Start the run again. |
-| `forge: Loaded Python code has changed source; reload it: <file>` | A function in memory is no longer in its file. See [Edits in a running Python session](../concepts/identity.md#edits-in-a-running-python-session). |
+| `forge: Loaded Python code has changed source; reload it: <file>` | A function in memory no longer matches its file, because the file changed during the run or during a Python session. See [Edits in a running Python session](../concepts/identity.md#edits-in-a-running-python-session). |
 | `forge: Install required package '<name>' before planning this step.` | A package in `packages`, or one that a data format needs, is not installed. |
 | `forge: Cannot resume a run without existing local state` | Passing `--resume` for a workspace that has no `control.sqlite` state file at all. |
 | `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |

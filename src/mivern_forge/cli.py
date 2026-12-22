@@ -101,8 +101,8 @@ def _show_explanation(record: StepExplanation) -> None:
     if record.previous_identity_version != record.identity_version:
         print(
             f"Run {record.against} has step keys of version {record.previous_identity_version}, and "
-            f"this run of version {record.identity_version}. Every Python function or adapter step "
-            "runs once more after that change."
+            f"this run has step keys of version {record.identity_version}. Every Python function or "
+            "adapter step runs once more after that change."
         )
     print(f"Changed since run {record.against}:")
     previous = record.previous_parts or {}
@@ -132,7 +132,7 @@ def _show_code_notes(plan: CompiledPlan) -> None:
         for problem in step.problems:
             print(f"forge: Step {step.name} always runs. {problem}", file=sys.stderr)
         for warning in step.warnings:
-            print(f"forge: Step {step.name}. {warning}", file=sys.stderr)
+            print(f"forge: Warning for step {step.name}. {warning}", file=sys.stderr)
 
 
 def _inspect(arguments: argparse.Namespace) -> None:

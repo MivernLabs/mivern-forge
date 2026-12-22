@@ -16,6 +16,7 @@ from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Resolve
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.values import json_value
 
 if TYPE_CHECKING:
@@ -31,8 +32,9 @@ class _CheckedInput:
 class TrainingCall(Adapter):
     """Bridge an authored request to the adapter's resolved execution request."""
 
-    def __init__(self, adapter: TrainingAdapter) -> None:
+    def __init__(self, adapter: TrainingAdapter, inventory: SourceInventory) -> None:
         self.adapter = adapter
+        self.inventory = inventory
         self.cache: Literal["reuse", "never"] = adapter.cache
         self.replay_safe = adapter.replay_safe
         self.packages = adapter.packages
@@ -41,9 +43,8 @@ class TrainingCall(Adapter):
         from mivern_forge.pipeline.authoring import _call_state
 
         return {
-            "adapter": type(self.adapter).__module__ + "." + type(self.adapter).__qualname__,
             "configuration": self.adapter.configuration(),
-            "train": _call_state(self.adapter.train),
+            "train": _call_state(self.adapter.train, self.inventory),
         }
 
     def bind(self, method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding:
@@ -60,7 +61,7 @@ def _recipe(value: Mapping[str, JsonValue] | BaseModel) -> dict[str, JsonValue]:
     return result
 
 
-def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
+def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[Step, ...]:
     """Preserve the graph; runtime resolvers return inputs, never new graph nodes."""
     from mivern_forge.pipeline.authoring import Step, StepOutput, _json_argument
     from mivern_forge.pipeline.operations import Operation
@@ -218,7 +219,7 @@ def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
             dataset = request.dataset
             declared = dataset if isinstance(dataset, DatasetBinding) else DatasetBinding(dataset)
             source, checked = binding(declared, f"{step.name}.dataset", step, requirement)
-            step.operation = TrainingCall(owner).invoke
+            step.operation = TrainingCall(owner, inventory).invoke
             step._traced = original.operation
             step.inputs = {"dataset": source, "recipe": recipe, "forge_check_dataset": checked}
             step._dataset_checks = {"dataset": "forge_check_dataset"}

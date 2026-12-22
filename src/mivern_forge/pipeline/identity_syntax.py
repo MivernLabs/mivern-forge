@@ -125,6 +125,7 @@ class ImportBinding:
     member: bool = False
     # The code goes on without the module, so a missing one is not a problem.
     optional: bool = False
+    line: int = 0
 
 
 def _imports(node: ast.Import | ast.ImportFrom, package: str) -> tuple[ImportBinding, ...]:
@@ -294,7 +295,7 @@ def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
             uses.words.add(bound)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             uses.imports.extend(
-                replace(binding, optional=node in optional)
+                replace(binding, optional=node in optional, line=node.lineno)
                 for binding in _imports(node, source.package)
             )
             for alias in node.names:
@@ -391,7 +392,8 @@ def _call_uses(
                 module.lstrip("."), len(module) - len(module.lstrip(".")), package or ""
             )
         if module:
-            uses.imports.append(ImportBinding(module, module if loose else "", optional=optional))
+            binding = module if loose else ""
+            uses.imports.append(ImportBinding(module, binding, optional=optional, line=node.lineno))
             if loose:
                 uses.loose.add(module)
         else:

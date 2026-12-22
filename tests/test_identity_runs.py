@@ -16,7 +16,6 @@ import yaml
 from forge_state_fixture import version_1_workspace
 
 from mivern_forge import Workspace
-from mivern_forge.config import load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.provenance import read_provenance
@@ -214,12 +213,152 @@ def test_identity_warns_about_a_started_process(project: Project) -> None:
     preview, shown = project.plan()
     (warning,) = preview.warnings
     assert "steps.py:5 starts a process" in warning
-    assert f"forge: Step count. {warning}" in shown
+    assert f"forge: Warning for step count. {warning}" in shown
     project.run("first")
     project.run("second")
     assert project.events("second") == ["warning", "reused"]
     explained = project.explain("second")
     assert explained.decision == "reused" and explained.warnings == (warning,)
+
+
+def _function(name: str, function: str = "count", *, module: str = "steps") -> str:
+    """Run a function of a module in a run of the given name, and print its result."""
+    return (
+        "from pathlib import Path\n"
+        "from mivern_forge import Pipeline, Step\n"
+        f"import {module} as steps\n"
+        "{edit}"
+        f"pipeline = Pipeline('x', [Step('count', steps.{function}, cache='reuse')])\n"
+        f"print(pipeline.run('../runs', run_id={name!r})['count'].value)\n"
+    )
+
+
+def test_identity_tells_installed_functions_with_the_same_name_apart(project: Project) -> None:
+    for name, number in (("draft", 1), ("final", 2)):
+        (project.packages / f"fixture_{name}.py").write_text(
+            f"def count() -> int: return {number}\n"
+        )
+    record = project.packages / "fixture_demo-1.dist-info" / "RECORD"
+    record.write_text("fixture_draft.py,,\nfixture_final.py,,\n")
+    for name, value in (("draft", "1\n"), ("final", "2\n")):
+        program = _function(name, module=f"fixture_{name}").replace("{edit}", "")
+        assert project.python(program) == value
+        assert project.events(name) == ["started", "succeeded"]
+
+
+def test_identity_tells_the_classes_of_an_inherited_method_apart(project: Project) -> None:
+    project.write(
+        "steps.py",
+        "class Base:\n    VALUE = 0\n\n    def count(self) -> int:\n        return self.VALUE\n\n\n"
+        "class First(Base):\n    VALUE = 1\n\n\nclass Second(Base):\n    VALUE = 2\n",
+    )
+    for name, value in (("First", "1\n"), ("Second", "2\n")):
+        assert project.python(_function(name, f"{name}().count").replace("{edit}", "")) == value
+        assert project.events(name) == ["started", "succeeded"]
+
+
+def test_identity_does_not_offer_the_result_of_an_old_listed_file(project: Project) -> None:
+    project.write("settings.json", '{"value": 1}')
+    project.write(
+        "steps.py",
+        "import json\nfrom pathlib import Path\n\n"
+        "VALUE = json.loads(Path(__file__).with_name('settings.json').read_text())['value']\n\n\n"
+        "def count() -> int:\n    return VALUE\n",
+    )
+    program = _function("{run}").replace(
+        "cache='reuse'", "cache='reuse', code_dependencies=[Path('settings.json')]"
+    )
+    edit = "Path('settings.json').write_text('{\"value\": 2}')\n"
+    assert project.python(program.replace("{run}", "stale").replace("{edit}", edit)) == "1\n"
+    assert project.explain("stale").problems == (
+        "settings.json changed after Python started. Restart Python to enable reuse.",
+    )
+    assert project.python(program.replace("{run}", "fresh").replace("{edit}", "")) == "2\n"
+
+
+def test_identity_does_not_offer_the_result_of_an_old_editable_package(project: Project) -> None:
+    library = project.root.parent / "library"
+    library.mkdir()
+    source = library / "fixture_library.py"
+    source.write_text("VALUE = 1\n")
+    (project.packages / "fixture.pth").write_text(f"{library}\n")
+    (project.packages / "fixture_demo-1.dist-info" / "direct_url.json").write_text(
+        json.dumps({"url": library.as_uri(), "dir_info": {"editable": True}})
+    )
+    project.write(
+        "steps.py",
+        f"import sys\n\nsys.path.append({str(library)!r})\nimport fixture_library\n\n\n"
+        "def count() -> int:\n    return fixture_library.VALUE\n",
+    )
+    edit = f"Path({str(source)!r}).write_text('VALUE = 2\\n')\n"
+    assert project.python(_function("stale").replace("{edit}", edit)) == "1\n"
+    assert project.explain("stale").problems == (
+        "The editable package fixture-demo changed after Python started. "
+        "Restart Python to enable reuse.",
+    )
+    assert project.python(_function("fresh").replace("{edit}", "")) == "2\n"
+    assert project.python(_function("again").replace("{edit}", "")) == "2\n"
+    assert project.events("again") == ["reused"]
+
+
+_TRAINER = """
+from enum import Enum
+
+from helper import OFFSET
+from mivern_forge.adapters.base import ModelExport, TrainingAdapter, current_task_context
+from mivern_forge.adapters.training.request import TrainingRequest
+
+
+class Mode(Enum):
+    FAST = "fast"
+
+
+class Trainer(TrainingAdapter):
+    @property
+    def model_capability(self) -> str:
+        return "demo"
+
+    def configuration(self):
+        return {}
+
+    def train(self, request: TrainingRequest, mode: Mode = Mode.FAST) -> ModelExport:
+        target = current_task_context().workdir / "model"
+        target.mkdir()
+        (target / "weights.txt").write_text(str(OFFSET))
+        return ModelExport(target)
+
+
+def unused() -> int:
+    return 1
+"""
+
+
+def test_identity_of_a_trainer_in_a_yaml_pipeline(project: Project) -> None:
+    project.write("steps.py", _TRAINER)
+    project.write("data.csv", "example\none\n")
+    request = {"dataset": {"from": "step://load/result"}, "recipe": {}}
+    project.pipeline(
+        {
+            "load": {"operation": "tables.read_csv", "inputs": {"path": "data.csv"}},
+            "count": {
+                "operation": "trainer.train",
+                "inputs": {"request": request},
+                "cache": "reuse",
+            },
+        },
+        adapters={"tables": {"type": "pandas"}, "trainer": {"python": "./steps.py:Trainer"}},
+    )
+    project.run("first")
+    assert project.events("first") == ["started", "succeeded"]
+    project.edit("steps.py", "return 1", "return 2")
+    project.run("unused")
+    assert project.events("unused") == ["reused"]
+    _move(project)
+    project.run("moved")
+    assert project.events("moved") == ["reused"]
+    project.edit("helper.py", "OFFSET = 1", "OFFSET = 2")
+    project.run("edited")
+    assert project.events("edited") == ["started", "succeeded"]
 
 
 def test_identity_stale_module_is_not_reused(project: Project) -> None:
@@ -253,6 +392,58 @@ def test_identity_stale_module_is_not_reused(project: Project) -> None:
     assert stale.task_key == new.task_key
 
 
+@pytest.mark.parametrize("use", ["class", "import inside", "table"])
+def test_identity_refuses_an_old_function_that_the_step_reaches(project: Project, use: str) -> None:
+    project.write(
+        "helper.py",
+        "class Counter:\n    def count(self) -> int:\n        return 1\n\n\n"
+        "def _count() -> int:\n    return 1\n\n\nTABLE = {'count': _count}\n",
+    )
+    body = {
+        "class": "from helper import Counter\n\n\ndef count() -> int:\n    return Counter().count()\n",
+        "import inside": "def count() -> int:\n    from helper import _count\n\n    return _count()\n",
+        "table": "from helper import TABLE\n\n\ndef count() -> int:\n    return TABLE['count']()\n",
+    }[use]
+    project.write("steps.py", body)
+    edit = (
+        "import helper\n"
+        "path = Path('helper.py')\n"
+        "path.write_text(path.read_text().replace('return 1', 'return 2'))\n"
+    )
+    program = _function("stale").replace("{edit}", edit)
+    program = program.replace("cache='reuse'", "cache='never'")
+    head, last = program.rsplit("print(", 1)
+    observed = project.python(
+        f"{head}try:\n    print({last}except ValueError as error:\n    print(error)\n"
+        "import importlib\nimportlib.reload(helper)\nimportlib.reload(steps)\n"
+        + _function("reloaded").replace("{edit}", "")
+    )
+    refused, value = observed.splitlines()
+    assert refused.startswith("Loaded Python code has changed source; reload it: ")
+    assert refused.endswith("helper.py") and value == "2"
+
+
+def test_identity_of_a_pipeline_loaded_again_ignores_the_copy_of_another_import(
+    project: Project,
+) -> None:
+    counter = "class Counter:\n    def count(self) -> int:\n        return 1\n"
+    project.write("helper.py", counter)
+    project.write(
+        "steps.py",
+        "from helper import Counter\n\n\ndef count() -> int:\n    return Counter().count()\n",
+    )
+    project.declare(inputs={}, code_dependencies=["helper.py"])
+    observed = project.python(
+        "from pathlib import Path\n"
+        "import helper\n"
+        "from mivern_forge.config import load_pipeline\n"
+        "path = Path('helper.py')\n"
+        "path.write_text(path.read_text().replace('return 1', 'return 2'))\n"
+        "print(load_pipeline('pipeline.yaml').run('../runs')['count'].value)\n"
+    )
+    assert observed == "2\n"
+
+
 @pytest.mark.parametrize("cache", ["reuse", "never"])
 def test_identity_stale_module_does_not_use_the_default_run_of_a_later_process(
     project: Project, cache: str
@@ -270,13 +461,24 @@ def test_identity_stale_module_does_not_use_the_default_run_of_a_later_process(
         "helper = Path('helper.py')\n"
         "helper.write_text(helper.read_text().replace('OFFSET = 1', 'OFFSET = 5'))\n"
     )
-    observed = project.python(declare + edit + run + run + planned).split()
-    assert observed[::2] == ["2", "2"] and observed[1] == observed[3]
-    assert project.events(observed[1])[-3:] == ["started", "succeeded", "reused"]
+    # A reload changes the memory too, so each run of such a process is a new one.
+    reload = "import importlib, helper\nimportlib.reload(helper)\nimportlib.reload(steps)\n"
+    declare = declare.replace("from steps import count\n", "import steps\n")
+    declare = declare.replace("count, {", "steps.count, {")
+    construct = declare.splitlines(keepends=True)[-1]
+    observed = project.python(declare + edit + run + reload + construct + run).split()
+    assert observed[::2] == ["2", "6"] and observed[1] != observed[3]
     # The files are the same in the next process. Its runs do not need a suffix.
     (value, run_id), again = (project.python(declare + run + planned).split() for _ in range(2))
     assert value == "6" and again == [value, run_id]
-    assert observed[1].startswith(f"{run_id}-")
+    assert all(name.startswith(f"{run_id}-") for name in observed[1::2])
+    # Without the start time of the process, Forge cannot tell whether a file changed.
+    unknown = (
+        "from mivern_forge.pipeline import identity_code\n"
+        "identity_code.process_started_ns = lambda: None\n"
+    )
+    value, uncertain = project.python(declare + unknown + run).split()
+    assert value == "6" and uncertain.startswith(f"{run_id}-")
 
 
 @pytest.mark.parametrize("edited", ["file", "function"])
@@ -453,6 +655,10 @@ def test_identity_of_a_loaded_pipeline_is_the_same_in_every_process(project: Pro
     assert entry["replay_safe"] is False and entry["params"]["identity"] == 2
     assert entry["params"]["callable"]["index"] == 0
     assert "policy" not in entry["params"] and "implementation" not in entry["params"]["callable"]
-    here = load_pipeline(project.root / "pipeline.yaml").plan(project.workspace)
-    operation = here.snapshot["steps"]["count"]["operation"]
-    assert operation["code_sha256"] == entry["operation"]["code_sha256"]
+    program = (
+        "import json\n"
+        "from mivern_forge.config import load_pipeline\n"
+        f"plan = load_pipeline('pipeline.yaml').plan({str(project.workspace)!r})\n"
+        "print(json.dumps(plan.snapshot))\n"
+    )
+    assert json.loads(project.python(program))["steps"]["count"] == entry
