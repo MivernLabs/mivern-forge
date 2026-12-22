@@ -155,7 +155,11 @@ class FakeFiles:
     @property
     def identity(self) -> Mapping[str, JsonValue]:
         # The names of a real location, so that Forge can open a saved one again.
-        return {"volume": self._root.name, "id": (self._root / "volume-id").read_text()}
+        try:
+            return {"volume": self._root.name, "id": (self._root / "volume-id").read_text()}
+        except FileNotFoundError:
+            # A real provider gives no OSError as the cause.
+            raise ValueError(f"The fake Volume {self._root.name} does not exist") from None
 
     @property
     def settle_seconds(self) -> float | None:

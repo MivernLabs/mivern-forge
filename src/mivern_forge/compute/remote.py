@@ -180,7 +180,11 @@ class ComputeProvider(Protocol):
         """The kind of the IDs that ``lookup`` returns."""
 
     def submit(self, job: RemoteJob, save_id: SaveId) -> None:
-        """Start a job once. Call ``save_id(kind, id)`` for each ID as soon as it exists."""
+        """Start a job once. Call ``save_id(kind, id)`` for each ID as soon as it exists.
+
+        Raise ProviderUnavailable if a job can exist without an answer. Raise OSError if the
+        provider did not answer and certainly has no job.
+        """
 
     def lookup(self, execution_key: str) -> tuple[str, ...]:
         """Return the ID of each job that the provider has for an attempt."""

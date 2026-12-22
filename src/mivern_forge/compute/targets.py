@@ -41,12 +41,12 @@ class Targets:
     """The remote targets of one runner. Each is opened once."""
 
     def __init__(self) -> None:
-        self._opened: dict[tuple[str, str | None], RemoteTarget] = {}
+        self._opened: dict[str, RemoteTarget] = {}
         self._lock = Lock()
 
     def open(self, profile: ModalProfile) -> RemoteTarget:
         with self._lock:
-            key = (profile.volume, profile.environment)
+            key = profile.model_dump_json()  # A submit reads every field.
             if key not in self._opened:
                 self._opened[key] = open_profile(profile)
             return self._opened[key]

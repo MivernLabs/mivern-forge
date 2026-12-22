@@ -333,8 +333,8 @@ def _retry(
             "with it. Undo the change, or start a new run"
         ) from error
     except UnsettledStep as error:
-        if error.step != arguments.step:
-            raise  # Another step of the run needs its own approval.
+        if confirmed or error.step != arguments.step:
+            raise  # The new attempt is unsettled too, or another step needs its own approval.
         if not sys.stdin.isatty():
             raise ValueError(f"{error}. Add --yes to confirm it") from error
         print(f"forge: {error}.", file=sys.stderr)

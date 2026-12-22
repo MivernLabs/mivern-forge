@@ -72,11 +72,23 @@ def _connection_closed(error: AttributeError) -> bool:
 
 @contextmanager
 def _provider_call(*also: type[Exception]) -> Iterator[None]:
-    """Report a lost connection as ``ProviderUnavailable``, and the errors in ``also`` too."""
+    """Report a lost connection as ``ProviderUnavailable``, and the errors in ``also`` too.
+
+    A refusal, such as one of an expired login, leaves as RuntimeError. The caller handles
+    InvalidError and NotFoundError.
+    """
+    from modal.exception import Error, InvalidError, NotFoundError
+
     try:
         yield
     except (*_lost_connection(), *also) as error:
         raise ProviderUnavailable("Modal did not confirm the operation") from error
+    except (InvalidError, NotFoundError):
+        raise
+    except Error as error:
+        raise RuntimeError(
+            f"Modal refused the operation. {error or type(error).__name__}"
+        ) from error
     except AttributeError as error:
         if not _connection_closed(error):
             raise
@@ -360,19 +372,28 @@ class ModalProvider:
                         del sys.modules[entrypoint.stem]
                     else:
                         sys.modules[entrypoint.stem] = previous
-            interrupted, call = False, None
-            with _provider_call(ExecutionError), app.run(detach=True, environment_name=environment):
-                try:
-                    assert app.app_id is not None
-                    save_id(APP_KIND, app.app_id)
-                    call = function.spawn(
-                        job.task, volume.object_id, environment, f"{_JOB_FOLDER}/{FORGE_FOLDER}"
-                    )
-                    save_id(CALL_KIND, call.object_id)
-                except KeyboardInterrupt:
-                    # App.run disconnects the client and can consume an interrupt.
-                    interrupted = True
+            app_ready, interrupted, call = False, False, None
+            running = app.run(detach=True, environment_name=environment)
+            try:
+                with _provider_call(ExecutionError), running:
+                    app_ready = True
+                    try:
+                        assert app.app_id is not None
+                        save_id(APP_KIND, app.app_id)
+                        call = function.spawn(
+                            job.task, volume.object_id, environment, f"{_JOB_FOLDER}/{FORGE_FOLDER}"
+                        )
+                        save_id(CALL_KIND, call.object_id)
+                    except KeyboardInterrupt:
+                        # App.run disconnects the client and can consume an interrupt.
+                        interrupted = True
+                        raise
+            except ProviderUnavailable as error:
+                if app_ready:
                     raise
+                raise ConnectionError(
+                    "Modal did not answer while it prepared the app, so no job started"
+                ) from error
             if interrupted:
                 raise KeyboardInterrupt
             if call is None:  # App.run can also consume a lost connection.

@@ -21,6 +21,7 @@ from mivern_forge import Workspace
 from mivern_forge.cli import main
 from mivern_forge.compute import remote_follow, targets
 from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.remote import ProviderUnavailable, RemoteJob, SaveId
 from mivern_forge.compute.targets import RemoteTarget
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline.state import StateStore
@@ -363,6 +364,19 @@ def test_g1_receipt_of_a_replaced_attempt_is_ignored(project: Project, forge: Fo
     assert project.jobs() == 2
 
 
+def test_g1_finished_step_leaves_no_job(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(hold_end=True)  # The container stays alive after the receipt.
+    forge.run()
+    (call,) = (path.name for path in (project.provider.root / "jobs").glob("fc-*"))
+    assert project.provider.wait(call).provider == "The app was stopped"
+    # A provider that does not answer cannot take the result away.
+    project.provider.change(silent=("cancel",))
+    assert "could not stop its job" in forge.run("two")
+    assert project.status("two") == "succeeded"
+    project.provider.change(silent=(), hold_end=False)
+
+
 def test_g1_silent_provider_is_no_failure(project: Project) -> None:
     project.pipeline(fit=waiting(project))
     with project.start(*project.command("one")) as forge:
@@ -391,7 +405,8 @@ def test_g2_one_accepted_result(project: Project) -> None:
         _, err = forge.communicate(timeout=60)
     assert forge.returncode == 0, err
     folder = project.provider.root / "volume/attempts" / project.attempts()[0].attempt_id
-    assert len(list(folder.glob("gen-*/receipt.json"))) == 2
+    # Forge stops the job after the first receipt, so the second one can be missing.
+    assert list(folder.glob("gen-*/receipt.json"))
     with StateStore(project.workspace).connection() as db:
         assert db.execute("SELECT COUNT(*) FROM results").fetchone()[0] == 1
 
@@ -441,6 +456,23 @@ def test_g3_missing_remote_file_is_a_miss(project: Project, forge: Forge) -> Non
     forge.run("three")
     assert project.jobs() == 2
     assert project.result(run_id="one").invalid_reason == "missing"
+
+
+def test_g3_deleted_volume_keeps_the_result(project: Project, forge: Forge) -> None:
+    _gated(project, {"replay_safe": True})
+    forge.run(code=1)
+    (project.shared / "ready").touch()
+    for copy in (project.workspace / "artifacts/copies").iterdir():
+        copy.rename(project.shared / copy.name)
+    volume = project.provider.root / "volume-id"
+    saved = volume.read_text()
+    volume.unlink()
+    forge.resume(code=1)
+    assert project.result().invalid_at is None
+    volume.write_text(saved)
+    forge.resume()
+    assert project.value("use") == 3
+    assert project.jobs() == 1
 
 
 def test_g3_missing_input_starts_no_job(project: Project, forge: Forge) -> None:
@@ -550,6 +582,56 @@ def test_g7_death_before_the_submit_is_unresolved(
     assert project.jobs() == 1
 
 
+def test_g7_no_connection_and_no_job_is_tried_again(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(fit=remote("numbers", replay_safe=True))
+    submit, calls = project.provider.submit, []
+
+    def fail_once(job: RemoteJob, save_id: SaveId) -> None:
+        calls.append(job.execution_key)
+        if len(calls) == 1:
+            raise ConnectionError("No network, so no job started")
+        submit(job, save_id)
+
+    monkeypatch.setattr(project.provider, "submit", fail_once)
+    forge.run()
+    assert project.causes() == [("first", "failed"), ("automatic", "succeeded")]
+    assert project.jobs() == 1
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_g7_retry_of_another_step_starts_nothing_after_it(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch, concurrency: int
+) -> None:
+    steps: dict[str, Any] = {
+        "fit": remote("numbers"),
+        "lost": remote("total", inputs={"values": "step://fit/result"}, replay_safe=True),
+        "other": remote("numbers", needs=["fit"]),
+    }
+    project.pipeline(**steps)
+    submit = project.provider.submit
+
+    def lose(job: RemoteJob, save_id: SaveId) -> None:
+        if json.loads(job.task)["attempt"]["step"] == "lost":
+            save_id(APP_KIND, "ap-lost")
+            raise ProviderUnavailable("No answer")
+        submit(job, save_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project.provider, "submit", lose)
+        forge.run(code=1)
+    assert project.causes("lost") == [("first", "unresolved")]
+    project.payload().unlink()  # The user has to approve another attempt of the producer.
+    project.pipeline(concurrency=concurrency, **steps)
+    jobs = project.jobs()
+    assert "forge retry one lost" in forge.retry(code=1)
+    assert project.causes() == [("first", "succeeded"), ("approved", "succeeded")]
+    assert project.jobs() == jobs + 1
+    assert project.causes("lost") == [("first", "unresolved")]
+    assert project.causes("other") == []
+
+
 def _age(project: Project) -> float:
     created = datetime.fromisoformat(project.attempts()[0].created_at)
     return (datetime.now(UTC) - created).total_seconds()
@@ -628,6 +710,25 @@ def test_g8_retry_refuses_while_the_job_can_run(project: Project, forge: Forge) 
     forge.retry()  # The receipt is there now, so nothing starts.
     assert project.causes() == [("first", "succeeded")]
     assert project.jobs() == 1
+
+
+def test_g8_retry_replaces_a_changed_file_of_the_same_size(project: Project, forge: Forge) -> None:
+    project.pipeline(data=NUMBERS, fit=remote("total", **VALUES))
+    forge.run()
+    assert "already has a result" in forge.retry(code=1)
+    project.payload().write_text("4")
+    forge.retry()
+    assert project.value() == 3
+    assert project.jobs() == 2
+
+
+def test_g8_confirmed_retry_does_not_ask_again(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(delays={"receipt.json": None})
+    forge.run(code=1)
+    message = forge.retry("--yes", code=1)
+    assert "Add --yes" not in message and "Run the step again?" not in message
+    assert project.jobs() == 2
 
 
 def test_g8_new_volume_with_the_same_name(project: Project, forge: Forge) -> None:
@@ -765,13 +866,56 @@ def test_g10_resume_goes_on_after_an_old_cancel_request(project: Project, forge:
     assert project.jobs() == 2
 
 
-def test_g10_cancel_works_without_the_old_volume(project: Project, forge: Forge) -> None:
+@pytest.mark.parametrize("deleted", [True, False])
+def test_g10_cancel_works_without_the_old_volume(
+    project: Project, forge: Forge, deleted: bool
+) -> None:
     project.pipeline(fit=waiting(project))
     project.die(CALL_KIND)
     call = project.call()
-    (project.provider.root / "volume-id").write_text("vo-new")
+    (project.provider.root / "volume-id").unlink()
+    if not deleted:
+        (project.provider.root / "volume-id").write_text("vo-new")
     assert "one  cancelled" in forge.cancel()
     assert (project.provider.root / "jobs" / call / "result.json").exists()
+
+
+def test_g10_cancel_of_a_job_that_forge_cannot_name(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die("submit")
+    project.provider.change(extra_matches=("fc-1", "fc-2"))
+    command = ("cancel", "one", "--workspace", str(project.workspace))
+    assert "has 2 jobs" in forge(*command, code=1)
+    assert project.status() != "cancelled"
+    project.provider.change(extra_matches=())
+    assert "one  cancelled" in forge.cancel()
+
+
+def test_g10_plain_run_stops_the_jobs_of_a_failed_run(project: Project, forge: Forge) -> None:
+    project.pipeline(
+        concurrency=2,
+        fit=waiting(project),
+        bad=remote("fail_late", inputs={"folder": str(project.shared)}),
+    )
+    with project.start(*project.command("one")) as process:
+        project.until_ran(2)
+        process.kill()
+        process.communicate()
+    (bad,) = project.attempts("bad")
+    with StateStore(project.workspace).connection(write=True) as db:
+        ended = {"key": bad.attempt_id, "now": datetime.now(UTC).isoformat()}
+        db.execute(
+            "UPDATE attempts SET status='failed',outcome_class='code-failure',error='Bad loss',"
+            "ended_at=:now WHERE attempt_id=:key",
+            ended,
+        )
+        db.execute("UPDATE tasks SET status='failed' WHERE attempt_id=:key", ended)
+    (project.shared / "stop").touch()
+    assert "Bad loss" in forge.run(code=1)
+    (attempt,) = project.attempts()
+    assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
+    assert project.status() == "failed"
+    assert project.jobs() == 2
 
 
 def test_g10_unresolved_step_does_not_cancel_the_other_job(project: Project) -> None:
@@ -803,6 +947,22 @@ def test_g11_deadline_passes_while_forge_is_away(project: Project, forge: Forge)
     (attempt,) = project.attempts()
     assert (attempt.outcome_class, attempt.cancel_reason) == ("timed-out", "deadline")
     assert project.status() == "failed"
+    assert project.jobs() == 1
+
+
+def test_g11_deadline_counts_while_the_files_do_not_answer(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project, replay_safe=True))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.until_ran()
+    _move_deadline(project)
+    project.provider.change(silent=("list",))
+    with project.start(*project.command("one")) as process:
+        project.provider.wait(call)
+        project.provider.change(silent=())
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 1 and "reached its deadline" in err
+    assert project.attempts()[0].outcome_class == "timed-out"
     assert project.jobs() == 1
 
 
@@ -902,7 +1062,9 @@ def test_python_result_downloads_on_request(project: Project) -> None:
     assert result["fit"].value == [1, 2]
 
     copy.write_text("[3]")
-    project.payload().write_text("[4,4]")
+    payload = project.payload()
+    good = payload.read_text()
+    payload.write_text("[4,4]")
     with pytest.raises(ValueError, match="Unverified artifact"):
         _ = result["fit"].value
     assert project.result().invalid_reason == "corrupt"
@@ -910,6 +1072,25 @@ def test_python_result_downloads_on_request(project: Project) -> None:
         pipeline.run(project.workspace, run_id="one", resume=True, profile=profile)
     pipeline.retry("fit", project.workspace, run_id="one", profile=profile)
     assert project.jobs() == 2
+    # The first result still names its own files, and not those of the new attempt.
+    payload.write_text(good)
+    assert result["fit"].value == [1, 2]
+
+
+def test_runner_uses_the_settings_of_each_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[ModalProfile] = []
+
+    def open_profile(profile: ModalProfile) -> RemoteTarget:
+        opened.append(profile)
+        return RemoteTarget(None, None)  # type: ignore[arg-type]  # Only the profile counts here.
+
+    monkeypatch.setattr(targets, "open_profile", open_profile)
+    known = targets.Targets()
+    first = ModalProfile(provider="modal", volume="data", image=IMAGE)
+    second = first.model_copy(update={"registry_secret": "registry"})
+    for profile in (first, second, first):
+        known.open(profile)
+    assert opened == [first, second]
 
 
 def test_plan_shows_targets_without_a_provider(

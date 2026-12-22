@@ -90,6 +90,7 @@ from mivern_forge.pipeline.verification import (
 
 # How often one run starts a replay-safe step again by itself after an infrastructure failure.
 MAX_INFRASTRUCTURE_RETRIES = 2
+CANCEL_REQUESTED = "Pipeline cancellation requested"
 
 
 class PipelineCancelled(ValueError):
@@ -239,7 +240,7 @@ class LocalRunner:
     ) -> None:
         if self.state.cancelled(run_id):
             self.state.mark_cancelling(run_id)
-            raise PipelineCancelled("Pipeline cancellation requested")
+            raise PipelineCancelled(CANCEL_REQUESTED)
         if check_cancelled is not None:
             check_cancelled()
 
@@ -247,7 +248,7 @@ class LocalRunner:
         """Act on the cancel requests of every run, before the active run goes on."""
         if self._settle_cancels(active=run_id):
             self.state.mark_cancelling(run_id)
-            raise PipelineCancelled("Pipeline cancellation requested")
+            raise PipelineCancelled(CANCEL_REQUESTED)
         if check_cancelled is not None:
             check_cancelled()
 
@@ -370,12 +371,25 @@ class LocalRunner:
             raise ValueError(f"Run {run_id} has no step {retry.step}")
         self.state.check_plan(run_id, plan.key)
         unchecked = self._check_held_results(run_id, remote=True)
+        self._check_remote_content(run_id, retry.step)
         task = self.state.task(run_id, retry.step)
         if task["result_id"] is not None and task["result_id"] not in unchecked:
             raise ValueError(
                 f"Step {retry.step} already has a result in run {run_id}, so there is nothing to "
                 "retry"
             )
+
+    def _check_remote_content(self, run_id: str, step: str) -> None:
+        """Download the result of a step at a provider, and mark it if its digests are wrong."""
+        source_task = self.state.task(run_id, step)
+        if source_task["result_id"] is None or source_task["kind"] == "local":
+            return
+        for value in json.loads(source_task["outputs_json"]).values():
+            source = _InputSource(ArtifactRef.model_validate(value), step, source_task)
+            try:
+                self._fetch_copy(source, _no_check, again=True)
+            except ValueError as error:
+                self._reject_source(run_id, source, error)
 
     def _check_readable(self, step: str, attempt_id: str, location: Location) -> None:
         """Refuse an approval while the files of the last attempt can hold an unread result."""
@@ -485,22 +499,24 @@ class LocalRunner:
             if end is None:
                 continue
             result = self._finish_job(attempt, end)
-            if isinstance(end, LostJob) and attempt.error != str(end) and log is not None:
-                log(str(result))
             if isinstance(end, AttemptEnd):
                 del self._cancelling[key]
+                continue
+            self._cancel_problems[attempt.run_id] = str(result)
+            if attempt.error != str(end) and log is not None:
+                log(str(result))
 
-    def _cancel_jobs(self, run_id: str, log: Callable[[str], None] | None) -> None:
-        """Cancel the jobs of a run, and wait until they have ended."""
-        for step, result in self._follow_run(
-            run_id, skip=None, check=self._raise_cancelled, log=log
-        )[1].items():
+    def _cancel_jobs(
+        self, run_id: str, log: Callable[[str], None] | None, cause: PipelineCancelled
+    ) -> None:
+        """Cancel the jobs of a run because of ``cause``, and wait until they have ended."""
+
+        def stop() -> None:
+            raise cause
+
+        for step, result in self._follow_run(run_id, skip=None, check=stop, log=log)[1].items():
             if isinstance(result, UnsettledStep):
                 self.state.event(run_id, step, "warning", str(result))
-
-    @staticmethod
-    def _raise_cancelled() -> None:
-        raise PipelineCancelled("Pipeline cancellation requested")
 
     @property
     def _store_identity(self) -> str:
@@ -633,13 +649,18 @@ class LocalRunner:
         store = self.open_store(result.location.identity)
         return verify_task_outputs(store, step.operation, task_key, inputs, result.outputs)
 
-    def _fetch_copy(self, source: _InputSource, check: Callable[[], None]) -> ArtifactRef:
-        """Return a checked copy of a remote artifact in the runner's own store."""
+    def _fetch_copy(
+        self, source: _InputSource, check: Callable[[], None], *, again: bool = False
+    ) -> ArtifactRef:
+        """Return a checked copy of a remote artifact in the runner's own store.
+
+        ``again`` reads the remote files even if the store has a good copy.
+        """
         assert source.result_id is not None  # An external input is in the runner's own store.
         manifest = self._remote.manifest(source.result_id, source.ref)
         with self._copies:  # Two steps can need the same copy.
             copy = copy_ref(source.ref)
-            if not holds_copy(self.store.root, source.ref):
+            if again or not holds_copy(self.store.root, source.ref):
                 files = self._remote.check_files(
                     source.location, source.result_id, source.ref, check
                 )
@@ -669,11 +690,19 @@ class LocalRunner:
                 location=source.location,
             )
 
-    def fetch_output(self, run_id: str, step: str, ref: ArtifactRef) -> ArtifactRef:
-        """Download an output of a remote step, and return its checked copy in this store."""
-        source = _InputSource(ref, step, self.state.task(run_id, step))
-        if source.result_id is None:
-            raise ValueError(f"Step {step} of run {run_id} has no result any more")
+    def fetch_output(
+        self, run_id: str, step: str, ref: ArtifactRef, result_id: int, location: Location
+    ) -> ArtifactRef:
+        """Download an output of a remote step, and return its checked copy in this store.
+
+        ``result_id`` names the result that has the output. The step can have a newer one.
+        """
+        task = {
+            "result_id": result_id,
+            "kind": location.kind,
+            "identity_json": location.identity,
+        }
+        source = _InputSource(ref, step, task)
         try:
             return self._fetch_copy(source, _no_check)
         except ValueError as error:
@@ -837,11 +866,12 @@ class LocalRunner:
         skip: str | None,
         check: Callable[[], None],
         log: Callable[[str], None] | None,
-    ) -> dict[str, _InfrastructureFailure]:
+    ) -> tuple[dict[str, _InfrastructureFailure], dict[str, UnsettledStep]]:
         """Settle the jobs that an earlier Forge process left, before the run starts a step.
 
-        Return the failures after which a step can start again by itself. ``skip`` names a step that
-        the user approved. An unsettled step does not stop that approval.
+        Return the failures after which a step can start again by itself, and the steps that stay
+        unsettled. ``skip`` names a step that the user approved. An unsettled step stops the run
+        without one, and after it.
         """
         replay_safe = {step.name for step in plan.steps if step.operation.replay_safe}
         stopped, results = self._follow_run(
@@ -849,14 +879,11 @@ class LocalRunner:
         )
         if stopped is not None:
             raise stopped
-        for result in results.values():
-            if isinstance(result, UnsettledStep) and skip is None:
-                raise result
-        return {
-            step: result
-            for step, result in results.items()
-            if isinstance(result, _InfrastructureFailure)
-        }
+        failures = {s: r for s, r in results.items() if isinstance(r, _InfrastructureFailure)}
+        unsettled = {s: r for s, r in results.items() if isinstance(r, UnsettledStep)}
+        if unsettled and skip is None:
+            raise next(iter(unsettled.values()))
+        return failures, unsettled
 
     def verified_step_outputs(
         self,
@@ -1333,6 +1360,8 @@ class LocalRunner:
             # Without any ID the provider has nothing that could run.
             end = AttemptEnd(None, "infrastructure-failure", str(error))
             self._fail_compute(run_id, step.name, attempt_id, end)
+            if isinstance(error, OSError):
+                raise _InfrastructureFailure(str(error)) from error
             raise
         if log is not None:
             log(f"Step {step.name}: sent to {target.provider.name} ({follower.names})")
@@ -1603,10 +1632,11 @@ class LocalRunner:
                 self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
             if requested and run_id in self.state.pending_cancels():
-                self._cancel_jobs(run_id, log)  # The run ends as cancelled before it goes on.
+                # The run ends as cancelled before it goes on.
+                self._cancel_jobs(run_id, log, PipelineCancelled(CANCEL_REQUESTED))
             if self._settle_cancels(active=run_id if resume and not requested else None):
                 self._refuse_live(run_id, "local")
-                self._cancel_jobs(run_id, log)
+                self._cancel_jobs(run_id, log, PipelineCancelled(CANCEL_REQUESTED))
                 self._refuse_live(run_id)
                 held = self._check_held_results(run_id)
                 self.state.finish_run(run_id, cancelled=True, unchecked=held)
@@ -1631,6 +1661,11 @@ class LocalRunner:
             )
             status = self.state.status(run_id)
             if run_id in failed and not resume:
+                if status["status"] != "failed":
+                    # A failed step stops the others, also when Forge was away at that time.
+                    self._cancel_jobs(run_id, log, _PeerFailed(failed[run_id]))
+                    self._refuse_live(run_id)
+                    self.state.finish_run(run_id, error=failed[run_id])
                 raise ValueError(failed[run_id])
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
                 raise ValueError("Run needs an explicit pipeline resume")
@@ -1639,7 +1674,7 @@ class LocalRunner:
             unchecked: set[int] = set()
             try:
                 unchecked = self._check_held_results(run_id)
-                failures = self._reattach(
+                failures, unsettled = self._reattach(
                     run_id,
                     plan,
                     skip=None if retry is None else retry.step,
@@ -1649,6 +1684,10 @@ class LocalRunner:
                 first = () if retry is None else _with_dependencies(plan, retry.step)
                 serial_steps = first if self.concurrency > 1 else plan.steps
                 for step in sorted(serial_steps, key=lambda step: step not in first):
+                    if step.name in unsettled:
+                        raise unsettled[step.name]
+                    if unsettled and step not in first:
+                        raise next(iter(unsettled.values()))
                     check_requests()
                     inputs = {}
                     for name, value in step.spec.inputs.items():
@@ -1677,6 +1716,8 @@ class LocalRunner:
                                 outputs=dict(outputs[step.name]),
                             )
                         )
+                if unsettled:
+                    raise next(iter(unsettled.values()))
                 if self.concurrency > 1:
                     self._run_parallel(
                         plan,
@@ -1726,6 +1767,7 @@ class LocalRunner:
                 if final != "cancelled":
                     raise
             else:
+                self._refuse_live(run_id)
                 if self.state.finish_run(run_id) == "failed":
                     raise ValueError("A result that the run used failed a later check")
             return self.state.status(run_id)
