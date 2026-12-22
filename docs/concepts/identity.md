@@ -64,9 +64,9 @@ Step functions must live in a `.py` file. Forge refuses a function typed into a 
 
 ### Decorated functions and class methods
 
-A step function can have decorators, such as a timer or a retry. Each decorator must use `functools.wraps`, so that Forge sees the parameters of your function. The step runs again if you change the function, the code of a decorator, or a setting such as the 3 in `@retry(3)`. A class method also works as a step.
+A step function can have decorators, such as a timer or a retry. Each decorator must use `functools.wraps`, so that Forge sees the parameters of your function. The step runs again if you change the function, the code of a decorator, or a setting such as the `3` in `@retry(3)`. Class methods also work as steps.
 
-A decorator can hold plain values, functions, classes and tuples of these. Some decorators hold another object, such as a client, a logger or the policy object of a retry library. Forge cannot tell when such an object changes, so it refuses to plan the step and names the object. The same holds for `functools.partial`, `functools.lru_cache` and an object with `__call__`. Write a plain function that calls the decorated one, and use that function as the step:
+A decorator can hold numbers, text, functions, classes, and lists, tuples or dictionaries of these. Some decorators hold another object, such as a client, a logger or the policy object of a retry library. Forge cannot tell when such an object changes, so it refuses to plan the step and names the type of the object. It also refuses a step made with `functools.partial` or `functools.lru_cache`, and an object with `__call__`. In each case, write a plain function that calls it. Use the plain function as the step:
 
 ```python
 @retry_policy

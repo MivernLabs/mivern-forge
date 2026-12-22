@@ -320,7 +320,7 @@ def test_identity_of_a_plain_function_that_calls_a_decorated_one(project: Projec
     )
     project.write("steps.py", source)
     error = project.run("refused", code=1)
-    assert "'self', which step function count uses" in error and "Policy" in error
+    assert "count uses 'self', which has the type Policy" in error
     project.write(
         "steps.py",
         source.replace("def count", "def fetch")
@@ -341,6 +341,58 @@ def test_identity_of_a_plain_function_that_calls_a_decorated_one(project: Projec
         assert project.events(f"edit-{number}") == ["started", "succeeded"]
 
 
+def test_identity_follows_the_functions_that_an_installed_decorator_holds(
+    project: Project,
+) -> None:
+    (project.packages / "fixture_wrap.py").write_text(
+        "from functools import wraps\n\n\ndef plus(extra):\n    def decorate(function):\n"
+        "        @wraps(function)\n        def call(value):\n"
+        "            return function(value) + extra(value)\n\n        return call\n\n"
+        "    return decorate\n"
+    )
+    record = project.packages / "fixture_demo-1.dist-info" / "RECORD"
+    record.write_text("fixture_wrap.py,,\n")
+    project.write(
+        "pipeline.py",
+        "import sys\nfrom fixture_wrap import plus\nfrom helper import add\n"
+        "from mivern_forge import Pipeline, Step\nimport steps\n\n"
+        "step = Step('count', plus(add)(steps.count), {'value': 1}, cache='reuse')\n"
+        "print(Pipeline('x', [step]).run('../runs', run_id=sys.argv[1])[step].value)\n",
+    )
+    # The step's own file does not name the helper.
+    project.write("steps.py", "def count(value: int) -> int:\n    return value\n")
+
+    def run(run_id: str) -> str:
+        return project.python(
+            f"import runpy, sys; sys.argv[1:] = [{run_id!r}]; runpy.run_path('pipeline.py')"
+        )
+
+    assert (run("first"), run("second")) == ("3\n", "3\n")
+    assert project.events("second") == ["reused"]
+    project.edit("helper.py", "OFFSET = 1", "OFFSET = 9")
+    assert run("edited") == "11\n"
+
+
+def test_identity_of_a_decorator_that_holds_a_class_of_a_yaml_helper(project: Project) -> None:
+    project.write("helper.py", "class Mode:\n    VALUE = 7\n")
+    project.write(
+        "steps.py",
+        "from functools import wraps\nfrom helper import Mode\n\n\ndef scale(mode):\n"
+        "    def decorate(function):\n        @wraps(function)\n        def call(value):\n"
+        "            return function(value) * mode.VALUE\n\n        return call\n\n"
+        "    return decorate\n\n\n"
+        "@scale(Mode)\ndef count(value: int) -> int:\n    return value\n",
+    )
+    project.declare(code_dependencies=["helper.py"])
+    project.run("yaml")
+    program = _function("python").replace("{edit}", "")
+    program = program.replace(
+        "cache=", "{'value': 1}, code_dependencies=[Path('helper.py')], cache="
+    )
+    assert project.python(program) == "7\n"
+    assert project.events("python") == ["reused"]
+
+
 def test_identity_of_a_class_method(project: Project) -> None:
     project.write(
         "steps.py",
@@ -353,6 +405,17 @@ def test_identity_of_a_class_method(project: Project) -> None:
         project.declare(operation={"python": f"./steps.py:{name}.count"}, inputs={})
         project.run(f"yaml-{name}")
         assert project.events(f"yaml-{name}") == ["reused"]
+    # YAML and Python agree on a class from a helper that only the YAML pipeline holds.
+    project.write("base.py", (project.root / "steps.py").read_text())
+    project.write("other.py", "from base import First\n")
+    project.declare(
+        operation={"python": "./other.py:First.count"}, inputs={}, code_dependencies=["base.py"]
+    )
+    project.run("yaml-helper")
+    program = _function("helper", "First.count", module="other").replace("{edit}", "")
+    program = program.replace("cache=", "code_dependencies=[Path('base.py')], cache=")
+    assert project.python(program) == "1\n"
+    assert project.events("helper") == ["reused"]
     project.edit("steps.py", "VALUE = 1", "VALUE = 3")
     project.declare(operation={"python": "./steps.py:First.count"}, inputs={})
     project.run("edited")

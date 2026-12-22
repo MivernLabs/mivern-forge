@@ -32,7 +32,7 @@ from mivern_forge.pipeline.bindings import (
     Resolve,
 )
 from mivern_forge.pipeline.files import ArtifactLimits
-from mivern_forge.pipeline.identity_code import PLAIN_STEP, trace_code
+from mivern_forge.pipeline.identity_code import plain_step, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import Operation
 
@@ -232,7 +232,7 @@ class _Exporter:
         if inspect.isfunction(target) and "__wrapped__" in vars(target):
             raise ValueError(
                 f"Remote declarations cannot carry the decorated function {target.__qualname__}. "
-                f"{PLAIN_STEP}"
+                f"{plain_step(target.__qualname__)}"
             )
         if inspect.isfunction(target) and target.__qualname__ != target.__code__.co_qualname:
             raise ValueError("Callable code no longer matches its declared public name")

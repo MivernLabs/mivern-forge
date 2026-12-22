@@ -158,7 +158,7 @@ def _call_operation(
     ):
         raise ValueError(
             "Step functions require explicit keyword-compatible parameters. "
-            "A decorator must use functools.wraps to show those of the function"
+            "Any decorator must use functools.wraps, so that Forge sees those parameters."
         )
     hints = get_type_hints(function)
     result_kind = output_kind(hints.get("return", inspect.Signature.empty))

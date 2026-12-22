@@ -43,7 +43,11 @@ class TrainingCall(Adapter):
     def configuration(self) -> dict[str, JsonValue]:
         return {
             "configuration": self.adapter.configuration(),
-            "train": callable_state(self.adapter.train, self.inventory),
+            "train": callable_state(
+                self.adapter.train,
+                self.inventory,
+                advice="Keep train undecorated, and call a decorated function from it.",
+            ),
         }
 
     def bind(self, method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding:
