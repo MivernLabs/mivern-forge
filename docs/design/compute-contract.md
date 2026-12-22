@@ -366,8 +366,9 @@ The first rule that applies gives the class.
 
 - If Forge cancelled the job at its deadline, or the provider reports a timeout, it is `timed-out`.
 - If the user cancelled the job, or Forge cancelled it because the run failed, it is `cancelled`.
-- If a receipt is whole but fails a check other than a missing file, it is `receipt-invalid` (see
-  [Receipt](state-format.md#receipt)).
+- If a receipt fails one of checks 2 to 5 under [Receipt](state-format.md#receipt), it is
+  `receipt-invalid`. A receipt of an unknown version, or with a missing file, leaves the step
+  `unknown` instead.
 - If there is an outcome record, the newest one gives the class.
 - A SkyPilot status that the status table ties to a class keeps that class.
 - If the provider no longer holds the call's result, the step is `unknown`.
