@@ -1,7 +1,8 @@
 # Identity version 2
 
-This page is a proposed specification. Nothing in it is built yet, except where a statement is
-labelled Done. It defines when Forge runs a step again and when it reuses a saved result. The labels
+This page is a proposed specification. The code that traces a step and builds its keys exists
+([identity_code.py](../../src/mivern_forge/pipeline/identity_code.py)), but no run uses it yet, so
+every run still has version 1 keys. It defines when Forge runs a step again and when it reuses a saved result. The labels
 and terms are explained in [How to read this page](guarantees.md#how-to-read-this-page) and
 [Terms](guarantees.md#terms).
 
@@ -101,6 +102,11 @@ cannot be using. When Forge is not sure, the code counts.
 To find a module, Forge does what Python would do, without running code. If the module is already
 loaded, its file counts. Otherwise Forge looks in the folder of the step's file and then in the
 folders of `sys.path`, in order, and takes the first match.
+
+If Forge finds no such module, it may still exist while the step runs, for example after the step
+changes `sys.path`. The step then takes and offers no saved result until `code_dependencies` lists a
+file. Two kinds of missing module do not matter: one of the standard library, such as `winreg`, and
+one imported in a `try` block that handles `ImportError`.
 
 A Python file is the user's own source in these two cases.
 
@@ -256,9 +262,9 @@ The origin matters for a package that can change without a new version.
 | --- | --- |
 | A package index | `null`. The version is enough. |
 | A Git commit or an archive URL | The commit or the archive digest that the installer recorded. |
-| A folder, not editable | A digest of the installed files, from the SHA-256 values in the package's `RECORD`. |
+| A folder, not editable, or a URL without a recorded digest | A digest of the installed files, from the SHA-256 values in the package's `RECORD`. Scripts outside the package folder do not count, because they name the Python of one machine. |
 | A folder, editable, and the user's own source | `null`. The code part covers it. |
-| A folder, editable, anything else | A digest of every file in that folder that Git does not ignore. Without Git, every file except caches and virtual environments. |
+| A folder, editable, anything else | A digest of every file in that folder that Git does not ignore. Without Git, or if Git refuses to read the folder, every file except caches and virtual environments. |
 
 The Forge identity is the entry of the `mivern-forge` package in that list. A Forge checkout
 therefore enters through its files, for a step in an image too.
