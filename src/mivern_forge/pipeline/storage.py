@@ -163,13 +163,11 @@ class FileArtifactStore:
     def _payload(root: Path, path: str) -> Path:
         relative_path(path)
         target = root / path
-        if not os.path.lexists(target):
-            raise ValueError(f"Invalid artifact payload: {path}") from FileNotFoundError(target)
-        if (
-            target.is_symlink()
-            or not target.is_file()
-            or not target.resolve().is_relative_to(root.resolve())
-        ):
+        try:
+            mode = target.lstat().st_mode
+        except OSError as error:
+            raise ValueError(f"Invalid artifact payload: {path}") from error
+        if not stat.S_ISREG(mode) or not target.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"Invalid artifact payload: {path}")
         return target
 

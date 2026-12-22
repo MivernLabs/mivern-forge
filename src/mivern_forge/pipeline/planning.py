@@ -45,6 +45,26 @@ def step_reference(value: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
+NoReuse = Literal["cache_never", "equal_cache_never"]
+
+
+def steps_without_reuse(steps: Mapping[str, Any]) -> dict[str, NoReuse]:
+    """Say why steps of a plan snapshot do not look for results of other runs.
+
+    A step that never reuses can share a result key with a step that does, and equal keys share
+    one result in a run. Such a step must not get files of another run that way.
+    """
+    operations = {
+        name: digest([entry["operation"], entry["params"]]) for name, entry in steps.items()
+    }
+    never = {operations[name] for name, entry in steps.items() if entry["cache"] == "never"}
+    return {
+        name: "cache_never" if entry["cache"] == "never" else "equal_cache_never"
+        for name, entry in steps.items()
+        if operations[name] in never
+    }
+
+
 @dataclass(frozen=True)
 class PlannedStep:
     name: str
@@ -52,8 +72,8 @@ class PlannedStep:
     operation: Operation
     parameters: BoundParameters
     dependencies: tuple[str, ...]
-    # Whether the step may take a saved result of another run.
-    reuses_other_runs: bool = False
+    # Why the step does not look for saved results of other runs. Empty if it does.
+    no_reuse: NoReuse | None = None
 
     @property
     def cache(self) -> Literal["reuse", "never"]:
@@ -152,21 +172,8 @@ def compile_pipeline_spec(
             "needs": sorted(dependencies[name]),
             "cache": step.cache or operation.default_cache,
         }
-    # A step that never reuses can share a result key with a step that does, and equal keys share
-    # one result in a run. Such a step must not get files of another run that way.
-    never = {
-        (step.operation.name, digest(step.parameters.semantic))
-        for step in steps
-        if step.cache == "never"
-    }
-    steps = [
-        replace(
-            step,
-            reuses_other_runs=step.cache == "reuse"
-            and (step.operation.name, digest(step.parameters.semantic)) not in never,
-        )
-        for step in steps
-    ]
+    no_reuse = steps_without_reuse(snapshots)
+    steps = [replace(step, no_reuse=no_reuse.get(step.name)) for step in steps]
     snapshot = {"apiVersion": spec.apiVersion, "steps": snapshots}
     digest(snapshot)  # Reject non-JSON/nonfinite semantic parameters during planning.
     return CompiledPlan(tuple(steps), snapshot, pipeline=spec.name)

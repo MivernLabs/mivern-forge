@@ -24,6 +24,10 @@ If the files of a saved result changed or are missing, Forge marks that result a
 
 Forge does not mark a result when it cannot tell what happened to its files. Examples are a file that it has no permission to read, or a store outside the workspace whose folder is gone, such as an unmounted disk. Other runs skip such a result until its files are back.
 
+The workspace's own `artifacts/` folder is not such a store. If you delete it, its results are missing. If `artifacts` is a link to a folder that is gone, Forge treats it like an unmounted disk.
+
+A run can also hold a result that is not available. If the step permits replay, Forge runs it again or takes a result of another run. The old result stays valid until Forge accepts the new one. A step with `replay_safe=False` does not run again while the store is away, and the run fails.
+
 A plan can have a `cache="reuse"` step and a `cache="never"` step with the same registered operation and parameters. The `cache="reuse"` step then does not take results of other runs, because both steps can share one result inside the run.
 
 ## Replay safety with `replay_safe`
@@ -63,7 +67,7 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 - If no verified output exists and `replay_safe` is `False`, Forge stops before checking the shared cache and raises:
 
 ```text
-No verified output/checkpoint; operation does not permit replay
+Step <step>: No verified output/checkpoint; operation does not permit replay
 ```
 
 Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. To recover from a failed non-replay-safe step, use a new `run_id` in the same workspace. (If you also set `replay_safe=True` on a callable step, that changes its `plan_key`, which also requires a new `run_id`.) Under the new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
@@ -72,7 +76,7 @@ If `replay_safe` is `True`, Forge can reuse a verified shared cache hit (when `c
 
 ## Interrupting a run with Ctrl-C
 
-Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and its unfinished steps stay `running` in `control.sqlite`. `forge status` shows them as `interrupted`, because no controller drives the run. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
+Pressing Ctrl-C stops the local controller without recording a terminal state, so the run and its unfinished steps stay `running` in `control.sqlite`. `forge status` shows them as `interrupted`, because no controller drives the run. Because the run is not `failed` or `cancelled`, rerunning the same `run_id` does not trigger the `Run needs an explicit pipeline resume` guard. Instead, Forge replays steps that permit replay and fails any other incomplete step with `Step <step>: No verified output/checkpoint; operation does not permit replay`. Use a new `run_id` to start over.
 
 ## Reattaching to a completed run
 
@@ -88,7 +92,7 @@ Local cancellation is cooperative:
 
 - Forge checks for cancellation at step boundaries, and step code that calls `current_task_context().check_cancelled()` stops at those checks.
 - `SentenceTransformersAdapter` checks for cancellation around dataset scans, model staging, and the optimizer call, without forcibly interrupting an in-progress optimizer step.
-- When a local run observes cancellation, it records status `cancelled` and returns any earlier verified step outputs.
+- When a local run observes cancellation, it records status `cancelled` and returns any earlier verified step outputs. This also holds when the running step fails after the request. The error of the step stays in the events.
 - On the command line, a cancelled local run exits with code `3` and prints JSON with `"status": "cancelled"`.
 - A request for another run waits until the running step ends, because Forge looks for requests between steps.
 

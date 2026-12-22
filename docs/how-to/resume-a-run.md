@@ -134,7 +134,7 @@ forge run blocked.yaml --workspace blocked-runs --run-id first --resume
 Forge exits with status `1` and prints on stderr:
 
 ```text
-forge: No verified output/checkpoint; operation does not permit replay
+forge: Step double: No verified output/checkpoint; operation does not permit replay
 ```
 
 When starting over is safe, run under a new run ID without `--resume`:

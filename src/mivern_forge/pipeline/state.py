@@ -96,13 +96,15 @@ def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
     return str(row["outputs_json"]) if row else None
 
 
-def _task_rows(db: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
-    """Read the steps of a run. A result with an invalid mark reads as no result."""
+def _task_rows(
+    db: sqlite3.Connection, run_id: str, step: str | None = None
+) -> list[dict[str, Any]]:
+    """Read the steps of a run, or one. A result with an invalid mark reads as no result."""
     if state_version(db) == 1:
         query = """
             SELECT run_id, name, task_key, status, attempt_id, outputs_json,
                    NULL AS result_id, NULL AS location_id, NULL AS identity_json
-            FROM tasks WHERE run_id=? ORDER BY name
+            FROM tasks WHERE run_id=:run AND (:step IS NULL OR name=:step) ORDER BY name
         """
     else:
         query = """
@@ -111,9 +113,9 @@ def _task_rows(db: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
             FROM tasks
             LEFT JOIN results ON results.result_id = tasks.result_id AND invalid_at IS NULL
             LEFT JOIN locations USING (location_id)
-            WHERE tasks.run_id=? ORDER BY name
+            WHERE tasks.run_id=:run AND (:step IS NULL OR name=:step) ORDER BY name
         """
-    return [dict(row) for row in db.execute(query, (run_id,))]
+    return [dict(row) for row in db.execute(query, {"run": run_id, "step": step})]
 
 
 @dataclass(frozen=True)
@@ -146,7 +148,6 @@ def _version_1_result(outputs: str) -> SavedResult:
 @dataclass(frozen=True)
 class SavedAttempt:
     attempt_id: str
-    step: str
     identity: str | None
     has_result: bool
 
@@ -186,6 +187,21 @@ def _end_attempts(db: sqlite3.Connection, run_id: str, status: str) -> None:
         "UPDATE tasks SET status=? WHERE run_id=? AND status='running'",
         (status, run_id),
     )
+
+
+def _replace_results(
+    db: sqlite3.Connection, run_id: str, step: str, replaced: Mapping[int, str]
+) -> None:
+    """Mark results whose store is not available, to make room for the one that is accepted.
+
+    ``replaced`` has the problem of each result. The rows of other runs stay valid.
+    """
+    for result_id, problem in replaced.items():
+        db.execute(
+            "UPDATE results SET invalid_at=?, invalid_reason='missing' WHERE result_id=?",
+            (now(), result_id),
+        )
+        _add_event(db, run_id, step, "invalidated", problem)
 
 
 def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: int) -> None:
@@ -241,8 +257,16 @@ class StateStore:
                 db.execute("BEGIN IMMEDIATE")
             elif snapshot:
                 db.execute("BEGIN")
-            if state_version(db) not in ({STATE_VERSION} if write else {1, STATE_VERSION}):
+            version = state_version(db)
+            if version not in {1, STATE_VERSION}:
                 raise ValueError("Unsupported pipeline state version")
+            if write and version == 1:
+                # A process that holds the workspace lock converts the state before it writes.
+                raise ValueError(
+                    "An older Forge is running in this workspace, and this version cannot cancel "
+                    "its runs. Stop the older Forge with Ctrl-C or wait until it ends, then try "
+                    "again"
+                )
             with db:
                 yield db
 
@@ -267,15 +291,18 @@ class StateStore:
         source: Mapping[str, str] | None = None,
         details: Mapping[str, JsonValue] | None = None,
     ) -> None:
+        """Save a new run. A run that exists keeps what its first start saved."""
         with self.connection(write=True) as db:
             old = db.execute("SELECT plan_key FROM runs WHERE run_id=?", (run_id,)).fetchone()
             if old is not None and old[0] != plan_key:
                 raise ValueError(
                     "Run ID already belongs to a different semantic plan; use a new run ID"
                 )
+            if old is not None:
+                return
             created_at = now()
             db.execute(
-                "INSERT OR IGNORE INTO runs (run_id,plan_key,plan_json,status,updated_at,"
+                "INSERT INTO runs (run_id,plan_key,plan_json,status,updated_at,"
                 "created_at,identity_version) VALUES (?,?,?,'pending',?,?,?)",
                 (
                     run_id,
@@ -287,7 +314,7 @@ class StateStore:
                 ),
             )
             db.execute(
-                "INSERT OR IGNORE INTO run_details (run_id,pipeline,source_json,details_json) "
+                "INSERT INTO run_details (run_id,pipeline,source_json,details_json) "
                 "VALUES (?,?,?,?)",
                 (
                     run_id,
@@ -297,7 +324,7 @@ class StateStore:
                 ),
             )
             db.executemany(
-                "INSERT OR IGNORE INTO tasks (run_id,name,status) VALUES (?,?,'pending')",
+                "INSERT INTO tasks (run_id,name,status) VALUES (?,?,'pending')",
                 [(run_id, name) for name in steps],
             )
 
@@ -314,7 +341,7 @@ class StateStore:
             rows = _task_rows(db, run_id)
         tasks = [
             {key: row[key] for key in ("run_id", "name", "task_key", "status", "attempt_id")}
-            | {"outputs": json.loads(row["outputs_json"] or "{}")}
+            | {"outputs": json.loads(row["outputs_json"] or "{}"), "store": row["identity_json"]}
             for row in rows
         ]
         return {key: run[key] for key in ("run_id", "plan_key", "status", "cancel_requested")} | {
@@ -323,10 +350,10 @@ class StateStore:
 
     def task(self, run_id: str, name: str) -> dict[str, Any]:
         with self.connection(snapshot=True) as db:
-            for row in _task_rows(db, run_id):
-                if row["name"] == name:
-                    return row
-        raise ValueError(f"Unknown pipeline task: {name}")
+            rows = _task_rows(db, run_id, name)
+        if not rows:
+            raise ValueError(f"Unknown pipeline task: {name}")
+        return rows[0]
 
     def begin_run(self, run_id: str) -> None:
         """Start or continue a run. A request that arrived after its last end has no effect."""
@@ -463,13 +490,17 @@ class StateStore:
             )
             return [_saved_result(row) for row in rows]
 
-    def run_results(self, run_id: str, step: str, task_key: str) -> list[SavedResult]:
-        """Read the valid results that may complete a step without other runs, its own first.
+    def own_work(
+        self, run_id: str, step: str, task_key: str
+    ) -> tuple[list[SavedResult], list[SavedAttempt]]:
+        """Read the valid results of a run that may complete a step, and its current attempts.
 
-        A migrated row that came from another run completes only the steps that point at it.
+        The result that the step points at comes first. A migrated row that came from another run
+        completes only the steps that point at it. The attempts are those of each step of the run
+        with this result key.
         """
-        with self.connection() as db:
-            rows = db.execute(
+        with self.connection(snapshot=True) as db:
+            results = db.execute(
                 """
                 SELECT results.*, identity_json,
                        result_id IS (SELECT result_id FROM tasks WHERE run_id=:run AND name=:step)
@@ -481,24 +512,17 @@ class StateStore:
                 """,
                 {"run": run_id, "step": step, "key": task_key},
             )
-            return [_saved_result(row) for row in rows]
-
-    def current_attempts(self, run_id: str, task_key: str) -> list[SavedAttempt]:
-        """Read the current attempt of each step of the run that has this result key."""
-        with self.connection() as db:
-            rows = db.execute(
-                "SELECT attempt_id, step, identity_json, EXISTS (SELECT 1 FROM results "
+            attempts = db.execute(
+                "SELECT attempt_id, identity_json, EXISTS (SELECT 1 FROM results "
                 "WHERE results.attempt_id = attempts.attempt_id) AS has_result "
                 "FROM attempts JOIN locations USING (location_id) WHERE attempts.task_key=? "
                 "AND attempt_id IN (SELECT attempt_id FROM tasks WHERE run_id=?) "
                 "ORDER BY attempts.rowid DESC",
                 (task_key, run_id),
             )
-            return [
-                SavedAttempt(
-                    row["attempt_id"], row["step"], row["identity_json"], bool(row["has_result"])
-                )
-                for row in rows
+            return [_saved_result(row) for row in results], [
+                SavedAttempt(row["attempt_id"], row["identity_json"], bool(row["has_result"]))
+                for row in attempts
             ]
 
     def start_attempt(
@@ -561,6 +585,7 @@ class StateStore:
         *,
         reusable: bool,
         event: tuple[str, str],
+        replaced: Mapping[int, str],
     ) -> dict[str, Any]:
         """Accept what an attempt made, or return the result that the run already has.
 
@@ -570,6 +595,7 @@ class StateStore:
             attempt = db.execute(
                 "SELECT * FROM attempts WHERE attempt_id=?", (attempt_id,)
             ).fetchone()
+            _replace_results(db, run_id, step, replaced)
             existing = db.execute(
                 "SELECT result_id FROM results WHERE run_id=? AND task_key=? "
                 "AND invalid_at IS NULL AND migrated=0",
@@ -606,9 +632,18 @@ class StateStore:
             _complete_task(db, run_id, step, result_id)
             _add_event(db, run_id, step, "reused", detail)
 
-    def accept_reused(self, run_id: str, step: str, origin_id: int, detail: str) -> None:
+    def accept_reused(
+        self,
+        run_id: str,
+        step: str,
+        origin_id: int,
+        detail: str,
+        *,
+        replaced: Mapping[int, str],
+    ) -> None:
         """Complete a step with an executed result of another run."""
         with self.connection(write=True) as db:
+            _replace_results(db, run_id, step, replaced)
             result = db.execute(
                 "INSERT INTO results (run_id,step,task_key,origin_id,location_id,outputs_json,"
                 "accepted_at) SELECT ?,?,task_key,result_id,location_id,outputs_json,? "
@@ -627,9 +662,8 @@ class StateStore:
         run_id: str,
         step: str | None,
         detail: str,
-        everywhere: bool = True,
     ) -> None:
-        """Mark a result, and with ``everywhere`` the executed result and all that reuse it."""
+        """Mark a result, the executed result it came from, and all that reuse that one."""
         with self.connection(write=True) as db:
             db.execute(
                 """
@@ -637,16 +671,11 @@ class StateStore:
                     SELECT COALESCE(origin_id, result_id) AS id FROM results WHERE result_id=:result
                 )
                 UPDATE results SET invalid_at=:now, invalid_reason=:reason
-                WHERE invalid_at IS NULL AND (result_id=:result OR (:everywhere AND (
+                WHERE invalid_at IS NULL AND (
                     result_id IN (SELECT id FROM executed)
-                    OR origin_id IN (SELECT id FROM executed))))
+                    OR origin_id IN (SELECT id FROM executed))
                 """,
-                {
-                    "result": result_id,
-                    "now": now(),
-                    "reason": reason,
-                    "everywhere": everywhere,
-                },
+                {"result": result_id, "now": now(), "reason": reason},
             )
             _add_event(db, run_id, step, "invalidated", detail)
 

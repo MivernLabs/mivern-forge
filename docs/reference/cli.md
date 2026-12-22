@@ -45,7 +45,8 @@ package versions that changed. If provenance is missing, Forge reports that gap.
 keys, `parts`, `previous_parts`, `changed_parts`, and any available differences
 in `source_files`, `packages`, or `python`. The `decision` and `reason` fields
 describe what the saved execution records establish. A step that ran and was then kept
-by `--resume` has the decision `ran`. Forge uses `null` for
+by `--resume` has the decision `ran`. A step that took the result of an equal step in
+the same run has the decision `reused`, and the reason names that step. Forge uses `null` for
 missing details or when there is no comparison run. An empty list of file or
 package changes means the recorded values match.
 
@@ -69,7 +70,9 @@ SQLite journal, the first read needs write access to the workspace to recover it
 forge cancel RUN [--workspace WORKSPACE]
 ```
 
-Forge records the request, waits until the run has ended, and prints the run ID and its final status. The status is `cancelled`, or `succeeded` if every step already had a result. A finished run keeps its status. Ctrl-C ends the wait with exit code `130` and keeps the request. The next Forge process that uses the workspace then acts on it.
+Forge records the request, waits until the run has ended, and prints the run ID and its final status. The status is `cancelled`, or `succeeded` if every step already had a result. A finished run keeps its status, and Forge prints what `forge status` shows for it. If the run is interrupted and another run is active, the cancel can wait until a running step of the other run ends. Ctrl-C ends the wait with exit code `130` and keeps the request. The next Forge process that uses the workspace then acts on it.
+
+If an older Forge is running in a workspace that is not [converted](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) yet, the command fails and records nothing. Stop the older Forge or wait until it ends, then try again.
 
 See [Cancellation](../concepts/reuse-and-recovery.md#cancellation-and-current-limits) for how a running step stops.
 
@@ -110,8 +113,9 @@ know yet. This field is outside the compiled plan, so it does not affect the pla
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer and lineage. |
-| `equal_step` | Another step of this run has the same key. One of them runs, and the others take its result. |
-| `cache_never` | The step has `cache: never`, or the plan has such a step with the same registered operation and parameters. |
+| `equal_step` | An earlier step of this run has the same key, and this step takes its result. |
+| `cache_never` | The step has `cache: never`. |
+| `equal_cache_never` | The plan has a step with `cache: never` and the same registered operation and parameters. This step then does not look for results of other runs. |
 | `no_saved_result` | The workspace has no reusable result for the step's key. |
 | `invalid_result` | No saved result for the step's key passed verification. |
 | `upstream_runs` | The steps in `upstream`, or steps before them, have to run first, so the status is `depends` and the key is unset. Forge reuses this step if their outputs come out the same and a saved result exists. |
@@ -152,7 +156,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--run-id RUN_ID] [--resu
 
 The CLI `path` field differs from Python's `.path` property and depends on the executor:
 
-- For **local runs**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` resolves directly to `<workspace>/artifacts/<path>/payload`.
+- For **local runs**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` resolves directly to `<workspace>/artifacts/<path>/payload`.
 - For **built-in Modal runs**, `outputs.<step>.<port>.path` is relative to `profile.paths.artifacts` on the worker, not `<workspace>/artifacts/` on the local host.
 
 ## Output streams
@@ -168,7 +172,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 | `0` | The command succeeded. A successful run reports `"status": "succeeded"`. |
 | `1` | Caught errors (`OSError`, `ValueError`, `RuntimeError`) or unhandled ordinary exceptions during loading, planning, validation, execution, resume, Modal authorization, or result serialization. |
 | `2` | CLI usage error (such as a missing subcommand or missing `pipeline` path). |
-| `3` | A local run stopped on cancellation. Stdout still contains one JSON line with `"status": "cancelled"`. |
+| `3` | A local run stopped on cancellation, also if a step failed after the request. `forge logs` shows the error of that step. Stdout still contains one JSON line with `"status": "cancelled"`. |
 | `130` | Ctrl-C interrupted `forge run` or `forge cancel`. For an interrupted local run, stderr reports the run ID and the command to resume it. |
 
 If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
@@ -180,7 +184,8 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | Message on stderr | Cause |
 | --- | --- |
 | `forge: Run needs an explicit pipeline resume` | Re-running a `failed`, `cancelled`, or `cancelling` run ID without `--resume`. |
-| `forge: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. |
+| `forge: Step <step>: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. The step can also hold a result whose artifact store is not available. |
+| `forge: An older Forge is running in this workspace, ...` | Running `forge cancel` while an older Forge runs in a workspace that is not converted yet. |
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
 | `forge: Cannot resume a run without existing local state` | Passing `--resume` for a workspace that has no `control.sqlite` state file at all. |
 | `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |

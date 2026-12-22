@@ -623,10 +623,12 @@ class Pipeline:
             resume=resume,
             on_step_completed=completed.append,
         )
+        # A reused result can be in another store than the one this run writes to. The status comes
+        # from before the run let go of the workspace, so it names the store of these outputs.
+        stores = {task["name"]: runner.open_store(task["store"]) for task in status["tasks"]}
         outputs = {}
         for step in completed:
-            # A reused result can be in another store than the one this run writes to.
-            store = runner.output_store(status["run_id"], step.step)
+            store = stores[step.step]
             outputs[step.step] = StepResult(
                 {port: ArtifactValue(ref, store) for port, ref in step.outputs.items()}
             )
