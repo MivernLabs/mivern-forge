@@ -15,7 +15,8 @@ class StepPreview(Record):
 
     ``depends`` means that Forge does not know the outputs of the steps in ``upstream`` yet, because
     they or steps before them have to run. This step is still reused if those outputs come out the
-    same.
+    same. Of several equal steps, the preview names the first in plan order as the one that runs. A
+    runner that runs steps in parallel can start another of them first.
     """
 
     status: Literal["reuses", "runs", "depends"]

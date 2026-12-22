@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread
@@ -32,7 +33,7 @@ from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.operations import TaskContext
 from mivern_forge.pipeline.planning import PipelineSpec, compile_pipeline_spec
 from mivern_forge.pipeline.runner import LocalRunner
-from mivern_forge.pipeline.state import ControllerBusy, controller_lock
+from mivern_forge.pipeline.state import ControllerBusy, SavedResult, controller_lock
 from mivern_forge.pipeline.state_schema import prepare_state
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.verification import StepCompletion
@@ -514,6 +515,36 @@ def test_cancel_wins_over_an_error_of_the_running_step(tmp_path: Path, concurren
     assert (last["event"], last["detail"]) == ("cancelled", "the step failed")
 
 
+def test_logs_show_a_step_error_after_another_step_was_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, stopping = Event(), Event()
+
+    def act(value: int, context: TaskContext) -> None:
+        if value == 1:
+            assert started.wait(10)
+            runner.state.cancel("run")
+            context.check_cancelled()
+        started.set()
+        assert stopping.wait(10)
+        raise RuntimeError("the step failed")
+
+    shutdown = ThreadPoolExecutor.shutdown
+
+    def stop(self: ThreadPoolExecutor, *args: Any, **options: Any) -> None:
+        stopping.set()
+        shutdown(self, *args, **options)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "shutdown", stop)
+    runner = _runner(tmp_path, Numbers(act), concurrency=2)
+    assert run_numbers(runner, numbers(a=number(1), b=number(2)), "run") == "cancelled"
+    events = {
+        (event["step"], event["event"]): event["detail"] for event in runner.state.logs("run")
+    }
+    assert events["b", "failed"] == "the step failed"
+    assert ("a", "failed") not in events
+
+
 def test_cancel_after_a_store_came_back_is_too_late(tmp_path: Path) -> None:
     """The first check of the run finds no store. The step then verifies the same result."""
     disk, away = tmp_path / "disk", tmp_path / "away"
@@ -799,6 +830,66 @@ def test_g3_unavailable_result_survives_a_cancelled_replacement(tmp_path: Path) 
     assert run_numbers(inside, spec, "run", resume=True) == "succeeded"
     assert steps.calls == {1: 2}
     assert _result(path, "run", "a").result_id == 1
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+@pytest.mark.parametrize("held", ["executed", "reused"])
+def test_g3_result_is_kept_if_its_store_comes_back_during_the_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, concurrency: int, held: str
+) -> None:
+    disk, away = tmp_path / "disk", tmp_path / "away"
+    path = tmp_path / "workspace"
+    steps = Numbers()
+    inside = _runner(path, steps, concurrency=concurrency)
+    spec = numbers(a=number(1))
+    run_numbers(_outside(path, steps, disk), spec, "executed")
+    run_numbers(inside, spec, "reused")
+    before = _query(path, "SELECT * FROM results")
+    disk.rename(away)
+    lookup = inside.state.reusable_results
+
+    def mount(task_key: str) -> list[SavedResult]:
+        away.rename(disk)
+        return lookup(task_key)
+
+    monkeypatch.setattr(inside.state, "reusable_results", mount)
+    assert run_numbers(inside, spec, held) == "succeeded"
+    assert _query(path, "SELECT * FROM results") == before
+    assert steps.calls == {1: 1}
+
+
+def test_g3_migrated_reuse_survives_a_cancelled_replacement(tmp_path: Path) -> None:
+    path = version_1_workspace(tmp_path / "workspace")
+
+    def stop(_: int, context: TaskContext) -> None:
+        elsewhere.state.cancel("mixed")
+        context.check_cancelled()
+
+    elsewhere = _runner(path, Numbers(stop), store="elsewhere")
+    spec = VERSION_1_RUNS["mixed"]
+    assert run_numbers(elsewhere, spec, "mixed", resume=True) == "cancelled"
+    (reused,) = _query(path, "SELECT result_id, step FROM results WHERE run_id='mixed'")
+    steps = Numbers()
+    assert run_numbers(_runner(path, steps), spec, "mixed", resume=True) == "succeeded"
+    assert (_result(path, "mixed", str(reused[1])).result_id, reused[1]) == reused
+
+
+@pytest.mark.parametrize("marked_by", ["reused", "executed"])
+def test_g3_damaged_reuse_does_not_run_a_step_again_that_forbids_it(
+    tmp_path: Path, marked_by: str
+) -> None:
+    steps = Numbers()
+    runner = _runner(tmp_path, steps)
+    spec = numbers(a=number(1, once=True))
+    for run_id in ("executed", "reused"):
+        run_numbers(runner, spec, run_id)
+    _damage(tmp_path, "executed", "a")
+    for run_id in (marked_by, "reused"):
+        with pytest.raises(ValueError, match="Step a: .* does not permit replay"):
+            run_numbers(runner, spec, run_id, resume=True)
+    assert steps.calls == {1: 1}
+    # A new run has not run the step yet.
+    assert run_numbers(runner, spec, "new") == "succeeded"
 
 
 def test_g3_missing_artifacts_folder(tmp_path: Path) -> None:

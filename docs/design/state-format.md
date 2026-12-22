@@ -130,7 +130,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 - Before it adds a row, Forge looks in the same transaction for a valid one with that run and key,
   and the step points at that one instead. A migrated row counts here only if this run executed it
   and its files have just passed the check. A migrated row that was reused from another run
-  completes only the steps that already point at it.
+  completes only its own step.
 - The invalid mark is the only change a row ever gets. Forge marks the executed result and every
   row that points at it, in one transaction.
 - A reuse lookup takes the newest executed row with that key that is reusable and not invalid. If
@@ -179,7 +179,8 @@ That is safe because the artifact ID fixes the content.
 
 ### `events`
 
-As in version 1, plus `attempt_id`. The log lines of steps that run in-process stay here.
+As in version 1, plus `attempt_id`. The log lines of steps that run in-process stay here. An attempt
+that fails adds a `failed` event with its step and its error.
 
 ### `run_details`
 
@@ -430,7 +431,8 @@ does. `test_workspace_migration` in the guarantees covers this section.
 
 1. Forge takes the workspace lock, and then SQLite's write lock until step 3 ends. An older Forge
    can write a cancel request without the workspace lock, and this keeps it out between the copy and
-   the conversion.
+   the conversion. A request that waits meanwhile arrives after the conversion. The older command
+   then reports the unsupported version, but the run still gets cancelled.
 2. It copies the database with SQLite's backup call
    ([SQLite backup](https://www.sqlite.org/backup.html)) to a temporary file, flushes it and
    renames it to `control.v1.sqlite`. It does so on every try, so an old or partial copy never
