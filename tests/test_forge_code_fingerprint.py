@@ -1,4 +1,4 @@
-"""Code fingerprints identify source code, not the interpreter's object references."""
+"""The comparison of loaded code with its file ignores the interpreter's object references."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from mivern_forge.pipeline.callables import _encoded, code_fingerprint
+from mivern_forge.pipeline.identity_loaded import _encoded_code
 
 SOURCE = """
 def step(path):
@@ -37,41 +37,41 @@ def _strings(code: CodeType) -> Iterator[str]:
             yield from _strings(constant)
 
 
-def test_fingerprint_ignores_later_interning_of_its_strings() -> None:
+def test_encoded_code_ignores_later_interning_of_its_strings() -> None:
     step = _step(SOURCE, "first.py")
-    before = code_fingerprint(step)
+    before = _encoded_code(step.__code__)
     interned = [sys.intern(text) for text in _strings(step.__code__)]
     assert "/payload/number.json" in interned
-    assert code_fingerprint(step) == before
+    assert _encoded_code(step.__code__) == before
 
 
-def test_fingerprint_ignores_extra_references_to_constants() -> None:
+def test_encoded_code_ignores_extra_references_to_constants() -> None:
     step = _step(SOURCE, "first.py")
-    before = code_fingerprint(step)
+    before = _encoded_code(step.__code__)
     held = list(step.__code__.co_consts) * 3
     assert held
-    assert code_fingerprint(step) == before
+    assert _encoded_code(step.__code__) == before
 
 
-def test_fingerprint_ignores_the_file_name() -> None:
-    assert code_fingerprint(_step(SOURCE, "first.py")) == code_fingerprint(
-        _step(SOURCE, "second.py")
+def test_encoded_code_ignores_the_file_name_and_line_numbers() -> None:
+    assert _encoded_code(_step(SOURCE, "first.py").__code__) == _encoded_code(
+        _step("\n" + SOURCE, "second.py").__code__
     )
 
 
-def test_fingerprint_changes_with_a_constant() -> None:
+def test_encoded_code_changes_with_a_constant() -> None:
     changed = SOURCE.replace("1.5", "2.5")
-    assert code_fingerprint(_step(SOURCE, "first.py")) != code_fingerprint(
-        _step(changed, "first.py")
+    assert _encoded_code(_step(SOURCE, "first.py").__code__) != _encoded_code(
+        _step(changed, "first.py").__code__
     )
 
 
-def _fingerprint_with(constant: object) -> str:
-    """Fingerprint one compiled function with a single constant swapped in place."""
+def _encoded_with(constant: object) -> bytes:
+    """Encode one compiled function with a single constant swapped in place."""
     code = _step("def step():\n    return 0.5\n", "first.py").__code__
     position = code.co_consts.index(0.5)
     constants = code.co_consts[:position] + (constant,) + code.co_consts[position + 1 :]
-    return code_fingerprint(FunctionType(code.replace(co_consts=constants), {}))
+    return _encoded_code(code.replace(co_consts=constants))
 
 
 @pytest.mark.parametrize(
@@ -115,46 +115,31 @@ def _fingerprint_with(constant: object) -> str:
         "long-int",
     ],
 )
-def test_fingerprint_separates_distinct_constants(first: object, second: object) -> None:
-    assert _fingerprint_with(first) != _fingerprint_with(second)
+def test_encoded_code_separates_distinct_constants(first: object, second: object) -> None:
+    assert _encoded_with(first) != _encoded_with(second)
 
 
-def _frame(tag: bytes, payload: bytes) -> bytes:
-    return tag + len(payload).to_bytes(8, "big") + payload
-
-
-def test_constant_encoding_is_pinned() -> None:
-    # Stored plan keys depend on these bytes, so a format change must be deliberate.
-    expected = _frame(
-        b"(",
-        _frame(b"D", bytes.fromhex("3ff8000000000000"))
-        + _frame(b"I", b"-5")
-        + _frame(b":", _frame(b"N", b"") + _frame(b"I", b"2") + _frame(b"N", b"")),
-    )
-    assert _encoded((1.5, -5, slice(None, 2))) == expected
-
-
-def test_fingerprint_rejects_unsupported_constants() -> None:
+def test_encoded_code_rejects_unsupported_constants() -> None:
     with pytest.raises(ValueError, match="Unsupported code constant type: object"):
-        _fingerprint_with(object())
+        _encoded_with(object())
 
 
 MEMBERSHIP = """
 import sys
 from typing import cast
 from types import FunctionType
-from mivern_forge.pipeline.callables import code_fingerprint
+from mivern_forge.pipeline.identity_loaded import _encoded_code
 
 namespace: dict[str, object] = {}
 exec("def step(value):\\n    return value in {'alpha', 'beta', 'gamma', 'delta'}\\n", namespace)
 step = cast(FunctionType, namespace["step"])
 assert any(isinstance(item, frozenset) for item in step.__code__.co_consts)
-print(code_fingerprint(step))
+print(_encoded_code(step.__code__).hex())
 """
 
 
-def test_fingerprint_ignores_frozenset_iteration_order() -> None:
-    fingerprints = {
+def test_encoded_code_ignores_frozenset_iteration_order() -> None:
+    encodings = {
         subprocess.run(
             [sys.executable, "-c", MEMBERSHIP],
             env={**os.environ, "PYTHONHASHSEED": seed},
@@ -164,4 +149,4 @@ def test_fingerprint_ignores_frozenset_iteration_order() -> None:
         ).stdout
         for seed in ("0", "1", "2", "3")
     }
-    assert len(fingerprints) == 1
+    assert len(encodings) == 1

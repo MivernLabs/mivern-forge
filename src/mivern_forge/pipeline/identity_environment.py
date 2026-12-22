@@ -1,4 +1,4 @@
-"""Describe the installed environment and share its source ownership rules with tracing."""
+"""Describe the installed packages, and tell the user's own source from theirs."""
 
 from __future__ import annotations
 
@@ -12,14 +12,18 @@ import sys
 import sysconfig
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from importlib import metadata
 from pathlib import Path
+from types import ModuleType
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from mivern_forge.pipeline.artifacts import digest
 
 _FORGE = "mivern-forge"
+# The start of the module names under which YAML references are loaded.
+USER_MODULE = "_mivern_forge_user_"
 _CACHES = {".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"}
 
 
@@ -48,9 +52,17 @@ def _git_root(folder: Path) -> Path | None:
     return None if root is None else Path(os.fsdecode(root.rstrip(b"\n"))).resolve()
 
 
+def module_file(module: ModuleType) -> Path | None:
+    filename = vars(module).get("__file__")
+    if isinstance(filename, str) and filename.endswith(".py"):
+        return Path(filename).resolve()
+    return None
+
+
 @dataclass(frozen=True)
 class _Package:
     name: str
+    version: str
     distribution: metadata.Distribution
     direct_url: dict[str, object]
     editable: Path | None
@@ -58,12 +70,20 @@ class _Package:
 
 
 class SourceInventory:
-    """Use one installed-package inventory for tracing and environment identity."""
+    """The installed packages and loaded modules at the time of planning.
+
+    Every step of a plan shares one inventory. The check before a step runs uses it again, so a
+    module that an earlier step imported does not look like changed code.
+    """
 
     def __init__(self, base_dir: Path, *, search_path: Sequence[str] | None = None) -> None:
         self.search_path = tuple(sys.path if search_path is None else search_path)
-        base_dir = base_dir.resolve()
-        self._packages: dict[str, _Package] = {}
+        self.modules = {
+            name: module
+            for name, module in sys.modules.copy().items()
+            if isinstance(module, ModuleType)
+        }
+        self._base_dir = base_dir.resolve()
         self._installed: dict[Path, list[metadata.Distribution]] = {}
         self._owned_paths: dict[Path, set[Path]] = {}
         self._folder_paths: dict[Path, set[Path]] = {}
@@ -71,12 +91,33 @@ class SourceInventory:
             Path(sysconfig.get_path(kind)).resolve()
             for kind in ("stdlib", "platstdlib", "purelib", "platlib")
         )
+
+    @cached_property
+    def loaded_files(self) -> dict[Path, list[dict[str, object]]]:
+        """The globals of each loaded module, by its source file."""
+        files: dict[Path, list[dict[str, object]]] = {}
+        for name, module in self.modules.items():
+            path = module_file(module)
+            # Nothing can import a module that a YAML reference loaded. Its functions lead to it.
+            if path is not None and not name.startswith(USER_MODULE):
+                files.setdefault(path, []).append(vars(module))
+        return files
+
+    @cached_property
+    def _packages(self) -> dict[str, _Package]:
+        packages: dict[str, _Package] = {}
+        base_dir = self._base_dir
         pipeline_repo = _git_root(base_dir)
         for dist in metadata.distributions(path=list(self.search_path)):
-            if not dist.name:
+            try:
+                fields = dist.metadata
+                recorded, version = fields["Name"], fields["Version"]
+            except (OSError, UnicodeDecodeError):
+                continue  # Python cannot name this damaged installation either.
+            if not recorded:
                 continue
-            name = _package_name(dist.name)
-            if name in self._packages:
+            name = _package_name(recorded)
+            if name in packages:
                 continue
             direct: object = json.loads(dist.read_text("direct_url.json") or "{}")
             if not isinstance(direct, dict):
@@ -90,9 +131,10 @@ class SourceInventory:
                     or (pipeline_repo is not None and _git_root(editable) == pipeline_repo)
                 )
             )
-            self._packages[name] = _Package(name, dist, direct, editable, own)
+            packages[name] = _Package(name, version, dist, direct, editable, own)
             root = Path(str(dist.locate_file(""))).resolve()
             self._installed.setdefault(root, []).append(dist)
+        return packages
 
     def is_user_source(self, path: Path) -> bool:
         if any(path.is_relative_to(root) for root in self._library):
@@ -124,26 +166,15 @@ class SourceInventory:
             if _package_name(name) not in self._packages:
                 raise ValueError(f"Install required package {name!r} before planning this step.")
 
-    def environment(
-        self,
-        *,
-        required_packages: Sequence[str] = (),
-        lockfile: Path | None = None,
-    ) -> LocalEnvironment:
-        self.require(required_packages)
-        packages = tuple(
-            PackageIdentity(name, package.distribution.version, _origin(package))
-            for name, package in sorted(self._packages.items())
-        )
-        lockfile_sha256 = None
-        if lockfile is not None:
-            with lockfile.open("rb") as source:
-                lockfile_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+    @cached_property
+    def environment(self) -> LocalEnvironment:
         return LocalEnvironment(
             python=(sys.implementation.name, platform.python_version(), sys.flags.optimize),
             system=(sys.platform, platform.machine()),
-            packages=packages,
-            lockfile_sha256=lockfile_sha256,
+            packages=tuple(
+                PackageIdentity(name, package.version, _origin(package))
+                for name, package in sorted(self._packages.items())
+            ),
         )
 
 
@@ -263,7 +294,6 @@ class LocalEnvironment:
     python: tuple[str, str, int]
     system: tuple[str, str]
     packages: tuple[PackageIdentity, ...]
-    lockfile_sha256: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {

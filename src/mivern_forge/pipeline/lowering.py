@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -15,7 +14,7 @@ from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline.artifacts import ArtifactRef
-from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Resolve, verify_stage
+from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Resolve
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
 from mivern_forge.pipeline.values import json_value
 
@@ -63,20 +62,12 @@ def _recipe(value: Mapping[str, JsonValue] | BaseModel) -> dict[str, JsonValue]:
 
 def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
     """Preserve the graph; runtime resolvers return inputs, never new graph nodes."""
-    from mivern_forge.pipeline.authoring import Step, StepOutput, _json_argument, _source_paths
-    from mivern_forge.pipeline.callables import verify_loaded_sources
-    from mivern_forge.pipeline.operations import Operation, code_identity
+    from mivern_forge.pipeline.authoring import Step, StepOutput, _json_argument
+    from mivern_forge.pipeline.operations import Operation
 
     if len({step.name for step in originals}) != len(originals):
         raise ValueError("A pipeline requires uniquely named steps")
-    clones: dict[Step, Step] = {}
-    for step in originals:
-        if not isinstance(step.operation, Operation):
-            paths = _source_paths(step.operation, step.code_dependencies)
-            if paths != step._loaded_paths or code_identity(*paths) != step._loaded_identity:
-                raise ValueError("Python source changed since constructing the step; reload it")
-            verify_loaded_sources(step.operation, paths)
-        clones[step] = replace(step, inputs={})
+    clones = {step: replace(step, inputs={}) for step in originals}
     generated: list[Step] = []
     used_names = {step.name for step in originals}
     tools = DatasetChecks()
@@ -159,7 +150,6 @@ def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
         if not isinstance(source, (StepOutput, ArtifactRef)):
             raise ValueError("Dataset bindings require a task output or immutable ArtifactRef")
         for index, preparation in enumerate(value.prepare):
-            verify_stage(preparation)
             inputs = arguments(preparation.inputs, f"{prefix}.prepare.{index}", owner)
             if preparation.input_name in inputs:
                 raise ValueError("Preparation inputs overwrite its primary dataset argument")
@@ -169,11 +159,9 @@ def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
             stage.packages = preparation.packages
             stage.cache = preparation.cache
             stage.replay_safe = preparation.replay_safe
-            stage.__post_init__()
             source = stage.output
         fields = value.fields
         if isinstance(fields, Resolve):
-            verify_stage(fields)
             description = emit(f"{prefix}.describe", tools.describe, {"dataset": source}, owner)
             inputs = arguments(fields.inputs, f"{prefix}.resolve", owner)
             if fields.input_name in inputs:
@@ -184,7 +172,6 @@ def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
             stage.packages = fields.packages
             stage.cache = fields.cache
             stage.replay_safe = fields.replay_safe
-            stage.__post_init__()
             resolved: object = stage.output
         elif isinstance(fields, Mapping):
             if any(
@@ -231,16 +218,10 @@ def lower_steps(originals: Sequence[Step]) -> tuple[Step, ...]:
             dataset = request.dataset
             declared = dataset if isinstance(dataset, DatasetBinding) else DatasetBinding(dataset)
             source, checked = binding(declared, f"{step.name}.dataset", step, requirement)
-            wrapper = TrainingCall(owner)
-            source_file = inspect.getsourcefile(type(owner))
-            dependencies = list(original._loaded_paths)
-            if source_file is not None:
-                dependencies.append(Path(source_file))
-            step.operation = wrapper.invoke
-            step.code_dependencies = tuple(dependencies)
+            step.operation = TrainingCall(owner).invoke
+            step._traced = original.operation
             step.inputs = {"dataset": source, "recipe": recipe, "forge_check_dataset": checked}
             step._dataset_checks = {"dataset": "forge_check_dataset"}
-            step.__post_init__()
         else:
             inputs = arguments(original.inputs, step.name, step, lower_bindings=False)
             requirements: dict[str, DatasetRequirement] = {}

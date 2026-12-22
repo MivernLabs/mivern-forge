@@ -30,6 +30,7 @@ from mivern_forge import Pipeline, Step, Workspace
 from mivern_forge.cli import main
 from mivern_forge.explanation import explain_step
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import TaskContext
 from mivern_forge.pipeline.planning import PipelineSpec, compile_pipeline_spec
 from mivern_forge.pipeline.runner import LocalRunner
@@ -922,7 +923,7 @@ def test_g3_output_keeps_its_store_when_another_process_replaces_it(
     path = tmp_path / "workspace"
     step = Step("a", _seventeen, cache="reuse", replay_safe=True)
     pipeline = Pipeline("example", [step], base_dir=TESTS)
-    spec, registry = pipeline._compile()
+    spec, registry = pipeline._compile(SourceInventory(TESTS))
     outside = LocalRunner(path, registry, FileArtifactStore(disk, registry.contracts))
     outside.run_spec(spec, base_dir=TESTS, run_id="run")
     run_plan = LocalRunner._run_plan

@@ -8,8 +8,10 @@ import re
 import shutil
 import sqlite3
 import sys
+from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 STATE_VERSION = 2
 
@@ -151,6 +153,20 @@ _CONVERT_DETAILS = """
 _CALLABLE = re.compile(r"python\.[0-9a-f]{24}@1")
 
 
+def has_callable_steps(plan: Mapping[str, Any]) -> bool:
+    """Say whether a saved plan has Python function or adapter steps."""
+    return any(
+        _CALLABLE.fullmatch(step["operation"]["operation"])
+        for step in plan.get("steps", {}).values()
+    )
+
+
+def forge_version(details: Mapping[str, Any]) -> str | None:
+    """Return the Forge version in the details of a run."""
+    packages = details.get("distributions") or ()
+    return next((item["version"] for item in packages if item["name"] == "mivern-forge"), None)
+
+
 def _made_by(outputs_json: str | None) -> str | None:
     """Return the attempt that the paths of version 1 outputs name."""
     if outputs_json is None:
@@ -238,11 +254,9 @@ def _migration_notice(db: sqlite3.Connection, copy: Path) -> str:
         "SELECT run_id, plan_json, details_json FROM runs LEFT JOIN run_details USING (run_id) "
         "WHERE status != 'succeeded' ORDER BY runs.rowid"
     ):
-        steps = json.loads(plan_json).get("steps", {}).values()
-        if any(_CALLABLE.fullmatch(step["operation"]["operation"]) for step in steps):
-            packages = json.loads(details_json or "{}").get("distributions") or ()
-            made_by = [item["version"] for item in packages if item["name"] == "mivern-forge"]
-            blocked.append(f"{run_id} (Forge {made_by[0]})" if made_by else run_id)
+        if has_callable_steps(json.loads(plan_json)):
+            made_by = forge_version(json.loads(details_json or "{}"))
+            blocked.append(f"{run_id} (Forge {made_by})" if made_by else run_id)
     notice = f"forge: Converted the workspace state to version 2. The old state is in {copy}."
     if blocked:
         notice += (

@@ -10,6 +10,8 @@ The shared cache is the set of saved results in a workspace that other runs may 
 - `cache="never"` does neither. Forge still reuses an already verified output that the current `run_id` owns under either policy.
 - `cache=None` (the default on `Step`) inherits the operation's default policy.
 
+A `cache="reuse"` step does neither if [Forge cannot tell which code it runs](identity.md#files-that-forge-cannot-find). `forge plan` says why. The run's own verified output still completes the step when you resume the run.
+
 Default `cache` policies by operation type:
 
 | Operation type | Default `cache` |
@@ -62,6 +64,7 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 - If the workspace has no `control.sqlite` state file at all, Forge raises `Cannot resume a run without existing local state`.
 - If the workspace exists and has `control.sqlite`, but has no run with that ID, Forge raises `Unknown pipeline run: <id>`.
 - If the plan changed under that `run_id`, Forge raises `Run ID already belongs to a different semantic plan; use a new run ID`.
+- If an older Forge made the run and it has Python function or adapter steps, Forge says so and [names what you can do](pipelines-steps-runs.md#upgrade-a-workspace).
 - Forge checks the digests of every result that the run already has, before it runs any step.
 - For each step that already had an owned attempt, Forge first checks whether that attempt's recorded outputs exist and pass verification.
 - If no verified output exists and `replay_safe` is `False`, Forge stops before checking the shared cache and raises:
@@ -70,7 +73,7 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 Step <step>: No verified output/checkpoint; operation does not permit replay
 ```
 
-Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. To recover from a failed non-replay-safe step, use a new `run_id` in the same workspace. (If you also set `replay_safe=True` on a callable step, that changes its `plan_key`, which also requires a new `run_id`.) Under the new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
+Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. To recover from a failed non-replay-safe step, use a new `run_id` in the same workspace. (If you also set `replay_safe=True` on a callable step, that changes the `plan_key`, which also requires a new `run_id`. The saved result of the step can still be reused.) Under the new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
 
 If `replay_safe` is `True`, Forge can reuse a verified shared cache hit (when `cache="reuse"`) or create a fresh attempt.
 

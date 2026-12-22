@@ -33,8 +33,14 @@ class StepExplanation(Record):
     source_files: tuple[DetailChange, ...] | None
     packages: tuple[DetailChange, ...] | None
     python: DetailChange | None
+    system: DetailChange | None
     decision: Literal["ran", "reused", "unknown"]
     reason: str
+    # Why Forge could not know the code of the step, and what it did not follow in it.
+    problems: tuple[str, ...]
+    warnings: tuple[str, ...]
+    identity_version: int | None
+    previous_identity_version: int | None
 
 
 def _saved_step(run: RunRecord, step: str) -> StepRecord:
@@ -90,22 +96,51 @@ def _differences(
     )
 
 
-def _files(details: ProvenanceDetails | None, step: str) -> dict[str, JsonValue] | None:
+def _files(
+    details: ProvenanceDetails | None, step: str, *, code: bool
+) -> dict[str, JsonValue] | None:
+    """Return the digest of each file, or with ``code`` of the part of it that counts."""
     if details and details.step_sources is not None:
         for source in details.step_sources:
             if source.step == step and source.files:
-                return {file.path: file.sha256 for file in source.files}
+                return {
+                    file.path: file.code_sha256 if code else file.sha256 for file in source.files
+                }
     return None
 
 
-def _packages(details: ProvenanceDetails | None) -> dict[str, JsonValue] | None:
+def _packages(details: ProvenanceDetails | None, *, origins: bool) -> dict[str, JsonValue] | None:
     if details is None or details.distributions is None:
         return None
     versions: dict[str, set[str]] = {}
     for package in details.distributions:
         name = re.sub(r"[-_.]+", "-", package.name).lower()
-        versions.setdefault(name, set()).add(package.version)
+        origin = f" ({package.origin})" if origins and package.origin is not None else ""
+        versions.setdefault(name, set()).add(package.version + origin)
     return {name: list[JsonValue](sorted(values)) for name, values in versions.items()}
+
+
+def _python(details: ProvenanceDetails | None) -> str | None:
+    if details is None or details.python_version is None:
+        return None
+    label = details.python_version
+    if details.python_implementation not in {None, "cpython"}:
+        label = f"{details.python_implementation} {label}"
+    return f"{label} -{'O' * details.python_optimize}" if details.python_optimize else label
+
+
+def _system(details: ProvenanceDetails | None) -> str | None:
+    """Return the system and machine. The release between them is not part of a result key."""
+    if details is None or details.platform is None:
+        return None
+    system, *_, machine = details.platform.split(" ")
+    return f"{system} {machine}"
+
+
+def _label_change(name: str, before: str | None, after: str | None) -> DetailChange | None:
+    if before is None or after is None or before == after:
+        return None
+    return DetailChange(name=name, before=before, after=after)
 
 
 def _detail_changes(
@@ -128,8 +163,26 @@ def _no_reuse(run: RunRecord, step: StepRecord) -> NoReuse | None:
     return reason
 
 
+def _code_notes(events: Iterable[LogRecord]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the problems and warnings that belong to the last decision about the step."""
+    problems: list[str] = []
+    warnings: list[str] = []
+    decided = False
+    for event in events:
+        if event.event in {"not-reusable", "warning"}:
+            if decided:
+                problems, warnings, decided = [], [], False
+            (problems if event.event == "not-reusable" else warnings).append(event.detail)
+        elif event.event in {"started", "reused"}:
+            decided = True
+    return tuple(problems), tuple(warnings)
+
+
 def _execution(
-    step: StepRecord, cache: JsonValue, no_reuse: NoReuse | None, events: Iterable[LogRecord]
+    step: StepRecord,
+    cache: JsonValue,
+    no_reuse: NoReuse | None,
+    events: Iterable[LogRecord],
 ) -> tuple[Literal["ran", "reused", "unknown"], str]:
     # A skipped result failed its check too, but its files can still be intact.
     rejected = False
@@ -172,6 +225,11 @@ def _execution(
             'A step with the same operation and parameters uses cache="never", so Forge did not '
             "look for results of other runs."
         )
+    if no_reuse == "code_uncertain":
+        return "ran", (
+            "Forge cannot be sure which code this step runs, so it did not look for results of "
+            "other runs. Other runs do not reuse this result either."
+        )
     if started and cache == "reuse":
         return "ran", "No reusable saved result was available."
     return "ran", "Forge recorded an attempt without recording why it ran."
@@ -190,20 +248,26 @@ def compare_step(
     parts = _saved_parts(run, step)
     previous_parts = _saved_parts(previous, step) if previous is not None else None
     changed = _differences(previous_parts, parts) if previous_parts is not None else ()
-    files = packages = python = None
+    files = packages = python = system = None
     if previous is not None and {"code_sha256", "environment_sha256"}.intersection(changed):
         before = read_provenance(previous.details)
         after = read_provenance(run.details)
+        # Version 1 keys cover whole files and have no package origins.
+        traced = 1 not in {previous.identity_version, run.identity_version}
         if "code_sha256" in changed:
-            files = _detail_changes(_files(before, step), _files(after, step))
+            files = _detail_changes(
+                _files(before, step, code=traced), _files(after, step, code=traced)
+            )
         if "environment_sha256" in changed:
-            packages = _detail_changes(_packages(before), _packages(after))
-            old = before.python_version if before else None
-            new = after.python_version if after else None
-            if old and new and old != new:
-                python = DetailChange(name="Python", before=old, after=new)
-    step_events = (event for event in events if (event.run_id, event.step) == (run.run_id, step))
-    decision, reason = _execution(current, parts.get("cache"), _no_reuse(run, current), step_events)
+            packages = _detail_changes(
+                _packages(before, origins=traced), _packages(after, origins=traced)
+            )
+            python = _label_change("Python", _python(before), _python(after))
+            system = _label_change("System", _system(before), _system(after))
+    step_events = [event for event in events if (event.run_id, event.step) == (run.run_id, step)]
+    problems, warnings = _code_notes(step_events)
+    no_reuse = "code_uncertain" if problems else _no_reuse(run, current)
+    decision, reason = _execution(current, parts.get("cache"), no_reuse, step_events)
     return StepExplanation(
         run_id=run.run_id,
         step=step,
@@ -217,8 +281,13 @@ def compare_step(
         source_files=files,
         packages=packages,
         python=python,
+        system=system,
         decision=decision,
         reason=reason,
+        problems=problems,
+        warnings=warnings,
+        identity_version=run.identity_version,
+        previous_identity_version=previous.identity_version if previous is not None else None,
     )
 
 

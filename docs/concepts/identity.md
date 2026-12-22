@@ -10,11 +10,12 @@ The compiled snapshot includes:
 
 - The internal compiled API version (`mivern.pipeline/v1`).
 - Every step name.
-- Each step's operation name, file code digest (`code_sha256`), environment digest (`environment_sha256`), and typed input and output port contracts.
-- Bound semantic parameters (for callables, this includes the callable fingerprint, qualified name, defaults, captured nonlocals, adapter configuration, bound literal arguments, and the effective `replay_safe` flag after combining the step and adapter policies).
+- Each step's operation name, code digest (`code_sha256`), environment digest (`environment_sha256`), and typed input and output port contracts.
+- Bound semantic parameters (for callables, this includes the identity version, the qualified name, defaults, captured nonlocals, adapter configuration, and bound literal arguments).
 - Input edges (`step://<step>/<port>`) and immutable input artifact identities (`artifact_id`, `kind`, and `contract`).
 - Sorted ordering dependencies (`needs`).
 - Each step's effective `cache` policy (`reuse` or `never`).
+- The effective `replay_safe` flag of each callable step, after combining the step and adapter policies.
 
 The compiled snapshot omits:
 
@@ -25,13 +26,13 @@ The compiled snapshot omits:
 - Step `limits`. A limit accepts or refuses a finished output and never changes what the step computes.
 - Physical input file paths, unless an operation explicitly records a path in its bound semantic parameters.
 
-A registered operation's `replay_safe` setting is outside its base identity object, while a callable step's effective `replay_safe` flag (after combining the step and adapter policies) is part of its semantic parameters and therefore changes `plan_key`.
+Changing `replay_safe` on a callable step changes `plan_key`, so the step needs a new run ID. It does not change the task key, so the new run can reuse the saved result. A registered operation's `replay_safe` setting is in neither key.
 
 ## Run IDs
 
 A `run_id` names one logical run inside a workspace.
 
-- If you omit `run_id` (or pass an empty string) on a local run, Forge derives `run-` plus the first 24 hex characters of `plan_key`.
+- If you omit `run_id` (or pass an empty string) on a local run, Forge derives `run-` plus the first 24 hex characters of `plan_key`. A suffix follows if [the running Python session can hold older code](#edits-in-a-running-python-session) than your files.
 - Explicit run IDs must start with an ASCII letter or digit and may continue with letters, digits, dots, underscores, or hyphens.
 - If you pass an existing `run_id` with a pipeline whose `plan_key` changed, Forge refuses to mix plans and raises `ValueError("Run ID already belongs to a different semantic plan; use a new run ID")`.
 
@@ -45,26 +46,56 @@ Renaming a callable step changes its `task_key`, because Forge synthesizes the o
 
 ## Callable code identity
 
-For Python callables, Forge tracks code changes with two complementary inputs:
+For a step made from a Python function or an adapter method, Forge reads the source files that the step uses and hashes them into `code_sha256`. It does not run them. An edit that the step can see runs it again, and other edits do not:
 
-1. The **file code digest** (`code_sha256`) hashes the full raw bytes (length-prefixed, deduplicated by resolved path) of the callable's defining file, any bound owner's class and inspectable parent classes, every file listed in `code_dependencies`, and Forge's own core pipeline and dataset modules. Editing comments or unrelated functions in a hashed file changes `code_sha256`.
-2. The **callable fingerprint** hashes the selected function's compiled code object, including bytecode, nested constants, names, argument and stack counts, flags, line metadata, and exception table. It excludes the filename.
+| Change | Effect on a step with `cache="reuse"` |
+| --- | --- |
+| A function that the step calls, in its own file or in a helper module | Runs again |
+| A class, a constant or a decorated function in a file that the step reaches | Runs again |
+| A default value of the step function | Runs again |
+| A comment, a blank line, or a plain function that nothing in the step's code names | Reused |
+| The project folder moved to another place | Reused |
+
+Forge starts at the file that defines the function and follows every `import` into your own source, also through other helpers and inside functions. Installed packages belong to the [environment](#environment-identity). A package that you installed in editable mode counts as your own source if its folder is in the same Git repository as the pipeline or contains the pipeline.
 
 Forge also records the callable's qualified name, typed defaults, captured nonlocals, and adapter configuration or bound owner instance attributes inside its semantic parameters. Forge does not capture mutable module globals, so pass any value that changes behavior through `inputs`.
 
-Forge does not automatically walk every `import` statement in your project. If a step function calls helper logic in another local `.py` file, list that file in `code_dependencies` so edits to the helper invalidate the step's identity.
+Step functions must live in a `.py` file. Forge refuses a function typed into a notebook cell or a Python prompt.
 
-In Python, `code_dependencies` accepts `Path` objects resolved from the current working directory during `Step` construction. In YAML, `code_dependencies` strings resolve relative to the YAML file.
+### Files that Forge cannot find
+
+Some code or data is found only while the step runs. List such files in `code_dependencies`:
+
+- A file loaded with a computed `import_module`, `exec`, `eval`, `runpy`, or by its path.
+- A script that the step starts in a new process. Forge follows the imports of a listed Python script.
+- A configuration file that the step opens by its path.
+
+A listed file counts as a whole. In Python, `code_dependencies` accepts `Path` objects resolved from the current working directory during `Step` construction. In YAML, `code_dependencies` strings resolve relative to the YAML file.
+
+If the step's code uses a call from the first row above and lists no file, Forge cannot tell which code runs. The step then always runs, and other runs do not reuse its result. `forge plan` names the line and says what to list. If the step needs no other file, list the file that defines it.
+
+If the step starts a process and lists no file, `forge plan` prints a warning. Reuse stays on.
 
 ## Environment identity
 
-Forge computes `environment_sha256` from the exact Python major, minor, and micro version together with installed distribution versions for `mivern-forge`, `pydantic`, any packages listed in `packages`, adapter packages, and automatic data codec packages.
+Forge computes `environment_sha256` from the Python implementation, version and `-O` level, the operating system, the machine type, and the name and version of every installed package. Adding, removing or upgrading any package therefore runs every callable step again. This works the same with uv, pip, Poetry and conda, and needs no lockfile.
 
-Because Python bytecode, line metadata, and interpreter versions are part of step identity, identical source code can still produce a different `plan_key` across Python versions or package upgrades.
+Some packages can change without a new version. For these, Forge adds the Git commit, the archive digest, or a digest of the installed files. An editable package that is not your own source counts with every file in its folder that Git does not ignore. A Forge checkout counts in the same way.
 
-## Source drift checks
+The digest does not cover system libraries, GPU drivers, environment variables, or a file that you edited by hand inside an installed package. If a step depends on one of these, pass it as an input.
 
-Before executing or planning a Python callable, Forge recompiles the allowed source files and verifies that the loaded function, class methods, properties, and referenced functions still match the files on disk. If you edit a `.py` file inside a long-lived Python session without reloading and rebuilding the pipeline, Forge rejects the stale code with `ValueError`. Run a fresh process or reload the module and reconstruct the `Pipeline` after edits.
+`packages` on a step or an adapter does not change the digest. Forge refuses to plan a step when a package named there is not installed.
+
+## Edits in a running Python session
+
+A notebook or a long session can hold an older version of your code than the files on disk. Forge compares the two before it plans a step and again before the step runs.
+
+- If a function that the step uses changed on disk, Forge stops with `Loaded Python code has changed source; reload it: <file>`. Reload the module and construct the `Pipeline` again, or restart Python.
+- If a file changed after Python started and the functions still match, a constant in memory can be an old one. The step runs. Forge does not reuse a saved result for it, and other runs do not reuse its result. `forge explain` names the file. Restart Python to get reuse back. The default run ID has a suffix for that session, so the same command then starts a new run. If you chose the run ID yourself, choose a new one, because the old one still has the results of the old session.
+- If Python loaded an old compiled file from `__pycache__`, the same rules hold. Delete that folder and restart Python.
+- If the code on disk changes between planning and the start of the step, the run stops with `The code of step <step> changed after planning`. Start the run again.
+
+A package that you upgrade while Python runs is not detected this way. Restart Python after you change installed packages.
 
 ## Related pages
 

@@ -138,6 +138,12 @@ class PreparedPipeline(_StrictRecord):
         names = [step.step for step in self.steps]
         if len(names) != len(set(names)):
             raise ValueError("Prepared pipeline contains duplicate steps")
+        entries = self.snapshot.get("steps")
+        with_replay_safe = {
+            name
+            for name, entry in (entries.items() if isinstance(entries, dict) else ())
+            if isinstance(entry, dict) and "replay_safe" in entry
+        }
         expected_snapshot = {
             "apiVersion": "mivern.pipeline/v1",
             "steps": {
@@ -150,6 +156,8 @@ class PreparedPipeline(_StrictRecord):
                     },
                     "needs": list(step.dependencies),
                     "cache": step.cache,
+                    # Only the plan entry of a callable step has it.
+                    **({"replay_safe": step.replay_safe} if step.step in with_replay_safe else {}),
                 }
                 for step in self.steps
             },

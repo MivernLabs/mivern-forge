@@ -352,6 +352,11 @@ class LocalRunner:
                 f"Step {step.name}: No verified output/checkpoint; operation does not permit replay"
             )
 
+        # A step without an own result takes one of another run now, or runs.
+        for problem in step.problems:
+            self.state.event(run_id, step.name, "not-reusable", problem)
+        for warning in step.warnings:
+            self.state.event(run_id, step.name, "warning", warning)
         if step.no_reuse is None:
             for result in self.state.reusable_results(task_key):
                 store = self.open_store(result.identity)
@@ -398,7 +403,7 @@ class LocalRunner:
             step.name,
             attempt_id,
             {name: ref.model_dump(mode="json") for name, ref in refs.items()},
-            reusable=step.cache == "reuse",
+            reusable=step.reusable,
             event=event,
             replaced=replaced,
         )

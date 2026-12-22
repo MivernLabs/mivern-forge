@@ -29,8 +29,8 @@ local fixtures and fake transports. The stub packages let strict mypy check the
 Pandas and Modal test code.
 
 The `sentence-transformers` extra includes `pandas`. The MiniLM example tests
-need it even though they replace training with a fake. The adapter records the
-installed versions of its learning packages in its environment identity. The
+need it even though they replace training with a fake. The adapter refuses
+to plan when one of its learning packages is not installed. The
 real learning runtime runs only in the opt-in checks.
 
 Leave the model and distribution opt-in variables unset for an ordinary test

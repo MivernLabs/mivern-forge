@@ -1,0 +1,458 @@
+"""What makes a step of a real run execute again. Each command is a new Python process."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+import yaml
+from forge_state_fixture import version_1_workspace
+
+from mivern_forge import Workspace
+from mivern_forge.config import load_pipeline
+from mivern_forge.explanation import StepExplanation, explain_step
+from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.provenance import read_provenance
+from mivern_forge.preview import StepPreview
+
+TESTS = Path(__file__).resolve().parent
+_HELPER = "OFFSET = 1\n\n\ndef add(value: int) -> int:\n    return value + OFFSET\n"
+_STEPS = """
+from helper import add
+
+
+def count(value: int) -> int:
+    return add(value)
+
+
+def unused() -> int:
+    return 1
+"""
+
+
+class Project:
+    def __init__(self, folder: Path) -> None:
+        self.root = folder / "project"
+        self.workspace = folder / "runs"
+        self.packages = folder / "packages"
+        self.root.mkdir()
+        self.write("helper.py", _HELPER)
+        self.write("steps.py", _STEPS)
+        self.package("1")
+        self.declare()
+
+    def write(self, name: str, content: str) -> None:
+        (self.root / name).write_text(content, encoding="utf-8")
+
+    def edit(self, name: str, old: str, new: str) -> None:
+        content = (self.root / name).read_text(encoding="utf-8")
+        assert old in content
+        self.write(name, content.replace(old, new))
+
+    def package(self, version: str) -> None:
+        folder = self.packages / "fixture_demo-1.dist-info"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "METADATA").write_text(f"Name: fixture-demo\nVersion: {version}\n")
+
+    def declare(self, **step: object) -> None:
+        count = {"operation": {"python": "./steps.py:count"}, "inputs": {"value": 1}}
+        self.pipeline({"count": {**count, "cache": "reuse", **step}})
+
+    def pipeline(self, steps: dict[str, object], **document: object) -> None:
+        document = {"apiVersion": "mivern.forge/v1", "kind": "Pipeline", "name": "x", **document}
+        self.write("pipeline.yaml", yaml.safe_dump({**document, "steps": steps}))
+
+    def forge(self, *args: str, code: int = 0) -> subprocess.CompletedProcess[str]:
+        return self._python("-m", "mivern_forge", *args, code=code)
+
+    def python(self, program: str) -> str:
+        return self._python("-c", program).stdout
+
+    def _python(self, *args: str, code: int = 0) -> subprocess.CompletedProcess[str]:
+        path = os.pathsep.join(map(str, (self.root, self.packages, TESTS)))
+        completed = subprocess.run(
+            [sys.executable, "-B", *args],
+            cwd=self.root,
+            env={**os.environ, "PYTHONPATH": path},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert completed.returncode == code, (completed.stdout, completed.stderr)
+        return completed
+
+    def run(self, run_id: str, *options: str, code: int = 0) -> str:
+        """Run the pipeline and return what it wrote to stderr."""
+        arguments = ("run", "pipeline.yaml", "--workspace", str(self.workspace))
+        return self.forge(*arguments, "--run-id", run_id, *options, code=code).stderr
+
+    def plan(self) -> tuple[StepPreview, str]:
+        planned = self.forge("plan", "pipeline.yaml", "--workspace", str(self.workspace))
+        preview = json.loads(planned.stdout)["reuse_preview"]["count"]
+        return StepPreview.model_validate(preview), planned.stderr
+
+    def events(self, run_id: str, step: str = "count") -> list[str]:
+        return [event.event for event in Workspace(self.workspace).logs(run_id, step=step)]
+
+    def explain(self, run_id: str) -> StepExplanation:
+        return explain_step(Workspace(self.workspace), run_id, "count")
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Project:
+    return Project(tmp_path)
+
+
+def _move(project: Project) -> None:
+    project.root = project.root.rename(project.root.with_name("moved"))
+
+
+@pytest.mark.parametrize(
+    ("change", "changed_part"),
+    [
+        (lambda p: p.edit("helper.py", "value + OFFSET", "value - OFFSET"), "code_sha256"),
+        (lambda p: p.edit("helper.py", "OFFSET = 1", "OFFSET = 2"), "code_sha256"),
+        (lambda p: p.edit("steps.py", "return 1", "return 2"), None),
+        (lambda p: p.edit("steps.py", "def count", "# A comment.\n\n\ndef count"), None),
+        (lambda p: p.package("2"), "environment_sha256"),
+        (_move, None),
+        (lambda p: p.declare(replay_safe=True), None),
+    ],
+    ids=["helper", "constant", "unused", "comment", "package", "moved", "replay-safe"],
+)
+def test_identity_decides_what_a_new_run_reuses(
+    project: Project, change: Callable[[Project], None], changed_part: str | None
+) -> None:
+    project.run("first")
+    assert project.events("first") == ["started", "succeeded"]
+    first = Workspace(project.workspace).run("first")
+    assert first.identity_version == 2
+    assert first.steps["count"].result is not None and first.steps["count"].result.reusable
+
+    change(project)
+    preview, _ = project.plan()
+    project.run("second")
+    explained = project.explain("second")
+    if changed_part is None:
+        assert preview.reason == "verified_saved_result"
+        assert project.events("second") == ["reused"]
+        assert explained.task_key == explained.previous_task_key == preview.task_key
+        return
+    assert preview.reason == "no_saved_result"
+    assert project.events("second") == ["started", "succeeded"]
+    assert explained.changed_parts == (changed_part,)
+    changes = explained.source_files if changed_part == "code_sha256" else explained.packages
+    assert changes is not None
+    expected = "helper.py" if changed_part == "code_sha256" else "fixture-demo"
+    assert [Path(item.name).name for item in changes] == [expected]
+
+
+def test_identity_replay_safe_changes_only_the_plan_key(project: Project) -> None:
+    project.run("run")
+    project.declare(replay_safe=True)
+    error = project.run("run", code=1)
+    assert "Run ID already belongs to a different semantic plan; use a new run ID" in error
+    project.run("other")
+    first, second = (Workspace(project.workspace).run(name) for name in ("run", "other"))
+    assert first.plan_key != second.plan_key
+    assert first.steps["count"].task_key == second.steps["count"].task_key
+    assert project.explain("other").changed_parts == ("replay_safe",)
+
+
+def test_identity_result_of_uncertain_code_stays_in_its_run(project: Project) -> None:
+    project.write(
+        "steps.py",
+        "from importlib import import_module\n\n\n"
+        "def count(value: int, name: str = 'helper') -> int:\n"
+        "    return import_module(name).add(value)\n",
+    )
+    preview, shown = project.plan()
+    assert (preview.status, preview.reason) == ("runs", "code_uncertain")
+    (problem,) = preview.problems
+    assert "steps.py:5" in problem and "code_dependencies" in problem
+    assert f"forge: Step count always runs. {problem}" in shown
+
+    project.run("first")
+    saved = Workspace(project.workspace).run("first").steps["count"].result
+    assert saved is not None and saved.reusable is False
+    # The run's own result still completes it.
+    project.run("first", "--resume")
+    assert project.events("first") == ["not-reusable", "started", "succeeded", "reused"]
+    project.run("second")
+    assert project.events("second") == ["not-reusable", "started", "succeeded"]
+    explained = project.explain("second")
+    assert explained.problems == (problem,) and explained.changed_parts == ()
+    assert "did not look for results of other runs" in explained.reason
+    output = project.forge("explain", "second", "count", "--workspace", str(project.workspace))
+    assert f"\n  {problem}\n" in output.stdout
+
+    project.declare(code_dependencies=["helper.py"])
+    preview, shown = project.plan()
+    assert preview.problems == () and "always runs" not in shown
+    # The listed file changed the code of the step, so it runs once more.
+    project.run("third")
+    project.run("fourth")
+    assert project.events("fourth") == ["reused"]
+    project.edit("helper.py", "OFFSET = 1", "OFFSET = 2")
+    project.run("fifth")
+    assert project.events("fifth") == ["started", "succeeded"]
+
+
+def test_identity_warns_about_a_started_process(project: Project) -> None:
+    project.write(
+        "steps.py",
+        "import subprocess\n\n\ndef count(value: int) -> int:\n"
+        "    subprocess.run(['true'], check=True)\n    return value\n",
+    )
+    preview, shown = project.plan()
+    (warning,) = preview.warnings
+    assert "steps.py:5 starts a process" in warning
+    assert f"forge: Step count. {warning}" in shown
+    project.run("first")
+    project.run("second")
+    assert project.events("second") == ["warning", "reused"]
+    explained = project.explain("second")
+    assert explained.decision == "reused" and explained.warnings == (warning,)
+
+
+def test_identity_stale_module_is_not_reused(project: Project) -> None:
+    """An edit during a session leaves the old constant in memory and shows the new one on disk."""
+    observed = project.python(
+        "from pathlib import Path\n"
+        "from mivern_forge import Pipeline, Step\n"
+        "from steps import count\n"
+        f"workspace = {str(project.workspace)!r}\n"
+        "pipeline = Pipeline('x', [Step('count', count, {'value': 1}, cache='reuse')])\n"
+        "helper = Path('helper.py')\n"
+        "helper.write_text(helper.read_text().replace('OFFSET = 1', 'OFFSET = 5'))\n"
+        "print(pipeline.run(workspace, run_id='stale')['count'].value)\n"
+    )
+    assert observed == "2\n"
+    assert project.events("stale") == ["not-reusable", "started", "succeeded"]
+    (problem,) = project.explain("stale").problems
+    assert problem == "helper.py changed after Python started. Restart Python to enable reuse."
+    fresh = project.python(
+        "from mivern_forge import Pipeline, Step\n"
+        "from steps import count\n"
+        f"workspace = {str(project.workspace)!r}\n"
+        "pipeline = Pipeline('x', [Step('count', count, {'value': 1}, cache='reuse')])\n"
+        "print(pipeline.run(workspace, run_id='fresh')['count'].value)\n"
+    )
+    assert fresh == "6\n"
+    stale, new = (
+        Workspace(project.workspace).run(name).steps["count"] for name in ("stale", "fresh")
+    )
+    # Both have the key of the code on disk. Only the mark keeps the old result out.
+    assert stale.task_key == new.task_key
+
+
+@pytest.mark.parametrize("cache", ["reuse", "never"])
+def test_identity_stale_module_does_not_use_the_default_run_of_a_later_process(
+    project: Project, cache: str
+) -> None:
+    declare = (
+        "from pathlib import Path\n"
+        "from mivern_forge import Pipeline, Step\n"
+        "from steps import count\n"
+        f"workspace = {str(project.workspace)!r}\n"
+        f"pipeline = Pipeline('x', [Step('count', count, {{'value': 1}}, cache={cache!r})])\n"
+    )
+    run = "result = pipeline.run(workspace)\nprint(result['count'].value, result.run_id)\n"
+    planned = "assert pipeline.plan(workspace).default_run_id == result.run_id\n"
+    edit = (
+        "helper = Path('helper.py')\n"
+        "helper.write_text(helper.read_text().replace('OFFSET = 1', 'OFFSET = 5'))\n"
+    )
+    observed = project.python(declare + edit + run + run + planned).split()
+    assert observed[::2] == ["2", "2"] and observed[1] == observed[3]
+    assert project.events(observed[1])[-3:] == ["started", "succeeded", "reused"]
+    # The files are the same in the next process. Its runs do not need a suffix.
+    (value, run_id), again = (project.python(declare + run + planned).split() for _ in range(2))
+    assert value == "6" and again == [value, run_id]
+    assert observed[1].startswith(f"{run_id}-")
+
+
+@pytest.mark.parametrize("edited", ["file", "function"])
+def test_identity_stops_a_step_whose_code_changed_after_planning(
+    project: Project, edited: str
+) -> None:
+    project.write(
+        "first.py",
+        "from pathlib import Path\n\n\ndef edit() -> int:\n"
+        "    path = Path(__file__).with_name('helper.py')\n"
+        + (
+            "    path.write_text(path.read_text().replace('OFFSET = 1', 'OFFSET = 2'))\n"
+            if edited == "file"
+            else "    path.write_text(path.read_text().replace('value +', 'value -'))\n"
+        )
+        + "    return 1\n",
+    )
+    count = {"operation": {"python": "./steps.py:count"}, "inputs": {"value": 1}}
+    edit = {"operation": {"python": "./first.py:edit"}}
+    project.pipeline({"edit": edit, "count": {**count, "needs": ["edit"], "cache": "reuse"}})
+    error = project.run("run", code=1)
+    if edited == "file":
+        assert "The code of step count changed after planning. Start the run again" in error
+    else:
+        assert "Loaded Python code has changed source; reload it" in error
+    run = Workspace(project.workspace).run("run")
+    assert run.steps["edit"].status == "succeeded" and run.steps["count"].status == "failed"
+    assert run.steps["count"].result is None
+
+
+def test_identity_accepts_modules_that_an_earlier_step_imports(project: Project) -> None:
+    project.write("late.py", "VALUE = 3\n")
+    project.write("first.py", "def load() -> int:\n    import late\n\n    return late.VALUE\n")
+    project.write(
+        "steps.py", "def count(value: int) -> int:\n    import late\n\n    return late.VALUE\n"
+    )
+    count = {"operation": {"python": "./steps.py:count"}, "inputs": {"value": 1}}
+    load = {"operation": {"python": "./first.py:load"}}
+    project.pipeline({"load": load, "count": {**count, "needs": ["load"], "cache": "reuse"}})
+    project.run("first")
+    project.run("second")
+    assert project.events("second") == ["reused"]
+
+
+def test_identity_follows_bytecode_of_another_build(project: Project) -> None:
+    """Python loads a cached file by the time and size of its source, whichever build wrote it."""
+    observed = project.python(
+        "import os, py_compile\n"
+        "from pathlib import Path\n"
+        "source = Path('steps.py')\n"
+        "original = source.read_text()\n"
+        "stat = source.stat()\n"
+        "source.write_text(original.replace('return add(value)', 'return add(    9)'))\n"
+        "os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))\n"
+        "py_compile.compile('steps.py')\n"
+        "source.write_text(original)\n"
+        "os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))\n"
+        "print(len(original) == len(original.replace('return add(value)', 'return add(    9)')))\n"
+    )
+    assert observed == "True\n"
+    ran = project.python(
+        "from mivern_forge import Pipeline, Step\n"
+        "from steps import count\n"
+        f"workspace = {str(project.workspace)!r}\n"
+        "pipeline = Pipeline('x', [Step('count', count, {'value': 1}, cache='reuse')])\n"
+        "print(pipeline.run(workspace, run_id='run')['count'].value)\n"
+    )
+    assert ran == "10\n"
+    (problem,) = project.explain("run").problems
+    assert problem == (
+        "Loaded code in steps.py differs from source. Delete the __pycache__ folder beside it and "
+        "restart Python to enable reuse."
+    )
+
+
+def test_identity_run_details_hold_the_packages_and_code(project: Project) -> None:
+    project.run("run")
+    details = read_provenance(Workspace(project.workspace).run("run").details)
+    assert details is not None and details.distributions is not None
+    packages = {package.name: package for package in details.distributions}
+    assert packages["fixture-demo"].version == "1" and packages["fixture-demo"].origin is None
+    environment = SourceInventory(project.root).environment
+    # The test process does not have the fixture package on its path.
+    assert packages.keys() - {package.name for package in environment.packages} == {"fixture-demo"}
+    assert details.step_sources is not None
+    files = details.step_sources[0].files
+    assert [Path(file.path).name for file in files] == ["helper.py", "steps.py"]
+    assert all(file.code_sha256 and file.sha256 != file.code_sha256 for file in files)
+
+
+_REGISTRY = """
+from forge_state_fixture import Numbers
+
+
+def make_registry():
+    return Numbers().registry
+"""
+
+
+def test_identity_moves_a_version_1_workspace(project: Project) -> None:
+    version_1_workspace(project.workspace)
+    # The unfinished run gets a step of a Python function. Only its operation name tells.
+    with closing(sqlite3.connect(project.workspace / "control.sqlite")) as db, db:
+        for run_id in ("interrupted", "executed"):
+            db.execute(
+                "UPDATE runs SET plan_json=replace(plan_json, 'example.number@1', ?) "
+                "WHERE run_id=?",
+                (f"python.{'ab' * 12}@1", run_id),
+            )
+        details = json.dumps({"distributions": [{"name": "mivern-forge", "version": "0.4.0"}]})
+        db.execute("UPDATE run_details SET details_json=? WHERE run_id='interrupted'", (details,))
+    project.write("registry.py", _REGISTRY)
+    project.pipeline(
+        {
+            "count": {
+                "operation": {"python": "./steps.py:count"},
+                "inputs": {"value": 1},
+                "cache": "reuse",
+            },
+            "number": {"operation": "example.number@1", "params": {"value": 1}, "cache": "reuse"},
+        },
+        registry="./registry.py:make_registry",
+    )
+    choice = (
+        "with older step keys, so this Forge cannot continue it. Use a new run ID. Each Python "
+        "function or adapter step then runs once more, and registered operations keep their results"
+    )
+    copy = project.workspace / "control.v1.sqlite"
+    error = project.run("interrupted", "--resume", code=1)
+    assert f"forge: Forge 0.4.0 made run interrupted {choice}" in error
+    assert f". Or finish the run with that Forge on the copy of the old state in {copy}" in error
+    # A finished run has nothing to go on with.
+    assert error.count("different semantic plan") == 0
+    error = project.run("executed", code=1)
+    assert f"forge: An older Forge made run executed {choice}\n" in error
+
+    project.run("new")
+    assert project.events("new", "count") == ["started", "succeeded"]
+    assert project.events("new", "number") == ["reused"]
+    project.run("newer")
+    assert project.events("newer", "count") == ["reused"]
+    versions = {run.run_id: run.identity_version for run in Workspace(project.workspace).runs()}
+    assert versions["executed"] == 1 and versions["new"] == versions["newer"] == 2
+
+
+def test_identity_refuses_code_without_its_source(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    program = (
+        "from mivern_forge import Pipeline, Step\n"
+        "{define}"
+        f"workspace = {str(project.workspace)!r}\n"
+        "try:\n"
+        "    Pipeline('x', [Step('count', count, cache='reuse')]).plan(workspace)\n"
+        "except ValueError as error:\n"
+        "    print(error)\n"
+    )
+    typed = "scope = {}\nexec('def count() -> int: return 1', scope)\ncount = scope['count']\n"
+    absent = (
+        "import steps\n"
+        "code = compile('def other() -> int: return 1', steps.__file__, 'exec')\n"
+        "scope = {'__name__': 'steps', '__file__': steps.__file__}\n"
+        "exec(code, scope)\ncount = scope['other']\n"
+    )
+    assert ".py" in project.python(program.replace("{define}", typed))
+    refused = project.python(program.replace("{define}", absent))
+    assert refused.startswith("Loaded Python code has changed source; reload it: ")
+    assert not project.workspace.exists()
+
+
+def test_identity_of_a_loaded_pipeline_is_the_same_in_every_process(project: Project) -> None:
+    project.declare(code_dependencies=["helper.py"])
+    planned = json.loads(project.forge("plan", "pipeline.yaml").stdout)
+    entry = planned["steps"]["count"]
+    assert entry["replay_safe"] is False and entry["params"]["identity"] == 2
+    assert entry["params"]["callable"]["index"] == 0
+    assert "policy" not in entry["params"] and "implementation" not in entry["params"]["callable"]
+    here = load_pipeline(project.root / "pipeline.yaml").plan(project.workspace)
+    operation = here.snapshot["steps"]["count"]["operation"]
+    assert operation["code_sha256"] == entry["operation"]["code_sha256"]

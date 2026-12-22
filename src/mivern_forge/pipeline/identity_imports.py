@@ -5,18 +5,11 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 
-from mivern_forge.pipeline.identity_environment import SourceInventory
-
-
-def module_file(module: ModuleType) -> Path | None:
-    filename = vars(module).get("__file__")
-    if isinstance(filename, str) and filename.endswith(".py"):
-        return Path(filename).resolve()
-    return None
+from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
 
 
 class ImportSources:
@@ -24,16 +17,12 @@ class ImportSources:
 
     def __init__(self, home: Path | None, inventory: SourceInventory, *, loaded: bool) -> None:
         self.inventory = inventory
-        self.modules = {
-            name: module
-            for name, module in sys.modules.copy().items()
-            if loaded and isinstance(module, ModuleType)
-        }
+        self.modules: Mapping[str, ModuleType] = inventory.modules if loaded else {}
         # Python does not search the folder of a module that it imported from a package.
-        packaged = any(
-            module_file(module) == home
-            for module in self.modules.values()
-            if vars(module).get("__package__")
+        packaged = (
+            loaded
+            and home is not None
+            and any(scope.get("__package__") for scope in inventory.loaded_files.get(home, ()))
         )
         first = [] if home is None or packaged else [str(home.parent)]
         self.search_path = list(dict.fromkeys([*first, *inventory.search_path]))

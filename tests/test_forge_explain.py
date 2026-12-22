@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +12,7 @@ from pydantic import JsonValue, TypeAdapter
 from mivern_forge import Workspace
 from mivern_forge.cli import main
 from mivern_forge.explanation import StepExplanation, compare_step
+from mivern_forge.pipeline import identity_code
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.preview import StepPreview
@@ -122,7 +124,9 @@ class PipelineFiles:
 
 
 @pytest.fixture
-def files(tmp_path: Path) -> PipelineFiles:
+def files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PipelineFiles:
+    # Each command stands for a new process, which starts after the last edit.
+    monkeypatch.setattr(identity_code, "process_started_ns", time.time_ns)
     return PipelineFiles(tmp_path)
 
 

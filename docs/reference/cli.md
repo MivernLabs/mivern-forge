@@ -38,12 +38,19 @@ pipeline that contains the step. Use `--against RUN` to pick another run that ha
 the step. The comparison covers the operation, code and environment digests, semantic
 parameters, inputs, cache policy, and the keys and artifact IDs from upstream inputs.
 The text output names only what changed. Use `--json` to see every part.
-When a digest changes, Forge uses the saved provenance to list source files or
-package versions that changed. If provenance is missing, Forge reports that gap.
+When a digest changes, Forge uses the saved provenance to list the source files,
+packages, Python version or system that changed. If provenance is missing, Forge
+reports that gap. A comment does not count as a change of a file.
+
+If Forge could not tell which code the step runs, the output says why and what to do.
+If an older Forge made one of the two runs, the output says that the two runs have
+step keys of different versions.
 
 `explain --json` returns the run ID and step status, the current and previous task
 keys, `parts`, `previous_parts`, `changed_parts`, and any available differences
-in `source_files`, `packages`, or `python`. The `decision` and `reason` fields
+in `source_files`, `packages`, `python`, or `system`. `problems` and `warnings` say
+what Forge could not follow in the step's code. `identity_version` and
+`previous_identity_version` name the version of the step keys of each run. The `decision` and `reason` fields
 describe what the saved execution records establish. A step that ran and was then kept
 by `--resume` has the decision `ran`. A step that took the result of an equal step in
 the same run has the decision `reused`, and the reason names that step. Forge uses `null` for
@@ -100,15 +107,18 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] pipeline
 | `plan_key` | SHA-256 digest of the compiled semantic plan. |
 | `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
 | `apiVersion` | `"mivern.pipeline/v1"`, the internal compiled format rather than authoring `"mivern.forge/v1"`. |
-| `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. |
+| `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. |
 | `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace` for a local pipeline. |
+
+For a local pipeline, `forge plan` also writes these problems and warnings to stderr, one line each, with and without `--workspace`.
 
 ### Local reuse preview
 
 The preview describes a new run with a fresh run ID. For each step it reports
 `status` as `reuses`, `runs` or `depends`, a `reason`, the `task_key` when Forge can
 compute it, and an `upstream` list of the producers whose outputs Forge does not
-know yet. This field is outside the compiled plan, so it does not affect the plan key.
+know yet. `problems` and `warnings` say what Forge [could not follow](../concepts/identity.md#files-that-forge-cannot-find)
+in the step's code. This field is outside the compiled plan, so it does not affect the plan key.
 
 | Reason | Meaning |
 | --- | --- |
@@ -116,6 +126,7 @@ know yet. This field is outside the compiled plan, so it does not affect the pla
 | `equal_step` | An earlier step of the plan has the same key, and this step takes its result. If steps run in parallel, Forge can start this one first, and the earlier step then takes its result. |
 | `cache_never` | The step has `cache: never`. |
 | `equal_cache_never` | The plan has a step with `cache: never` and the same registered operation and parameters. This step then does not look for results of other runs. |
+| `code_uncertain` | Forge cannot tell which code the step runs, so it does not look for results of other runs. `problems` says why and what to do. |
 | `no_saved_result` | The workspace has no reusable result for the step's key. |
 | `invalid_result` | No saved result for the step's key passed verification. |
 | `upstream_runs` | The steps in `upstream`, or steps before them, have to run first, so the status is `depends` and the key is unset. Forge reuses this step if their outputs come out the same and a saved result exists. |
@@ -162,7 +173,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 ## Output streams
 
 - **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan` or `forge run` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
-- **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
+- **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
 - Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) on local runs, and hosted workers publish bounded log records (up to `profile.resources.max_log_entries`).
 
 ## Exit codes
@@ -187,6 +198,10 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: Step <step>: No verified output/checkpoint; operation does not permit replay` | Resuming a failed or incomplete step that has no verified output and `replay_safe: false`. The step can also hold a result whose files failed their check or whose artifact store is not available. |
 | `forge: An older Forge is running in this workspace, ...` | Running `forge cancel` while an older Forge runs in a workspace that is not converted yet. |
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
+| `forge: Forge <version> made run <id> with older step keys, ...` | Using a run ID of an [older Forge](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) whose plan has Python function or adapter steps. Without a recorded version, the message starts with `An older Forge`. |
+| `forge: The code of step <step> changed after planning. ...` | A source file of the step changed while the run was in progress. Start the run again. |
+| `forge: Loaded Python code has changed source; reload it: <file>` | A function in memory is no longer in its file. See [Edits in a running Python session](../concepts/identity.md#edits-in-a-running-python-session). |
+| `forge: Install required package '<name>' before planning this step.` | A package in `packages`, or one that a data format needs, is not installed. |
 | `forge: Cannot resume a run without existing local state` | Passing `--resume` for a workspace that has no `control.sqlite` state file at all. |
 | `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |
 | `forge: A result that the run used failed a later check` | A saved file changed while the run was in progress. Resume the run to make that result again. |

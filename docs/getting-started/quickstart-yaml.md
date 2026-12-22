@@ -52,7 +52,7 @@ What each argument and flag changes:
 `forge plan` compiles the graph and writes one sorted JSON line to stdout without running any step bodies. In the output, `steps` lists `sum` and `doubled` along with their `inputs`, `needs` (`doubled` depends on `sum`), `cache` policy, and step identities.
 The `reuse_preview` field shows whether a new run would reuse saved results.
 
-Your exact plan and operation identifiers depend on your Python version, installed package versions, and source files. See [Identity](../concepts/identity.md) and [CLI reference](../reference/cli.md) for the full plan JSON schema and identity rules.
+Your exact plan and operation identifiers depend on your Python version, system, installed packages, and source files. See [Identity](../concepts/identity.md) and [CLI reference](../reference/cli.md) for the full plan JSON schema and identity rules.
 
 ## Step 3. Run the pipeline and reuse outputs
 

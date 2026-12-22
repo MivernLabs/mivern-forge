@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -23,6 +23,9 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.checkpoint_publication import CheckpointPublisher
+
+if TYPE_CHECKING:
+    from mivern_forge.pipeline.identity_code import CodeTrace
 
 
 class Port(Record):
@@ -61,8 +64,8 @@ class Operation:
     replay_safe: bool = False
     funded: bool = False
     default_cache: Literal["reuse", "never"] = "never"
-    # For the record of a run. code_sha256 already covers these files.
-    source_paths: tuple[Path, ...] = ()
+    # Only a callable step has one. Forge does not trace a registered operation.
+    trace: CodeTrace | None = None
 
     def identity(self) -> dict[str, Any]:
         return {

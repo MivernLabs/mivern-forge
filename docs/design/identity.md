@@ -1,33 +1,33 @@
 # Identity version 2
 
-This page is a proposed specification. The code that traces a step and builds its keys exists
-([identity_code.py](../../src/mivern_forge/pipeline/identity_code.py)), but no run uses it yet, so
-every run still has version 1 keys. It defines when Forge runs a step again and when it reuses a
-saved result. The labels and terms are explained in
+This page says when Forge runs a step again and when it reuses a saved result. The rules for a local
+step without a compute request are Done. Every new local run uses them and saves `identity_version`
+2 ([authoring.py, lines 182 to 320](../../src/mivern_forge/pipeline/authoring.py#L182-L320)).
+The rules for compute requests, images and remote workers are Proposed and come with phase 3a. The
+labels and terms are explained in
 [How to read this page](guarantees.md#how-to-read-this-page) and [Terms](guarantees.md#terms).
 
-Five rules behind the page are Planned. Three come from issue #9 and issue #10. The trainer-visible
-compute settings enter the result key and placement does not (Q3). The image digest enters it for a
-step that runs in an image. Forge sends a step's own source files to a remote worker. The owner
-settled the other two for this page. The installed packages stand for the environment of a local
-step, and `replay_safe` leaves the result key. Everything else is Proposed.
+The owner decided five rules behind the page. Two of them are Done. The installed packages stand for
+the environment of a local step, and `replay_safe` leaves the result key. Three are Planned and come
+from issue #9 and issue #10. The trainer-visible compute settings enter the result key and placement
+does not (Q3). The image digest enters it for a step that runs in an image. Forge sends a step's own
+source files to a remote worker.
 
-## What is wrong today
+## What version 1 missed
 
-This section is Done, in the sense that it describes the code as it is.
+Version 1 made the keys of every run up to commit `7fb442d`.
 
-- Forge hashes the whole file that defines a step ([authoring.py, lines 102 to
-  140](../../src/mivern_forge/pipeline/authoring.py#L102-L140)). A new comment or an edit to another
-  function in that file runs the step again.
-- Forge does not hash a helper module that the step imports, unless the user lists it in
-  `code_dependencies` ([identity.md](../concepts/identity.md#callable-code-identity)). An edit to
-  such a helper reuses the old result without a word.
-- The environment part covers the Python version, Forge, Pydantic, the packages that the user or an
-  adapter names, and the packages of the data formats ([authoring.py, lines 246 to
-  251](../../src/mivern_forge/pipeline/authoring.py#L246-L251)). An upgrade of any other package
-  reuses the old result.
+- It hashed the whole file that defines a step. A new comment or an edit to another function in that
+  file ran the step again.
+- It did not hash a helper module that the step imports, unless the user listed it in
+  `code_dependencies`. An edit to such a helper reused the old result without a word.
+- Its environment part covered the Python version, Forge, Pydantic, the packages that the user or an
+  adapter names, and the packages of the data formats. An upgrade of any other package reused the
+  old result.
 
 ## What the user sees
+
+The column for a step in an image is Proposed.
 
 | Change | Local step | Step in an image |
 | --- | --- | --- |
@@ -60,25 +60,25 @@ shows what version 2 puts in each part.
 | `compute` | Only with a compute request. A fourth field next to `operation`, `params` and `inputs`, with `world_size`, `device_type` and `precision`. A precision that is not set is `null`. | Same. |
 
 - `callable` no longer holds the bytecode fingerprint, because the code digest covers the function.
-  The fingerprint holds line numbers ([callables.py, lines 55 to
-  82](../../src/mivern_forge/pipeline/callables.py#L55-L82)), so a line added above a function
-  changes it. It also differs between Python versions.
+  The fingerprint held line numbers, so a line added above a function changed it. It also differed
+  between Python versions.
 - `callable` gets `index` instead. It tells apart two functions with the same qualified name in one
   file, such as two lambdas or a function that is defined twice. Forge numbers them from 0 in the
   order of the file and finds the right one by the line and column that Python keeps for the code.
   If it cannot find exactly one, the step takes and offers no saved result. Two lambdas with the
   same text on one line can share a number, because some Python versions compile them into one.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
-  holds `callable` in the new form, and it hands over the user's files as starting files, not as
-  listed ones ([lowering.py, lines 41 to 48](../../src/mivern_forge/pipeline/lowering.py#L41-L48)).
+  holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
+  are starting files, not listed ones ([lowering.py, line
+  222](../../src/mivern_forge/pipeline/lowering.py#L222)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
-  it forms the result key when the step is ready to run, as today ([runner.py, lines 112 to
-  125](../../src/mivern_forge/pipeline/runner.py#L112-L125)).
+  it forms the result key when the step is ready to run, as today ([runner.py,
+  lines 75 to 79](../../src/mivern_forge/pipeline/runner.py#L75-L79)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
-also holds `replay_safe`, next to `needs` and `cache` ([planning.py, lines 140 to
-149](../../src/mivern_forge/pipeline/planning.py#L140-L149)). A plan that has only registered
+also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
+lines 183 to 194](../../src/mivern_forge/pipeline/planning.py#L183-L194)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Code
@@ -199,15 +199,18 @@ such file, and Forge refuses it.
 
 A local step without a compute request runs in the user's own process. In a notebook, that process
 may have loaded `helpers.py` before an edit, so it runs the old code while the file shows the new
-code. Today's check compares functions with their files and does not see a changed constant
-([callables.py, lines 92 to 150](../../src/mivern_forge/pipeline/callables.py#L92-L150)).
+code. A check of the functions in memory does not see a changed constant.
 
-- Forge keeps the check of functions and ignores line numbers in it. The raw file digests that Forge
-  saves when it loads a file are replaced by the code digest, so a new comment no longer stops a
+- Forge compares the functions in memory with their files and ignores line numbers in it
+  ([identity_code.py, lines 465 to
+  479](../../src/mivern_forge/pipeline/identity_code.py#L465-L477)). The code digest took the place
+  of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
   which version is in memory. The step runs, but it neither takes a saved result nor offers its own
-  (`reusable` 0). Forge names the file and says that a restart of Python brings reuse back.
+  (`reusable` 0). Forge names the file and says that a restart of Python brings reuse back. The
+  default run ID gets a suffix that is new in each process, because the plan key is that of the
+  files. After the restart, the same command then starts a new run instead of finding the old one.
 - Forge uses the file's change time for this (`st_ctime`), not its modification time. Tools that
   copy files can set the modification time back. A process made by `fork` counts from the start of
   the process it came from.
@@ -240,6 +243,8 @@ Three checks make some of these cases visible.
   not see into processes that the step started.
 
 ### Files sent to a worker
+
+This section is Proposed.
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
 folder that holds them all, they keep their places. The folders in which Forge found the modules go
@@ -294,6 +299,8 @@ a new run lets the user keep a chosen result after an upgrade.
 
 ### In an image
 
+This section is Proposed.
+
 The packages of the Forge machine do not run the step, so their list is left out. The part is the
 SHA-256 of canonical JSON with `image`, the image digest, and `forge`, the Forge identity. For a
 registered operation it also has `operation`, the operation's own digest. The Forge identity stays,
@@ -315,6 +322,11 @@ because Forge can reach the worker outside the image.
 - The historical compatibility fixture keeps its version 1 keys and stays unchanged.
 
 ## Tests
+
+The tests of phase 2 are in [test_identity.py](../../tests/test_identity.py),
+[test_identity_examples.py](../../tests/test_identity_examples.py) and
+[test_identity_runs.py](../../tests/test_identity_runs.py). The last one runs whole pipelines, each
+in a new process.
 
 | Test | Checks | Phase |
 | --- | --- | --- |

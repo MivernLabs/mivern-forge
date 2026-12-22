@@ -34,27 +34,30 @@ from mivern_forge.pipeline.artifacts import NAME, ArtifactRef
 from mivern_forge.pipeline.authoring import Pipeline, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
 from mivern_forge.pipeline.files import ArtifactLimits
+from mivern_forge.pipeline.identity_code import DECLARED_MODULES
+from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import PipelineSpec, step_reference
 
 _IMPORT_LOCK = threading.RLock()
-_SOURCE_PINS = "__mivern_forge_source_pins__"
 
 
 class _SourceLoader(importlib.machinery.SourceFileLoader):
-    def __init__(self, name: str, path: Path, content: bytes, pins: Mapping[str, str]) -> None:
+    def __init__(
+        self, name: str, path: Path, content: bytes, declared: dict[str, ModuleType]
+    ) -> None:
         super().__init__(name, str(path))
         self.content = content
-        self.pins = dict(pins)
+        self.declared = declared
 
     def get_code(self, fullname: str) -> CodeType:
-        # Declared code pins use current source bytes, including same-size edits
-        # within one filesystem timestamp tick. Never execute a cached .pyc here.
+        # Run the source as it is now, including same-size edits within one filesystem
+        # timestamp tick. Never execute a cached .pyc here.
         return compile(self.content, self.path, "exec", dont_inherit=True)
 
     def exec_module(self, module: ModuleType) -> None:
+        setattr(module, DECLARED_MODULES, self.declared)
         super().exec_module(module)
-        setattr(module, _SOURCE_PINS, self.pins.copy())
 
 
 class _DeclaredSourceFinder(importlib.abc.MetaPathFinder):
@@ -62,11 +65,11 @@ class _DeclaredSourceFinder(importlib.abc.MetaPathFinder):
         self,
         sources: Mapping[str, Path],
         content: Mapping[Path, bytes],
-        pins: Mapping[str, str],
+        declared: dict[str, ModuleType],
     ) -> None:
         self.sources = sources
         self.content = content
-        self.pins = pins
+        self.declared = declared
 
     def find_spec(
         self,
@@ -80,7 +83,7 @@ class _DeclaredSourceFinder(importlib.abc.MetaPathFinder):
         return importlib.util.spec_from_file_location(
             fullname,
             source,
-            loader=_SourceLoader(fullname, source, self.content[source], self.pins),
+            loader=_SourceLoader(fullname, source, self.content[source], self.declared),
         )
 
 
@@ -111,10 +114,10 @@ def _declared_modules(
 
 def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> ModuleType:
     content = {source: source.read_bytes() for source in dict.fromkeys((path, *dependencies))}
-    pins = {str(source): hashlib.sha256(data).hexdigest() for source, data in content.items()}
+    declared: dict[str, ModuleType] = {}
     identity = hashlib.sha256(str(path).encode() + content[path]).hexdigest()
-    module_name = f"_mivern_forge_user_{identity}"
-    loader = _SourceLoader(module_name, path, content[path], pins)
+    module_name = USER_MODULE + identity
+    loader = _SourceLoader(module_name, path, content[path], declared)
     spec = importlib.util.spec_from_file_location(module_name, path, loader=loader)
     if spec is None:
         raise ValueError(f"Cannot import Python source: {path}")
@@ -136,7 +139,7 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         sys.modules[module_name] = module
         try:
             sys.path.insert(0, str(path.parent))
-            sys.meta_path.insert(0, _DeclaredSourceFinder(sources, content, pins))
+            sys.meta_path.insert(0, _DeclaredSourceFinder(sources, content, declared))
             loader.exec_module(module)
             for source, data in content.items():
                 if source.read_bytes() != data:
@@ -148,8 +151,8 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
                 sys.modules[module_name] = previous_module
             raise
         finally:
-            for name in scoped_names:
-                sys.modules.pop(name, None)
+            for name in scoped_names & sys.modules.keys():
+                declared[name] = sys.modules.pop(name)
             sys.modules.update(previous_helpers)
             sys.meta_path[:] = original_finders
             sys.path[:] = original_path
@@ -570,8 +573,8 @@ def _nested_code_dependencies(value: JsonValue, *, training_request: bool = Fals
 class _DocumentPipeline(Pipeline):
     _source: Mapping[str, str] | None = None
 
-    def _compile(self) -> tuple[PipelineSpec, OperationRegistry]:
-        spec, registry = super()._compile()
+    def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
+        spec, registry = super()._compile(inventory)
         spec._source = self._source
         return spec, registry
 

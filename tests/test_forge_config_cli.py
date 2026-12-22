@@ -136,7 +136,8 @@ def test_declared_helper_edits_refresh_code_and_restore_import_state(tmp_path: P
     assert sys.meta_path == previous_finders
 
 
-def test_loaded_helper_constant_change_rejected_before_first_plan(tmp_path: Path) -> None:
+@pytest.mark.parametrize("edited", ["helper", "step"])
+def test_edit_after_loading_and_before_first_plan(tmp_path: Path, edited: str) -> None:
     _write_operations(tmp_path)
     path = _write_pipeline(
         tmp_path,
@@ -145,15 +146,30 @@ def test_loaded_helper_constant_change_rejected_before_first_plan(tmp_path: Path
                 "operation": {"python": "./operations.py:source"},
                 "inputs": {"value": 3},
                 "code_dependencies": ["helper.py"],
+                "cache": "reuse",
             }
         },
     )
     pipeline = load_pipeline(path)
-    (tmp_path / "helper.py").write_text("OFFSET = 9\n", encoding="utf-8")
     workspace = tmp_path / "workspace"
-    with pytest.raises(ValueError, match="changed|reload"):
-        pipeline.plan(workspace=workspace)
-    assert not workspace.exists()
+    if edited == "step":
+        operations = tmp_path / "operations.py"
+        source = operations.read_text(encoding="utf-8")
+        assert "+ OFFSET" in source
+        operations.write_text(source.replace("+ OFFSET", "- OFFSET"), encoding="utf-8")
+        with pytest.raises(ValueError, match="changed source; reload it"):
+            pipeline.plan(workspace=workspace)
+        assert not workspace.exists()
+        return
+
+    # The constant in memory is the old one, so the result must not go to another run.
+    (tmp_path / "helper.py").write_text("OFFSET = 9\n", encoding="utf-8")
+    (step,) = pipeline.plan(workspace=workspace).steps
+    assert not step.reusable
+    assert (
+        "helper.py changed after Python started. Restart Python to enable reuse." in step.problems
+    )
+    assert pipeline.run(workspace=workspace)["source"].value == 7
 
 
 def test_custom_dataset_adapter_constructs_without_running_method(tmp_path: Path) -> None:
@@ -480,7 +496,8 @@ def test_cli_stops_a_running_pipeline(
     ]
     if run_id is not None:
         command.extend(["--run-id", run_id])
-    actual_run_id = run_id or load_pipeline(path).plan(workspace).default_run_id
+    # This process is older than the files, so its own default run ID has a suffix.
+    actual_run_id = run_id or f"run-{load_pipeline(path).plan(workspace).key[:24]}"
     state = StateStore(workspace)
     read_fd, write_fd = os.pipe()
     try:

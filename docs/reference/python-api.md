@@ -164,8 +164,8 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `needs` | `Sequence[Step]` | `()` | Ordering-only upstream step dependencies. |
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy. `None` inherits the operation default. |
-| `code_dependencies` | `Sequence[Path]` | `()` | Extra source or helper files hashed into the step code identity. Resolved from the current directory at construction. |
-| `packages` | `Sequence[str]` | `()` | Installed distribution names whose versions enter the environment identity. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Files that count for the code identity in addition to those that [Forge finds by itself](../concepts/identity.md#callable-code-identity). Resolved from the current directory at construction. |
+| `packages` | `Sequence[str]` | `()` | Distribution names that must be installed to plan the step. Every installed package counts for the environment identity, named or not. |
 | `replay_safe` | `bool` | `False` | Permits replay of a callable step after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 
@@ -177,7 +177,7 @@ Errors raised during construction or compilation:
 - `OSError` when a referenced file path is missing or unreadable.
 - `TypeError` when `inputs` has missing or unexpected callable argument names.
 - Pydantic `ValidationError` for invalid schema parameters.
-- `importlib.metadata.PackageNotFoundError` when a distribution listed in `packages` is not installed.
+- `ValueError` when a distribution listed in `packages` is not installed.
 
 #### `Step.output` and `Step.outputs`
 
@@ -277,12 +277,12 @@ Preparation(
 | `operation` | `Callable[..., object]` | Required | Callable accepting the upstream dataset via `input_name` and returning a dataset artifact value. |
 | `inputs` | `Mapping[str, object]` | `{}` | Extra declared inputs passed to `operation`. Cannot contain `input_name`. |
 | `input_name` | `str` | `"dataset"` | Parameter name receiving the upstream dataset. |
-| `code_dependencies` | `Sequence[Path]` | `()` | Extra source files included in code identity. |
-| `packages` | `Sequence[str]` | `()` | Installed distribution names included in environment identity. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra files that count for the code identity. |
+| `packages` | `Sequence[str]` | `()` | Distribution names that must be installed. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `never`). |
 | `replay_safe` | `bool` | `False` | Replay policy for the preparation step. |
 
-Returns a `Preparation` declaration. Construction pins the callable's source files. Compilation checks for a changed source pin or an `inputs` entry that overwrites `input_name`, raising `ValueError`. Callable signature and codec errors follow `Step`.
+Returns a `Preparation` declaration. Compilation raises `ValueError` if the function in memory differs from its source file or an `inputs` entry overwrites `input_name`. Callable signature and codec errors follow `Step`.
 
 ### `Resolve`
 
@@ -305,12 +305,12 @@ Resolve(
 | `operation` | `Callable[..., object]` | Required | Callable receiving a `DatasetDescription` via `input_name` after the preparation chain and returning a role-to-column mapping. |
 | `inputs` | `Mapping[str, object]` | `{}` | Extra declared inputs passed to `operation`. Cannot contain `input_name`. |
 | `input_name` | `str` | `"info"` | Parameter name receiving the `DatasetDescription`. |
-| `code_dependencies` | `Sequence[Path]` | `()` | Extra source files included in code identity. |
-| `packages` | `Sequence[str]` | `()` | Installed distribution names included in environment identity. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra files that count for the code identity. |
+| `packages` | `Sequence[str]` | `()` | Distribution names that must be installed. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `never`). |
 | `replay_safe` | `bool` | `False` | Replay policy for the resolver step. |
 
-Returns a `Resolve` declaration. Construction pins the callable's source files. Compilation checks for a changed source pin or an `inputs` entry that overwrites `input_name`, raising `ValueError`. Execution validates the returned role-to-column mapping and raises `ValueError` for invalid mapping values or missing columns.
+Returns a `Resolve` declaration. Compilation raises `ValueError` if the function in memory differs from its source file or an `inputs` entry overwrites `input_name`. Execution validates the returned role-to-column mapping and raises `ValueError` for invalid mapping values or missing columns.
 
 ### `FileExport` and `DirectoryExport`
 
@@ -617,7 +617,7 @@ Import `Adapter` from `mivern_forge.adapters.base`. Subclass `Adapter` (`ABC`) t
 | --- | --- | --- |
 | `cache` | `Literal["reuse", "never"]` | Defaults to `"never"`. |
 | `replay_safe` | `bool` | Defaults to `False`. |
-| `packages` | `tuple[str, ...]` | Defaults to `()`. |
+| `packages` | `tuple[str, ...]` | Distribution names that must be installed. Defaults to `()`. |
 | `configuration` | `() -> dict[str, JsonValue]` | Abstract method. Returns JSON configuration that affects the adapter's behavior. |
 | `bind` | `(method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding` | Resolves external inputs before execution with semantic fields excluding placement. Defaults to `CallBinding(dict(arguments), dict(arguments))`. |
 | `requirements` | `(method: str, arguments: Mapping[str, JsonValue]) -> dict[str, DatasetRequirement]` | Declares dataset requirements for a configured call without reading data. Defaults to `{}`. |

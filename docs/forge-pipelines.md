@@ -118,13 +118,13 @@ Only explicitly referenced public objects are resolved; no package installation 
 repository scanning occurs. These are trusted Python imports, not a code sandbox.
 
 Declared local helper modules imported at module scope are loaded from current
-source bytes, with temporary import state restored afterward. Source edits after
-loading/constructing steps require reloading the pipeline. Import sibling helpers
+source bytes, with temporary import state restored afterward. After an edit to a function
+that a step uses, load the pipeline again. Import sibling helpers
 at module scope; lazy sibling imports inside function bodies do not receive a
-temporary project search path. Declare helper files with `code_dependencies` and
-third-party distributions with a step's `packages` list when their behavior affects
-an ordinary function. Undeclared transitive imports retain Python's normal caching;
-Forge does not infer the whole dependency tree. Plain functions should take behavior
+temporary project search path. Declare such helper files with `code_dependencies`.
+Undeclared imports retain Python's normal caching. Forge follows the imports of a step into
+your own source and covers every installed package
+([Identity](concepts/identity.md#callable-code-identity)). Plain functions should take behavior
 configuration as arguments instead of relying on mutable global state.
 
 Applications integrating lower-level registered operations can supply their own
@@ -286,17 +286,16 @@ separately through the executor. Existing application configuration files are no
 automatically Forge pipelines: a caller or adapter must explicitly interpret them.
 
 This interface lowers into the established registered-operation engine and retains
-artifact manifests, SQLite schema version 1, strict plan checks, explicit resume
-and verified reuse. A changed implementation or plan requires a new run ID; there
-is no historical-run migration. Local concurrency defaults to one in existing
+artifact manifests, the saved state, strict plan checks, explicit resume
+and verified reuse. A changed plan requires a new run ID. An unfinished run of an older
+Forge [cannot go on](concepts/pipelines-steps-runs.md#upgrade-a-workspace) if it has callable steps. Local concurrency defaults to one in existing
 callers, including mounted workers. The public Modal executor composes application
 admission; it does not bypass it. Worker-loss recovery still uses explicit selected
 checkpoint import/resume, not transparent reconstruction of discarded worker SQLite.
 
 Adapter module organization changed after this interface's initial introduction.
-The public family imports above are retained, but strict implementation fingerprints
-change with the source move. Existing run IDs require their original implementation;
-use a new run ID for the reorganized adapters.
+The public family imports above are retained. Runs from before that change require their
+original implementation, so use a new run ID for the reorganized adapters.
 
 For an optional external integration using application-owned data policies, see
 [the bounded Harmonics build](https://github.com/MivernLabs/mivern-embed/blob/main/docs/forge-harmonics-build.md). It merges existing pinned

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -12,6 +13,8 @@ from pydantic import Field, PrivateAttr, field_validator
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
 from mivern_forge.pipeline.storage import FileArtifactStore
+
+_SESSION = uuid.uuid4().hex[:8]
 
 
 class StepSpec(Record):
@@ -45,7 +48,7 @@ def step_reference(value: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-NoReuse = Literal["cache_never", "equal_cache_never"]
+NoReuse = Literal["cache_never", "equal_cache_never", "code_uncertain"]
 
 
 def steps_without_reuse(steps: Mapping[str, Any]) -> dict[str, NoReuse]:
@@ -79,6 +82,23 @@ class PlannedStep:
     def cache(self) -> Literal["reuse", "never"]:
         return self.spec.cache or self.operation.default_cache
 
+    @property
+    def problems(self) -> tuple[str, ...]:
+        """Say why Forge cannot know the code of a step with ``cache="reuse"``."""
+        trace = self.operation.trace
+        return trace.no_reuse if trace is not None and self.cache == "reuse" else ()
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        """Name what Forge does not follow in the code of a step with ``cache="reuse"``."""
+        trace = self.operation.trace
+        return trace.warnings if trace is not None and self.cache == "reuse" else ()
+
+    @property
+    def reusable(self) -> bool:
+        """Say whether other runs may take the results of this step."""
+        return self.cache == "reuse" and not self.problems
+
 
 @dataclass(frozen=True)
 class CompiledPlan:
@@ -92,7 +112,12 @@ class CompiledPlan:
 
     @property
     def default_run_id(self) -> str:
-        return "run-" + self.key[:24]
+        run_id = "run-" + self.key[:24]
+        if any(step.operation.trace and step.operation.trace.outdated for step in self.steps):
+            # The key covers the files, and this process can hold older code. Without the suffix,
+            # the same command would find the older values in a later process.
+            return f"{run_id}-{_SESSION}"
+        return run_id
 
 
 def compile_pipeline(
@@ -156,7 +181,8 @@ def compile_pipeline_spec(
         ordered.extend(ready)
         remaining = {name: needs for name, needs in remaining.items() if name not in ready}
 
-    steps, snapshots = [], {}
+    steps: list[PlannedStep] = []
+    snapshots: dict[str, dict[str, Any]] = {}
     for name in ordered:
         step, operation = spec.steps[name], operations[name]
         raw = operation.parameters.model_validate(step.params)
@@ -172,7 +198,10 @@ def compile_pipeline_spec(
             "needs": sorted(dependencies[name]),
             "cache": step.cache or operation.default_cache,
         }
+        if operation.trace is not None:
+            snapshots[name]["replay_safe"] = operation.replay_safe
     no_reuse = steps_without_reuse(snapshots)
+    no_reuse.update({step.name: "code_uncertain" for step in steps if step.problems})
     steps = [replace(step, no_reuse=no_reuse.get(step.name)) for step in steps]
     snapshot = {"apiVersion": spec.apiVersion, "steps": snapshots}
     digest(snapshot)  # Reject non-JSON/nonfinite semantic parameters during planning.

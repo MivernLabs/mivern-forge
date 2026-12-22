@@ -46,7 +46,7 @@ Implement these pieces on your `Adapter` subclass:
 
 For more advanced adapters, [`Adapter`](../reference/python-api.md#adapter) exposes four optional hooks:
 
-- Set `packages` when wrapping a third-party library so Forge includes installed distribution versions in environment identity.
+- Set `packages` when wrapping a third-party library. Forge then refuses to plan a step when one of these packages is not installed.
 - Override `bind(method, arguments, base_dir)` to resolve external inputs before execution and keep placement out of semantic identity.
 - Override `requirements(method, arguments)` to declare consumer dataset requirements for `DatasetBinding` without reading data.
 - Implement `declaration()` returning exact `python` and `config` fields if you export a Python pipeline that uses the custom adapter to a document. Hand-authored YAML supplies those fields directly.

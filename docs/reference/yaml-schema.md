@@ -34,8 +34,8 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | `params` | `dict[str, JsonValue] \| null` | `null` | Allowed only for registered operations (including an empty map `{}`). Carries literal settings validated against the operation's parameter model. |
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"`, or `null` (inherits the operation default). |
 | `replay_safe` | `bool` | `false` | Permits replay for callable steps. An adapter method whose own default is `true` stays `true` even if this field is `false`. Registered operations use their own replay policy. |
-| `code_dependencies` | `list[str]` | `[]` | File paths (resolved relative to the YAML file) hashed into callable code identity. Does not rewrite a registered operation's supplied identity. |
-| `packages` | `list[str]` | `[]` | Installed distribution names included in callable environment identity. Does not rewrite a registered operation's supplied identity. |
+| `code_dependencies` | `list[str]` | `[]` | File paths (resolved relative to the YAML file) that count for the code identity of a callable step. List [what Forge cannot find](../concepts/identity.md#files-that-forge-cannot-find), and sibling modules that the step's file imports. Does not rewrite a registered operation's supplied identity. |
+| `packages` | `list[str]` | `[]` | Distribution names that must be installed to plan a callable step. Every installed package counts for the environment identity, named or not. |
 | `limits` | `Limits \| null` | `null` | Publication limits for a callable step that returns a `FileExport`, `DirectoryExport` or `ModelExport`. `null` uses the defaults below. Other steps reject it. |
 
 ### `steps.<name>.limits`
@@ -117,7 +117,7 @@ A bare `{from: ...}` mapping is parsed as a dataset binding only in a dataset co
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"`, or `null`. |
 | `replay_safe` | `bool` | `false` | Replay policy for this preparation step. |
 | `code_dependencies` | `list[str]` | `[]` | YAML-relative extra source files. |
-| `packages` | `list[str]` | `[]` | Installed distribution names. |
+| `packages` | `list[str]` | `[]` | Distribution names that must be installed. |
 
 ### `fields.resolve`
 
@@ -132,7 +132,7 @@ Specify exactly one of `python` or `operation`.
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"`, or `null`. |
 | `replay_safe` | `bool` | `false` | Replay policy for this resolver step. |
 | `code_dependencies` | `list[str]` | `[]` | YAML-relative extra source files. |
-| `packages` | `list[str]` | `[]` | Installed distribution names. |
+| `packages` | `list[str]` | `[]` | Distribution names that must be installed. |
 
 ### `requirement`
 
