@@ -103,7 +103,9 @@ class _Arguments(Record):
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-def _call_state(function: Callable[..., object]) -> dict[str, JsonValue]:
+def _call_state(
+    function: Callable[..., object], inventory: SourceInventory
+) -> dict[str, JsonValue]:
     target = getattr(function, "__func__", function)
     if not inspect.isfunction(target):
         raise ValueError("Use a Python function or an adapter's bound method")
@@ -123,7 +125,7 @@ def _call_state(function: Callable[..., object]) -> dict[str, JsonValue]:
         )
         defaults[name] = {
             "value": json_value(serialized),
-            "type": type(parameter.default).__module__ + "." + type(parameter.default).__qualname__,
+            "type": inventory.class_name(type(parameter.default)),
         }
     owner = getattr(function, "__self__", None)
     configuration: object = {}
@@ -131,10 +133,15 @@ def _call_state(function: Callable[..., object]) -> dict[str, JsonValue]:
         configuration = owner.configuration()
     elif owner is not None:
         configuration = vars(owner)
+    # An inherited method can use what the class of the object defines.
+    owner_class = owner if owner is None or isinstance(owner, type) else type(owner)
+    source = Path(target.__code__.co_filename).resolve()
     result = json_value(
         {
+            "origin": inventory.origin(source, str(target.__globals__.get("__name__"))),
             "function": target.__qualname__,
             "index": callable_index(function),
+            "owner": None if owner_class is None else inventory.class_name(owner_class),
             "defaults": defaults,
             "closure": closure,
             "configuration": configuration,
@@ -215,7 +222,7 @@ def _call_operation(
         return trace_code(traced, base_dir=base_dir, code_dependencies=listed, inventory=inventory)
 
     planned = trace()
-    state = _call_state(function)
+    state = _call_state(function, inventory)
     owner = getattr(function, "__self__", None)
     adapter = owner if isinstance(owner, Adapter) else None
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
@@ -230,7 +237,7 @@ def _call_operation(
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
-        if _call_state(function) != state:
+        if _call_state(function, inventory) != state:
             raise ValueError("Callable defaults or configuration changed after planning")
         checked: dict[str, JsonValue] = {}
         for name, value in arguments.items():
@@ -436,7 +443,7 @@ class Pipeline:
     def _compile(self, inventory: SourceInventory) -> tuple[PipelineSpec, OperationRegistry]:
         from mivern_forge.pipeline.lowering import lower_steps
 
-        steps = lower_steps(self.steps)
+        steps = lower_steps(self.steps, inventory)
         if not steps or len({step.name for step in steps}) != len(steps):
             raise ValueError("A pipeline requires uniquely named steps")
         if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", step.name) for step in steps):

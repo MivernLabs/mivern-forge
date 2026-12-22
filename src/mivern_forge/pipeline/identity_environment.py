@@ -111,7 +111,9 @@ class SourceInventory:
         for dist in metadata.distributions(path=list(self.search_path)):
             try:
                 fields = dist.metadata
-                recorded, version = fields["Name"], fields["Version"]
+                # From Python 3.12, a lookup of a missing field gives a deprecation warning.
+                recorded = fields["Name"] if "Name" in fields else None
+                version = fields["Version"] if "Version" in fields else None
             except (OSError, UnicodeDecodeError):
                 continue  # Python cannot name this damaged installation either.
             if not recorded:
@@ -119,10 +121,16 @@ class SourceInventory:
             name = _package_name(recorded)
             if name in packages:
                 continue
-            direct: object = json.loads(dist.read_text("direct_url.json") or "{}")
-            if not isinstance(direct, dict):
-                raise ValueError(f"Invalid direct_url.json for {name}")
-            editable = _editable_folder(direct)
+            try:
+                direct: object = json.loads(dist.read_text("direct_url.json") or "{}")
+                if not isinstance(direct, dict):
+                    raise ValueError("Expected a JSON object")
+                editable = _editable_folder(direct)
+            except ValueError as error:
+                raise ValueError(
+                    f"The direct_url.json of the installed package {name} is damaged. "
+                    f"Reinstall the package. {error}"
+                ) from error
             own = (
                 editable is not None
                 and name != _FORGE
@@ -144,9 +152,7 @@ class SourceInventory:
             if folder is None or package.own or not path.is_relative_to(folder):
                 continue
             # The environment covers exactly the files in this package's digest.
-            if folder not in self._folder_paths:
-                self._folder_paths[folder] = {file.resolve() for file in _folder_files(folder)}
-            if path in self._folder_paths[folder]:
+            if path in self._covered(folder):
                 return False
         for parent in path.parents:
             if parent not in self._installed:
@@ -160,6 +166,41 @@ class SourceInventory:
             if path in self._owned_paths[parent]:
                 return False
         return True
+
+    def origin(self, path: Path, module: str) -> str:
+        """Name the origin of a function or class for a result key.
+
+        The user's own source has its path from the pipeline's folder, however Python loaded it.
+        """
+        if self.is_user_source(path):
+            return Path(os.path.relpath(path, self._base_dir)).as_posix()
+        return module
+
+    def class_name(self, cls: type[object]) -> str:
+        module = sys.modules.get(cls.__module__)
+        path = None if module is None else module_file(module)
+        origin = cls.__module__ if path is None else self.origin(path, cls.__module__)
+        return f"{origin}:{cls.__qualname__}"
+
+    def _covered(self, folder: Path) -> set[Path]:
+        if folder not in self._folder_paths:
+            self._folder_paths[folder] = {file.resolve() for file in _folder_files(folder)}
+        return self._folder_paths[folder]
+
+    @cached_property
+    def loaded_packages(self) -> dict[str, int]:
+        """The time of the last change to each loaded editable package of the environment."""
+        loaded = {path for path in map(module_file, self.modules.values()) if path is not None}
+        changes: dict[str, int] = {}
+        for name, package in self._packages.items():
+            folder = package.editable
+            if folder is None or package.own:
+                continue
+            files = self._covered(folder)
+            if not loaded.isdisjoint(files):
+                # The package can also read its other files when Python loads it.
+                changes[name] = max(file.stat().st_ctime_ns for file in files if file.is_file())
+        return changes
 
     def require(self, names: Sequence[str]) -> None:
         for name in names:

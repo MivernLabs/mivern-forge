@@ -21,7 +21,6 @@ from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
 from mivern_forge.pipeline.identity_imports import ImportSources
 from mivern_forge.pipeline.identity_loaded import (
-    Definition,
     matching_definition,
     process_started_ns,
 )
@@ -36,6 +35,7 @@ _PLAIN = (str, bytes, int, float, bool)
 # A module that a YAML reference loaded holds its helper modules under this name, because Forge does
 # not leave them in sys.modules.
 DECLARED_MODULES = "__mivern_forge_modules__"
+_RESTART = "changed after Python started. Restart Python to enable reuse."
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,12 @@ class CodeTrace:
     @property
     def reusable(self) -> bool:
         return not self.no_reuse
+
+
+@dataclass(frozen=True)
+class _DataFile:
+    sha256: str
+    ctime_ns: int
 
 
 @dataclass
@@ -179,7 +185,7 @@ class _Trace:
             if path.suffix == ".py" and not (path.parent / "__init__.py").is_file()
         ]
         self.sources: dict[Path, _Source] = {}
-        self.other: dict[Path, str] = {}
+        self.other: dict[Path, _DataFile] = {}
         self.functions: dict[Path, set[FunctionType]] = defaultdict(set)
         self.values: dict[int, object] = {}
         self.scopes: dict[Path, tuple[str, bool]] = {}
@@ -293,7 +299,7 @@ class _Trace:
                 content = file.read()
             ctime_ns = os.fstat(file.fileno()).st_ctime_ns
         if content is None:
-            self.other[path] = checksum
+            self.other[path] = _DataFile(checksum, ctime_ns)
             return
         package, script = self.scopes.get(path, (self._package(path), False))
         packages = set()
@@ -337,7 +343,7 @@ class _Trace:
         hits = (hit for imports in (self.imports, *self.scripts) for hit in imports.reached(name))
         return tuple(dict.fromkeys(hits))
 
-    def _follow(self, binding: ImportBinding, path: Path, line: int) -> None:
+    def _follow(self, binding: ImportBinding, path: Path) -> None:
         relative = binding.name.startswith(".")
         hits = () if relative else self._reached(binding.name)
         member = binding.name.rpartition(".")[2]
@@ -356,14 +362,14 @@ class _Trace:
             known = binding.name.partition(".")[0] in sys.stdlib_module_names
             if not (binding.member or binding.optional or known or self.listed):
                 self.no_reuse.add(
-                    f"{self.relative(path)}:{line} imports {binding.name!r}, which Forge cannot "
+                    f"{self.relative(path)}:{binding.line} imports {binding.name!r}, which Forge cannot "
                     "find. List its file in code_dependencies to enable reuse."
                 )
         else:
             problem = self.imports.problem(binding.name)
             if problem is not None:
                 self.no_reuse.add(
-                    f"{self.relative(path)}:{line} {problem} {binding.name!r}. "
+                    f"{self.relative(path)}:{binding.line} {problem} {binding.name!r}. "
                     "Make its Python source unambiguous when planning."
                 )
 
@@ -380,7 +386,7 @@ class _Trace:
                 self.loose.update(uses.loose)
                 self.reflection |= uses.reflection
                 for binding in uses.imports:
-                    self._follow(binding, path, statement.lineno)
+                    self._follow(binding, path)
                 if not self.listed:
                     for notice in uses.dynamic:
                         self.no_reuse.add(
@@ -426,6 +432,8 @@ class _Trace:
         contents = {path: source.content for path, source in self.sources.items()}
         # An installed package can define the function. Its source belongs to the environment.
         contents.setdefault(target_path, target_path.read_bytes())
+        if in_process:
+            self._check_values()
         for path, content in contents.items():
             candidates = {target} if path == target_path else set()
             if in_process and path in self.sources:
@@ -438,37 +446,62 @@ class _Trace:
                     candidate, _compiled(path, content), in_process=in_process
                 )
                 if in_process and not found.current:
-                    held = candidate is target or candidate in self.functions[path]
-                    self._check_loaded(path, found, held=held, changed=changed)
+                    if changed:
+                        refused = candidate is target or self._runs(candidate, path)
+                    else:
+                        held = candidate is target or candidate in self.functions[path]
+                        refused = held and not found.named
+                    self._check_loaded(path, refused=refused, changed=changed)
                 if candidate is target and found.index is None:
                     self.no_reuse.add(
                         "Forge could not identify the step's callable definition. "
-                        "Reload its source or give the callable a distinct name to enable reuse."
+                        "Restart Python or give the callable a distinct name to enable reuse."
                     )
+
+    def _check_values(self) -> None:
+        """Find what can have left an older value in memory, apart from the user's modules."""
+        started = process_started_ns()
+        if started is None:
+            self._add_outdated(
+                "Forge could not find out when Python started, so it cannot tell whether the "
+                "loaded code is older than its files. This Python process takes and offers no "
+                "saved result."
+            )
+            return
+        # A module can read a listed file when Python loads it.
+        for path, data in self.other.items():
+            if data.ctime_ns > started:
+                self._add_outdated(f"{self.relative(path)} {_RESTART}")
+        for name, changed_ns in self.imports.inventory.loaded_packages.items():
+            if changed_ns > started:
+                self._add_outdated(f"The editable package {name} {_RESTART}")
+
+    def _add_outdated(self, problem: str) -> None:
+        self.outdated = True
+        self.no_reuse.add(problem)
 
     def _changed(self, path: Path) -> bool:
         """Say whether a loaded file is newer than the process. The memory can then be older."""
         source = self.sources.get(path)
         started = process_started_ns()
-        if source is None:  # An installed package. The environment covers it.
-            return started is not None and path.stat().st_ctime_ns > started
         if started is None:
-            self.no_reuse.add(
-                f"Forge could not determine whether {self.relative(path)} changed after Python "
-                "started. Run the step in a fresh compute process to enable reuse."
-            )
             return False
+        if source is None:  # An installed package. The environment covers it.
+            return path.stat().st_ctime_ns > started
         if source.ctime_ns <= started:
             return False
-        self.outdated = True
-        self.no_reuse.add(
-            f"{self.relative(path)} changed after Python started. Restart Python to enable reuse."
-        )
+        self._add_outdated(f"{self.relative(path)} {_RESTART}")
         return True
 
-    def _check_loaded(self, path: Path, found: Definition, *, held: bool, changed: bool) -> None:
-        """Refuse a function that the step uses and that is no longer in its file."""
-        if held and (changed or not found.named):
+    def _runs(self, function: FunctionType, path: Path) -> bool:
+        """Say whether the step runs this function rather than one of another copy of its module."""
+        copies = [used.__globals__ for used in self.functions[path]]
+        if not copies and len(self.loaded[path]) == 1:
+            return True
+        return any(function.__globals__ is copy for copy in copies)
+
+    def _check_loaded(self, path: Path, *, refused: bool, changed: bool) -> None:
+        if refused:
             raise ValueError(f"Loaded Python code has changed source; reload it: {path}")
         # Python can also load cached bytecode that another build of the same version compiled.
         advice = (
@@ -476,8 +509,7 @@ class _Trace:
             if changed
             else "Delete the __pycache__ folder beside it and restart Python"
         )
-        self.outdated = True
-        self.no_reuse.add(
+        self._add_outdated(
             f"Loaded code in {self.relative(path)} differs from source. {advice} to enable reuse."
         )
 
@@ -523,10 +555,10 @@ class _Trace:
                     tuple(sorted(self._kept_names(source))),
                 )
             )
-        for path, checksum in self.other.items():
+        for path, data in self.other.items():
             relative = self.relative(path)
-            entries[relative] = {"path": relative, "sha256": checksum}
-            files.append(TracedFile(relative, checksum, checksum, ()))
+            entries[relative] = {"path": relative, "sha256": data.sha256}
+            files.append(TracedFile(relative, data.sha256, data.sha256, ()))
         return CodeTrace(
             digest({"files": [entries[name] for name in sorted(entries)]}),
             tuple(sorted(files, key=lambda file: file.path)),

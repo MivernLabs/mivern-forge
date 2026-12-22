@@ -14,8 +14,6 @@ from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
 from mivern_forge.pipeline.storage import FileArtifactStore
 
-_SESSION = uuid.uuid4().hex[:8]
-
 
 class StepSpec(Record):
     operation: str
@@ -105,6 +103,9 @@ class CompiledPlan:
     steps: tuple[PlannedStep, ...]
     snapshot: dict[str, Any]
     pipeline: str | None = field(default=None, compare=False, repr=False)
+    _suffix: str = field(
+        init=False, compare=False, repr=False, default_factory=lambda: uuid.uuid4().hex[:8]
+    )
 
     @property
     def key(self) -> str:
@@ -115,8 +116,8 @@ class CompiledPlan:
         run_id = "run-" + self.key[:24]
         if any(step.operation.trace and step.operation.trace.outdated for step in self.steps):
             # The key covers the files, and this process can hold older code. Without the suffix,
-            # the same command would find the older values in a later process.
-            return f"{run_id}-{_SESSION}"
+            # the same command would find the older values after a reload or in a later process.
+            return f"{run_id}-{self._suffix}"
         return run_id
 
 

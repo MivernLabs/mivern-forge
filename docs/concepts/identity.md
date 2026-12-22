@@ -11,7 +11,7 @@ The compiled snapshot includes:
 - The internal compiled API version (`mivern.pipeline/v1`).
 - Every step name.
 - Each step's operation name, code digest (`code_sha256`), environment digest (`environment_sha256`), and typed input and output port contracts.
-- Bound semantic parameters (for callables, this includes the identity version, the qualified name, defaults, captured nonlocals, adapter configuration, and bound literal arguments).
+- Bound semantic parameters (for callables, this includes the identity version, the function's file or installed module, its qualified name and its number among functions of that name, the class of a method's object, default values, values captured from an enclosing function, adapter configuration, and bound literal arguments).
 - Input edges (`step://<step>/<port>`) and immutable input artifact identities (`artifact_id`, `kind`, and `contract`).
 - Sorted ordering dependencies (`needs`).
 - Each step's effective `cache` policy (`reuse` or `never`).
@@ -58,7 +58,7 @@ For a step made from a Python function or an adapter method, Forge reads the sou
 
 Forge starts at the file that defines the function and follows every `import` into your own source, also through other helpers and inside functions. Installed packages belong to the [environment](#environment-identity). A package that you installed in editable mode counts as your own source if its folder is in the same Git repository as the pipeline or contains the pipeline.
 
-Forge also records the callable's qualified name, typed defaults, captured nonlocals, and adapter configuration or bound owner instance attributes inside its semantic parameters. Forge does not capture mutable module globals, so pass any value that changes behavior through `inputs`.
+Forge also records where the function comes from, its qualified name, typed defaults, values captured from an enclosing function, and adapter configuration or bound owner instance attributes inside its semantic parameters. Forge does not capture mutable module globals, so pass any value that changes behavior through `inputs`.
 
 Step functions must live in a `.py` file. Forge refuses a function typed into a notebook cell or a Python prompt.
 
@@ -72,9 +72,9 @@ Some code or data is found only while the step runs. List such files in `code_de
 
 A listed file counts as a whole. In Python, `code_dependencies` accepts `Path` objects resolved from the current working directory during `Step` construction. In YAML, `code_dependencies` strings resolve relative to the YAML file.
 
-If the step's code uses a call from the first row above and lists no file, Forge cannot tell which code runs. The step then always runs, and other runs do not reuse its result. `forge plan` names the line and says what to list. If the step needs no other file, list the file that defines it.
+If the step's code uses a call from the first bullet above and lists no file, Forge cannot tell which code runs. The step then always runs, and other runs do not reuse its result. If the step has `cache="reuse"`, `forge plan` names the line and says what to list. If the step needs no other file, list the file that defines it.
 
-If the step starts a process and lists no file, `forge plan` prints a warning. Reuse stays on.
+If a step with `cache="reuse"` starts a process and lists no file, `forge plan` prints a warning. Reuse stays on.
 
 ## Environment identity
 
@@ -90,10 +90,13 @@ The digest does not cover system libraries, GPU drivers, environment variables, 
 
 A notebook or a long session can hold an older version of your code than the files on disk. Forge compares the two before it plans a step and again before the step runs.
 
-- If a function that the step uses changed on disk, Forge stops with `Loaded Python code has changed source; reload it: <file>`. Reload the module and construct the `Pipeline` again, or restart Python.
-- If a file changed after Python started and the functions still match, a constant in memory can be an old one. The step runs. Forge does not reuse a saved result for it, and other runs do not reuse its result. `forge explain` names the file. Restart Python to get reuse back. The default run ID has a suffix for that session, so the same command then starts a new run. If you chose the run ID yourself, choose a new one, because the old one still has the results of the old session.
+- If a function that the step uses changed on disk, Forge stops with `Loaded Python code has changed source; reload it: <file>`. Reload the module and construct the `Pipeline` again to run the new code without reuse. Restart Python to run it with reuse.
+- If a file changed after Python started and the functions still match, a constant in memory can be an old one. The step runs. Forge does not reuse a saved result for it, and other runs do not reuse its result. `forge explain` names the file if the step has `cache="reuse"`. Restart Python to get reuse back. The same holds for an edit to a file in `code_dependencies`, because a module can read it when Python loads it, and for an edit to a library that you installed in editable mode from another folder.
+- In both cases, the default run ID ends in a random suffix. Each run without a run ID is then a new run, also after a reload. If you chose the run ID yourself, choose a new one after a reload or a restart, because the old one still has the results of the old code.
+- On a system that hides when Python started, such as a container without `/proc`, Forge cannot tell whether a file changed. Every step then runs without reuse and gets the random suffix.
 - If Python loaded an old compiled file from `__pycache__`, the same rules hold. Delete that folder and restart Python.
 - If the code on disk changes between planning and the start of the step, the run stops with `The code of step <step> changed after planning`. Start the run again.
+- `Pipeline.to_document()` writes references to your files, not the code in memory. A pipeline that you export after an edit runs the files as they are when it is loaded.
 
 A package that you upgrade while Python runs is not detected this way. Restart Python after you change installed packages.
 

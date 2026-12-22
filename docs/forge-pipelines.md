@@ -108,7 +108,6 @@ For an application function, replace an operation declaration with:
 ```yaml
 operation:
   python: ./operations.py:merge
-code_dependencies: [helpers.py]
 ```
 
 The referenced file defines a normal function. Installed `package.module:function`
@@ -121,8 +120,9 @@ Declared local helper modules imported at module scope are loaded from current
 source bytes, with temporary import state restored afterward. After an edit to a function
 that a step uses, load the pipeline again. Import sibling helpers
 at module scope; lazy sibling imports inside function bodies do not receive a
-temporary project search path. Declare such helper files with `code_dependencies`.
-Undeclared imports retain Python's normal caching. Forge follows the imports of a step into
+temporary project search path, and `code_dependencies` does not change that.
+If you edit a sibling helper and load the pipeline again in one Python process, list the
+helper in `code_dependencies`. Undeclared imports retain Python's normal caching. Forge follows the imports of a step into
 your own source and covers every installed package
 ([Identity](concepts/identity.md#callable-code-identity)). Plain functions should take behavior
 configuration as arguments instead of relying on mutable global state.

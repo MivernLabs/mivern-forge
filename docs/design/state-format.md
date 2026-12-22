@@ -45,7 +45,7 @@ This section is Done.
   ([state.py, lines 96 to 101](../../src/mivern_forge/pipeline/state.py#L96-L101)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 198](../../src/mivern_forge/pipeline/planning.py#L198)), so state cannot
+  ([planning.py, line 199](../../src/mivern_forge/pipeline/planning.py#L199)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](../how-to/resume-a-run.md)).
