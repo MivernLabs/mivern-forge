@@ -357,6 +357,7 @@ def _call_operation(step: Step, input_kinds: Mapping[str, ValueKind]) -> Operati
         environment_sha256=environment,
         replay_safe=replay_safe,
         default_cache=adapter.cache if adapter is not None else "never",
+        source_paths=paths,
     )
 
 
@@ -591,8 +592,20 @@ class Pipeline:
     def _run_local(
         self, workspace: str | Path, *, concurrency: int, run_id: str | None, resume: bool
     ) -> PipelineResult:
+        from mivern_forge.pipeline.provenance import collect_provenance
+
         spec, registry = self._compile()
-        runner = LocalRunner(workspace, registry, concurrency=concurrency)
+
+        def describe(plan: CompiledPlan) -> dict[str, JsonValue]:
+            source = (spec._source or {}).get("pipeline")
+            return collect_provenance(
+                {step.name: step.operation.source_paths for step in plan.steps},
+                runner.workspace,
+                base_dir=self.base_dir,
+                pipeline_file=None if source is None else Path(source),
+            )
+
+        runner = LocalRunner(workspace, registry, concurrency=concurrency, describe=describe)
         completed: dict[str, StepResult] = {}
 
         def observe(event: StepCompletion) -> None:

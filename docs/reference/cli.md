@@ -10,7 +10,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge plan` | Compile a `mivern.forge/v1` YAML pipeline and print the plan JSON. |
 | `forge run` | Execute (or reattach to / resume) a `mivern.forge/v1` YAML pipeline and print the result JSON. |
 | `forge runs` | List saved local runs, most recently registered first. |
-| `forge show` | Show a saved run's pipeline, plan key, steps, output references and attempts. |
+| `forge show` | Show a saved run's pipeline, plan key, Git state, code archive, steps, output references and attempts. |
 | `forge status` | Show a saved run's status and the status of each step. |
 | `forge logs` | List saved events for a run in sequence order. |
 
@@ -27,7 +27,7 @@ All four commands accept `--workspace WORKSPACE` and `--json`. The workspace
 defaults to `.forge`.
 The default output is a text table or list. With `--json`, Forge prints one
 JSON line with sorted keys. `runs` and `logs` return arrays. `show` returns the
-full run record, including its saved plan. `status` returns the run ID, run
+full run record, including its saved plan and [what it was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run). `status` returns the run ID, run
 status and a map from step names to statuses.
 
 | Option | Behavior |

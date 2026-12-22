@@ -11,6 +11,8 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 
+from pydantic import JsonValue
+
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.checkpoint_publication import (
     AttemptCheckpointPublisher,
@@ -51,7 +53,9 @@ class LocalRunner:
         *,
         checkpoint_limits: CheckpointLimits | None = None,
         concurrency: int = 1,
+        describe: Callable[[CompiledPlan], Mapping[str, JsonValue]] | None = None,
     ) -> None:
+        """Save what ``describe`` returns with each new run. It runs under the workspace lock."""
         if (
             isinstance(concurrency, bool)
             or not isinstance(concurrency, int)
@@ -65,6 +69,7 @@ class LocalRunner:
         self.state = StateStore(self.workspace)
         self._checkpoint_limits = checkpoint_limits
         self._concurrency = concurrency
+        self._describe = describe
 
     @property
     def concurrency(self) -> int:
@@ -329,6 +334,10 @@ class LocalRunner:
             self.state.initialize()
             if resume:
                 self.state.status(run_id)
+            details = None
+            # A run that exists keeps the record of its first start, or has none.
+            if self._describe is not None and not self.state.has_run(run_id):
+                details = self._describe(plan)
             self.state.register(
                 run_id,
                 plan.key,
@@ -336,6 +345,7 @@ class LocalRunner:
                 [step.name for step in plan.steps],
                 pipeline=plan.pipeline,
                 source=source,
+                details=details,
             )
             status = self.state.status(run_id)
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:

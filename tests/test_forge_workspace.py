@@ -213,7 +213,7 @@ def test_interrupted_run_is_visible(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         workspace = Workspace(path)
         run = workspace.run("stopped")
         assert run.status == run.steps["pause"].status == "running"
-        assert run.source == run.details == {}
+        assert run.source == {} and run.details is not None
         process.kill()
 
     assert (path / "active-run").read_text() == "stopped"

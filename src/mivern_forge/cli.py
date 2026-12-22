@@ -15,8 +15,23 @@ from pathlib import Path
 from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
 from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.config import load_pipeline
+from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.runner import LocalRunInterruption
 from mivern_forge.workspace import RunRecord, Workspace
+
+
+def _show_provenance(details: ProvenanceDetails) -> None:
+    print(f"Python    {details.python_version or '-'}")
+    if details.git is not None:
+        commit = (details.git.commit or "no commit")[:12]
+        edits = " with uncommitted changes" if details.git.dirty else ""
+        print(f"Git       {details.git.branch or '-'} {commit}{edits}")
+    if details.snapshot is not None:
+        print(f"Code      {details.snapshot.path}")
+        for path in details.snapshot.missing:
+            print(f"  not in it  {path}")
+    for problem in details.problems:
+        print(f"Not recorded  {problem}")
 
 
 def _show_run(run: RunRecord) -> None:
@@ -25,6 +40,9 @@ def _show_run(run: RunRecord) -> None:
     print(f"Updated   {run.updated_at}")
     for kind, path in (run.source or {}).items():
         print(f"{kind.title()}  {path}")
+    details = read_provenance(run.details)
+    if details is not None:
+        _show_provenance(details)
     for name, step in run.steps.items():
         print(f"  {name}  {step.status}")
         if step.result:
@@ -34,9 +52,6 @@ def _show_run(run: RunRecord) -> None:
             print(f"    {attempt.attempt_id}  {attempt.status}")
             if attempt.error:
                 print(f"      {attempt.error}")
-    if run.details:
-        print("Details")
-        print(json.dumps(run.details, indent=2, sort_keys=True))
 
 
 def _inspect(arguments: argparse.Namespace) -> None:
