@@ -443,12 +443,13 @@ def test_identity_code_trace_editable_finder(
 
 def test_identity_code_trace_same_line_lambdas(project: Path) -> None:
     path = project / "step.py"
-    write(project, {"step.py": "left, right = (lambda: 1), (lambda: 1)\n"})
+    # Python 3.12.3 compiles two equal lambdas on one line into one code object.
+    write(project, {"step.py": "left, right = (lambda: 1), (lambda: 2)\n"})
     scope: dict[str, object] = {}
     exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), scope)
     left = trace_code(cast(FunctionType, scope["left"]), base_dir=project)
     right = trace_code(cast(FunctionType, scope["right"]), base_dir=project)
-    # Identical bodies share the code digest, and the callable index separates them.
+    # The file is the same, and the callable index separates the functions.
     assert left.code_sha256 == right.code_sha256
     assert (left.callable_index, right.callable_index) == (0, 1)
 
@@ -706,6 +707,11 @@ def distribution(
     write(directory, {"METADATA": f"Name: {name}\nVersion: {version}\n", "RECORD": record})
     if origin is not None:
         write(directory, {"direct_url.json": json.dumps(origin)})
+    # From Python 3.12, importlib.metadata lists only the files that exist.
+    for line in record.splitlines():
+        installed = root / line.split(",")[0]
+        if not installed.exists():
+            write(installed.parent, {installed.name: ""})
 
 
 def test_identity_environment(project: Path) -> None:

@@ -117,7 +117,7 @@ def matching_definition(
     if len(matches) == 1:
         # A single matching body can survive a line insert, but a replacement of an
         # earlier same-named definition must not identify a later definition.
-        if len(candidates) == 1 or matches == at_position:
+        if len(candidates) == 1 or matches[0] in at_position:
             return matches[0], True
     if len(at_position) == 1 and at_position[0] in matches:
         return at_position[0], True
