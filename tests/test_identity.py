@@ -4,13 +4,14 @@ import json
 import platform
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Callable
 from functools import partial
 from importlib import import_module
 from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_file_location
 from pathlib import Path
-from types import CodeType, FunctionType
+from types import CodeType, FunctionType, ModuleType
 from typing import cast
 
 import pytest
@@ -1250,3 +1251,22 @@ def test_identity_says_that_a_decorator_hides_the_parameters(project: Path) -> N
     pipeline = Pipeline("x", [Step("one", step(project), {"value": 1})], base_dir=project)
     with pytest.raises(ValueError, match="must use functools.wraps"):
         pipeline.plan(project / "runs")
+
+
+def test_identity_linked_file_of_the_standard_library_is_not_user_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library, settings, project = (tmp_path / name for name in ("library", "etc", "project"))
+    for folder in (library, settings, project):
+        folder.mkdir()
+        (folder / "code.py").write_text("")
+    (library / "sitecustomize.py").symlink_to(settings / "code.py")
+    (project / "linked.py").symlink_to(project / "code.py")
+    monkeypatch.setattr(sysconfig, "get_path", lambda kind: str(library))
+    for name, file in (("first", library / "sitecustomize.py"), ("second", project / "linked.py")):
+        module = ModuleType(name)
+        module.__file__ = str(file)
+        monkeypatch.setitem(sys.modules, name, module)
+    inventory = SourceInventory(project, search_path=[])
+    assert not inventory.is_user_source((settings / "code.py").resolve())
+    assert inventory.is_user_source((project / "code.py").resolve())
