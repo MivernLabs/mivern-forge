@@ -104,6 +104,21 @@ class SourceInventory:
         return files
 
     @cached_property
+    def _linked_library_files(self) -> set[Path]:
+        """The loaded files that the folder of the standard library holds as links.
+
+        Debian and Ubuntu keep sitecustomize.py, which each Python process loads, in /etc.
+        """
+        files: set[Path] = set()
+        for module in self.modules.values():
+            path = module_file(module)
+            if path is None or path == Path(module.__file__ or ""):
+                continue
+            if Path(module.__file__ or "").parent.resolve() in self._library[:2]:
+                files.add(path)
+        return files
+
+    @cached_property
     def _packages(self) -> dict[str, _Package]:
         packages: dict[str, _Package] = {}
         base_dir = self._base_dir
@@ -146,6 +161,8 @@ class SourceInventory:
 
     def is_user_source(self, path: Path) -> bool:
         if any(path.is_relative_to(root) for root in self._library):
+            return False
+        if path in self._linked_library_files:
             return False
         for package in self._packages.values():
             folder = package.editable
