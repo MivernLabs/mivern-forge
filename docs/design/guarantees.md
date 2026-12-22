@@ -115,11 +115,11 @@ The terms are Proposed unless the row cites a decision.
 | Result key | The identity used for reuse. For a registered operation with no compute request it is today's task key, byte for byte. A callable step has the code and environment part of [identity version 2](identity.md). A compute request adds more settings to the digest (G4). | Done for a local step without a compute request ([authoring.py, lines 312 to 324](../../src/mivern_forge/pipeline/authoring.py#L312-L324)). The compute part is Done too ([identity_keys.py](../../src/mivern_forge/pipeline/identity_keys.py)). |
 | Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 912](../../src/mivern_forge/pipeline/runner.py#L912)). |
 | Execution key | The attempt's random ID. Forge saves it before submit and names the provider job from it. A random ID keeps two workspaces from finding each other's jobs. | Planned (Q4) for the split from the result key. The random ID is Proposed. |
-| Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. | Proposed |
+| Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. | Done for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
 | Wrapper | The Forge code that starts the step, enforces its limits and saves its files. It runs on the worker, and also around each local step that has a compute request. | Done for local steps ([local.py](../../src/mivern_forge/compute/local.py)), and for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
-| Start marker | A one-winner claim on an attempt. The first generation adds it, and every later one finds it taken. | Proposed |
+| Start marker | A one-winner claim on an attempt. The first generation adds it, and every later one finds it taken. | Done for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
 | Attempt directory | `attempts/<execution key>/` in the step's file location. Each generation writes under `gen-<id>/`. | Done for local steps ([steps.py](../../src/mivern_forge/compute/steps.py)), and for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
-| Receipt | The last file the wrapper writes. See "The receipt". | Done for local steps ([records.py](../../src/mivern_forge/compute/records.py)). Planned for workers (Q4). |
+| Receipt | The last file the wrapper writes. See "The receipt". | Done for local steps ([records.py](../../src/mivern_forge/compute/records.py)), and for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
 | Accepted result | The state row that completes a step. It holds the receipt's content and the file location. A reused result points at an accepted result of another run. | Done for local steps ([state.py](../../src/mivern_forge/pipeline/state.py)). Planned for workers (Q4). |
 | Completion manifest | A small manifest that a trainer writes after every rank finishes a checkpoint. It lists the checkpoint files. | Planned (Q9) |
 | Unresolved | Forge cannot tell whether a provider job exists for an attempt. | Planned (Q4) |
@@ -307,12 +307,14 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 - At lookup, a missing file or a failed digest is a miss, and the step runs, as today
   ([runner.py, lines 595 to 610](../../src/mivern_forge/pipeline/runner.py#L595-L610)).
 - In a consumer or a copy, a mismatch marks the producer's result corrupt and fails the run. The
-  wrapper runs no step code and reports `input-corrupt`, or Forge finds the mismatch when a copy
-  arrives. Forge never offers that result again.
+  wrapper reports `input-corrupt`, or Forge finds the mismatch when a copy arrives. Forge never
+  offers that result again. The wrapper checks each input before the step and runs no step code
+  after a mismatch. It checks again after the step, and a step that changed an input gets no
+  receipt.
 - A worker that cannot see or read a file of an input reports an `infrastructure-failure` instead,
   and runs no step code. The upload can still show up, or the next read can work, so this does not
   mark the producer's result corrupt. This is Done on a fake backend
-  ([worker.py, lines 171 to 186](../../src/mivern_forge/compute/worker.py#L171-L186)).
+  ([worker.py, lines 94 to 101](../../src/mivern_forge/compute/worker.py#L94-L101)).
 - On resume, `forge run --resume` runs a replay-safe producer again in the same run, as today,
   and then its consumer. A producer that is not replay-safe needs `forge retry` (G8).
 
