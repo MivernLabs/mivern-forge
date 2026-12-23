@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
         'docs/how-to/pass-files-between-steps',
         'docs/how-to/run-parallel-steps',
         'docs/how-to/request-compute',
+        'docs/how-to/save-checkpoints',
         'docs/how-to/run-a-step-on-modal',
         'docs/how-to/bind-a-dataset',
         'docs/how-to/resume-a-run',

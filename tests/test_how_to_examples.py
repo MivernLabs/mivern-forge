@@ -173,6 +173,20 @@ def test_request_compute_python_and_yaml(example: Callable[[str], Path]) -> None
     assert "Fitting 4 values, GPUs: none" in yaml.stderr
 
 
+def test_save_and_resume_checkpoints(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/save-checkpoints")
+    command = (*FORGE, "run", "train.yaml", "--workspace", "runs", "--run-id", "first")
+    failed = run(folder, *command, expected_exit=1)
+    assert "Training starts after step 0\n" in failed.stderr
+    assert "/checkpoints/step-50\n" in failed.stderr
+    (folder / "ready.txt").write_text("ready\n")
+    retry = run(folder, *FORGE, "retry", "first", "model", "--workspace", "runs")
+    assert "Training starts after step 50\n" in retry.stderr
+    assert json_output(folder, "runs", retry.stdout, "model") == 3.0
+    shown = run(folder, *FORGE, "show", "first", "--workspace", "runs").stdout
+    assert "/checkpoints/step-50\n" in shown.partition("    resumed from  ")[2]
+
+
 @pytest.mark.parametrize("gpus", [0, 1])
 def test_request_a_gpu(
     example: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, gpus: int

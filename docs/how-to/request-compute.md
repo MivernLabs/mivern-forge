@@ -208,6 +208,7 @@ Compute requests run on the local machine by default and require NVIDIA GPUs for
 
 ## Related pages
 
+- [Save and resume checkpoints](save-checkpoints.md)
 - [Run a step on a Modal GPU](run-a-step-on-modal.md)
 - [Python API reference](../reference/python-api.md#compute)
 - [YAML schema reference](../reference/yaml-schema.md#stepsnamecompute)
