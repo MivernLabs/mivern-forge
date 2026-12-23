@@ -1377,6 +1377,9 @@ class LocalRunner:
             item for item in self.state.open_attempts("remote") if item.attempt_id == attempt_id
         )
         follower = self._follower(attempt, log, target)
+        if log is not None:
+            name = target.provider.name
+            log(f"Step {step.name}: sending to {name}. A new image can take {name} some minutes")
         try:
             follower.submit(job)
         except Exception as error:

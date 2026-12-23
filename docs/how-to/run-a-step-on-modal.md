@@ -165,7 +165,7 @@ What Forge does during the run:
 
 1. Forge runs `data` locally on this machine and verifies its output.
 2. Forge uploads a copy of `values` to `copies/<artifact_id>/` in the Volume unless a matching copy is already there.
-3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge prints nothing during the import, and `forge show` has no app ID until it ends. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
+3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge prints `sending to modal` before the import and `sent to modal` after it, and `forge show` has no app ID until it ends. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
 4. Forge polls the Volume and Modal for completion, starting every 0.5 seconds and backing off up to 15 seconds.
 5. On the worker, Forge checks the GPU model and count with `nvidia-smi` and verifies the sent code and input digests. It then runs `fit` and uploads the outputs, `log.txt`, and `receipt.json` to the attempt directory in the Volume.
 6. Forge accepts `model` from the receipt and file list without downloading it yet, then asks Modal to stop the app.
