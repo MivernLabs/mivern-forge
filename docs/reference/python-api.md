@@ -468,7 +468,7 @@ A trainer can also write `checkpoint.json` without Forge, under a temporary name
 {"api_version": "mivern.checkpoint/v1", "files": [{"path": "state.json", "size_bytes": 11, "sha256": "<digest>"}]}
 ```
 
-A checkpoint that Forge cannot save never fails the step. The log of the step says what happened to each one. See [Limits](limits.md#checkpoints).
+A checkpoint that Forge cannot save never fails the step. The log of the step says what happened to each one. See [Save and resume checkpoints](../how-to/save-checkpoints.md) and [Limits](limits.md#checkpoints).
 
 ## Dataset adapters (`mivern_forge.adapters.datasets`)
 

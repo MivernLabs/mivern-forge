@@ -1,0 +1,8 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: save-checkpoints
+steps:
+  model:
+    operation: {python: ./train.py:train}
+    inputs: {values: [1.0, 2.0, 3.0, 6.0], steps: 100}
+    compute: {max_duration: 10m}
