@@ -20,7 +20,14 @@ import yaml
 from remote_fakes import APP_KIND, CALL_KIND, FakeProvider
 
 from mivern_forge.compute.acceptance import ReceiptAcceptance, accept_receipt, read_outcome
-from mivern_forge.compute.records import AttemptIdentity, ComputeRequest, Outcome, Receipt
+from mivern_forge.compute.records import (
+    AttemptIdentity,
+    CheckpointLocation,
+    CheckpointSource,
+    ComputeRequest,
+    Outcome,
+    Receipt,
+)
 from mivern_forge.compute.remote import AttemptLimits, ProviderUnavailable, RemoteJob, generations
 from mivern_forge.compute.remote_job import build_remote_job
 from mivern_forge.compute.steps import StepLaunch, new_attempt
@@ -234,6 +241,11 @@ class Project:
             attempt=new_attempt("one", step.name, step.task_key(inputs), key),
             inputs=inputs,
             input_stores={},
+            checkpoints=CheckpointSource(
+                location=CheckpointLocation(
+                    kind=self.files.kind, identity_json=dict(self.files.identity)
+                )
+            ),
         )
 
     def build(self, launch: StepLaunch, *, margin: float = 0, late: float = 0) -> RemoteJob:
@@ -361,6 +373,7 @@ def test_environment_of_the_step(project: Project) -> None:
         "IMAGE_VARIABLE",
         "PYTHONPATH",
         "CUDA_VISIBLE_DEVICES",
+        "FORGE_CHECKPOINT_DIR",
         "FORGE_EXECUTION_KEY",
         "FORGE_NODE_RANK",
         "FORGE_NUM_NODES",

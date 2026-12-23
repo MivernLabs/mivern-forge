@@ -23,10 +23,13 @@ def digest(value: Any) -> str:
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
-def file_digest(path: Path) -> tuple[str, int]:
+def file_digest(path: Path, check: Callable[[], None] | None = None) -> tuple[str, int]:
+    """Return the SHA-256 and the size of a file. An exception from ``check`` stops the work."""
     checksum, size = hashlib.sha256(), 0
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            if check is not None:
+                check()
             checksum.update(chunk)
             size += len(chunk)
     return checksum.hexdigest(), size

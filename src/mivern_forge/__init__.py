@@ -1,11 +1,16 @@
 """Mivern Forge: callable pipelines backed by verified artifacts and explicit execution."""
 
+from typing import TYPE_CHECKING
+
 from mivern_forge.compute.records import Compute
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.runner import ReplayRefused, UnsettledStep
 from mivern_forge.workspace import Workspace
+
+if TYPE_CHECKING:
+    from mivern_forge.compute.checkpoints import complete_checkpoint
 
 __all__ = [
     "ArtifactLimits",
@@ -22,4 +27,13 @@ __all__ = [
     "Step",
     "UnsettledStep",
     "Workspace",
+    "complete_checkpoint",
 ]
+
+
+def __getattr__(name: str) -> object:
+    if name == "complete_checkpoint":
+        from mivern_forge.compute.checkpoints import complete_checkpoint
+
+        return complete_checkpoint
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

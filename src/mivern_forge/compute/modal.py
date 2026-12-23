@@ -135,22 +135,7 @@ class ModalVolume:
         }
 
     def list(self, path: str) -> dict[str, int]:
-        from modal.exception import NotFoundError
-        from modal.types import FileEntryType
-
-        path = relative_path(path)
-        volume = self._open()
-        with _provider_call(OSError):
-            try:
-                entries = volume.listdir(path, recursive=True)
-            except (FileNotFoundError, NotFoundError):
-                return {}
-        return {
-            name: entry.size
-            for entry in entries
-            if entry.type == FileEntryType.FILE
-            and (name := relative_path(entry.path.removeprefix("/"))).startswith(f"{path}/")
-        }
+        return _list(self._open(), path)
 
     def read(self, path: str) -> bytes | None:
         return _read(self._open(), path)
@@ -175,6 +160,24 @@ class ModalVolume:
                     for chunk in volume.read_file(name):
                         output.write(chunk)
                 temporary.replace(destination)
+
+
+def _list(volume: modal.Volume, path: str) -> dict[str, int]:
+    from modal.exception import NotFoundError
+    from modal.types import FileEntryType
+
+    path = relative_path(path)
+    with _provider_call(OSError):
+        try:
+            entries = volume.listdir(path, recursive=True)
+        except (FileNotFoundError, NotFoundError):
+            return {}
+    return {
+        name: entry.size
+        for entry in entries
+        if entry.type == FileEntryType.FILE
+        and (name := relative_path(entry.path.removeprefix("/"))).startswith(f"{path}/")
+    }
 
 
 def _read(volume: modal.Volume, path: str) -> bytes | None:
@@ -226,6 +229,9 @@ class _ModalWorkerFiles:
 
     def read(self, path: str) -> bytes | None:
         return _read(self._volume, path)
+
+    def list(self, path: str) -> dict[str, int]:
+        return _list(self._volume, path)
 
 
 class _ModalStartMarkers:

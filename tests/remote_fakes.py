@@ -66,6 +66,8 @@ class Control(ComputeRecord):
     truncate: str | None = None
     # Save all or the first half of the files of each upload of a worker, and lose the answer.
     lose_upload_answer: Literal["all", "half"] | None = None
+    # Keep an upload of a worker waiting while one of its paths has this text.
+    hold_upload: str | None = None
     # A file in the mount of a worker that gives an error to its reader, by the end of its path.
     unreadable: str | None = None
     # Refuse to upload each file whose path ends like this.
@@ -377,6 +379,10 @@ class _WorkerFiles:
 
     def upload(self, files: Mapping[str, Content]) -> None:
         control = _answer(self._root, "worker-upload")
+        while control.hold_upload is not None and any(control.hold_upload in p for p in files):
+            (self._root / "held").touch()
+            time.sleep(_POLL)
+            control = _control(self._root)
         if control.lose_upload_answer == "half":
             files = dict(list(files.items())[: (len(files) + 1) // 2])
         _upload(self._root, control, files, False)
@@ -390,6 +396,15 @@ class _WorkerFiles:
             return (self._root / "volume" / path).read_bytes()
         except FileNotFoundError:
             return None
+
+    def list(self, path: str) -> dict[str, int]:
+        _answer(self._root, "worker-list")
+        volume = self._root / "volume"
+        return {
+            file.relative_to(volume).as_posix(): file.stat().st_size
+            for file in (volume / path).rglob("*")
+            if file.is_file() and not file.name.startswith(".")
+        }
 
 
 class _Markers:

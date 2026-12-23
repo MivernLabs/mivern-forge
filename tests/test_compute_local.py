@@ -21,6 +21,8 @@ from mivern_forge.compute.inventory import check_request
 from mivern_forge.compute.local import LiveProcessesError, LocalLaunch, local_job
 from mivern_forge.compute.records import (
     AttemptIdentity,
+    CheckpointLocation,
+    CheckpointSource,
     ComputeRequest,
     Device,
     Outcome,
@@ -70,6 +72,10 @@ def _launch(root: Path, command: tuple[str, ...], *, duration: float | None = No
         outputs={},
         command=command,
         cwd=root,
+        checkpoint_dir=root / "checkpoints",
+        checkpoints=CheckpointSource(
+            location=CheckpointLocation(kind="local", identity_json={"path": "artifacts"})
+        ),
         device=Device(device_type="cpu", count=0, world_size=1),
     )
 
@@ -278,6 +284,7 @@ def test_gpu_job_gets_its_reserved_devices(tmp_path: Path, monkeypatch: pytest.M
         assert job.wait(_TIMEOUT) == 0
     assert json.loads((tmp_path / launch.attempt.directory / "log.txt").read_text()) == {
         "CUDA_VISIBLE_DEVICES": "GPU-b",
+        "FORGE_CHECKPOINT_DIR": str(launch.checkpoint_dir),
         "FORGE_EXECUTION_KEY": "test-attempt",
         "FORGE_MAIN_ADDR": "127.0.0.1",
         "FORGE_MAIN_PORT": "4321",

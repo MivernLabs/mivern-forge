@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, Field, FiniteFloat, JsonValue
 
 from mivern_forge.compute.records import (
     AttemptIdentity,
+    CheckpointSource,
     ComputeRecord,
     ComputeRequest,
     PositiveSeconds,
@@ -107,6 +108,7 @@ class RemoteTask(ComputeRecord):
     import_path: tuple[str, ...]
     # The file to which each module name must lead.
     modules: dict[str, str]
+    checkpoints: CheckpointSource
     forge_version: str
 
 
@@ -221,6 +223,12 @@ class WorkerFiles(Protocol):
 
     def read(self, path: str) -> bytes | None:
         """Read a file from the location itself, not from ``mount``."""
+
+    def list(self, path: str) -> dict[str, int]:
+        """Return the size of each file below a folder of the location itself, by its path.
+
+        Unlike ``reload`` this works while a step has files of ``mount`` open.
+        """
 
 
 class StartMarkers(Protocol):

@@ -16,6 +16,15 @@ from tempfile import TemporaryDirectory
 
 import mivern_forge
 from mivern_forge.compute.acceptance import accept_receipt
+from mivern_forge.compute.checkpoints import (
+    RESUME_DIR_ENV,
+    CheckpointSaver,
+    CheckpointUnusable,
+    SearchStopped,
+    find_checkpoint,
+    log_note,
+    resume_folder,
+)
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.local import (
     LiveProcessesError,
@@ -31,6 +40,7 @@ from mivern_forge.compute.local import (
 )
 from mivern_forge.compute.records import (
     AttemptRecord,
+    CheckpointRef,
     Device,
     Receipt,
     StartMarker,
@@ -49,6 +59,11 @@ from mivern_forge.pipeline.artifacts import file_digest
 Clock = Callable[[], datetime]
 # The seconds before each try to save files and to confirm that they are there.
 _SAVE_WAITS = (0, 1, 5)
+# The part of the finish margin that the newest checkpoint can use. The outcome needs the rest.
+_LAST_SAVE_SHARE = 0.5
+# How long the wrapper saves the newest checkpoint after the provider told it to stop. Modal gives
+# 30 seconds in all.
+_INTERRUPTED_SAVE_TIMEOUT = 10
 
 
 class AttemptFailed(RuntimeError):
@@ -124,9 +139,16 @@ class _Start:
             ),
             cwd=self.workdir,
             device=self.device,
+            checkpoint_dir=scratch / "checkpoints",
+            checkpoints=task.checkpoints,
             main_port=free_port(),
             report=scratch / "report.json",
         )
+        self.note = log_note(self.store / self.attempt.directory)
+        self.saver = CheckpointSaver(
+            self.launch.checkpoint_dir, files, self.attempt, clock=clock, note=self.note
+        )
+        self.resumed_from: CheckpointRef | None = None
 
     def run(self) -> None:
         receipt = None
@@ -136,6 +158,7 @@ class _Start:
                 return
             ending = self._claim() or self._run_step()
             if ending.outcome is None:
+                self.saver.pause()
                 ending, receipt = self._save_outputs(ending)
         except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
             ending = StepEnding(
@@ -146,8 +169,11 @@ class _Start:
             message = "The provider stopped the worker"
             with suppress(Exception):
                 self._save_outcome(StepEnding("infrastructure-failure", message))
+            end = time.monotonic() + _INTERRUPTED_SAVE_TIMEOUT
+            self.saver.finish(lambda: end - time.monotonic())
             raise
         if receipt is None:
+            self.saver.finish(self._last_save_time)
             problem = AttemptFailed(f"{ending.outcome}. {ending.message}")
             try:
                 self._save_outcome(ending)
@@ -205,6 +231,9 @@ class _Start:
     def _seconds_left(self) -> float:
         return (self.stop_time - self.clock()).total_seconds()
 
+    def _last_save_time(self) -> float:
+        return self._seconds_left() + self.task.limits.finish_margin * _LAST_SAVE_SHARE
+
     def _run_step(self) -> StepEnding:
         if self._seconds_left() <= 0:
             return StepEnding("timed-out", "The step had no time left at this start")
@@ -219,9 +248,19 @@ class _Start:
 
         directory = self.store / self.attempt.directory
         directory.mkdir(parents=True)
+        try:
+            self.resumed_from = self._find_checkpoint()
+        except SearchStopped:
+            message = "The check of the checkpoints reached the time limit. Raise max_duration"
+            return StepEnding("timed-out", message)
+        except CheckpointUnusable as error:
+            return StepEnding("code-failure", str(error))
         self.workdir.mkdir()
+        self.launch.checkpoint_dir.mkdir()
         self._write_task()
         environment = step_environment(self.launch, self.environment, gpus)
+        if self.resumed_from is not None:
+            environment[RESUME_DIR_ENV] = str(resume_folder(self.files.mount, self.resumed_from))
         search = (str(_forge_folder()), environment.get("PYTHONPATH"))
         environment["PYTHONPATH"] = os.pathsep.join(filter(None, search))
         ending = None
@@ -234,10 +273,25 @@ class _Start:
                 raise
         return ending
 
+    def _find_checkpoint(self) -> CheckpointRef | None:
+        def check() -> None:
+            if self._seconds_left() <= 0:
+                raise SearchStopped
+
+        return find_checkpoint(
+            self.files.mount,
+            self.attempt,
+            self.task.checkpoints,
+            self.task.request.resume_checkpoint,
+            check=check,
+            note=self.note,
+        )
+
     def _follow(self, group: ProcessGroup) -> StepEnding:
         left = self._seconds_left()
         if left > 0:
             group.start()
+            self.saver.start()
             ready = select.select((group.report,), (), (), left)[0]
             # The clock can get ahead of the wait, for example while the machine is suspended.
             if ready and self._seconds_left() > 0:
@@ -301,7 +355,9 @@ class _Start:
     def _save_outputs(self, ending: StepEnding) -> tuple[StepEnding, Receipt | None]:
         """Upload the files that a finished step left, and describe them in a receipt."""
         try:
-            receipt = collect_receipt(self.store, self.launch, self._fields())
+            receipt = collect_receipt(
+                self.store, self.launch, self._fields(), resumed_from=self.resumed_from
+            )
         except (OSError, ValueError, RuntimeError):
             return invalid_outputs(ending), None
         outputs: dict[str, Path] = {}

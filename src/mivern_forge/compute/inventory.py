@@ -154,8 +154,6 @@ def check_request(
     for field in ("max_queue_time", "placement", "preemptible"):
         if getattr(request, field) is not None:
             reasons.append((field, "This setting does not apply to local compute"))
-    if request.resume_checkpoint is not None:
-        reasons.append(("resume_checkpoint", "Local compute cannot resume a checkpoint yet"))
     for field, floor, capacity, unit in (
         ("cpu", request.cpu, inventory.cpu, "cores"),
         ("memory", request.memory, inventory.memory_mib, "MiB"),

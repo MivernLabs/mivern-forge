@@ -12,12 +12,14 @@ from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from threading import Event, Lock
 from typing import Any, Literal
 
 from pydantic import JsonValue
 
+from mivern_forge.compute.checkpoints import MANIFEST as CHECKPOINT_RECORD
 from mivern_forge.compute.copies import (
     answered,
     check_manifest,
@@ -30,7 +32,13 @@ from mivern_forge.compute.inventory import GPU
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.records import AttemptIdentity, Receipt
+from mivern_forge.compute.records import (
+    AttemptIdentity,
+    CheckpointLocation,
+    CheckpointRef,
+    CheckpointSource,
+    Receipt,
+)
 from mivern_forge.compute.recovery import Recovery
 from mivern_forge.compute.remote import AttemptLimits, ProviderRefused
 from mivern_forge.compute.remote_follow import (
@@ -92,6 +100,7 @@ from mivern_forge.pipeline.verification import (
 # How often one run starts a replay-safe step again by itself after an infrastructure failure.
 MAX_INFRASTRUCTURE_RETRIES = 2
 CANCEL_REQUESTED = "Pipeline cancellation requested"
+_CHECKPOINT_PATH = re.compile(r"attempts/[\w.-]+/gen-[\w.-]+/checkpoints/[\w-][\w.-]*", re.ASCII)
 
 
 class PipelineCancelled(ValueError):
@@ -145,11 +154,29 @@ class LocalRunInterruption:
 class StepRetry:
     """The user's approval of one more attempt of a step in a run that exists.
 
-    ``confirmed`` also covers an earlier attempt that finished without usable files.
+    ``confirmed`` also covers an earlier attempt that finished without usable files. ``checkpoint``
+    is the folder of the checkpoint to resume from, in the file location of the new attempt.
     """
 
     step: str
     confirmed: bool = False
+    checkpoint: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.checkpoint is not None and not _CHECKPOINT_PATH.fullmatch(self.checkpoint):
+            raise ValueError(
+                f"{self.checkpoint} is not the folder of a checkpoint. Write it like "
+                "attempts/<attempt>/gen-<start>/checkpoints/<checkpoint>, as the log of the step "
+                "shows it"
+            )
+
+
+@dataclass(frozen=True)
+class _ChosenCheckpoint:
+    """The checkpoint of a retry. ``before`` has the attempts whose checkpoints it replaces."""
+
+    path: str
+    before: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -375,6 +402,11 @@ class LocalRunner:
         if retry.step not in tasks:
             raise ValueError(f"Run {run_id} has no step {retry.step}")
         self.state.check_plan(run_id, plan.key)
+        step = next(step for step in plan.steps if step.name == retry.step)
+        if retry.checkpoint is not None and step.compute is None:
+            raise ValueError(
+                f"Step {retry.step} has no compute request, so it cannot resume from a checkpoint"
+            )
         unchecked = self._check_held_results(run_id, remote=True)
         self._check_remote_content(run_id, retry.step)
         task = self.state.task(run_id, retry.step)
@@ -383,6 +415,19 @@ class LocalRunner:
                 f"Step {retry.step} already has a result in run {run_id}, so there is nothing to "
                 "retry"
             )
+        if retry.checkpoint is not None:
+            self._check_chosen(retry.checkpoint)
+
+    def _check_chosen(self, checkpoint: str) -> None:
+        """Refuse a checkpoint that is not there before a job starts. The wrapper checks its files."""
+        path, target = f"{checkpoint}/{CHECKPOINT_RECORD}", self._target
+        if target is None:
+            found, place = (self.store.root / path).is_file(), str(self.store.root)
+        else:
+            found = answered(lambda: target.files.read(path), _no_check) is not None
+            place = str(target.location)
+        if not found:
+            raise ValueError(f"There is no complete checkpoint in {checkpoint} of {place}")
 
     def _check_remote_content(self, run_id: str, step: str) -> None:
         """Download the result of a step at a provider, and mark it if its digests are wrong."""
@@ -1159,6 +1204,7 @@ class LocalRunner:
         check_cancelled: Callable[[], None] | None,
         log: Callable[[str], None] | None,
         approved: bool = False,
+        checkpoint: str | None = None,
         failure: _InfrastructureFailure | None = None,
     ) -> dict[str, ArtifactRef]:
         """Take a saved result, whose files this call has just verified, or run the step.
@@ -1166,7 +1212,8 @@ class LocalRunner:
         A verified result leaves ``unchecked``. With ``verify_new``, Forge also reads the outputs of
         a new attempt again after it accepted them. A replay-safe step runs again after an
         infrastructure failure, up to the limit of the run. ``failure`` is one that this process
-        found in an attempt of an earlier process.
+        found in an attempt of an earlier process. ``checkpoint`` is the one that the user chose.
+        A new attempt that this call starts by itself goes on from it too, or from a later one.
         """
 
         def check() -> None:
@@ -1183,7 +1230,14 @@ class LocalRunner:
             return saved
         execute = self._execute
         if step.compute is not None:
-            execute = self._execute_compute if self._target is None else self._execute_remote
+            chosen = None
+            if checkpoint is not None:
+                before = self.state.compute_attempts(run_id, step.name, step.task_key(inputs))
+                chosen = _ChosenCheckpoint(checkpoint, frozenset(key for key, _ in before))
+            execute = partial(
+                self._execute_compute if self._target is None else self._execute_remote,
+                chosen=chosen,
+            )
         cause: AttemptCause | None = "approved" if approved else None
         while True:
             if failure is not None:
@@ -1220,6 +1274,33 @@ class LocalRunner:
         self.state.event(run_id, step.name, "retrying", message)
         if log is not None:
             log(message)
+
+    def _checkpoints(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        task_key: str,
+        location: Location,
+        chosen: _ChosenCheckpoint | None,
+        log: Callable[[str], None] | None,
+    ) -> tuple[CheckpointSource, CheckpointRef | None]:
+        """Say where a new attempt looks for checkpoints, and which one the user chose."""
+        place = CheckpointLocation(kind=location.kind, identity_json=location.fields)
+        attempts = self.state.compute_attempts(run_id, step.name, task_key)
+        if chosen is not None:
+            attempts = [item for item in attempts if item[0] not in chosen.before]
+        here = tuple(key for key, found in attempts if found == location)
+        if attempts and not here:
+            others = ", ".join(dict.fromkeys(str(found) for _, found in attempts))
+            message = (
+                f"Step {step.name} starts without a checkpoint. Its earlier attempts used {others}, "
+                f"and Forge does not copy checkpoints to {location}"
+            )
+            self.state.event(run_id, step.name, "warning", message)
+            if log is not None:
+                log(message)
+        reference = None if chosen is None else CheckpointRef(location=place, path=chosen.path)
+        return CheckpointSource(location=place, earlier_attempts=here), reference
 
     def _start_attempt(
         self,
@@ -1263,6 +1344,7 @@ class LocalRunner:
         *,
         cause: AttemptCause | None,
         replaced: Mapping[int, str],
+        chosen: _ChosenCheckpoint | None,
         check_cancelled: Callable[[], None] | None = None,
         log: Callable[[str], None] | None = None,
     ) -> dict[str, ArtifactRef]:
@@ -1276,15 +1358,21 @@ class LocalRunner:
         # the result key, so a plan without a profile never meets it.
         inputs = {name: source.ref for name, source in sources.items()}
         attempt = uuid.uuid4().hex
+        task_key = step.task_key(inputs)
+        checkpoints, resume_checkpoint = self._checkpoints(
+            run_id, step, task_key, Location("local", self._store_identity), chosen, log
+        )
         launch = StepLaunch(
             step=step,
             compute=step.compute,
-            attempt=new_attempt(run_id, step.name, step.task_key(inputs), attempt),
+            attempt=new_attempt(run_id, step.name, task_key, attempt),
             inputs=inputs,
             input_stores={
                 name: self.open_store(source.location.identity).root
                 for name, source in sources.items()
             },
+            checkpoints=checkpoints,
+            resume_checkpoint=resume_checkpoint,
         )
 
         def on_wait(message: str) -> None:
@@ -1327,6 +1415,7 @@ class LocalRunner:
         *,
         cause: AttemptCause | None,
         replaced: Mapping[int, str],
+        chosen: _ChosenCheckpoint | None,
         check_cancelled: Callable[[], None] | None = None,
         log: Callable[[str], None] | None = None,
     ) -> dict[str, ArtifactRef]:
@@ -1343,12 +1432,18 @@ class LocalRunner:
             for name, source in sources.items()
         }
         attempt_id = uuid.uuid4().hex
+        task_key = step.task_key(inputs)
+        checkpoints, resume_checkpoint = self._checkpoints(
+            run_id, step, task_key, target.location, chosen, log
+        )
         launch = StepLaunch(
             step=step,
             compute=step.compute,
-            attempt=new_attempt(run_id, step.name, step.task_key(inputs), attempt_id),
+            attempt=new_attempt(run_id, step.name, task_key, attempt_id),
             inputs=inputs,
             input_stores={},
+            checkpoints=checkpoints,
+            resume_checkpoint=resume_checkpoint,
         )
         limits = AttemptLimits.at_submit(
             datetime.now(UTC), launch.request, finish_margin=FINISH_MARGIN_SECONDS
@@ -1732,6 +1827,11 @@ class LocalRunner:
                         check_cancelled=check_requests if self._target else check_cancelled,
                         log=log,
                         approved=retry is not None and step.name == retry.step,
+                        checkpoint=(
+                            retry.checkpoint
+                            if retry is not None and step.name == retry.step
+                            else None
+                        ),
                         failure=failures.get(step.name),
                     )
                     if on_step_completed is not None:

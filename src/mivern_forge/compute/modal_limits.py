@@ -65,8 +65,6 @@ def check_modal_request(request: ComputeRequest, profile: ModalProfile) -> Reque
     reasons: list[tuple[str, str]] = []
     if request.nodes != 1:
         reasons.append(("nodes", "Modal compute supports one node"))
-    if request.resume_checkpoint is not None:
-        reasons.append(("resume_checkpoint", "Modal compute cannot resume a checkpoint yet"))
 
     device_type = request.device_type
     if request.gpus_per_node:

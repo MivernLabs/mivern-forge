@@ -98,7 +98,14 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 
 ## Checkpoints
 
-- Default local `Pipeline.run()` does not expose a checkpoint publisher or automatic checkpoint recovery.
+- Forge saves and restores checkpoints only for steps with a compute request, on this machine or with a profile. Other local steps get no `FORGE_CHECKPOINT_DIR`.
+- Your trainer loads its own checkpoint from `FORGE_RESUME_DIR`. Forge checks the bytes of the files and knows nothing about their content.
+- Forge deletes no checkpoint. Checkpoints use disk or Volume storage until you remove them.
+- A local checkpoint takes its size twice while your trainer keeps its own copy.
+- If your trainer completes several checkpoints during one upload, Forge saves only the newest of them.
+- After a failure at a provider, Forge stops saving the newest checkpoint 15 seconds after the time limit of the step. After a preemption, it stops after 10 seconds. If that is too short for your files, the next start uses an older checkpoint.
+- Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
+- The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
 - `SentenceTransformersAdapter.train` and `SentenceTransformersAdapter.fine_tune` disable checkpoint saving and pass `resume_from_checkpoint=False`.
 - Built-in Modal profiles can declare `profile.checkpoints` to provide a hosted checkpoint publisher to custom task code only.
 

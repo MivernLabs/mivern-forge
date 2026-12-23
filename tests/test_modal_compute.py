@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 from socket import gaierror
 from ssl import SSLError
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 from remote_fakes import FakeProvider
@@ -1079,3 +1080,149 @@ def test_cancel_stops_the_app_of_a_stopped_forge(
     assert transport.app_state == transport.api.APP_STATE_STOPPED
     assert transport.events.count("FunctionMap") == 1
     assert "FunctionCallCancel" in transport.events
+
+
+_TRAIN_WITH_CHECKPOINT = """
+import os
+import time
+from pathlib import Path
+
+from mivern_forge import complete_checkpoint
+
+
+def train(volume: str) -> list[str]:
+    folder = os.environ.get("FORGE_RESUME_DIR")
+    if folder is not None:
+        return [str(Path(folder)), Path(folder, "rank-0").read_text()]
+    save = Path(os.environ["FORGE_CHECKPOINT_DIR"], "step-1")
+    save.mkdir()
+    for rank in (0, 1):
+        (save / f"rank-{rank}").write_text(f"weights {rank}")
+    complete_checkpoint(save)
+    while not list(Path(volume).glob("attempts/*/gen-*/checkpoints/step-1/checkpoint.json")):
+        time.sleep(0.02)
+    raise ValueError("The loss is not a number")
+"""
+
+
+def test_g12_checkpoint_needs_completion_manifest(
+    transport: Transport, project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker sends the files before the record, and a second start reads them in the mount."""
+    import modal
+    from modal.exception import ExecutionError
+    from modal_proto import api_pb2 as a
+
+    from mivern_forge.compute import remote_worker
+    from mivern_forge.compute.modal import _ModalStartMarkers, _ModalWorkerFiles
+
+    volume = tmp_path / "forge-volume"
+    volume.mkdir()
+    requests: list[list[str]] = []
+    lost: list[str] = []
+
+    async def send_blocks(
+        specs: Sequence[Any], missing: Sequence[Any], responses: dict[bytes, bytes], *_: object
+    ) -> None:
+        # The storage of the blocks answers with a token. Here the token is the content itself.
+        for item in missing:
+            block = specs[item.file_index].blocks[item.block_index]
+            with specs[item.file_index].source() as source:
+                source.seek(block.start)
+                responses[block.contents_sha256] = source.read(block.end - block.start)
+
+    def put(request: api.VolumePutFiles2Request) -> api.VolumePutFiles2Response:
+        assert request.volume_id == VOLUME and request.disallow_overwrite_existing_files
+        missing = [
+            a.VolumePutFiles2Response.MissingBlock(file_index=i, block_index=j, put_url="block")
+            for i, file in enumerate(request.files)
+            for j, block in enumerate(file.blocks)
+            if not block.put_response
+        ]
+        if missing:
+            return a.VolumePutFiles2Response(missing_blocks=missing)
+        # The SDK hashes the files at the same time, so their order in a request can differ.
+        requests.append(sorted(file.path for file in request.files))
+        for file in request.files:
+            target = volume / file.path
+            assert not target.exists()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            hidden = target.with_name(f".{target.name}")
+            hidden.write_bytes(b"".join(block.put_response for block in file.blocks))
+            hidden.rename(target)
+        if not lost:
+            lost.append(request.files[0].path)
+            raise ExecutionError("status 502")
+        return a.VolumePutFiles2Response()
+
+    async def list_files(
+        request: api.VolumeListFiles2Request,
+    ) -> AsyncIterator[api.VolumeListFiles2Response]:
+        paths = [path for path in (volume / request.path).rglob("*") if path.is_file()]
+        yield a.VolumeListFiles2Response(
+            entries=[
+                a.FileEntry(
+                    path=f"/{path.relative_to(volume)}",
+                    type=a.FileEntry.FILE,
+                    size=path.stat().st_size,
+                )
+                for path in paths
+            ]
+        )
+
+    metadata = a.VolumeMetadata(version=a.VOLUME_FS_VERSION_V2)
+    transport.bind(
+        "VolumeGetById",
+        lambda request: a.VolumeGetByIdResponse(volume_id=VOLUME, metadata=metadata),
+    )
+    transport.bind("VolumeReload", lambda request: None)
+    transport.bind("VolumePutFiles2", put)
+    transport.stub.VolumeListFiles2 = SimpleNamespace(unary_stream=list_files)
+    monkeypatch.setattr("modal.volume._put_missing_blocks", send_blocks)
+    monkeypatch.setattr(_ModalWorkerFiles, "mount", volume)
+    # The SDK downloads content over HTTP, so the check of a saved record reads the folder.
+    monkeypatch.setattr(_ModalWorkerFiles, "read", lambda files, path: (volume / path).read_bytes())
+
+    project.write("train_job.py", _TRAIN_WITH_CHECKPOINT)
+    step = project.step("train", "train_job.py", inputs={"volume": str(volume)}, replay_safe=True)
+    launch = project.launch(step)
+    launch = replace(launch, attempt=launch.attempt.model_copy(update={"execution_key": KEY}))
+    job = project.build(launch, margin=30)
+    for name, content in job.files.items():
+        path = tmp_path / "job" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    monkeypatch.setattr(remote_worker, "_forge_folder", lambda: tmp_path / "job/forge")
+
+    def start() -> None:
+        remote_worker.run_attempt(
+            job.task,
+            _ModalWorkerFiles(modal.Volume.from_id(VOLUME)),
+            _ModalStartMarkers("training", create=True),
+            CALL,
+            clock=lambda: datetime.now(UTC),
+            environment={"PATH": os.environ["PATH"]},
+        )
+
+    with pytest.raises(remote_worker.AttemptFailed, match="code-failure"):
+        start()
+    (record,) = volume.glob("attempts/*/gen-*/checkpoints/step-1/checkpoint.json")
+    saved = record.parent.relative_to(volume).as_posix()
+    generation = saved.removesuffix("/checkpoints/step-1")
+    # The answer to the first upload got lost, and a look at the Volume settled it.
+    assert requests == [
+        [f"{saved}/files/rank-0", f"{saved}/files/rank-1"],
+        [f"{saved}/checkpoint.json"],
+        [f"{generation}/log.txt"],
+        [f"{generation}/outcome.json"],
+    ]
+    reloads = transport.events.count("VolumeReload")
+    assert reloads == 1  # Modal refuses a reload while the step has a file of the mount open.
+
+    start()
+    (receipt,) = volume.glob("attempts/*/gen-*/receipt.json")
+    body = json.loads(receipt.read_text())["body"]
+    assert body["resumed_from"]["path"] == saved
+    assert body["resumed_from"]["location"]["kind"] == project.files.kind
+    (output,) = volume.glob("attempts/*/gen-*/outputs/*/payload/*")
+    assert json.loads(output.read_text()) == [str(volume / saved / "files"), "weights 0"]

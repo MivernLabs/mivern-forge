@@ -57,6 +57,17 @@ def _show_location(location: dict[str, JsonValue]) -> str:
     return f"{location['kind']} ({', '.join(details)})"
 
 
+def _resumed_from(receipt: dict[str, JsonValue] | None, store: str | None) -> str | None:
+    """Name the checkpoint that an accepted result resumed from, if there was one."""
+    match (receipt or {}).get("resumed_from"):
+        case {"path": str(path), "location": {"kind": str(kind), "identity_json": dict(identity)}}:
+            if kind == "local":
+                return str(Path(store or "", path))
+            return f"{path} in {_show_location({'kind': kind, **identity})}"
+        case _:
+            return None
+
+
 def _show_run(run: RunRecord) -> None:
     print(f"{run.run_id}  {run.pipeline or '-'}  {run.status}")
     print(f"Plan key  {run.plan_key}")
@@ -76,6 +87,8 @@ def _show_run(run: RunRecord) -> None:
                 if step.result.location:
                     path = f"{ref.path} in {_show_location(step.result.location)}"
                 print(f"    {port}  {path}")
+            if checkpoint := _resumed_from(step.result.receipt, step.result.store):
+                print(f"    resumed from  {checkpoint}")
         for attempt in step.attempts:
             kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
             print(f"    {attempt.attempt_id}  {attempt.status}{kind}")
@@ -325,6 +338,7 @@ def _retry(
             arguments.workspace,
             run_id=arguments.run,
             confirmed=confirmed,
+            checkpoint=arguments.checkpoint,
             profile=None if profile_path is None else load_profile(profile_path),
         )
     except PlanChanged as error:
@@ -417,6 +431,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--yes",
         action="store_true",
         help="Repeat the step without a question if it finished and its files are not usable",
+    )
+    command.add_argument(
+        "--checkpoint",
+        metavar="PATH",
+        help=(
+            "Folder of the checkpoint to resume from, in the file location of the step (default: "
+            "the newest good one)"
+        ),
     )
     command.add_argument(
         "--profile", metavar="FILE", help="YAML profile (default: the file of the first start)"

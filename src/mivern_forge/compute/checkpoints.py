@@ -1,0 +1,381 @@
+"""Save the checkpoints of a running step, and find the one that a new start resumes from."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from datetime import datetime
+from pathlib import Path
+from threading import Event, Thread
+from typing import Protocol
+
+from pydantic import TypeAdapter, ValidationError
+
+from mivern_forge.compute.acceptance import local_file_size
+from mivern_forge.compute.records import (
+    AttemptIdentity,
+    CheckpointFile,
+    CheckpointManifest,
+    CheckpointRef,
+    CheckpointSource,
+    PathPart,
+    SavedCheckpoint,
+    encode_record,
+    read_record,
+    write_atomic,
+)
+from mivern_forge.compute.remote import Content, ProviderUnavailable
+from mivern_forge.pipeline.artifacts import file_digest
+
+CHECKPOINT_DIR_ENV = "FORGE_CHECKPOINT_DIR"
+RESUME_DIR_ENV = "FORGE_RESUME_DIR"
+MANIFEST = "checkpoint.json"
+# How often the wrapper looks for a new checkpoint.
+_POLL_SECONDS = 0.5
+# The seconds before each try to save the files of a checkpoint.
+_SAVE_WAITS = (0, 1, 5)
+# How long the wrapper waits after those tries before it starts again.
+_RETRY_SECONDS = 30.0
+_CHECKPOINT_ID: TypeAdapter[str] = TypeAdapter(PathPart)
+
+Note = Callable[[str], None]
+
+
+class CheckpointUnusable(ValueError):
+    """The checkpoint that the user chose is missing or damaged."""
+
+
+class SearchStopped(Exception):
+    """The start has to end before Forge has checked the checkpoints."""
+
+
+class _SaverStopped(Exception):
+    """The wrapper does not wait for this save any longer."""
+
+
+def complete_checkpoint(folder: str | Path) -> None:
+    """Mark a checkpoint as complete, so that Forge saves it.
+
+    Call this in one process, after every process has written its files to ``folder``, which is a
+    new folder directly in ``FORGE_CHECKPOINT_DIR``. It hashes the files and writes
+    ``checkpoint.json`` last. Raise ValueError if the folder has no file, or has a link or another
+    special file, and FileExistsError if the checkpoint is complete already.
+    """
+    root = Path(folder).resolve(strict=True)
+    if (root / MANIFEST).exists():
+        raise FileExistsError(f"The checkpoint {folder} is complete already")
+    files = []
+    for path in sorted(root.rglob("*")):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError(f"{path} is not a regular file, so Forge cannot save it")
+        sha256, size = file_digest(path)
+        name = path.relative_to(root).as_posix()
+        files.append(CheckpointFile(path=name, size_bytes=size, sha256=sha256))
+    if not files:
+        raise ValueError(f"The checkpoint {folder} has no files")
+    manifest = CheckpointManifest(files=tuple(files))
+    write_atomic(root / MANIFEST, manifest.model_dump_json().encode(), claim=True)
+
+
+class SaveTarget(Protocol):
+    """The part of a file location that a save needs."""
+
+    def upload(self, files: Mapping[str, Content]) -> None: ...
+
+    def list(self, path: str) -> dict[str, int]: ...
+
+
+class StoreFiles:
+    """The artifact store of this machine as the target of a save."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+
+    def upload(self, files: Mapping[str, Content]) -> None:
+        """Copy files. A failure removes them again, because the step can need the disk space."""
+        copied: list[Path] = []
+        try:
+            for path, source in files.items():
+                target = self._root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(source, bytes):
+                    write_atomic(target, source, claim=True)
+                    continue
+                if target.exists():
+                    raise FileExistsError(path)
+                copied.append(target)
+                shutil.copyfile(source, target)
+                target.chmod(0o444)
+        except Exception:
+            for target in copied:
+                target.unlink(missing_ok=True)
+            raise
+
+    def list(self, path: str) -> dict[str, int]:
+        files = (file for file in (self._root / path).rglob("*") if file.is_file())
+        return {file.relative_to(self._root).as_posix(): file.stat().st_size for file in files}
+
+
+class CheckpointSaver:
+    """Save each complete checkpoint of a step from a thread, while the wrapper follows the step.
+
+    ``folder`` is where the step leaves its checkpoints. ``note`` tells the user what happened to
+    one. No problem with a checkpoint leaves this class.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        target: SaveTarget,
+        attempt: AttemptIdentity,
+        *,
+        clock: Callable[[], datetime],
+        note: Note,
+    ) -> None:
+        self._folder = folder
+        self._target = target
+        self._attempt = attempt
+        self._clock = clock
+        self._note = note
+        self._thread: Thread | None = None
+        self._wake, self._stopped = Event(), Event()
+        self._paused = self._finishing = False
+        # The time and the ID of the last checkpoint that needs no more work.
+        self._last = (0, "")
+        # When the trainer completed each checkpoint, to notice an ID that it uses again.
+        self._completed: dict[str, int] = {}
+        self._records: dict[str, bytes] = {}
+
+    def start(self) -> None:
+        # A daemon, so that an upload that hangs cannot keep the wrapper alive.
+        self._thread = Thread(target=self._run, name="forge-checkpoints", daemon=True)
+        self._thread.start()
+
+    def pause(self) -> None:
+        """Start no other save, because the step has finished."""
+        self._paused = True
+
+    def finish(self, time_left: Callable[[], float]) -> None:
+        """Save the newest complete checkpoint, and wait for that while there is time left."""
+        if self._thread is None:
+            return
+        self._paused, self._finishing = False, True
+        self._wake.set()
+        while self._thread.is_alive():
+            left = time_left()
+            if left <= 0:
+                self._stopped.set()
+                self._note("There was no time left to save the newest checkpoint")
+                return
+            self._thread.join(min(left, 0.1))
+
+    def _run(self) -> None:
+        while not self._stopped.is_set():
+            finishing = self._finishing  # Read this first, so that the last look sees everything.
+            found = None if self._paused else self._newest()
+            settled = found is None or self._save(*found)
+            if found is not None and settled:
+                continue
+            if finishing:
+                return
+            self._wake.wait(_POLL_SECONDS if settled else _RETRY_SECONDS)
+
+    def _newest(self) -> tuple[int, str] | None:
+        """Return the newest checkpoint that the trainer completed after the last settled one."""
+        found = [self._last]
+        with suppress(OSError):
+            for folder in os.scandir(self._folder):
+                # A trainer can keep a link such as "latest" and hidden folders for its own use.
+                if folder.name.startswith(".") or not folder.is_dir(follow_symlinks=False):
+                    continue
+                with suppress(OSError):
+                    info = os.lstat(Path(folder.path, MANIFEST))
+                    found.append((info.st_mtime_ns, folder.name))
+        newest = max(found)
+        return None if newest == self._last else newest
+
+    def _save(self, completed: int, checkpoint_id: str) -> bool:
+        """Save one checkpoint. Return False if a later try can still work."""
+        try:
+            path = self._save_files(completed, checkpoint_id)
+        except _SaverStopped:
+            return False
+        except (OSError, ValueError) as error:
+            # The trainer can have deleted or changed the files, and a newer save can still work.
+            self._note(f"Forge did not save checkpoint {checkpoint_id}. {error}")
+        except Exception as error:  # noqa: BLE001 - a checkpoint must not stop the step
+            self._note(f"Forge could not save checkpoint {checkpoint_id} yet. {error}")
+            return False
+        else:
+            self._note(f"Saved checkpoint {path}")
+        self._last = (completed, checkpoint_id)
+        return True
+
+    def _save_files(self, completed: int, checkpoint_id: str) -> str:
+        try:
+            _CHECKPOINT_ID.validate_python(checkpoint_id)
+        except ValidationError:
+            raise ValueError(
+                "Name its folder with letters, digits, dots, dashes and underscores"
+            ) from None
+        if self._completed.setdefault(checkpoint_id, completed) != completed:
+            raise ValueError("An earlier save has the same name. Use a new folder for each save")
+        folder = self._folder / checkpoint_id
+        manifest = _read_manifest(folder)
+        # The generation and the checkpoint ID make this path new.
+        path = f"{self._attempt.directory}/checkpoints/{checkpoint_id}"
+        self._upload(path, {f"files/{file.path}": folder / file.path for file in manifest.files})
+        for file in manifest.files:
+            if file_digest(folder / file.path, self._check) != (file.sha256, file.size_bytes):
+                raise ValueError(f"{file.path} is not the file that its {MANIFEST} describes")
+        saved = SavedCheckpoint(
+            **self._attempt.model_dump(),
+            checkpoint_id=checkpoint_id,
+            saved_at=self._clock(),
+            files=manifest.files,
+        )
+        # A later try has to send the same bytes, because an upload without an answer can be there.
+        record = self._records.setdefault(checkpoint_id, encode_record(saved))
+        self._upload(path, {MANIFEST: record})
+        return path
+
+    def _upload(self, base: str, files: Mapping[str, Content]) -> None:
+        """Upload files below ``base``. An upload without an answer can have saved some of them."""
+        sizes = {
+            f"{base}/{name}": len(content) if isinstance(content, bytes) else content.stat().st_size
+            for name, content in files.items()
+        }
+        missing = {f"{base}/{name}": content for name, content in files.items()}
+        for wait in _SAVE_WAITS:
+            if self._stopped.wait(wait):
+                raise _SaverStopped
+            try:
+                self._target.upload(missing)
+                return
+            except (ProviderUnavailable, FileExistsError):
+                with suppress(ProviderUnavailable):
+                    # Only this thread writes below ``base``, and a resume checks every digest.
+                    found = self._target.list(base)
+                    missing = {p: c for p, c in missing.items() if found.get(p) != sizes[p]}
+            if not missing:
+                return
+        raise ProviderUnavailable("The storage did not confirm the upload")
+
+    def _check(self) -> None:
+        if self._stopped.is_set():
+            raise _SaverStopped
+
+
+def _read_manifest(folder: Path) -> CheckpointManifest:
+    """Read the manifest of a trainer, and check that its files are there."""
+    size = local_file_size(folder)
+    if size(MANIFEST) is None:
+        raise ValueError(f"Its {MANIFEST} is not a regular file")
+    try:
+        manifest = CheckpointManifest.model_validate_json((folder / MANIFEST).read_bytes())
+    except ValidationError as error:
+        problem = error.errors()[0]
+        place = ".".join(map(str, problem["loc"]))
+        raise ValueError(f"Its {MANIFEST} is not valid. {place}: {problem['msg']}") from error
+    for file in manifest.files:
+        found = size(file.path)
+        if found is None:
+            raise ValueError(f"{file.path} is not a regular file in its folder")
+        if found != file.size_bytes:
+            raise ValueError(f"{file.path} has {found} bytes, not {file.size_bytes}")
+    return manifest
+
+
+def find_checkpoint(
+    mount: Path,
+    attempt: AttemptIdentity,
+    source: CheckpointSource,
+    chosen: CheckpointRef | None,
+    *,
+    check: Callable[[], None],
+    note: Note,
+) -> CheckpointRef | None:
+    """Return the checkpoint that this start resumes from, after a check of every byte.
+
+    It is the newest good one of this attempt or an attempt in ``source``. ``chosen`` counts if
+    there is none, and has to be good then. Raise CheckpointUnusable if it is not. ``check`` can
+    raise SearchStopped to end the work.
+    """
+    for saved in _saved_checkpoints(mount, attempt, source):
+        problem = _problem(mount, saved, check)
+        if problem is None:
+            return CheckpointRef(location=source.location, path=saved.path)
+        note(f"Forge skips checkpoint {saved.path}. {problem}")
+    if chosen is None:
+        return None
+    read = read_record(mount / chosen.path / MANIFEST, SavedCheckpoint)
+    if read.record is None:
+        reason = read.reason or "There is no complete checkpoint in that folder"
+    elif read.record.path != chosen.path:
+        reason = f"Its record names {read.record.path}"
+    elif read.record.result_key != attempt.result_key:
+        reason = "It belongs to a step with other code, inputs or settings"
+    else:
+        problem = _problem(mount, read.record, check)
+        if problem is None:
+            return chosen
+        reason = problem
+    raise CheckpointUnusable(f"The step cannot resume from {chosen.path}. {reason}")
+
+
+def _saved_checkpoints(
+    mount: Path, attempt: AttemptIdentity, source: CheckpointSource
+) -> list[SavedCheckpoint]:
+    """Return the checkpoints that have a whole record, newest first."""
+    found = []
+    for key in {attempt.execution_key, *source.earlier_attempts}:
+        for path in (mount / "attempts" / key).glob(f"gen-*/checkpoints/*/{MANIFEST}"):
+            record = read_record(path, SavedCheckpoint).record
+            if (
+                record is not None
+                and record.path == path.parent.relative_to(mount).as_posix()
+                and (record.run_id, record.step) == (attempt.run_id, attempt.step)
+                and record.result_key == attempt.result_key
+            ):
+                found.append(record)
+    return sorted(found, key=lambda record: (record.saved_at, record.path), reverse=True)
+
+
+def _problem(mount: Path, saved: SavedCheckpoint, check: Callable[[], None]) -> str | None:
+    """Compare every file of a checkpoint with its record, and say what is wrong."""
+    size = local_file_size(mount)
+    folder = f"{saved.path}/files"
+    try:
+        for file in saved.files:
+            found = size(f"{folder}/{file.path}")
+            if found is None:
+                return f"{file.path} is missing"
+            if found != file.size_bytes:
+                return f"{file.path} has the wrong size"
+        for file in saved.files:
+            if file_digest(mount / folder / file.path, check)[0] != file.sha256:
+                return f"The content of {file.path} is wrong"
+    except OSError as error:
+        return f"Forge cannot read it. {error}"
+    return None
+
+
+def resume_folder(mount: Path, checkpoint: CheckpointRef) -> Path:
+    """Return the folder with the files of a checkpoint."""
+    return mount / checkpoint.path / "files"
+
+
+def log_note(directory: Path) -> Note:
+    """Return a function that adds a line to the log of a start."""
+
+    def note(message: str) -> None:
+        with suppress(OSError), (directory / "log.txt").open("a", encoding="utf-8") as log:
+            log.write(f"forge: {message}\n")
+
+    return note
