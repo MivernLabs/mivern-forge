@@ -37,6 +37,8 @@ from mivern_forge.pipeline.state import CancelReason, Location, OpenAttempt
 LOOKUP_SECONDS = 60.0
 # How long the provider can be silent after the deadline before Forge stops waiting.
 SILENCE_SECONDS = 600.0
+# How long a job can go on after the provider took the request to stop it.
+STOP_SECONDS = 600.0
 # How soon Forge acts on Ctrl-C or a cancel request.
 SLICE_SECONDS = 0.25
 _FIRST_POLL_SECONDS = 0.5
@@ -149,7 +151,7 @@ class JobFollower:
         self._ids = dict(attempt.provider_ids)
         self._found: tuple[str, ...] = ()
         self._cancel_reason = attempt.cancel_reason
-        self._cancel_sent = False
+        self._cancel_sent_at: float | None = None
         self._interval = _FIRST_POLL_SECONDS
         self._next_look = 0.0
         self._heard_at, self._told = time.monotonic(), False
@@ -214,24 +216,30 @@ class JobFollower:
         """Apply the order of checks once."""
         provider = self._target.provider
         # A location that cannot be read must not keep a job alive that has to stop.
-        if self._cancel_reason is not None and not self._cancel_sent:
-            if provider.job_kind not in self._ids:
+        if self._cancel_reason is not None and self._cancel_sent_at is None:
+            if not self._ids:
                 problem = self._find_job()
-                if self.silence is not None and not self._ids:
+                if self.silence is not None:
                     return self._keep_silence(self.silence)
                 if self._found and not self._ids:
                     raise LostJob("unresolved", f"{problem} ({self.names})")
             if self._ids:
                 provider.cancel(self._ids)
-            self._cancel_sent = True
+            self._cancel_sent_at = time.monotonic()
+        unread: Exception | None = None
         try:
             same_files = same_storage(self._target, self.attempt.location)
             if same_files and (end := self._accepted(self._records())) is not None:
                 return end
-        except ProviderUnavailable:
-            pass  # The job must still stop at its deadline. Forge reads the files again at its end.
+        except Exception as error:  # noqa: BLE001 - the job has to stop at its deadline anyway
+            unread = error  # Forge reads the files again when the job has ended.
 
-        status = self._status()
+        try:
+            status = self._status()
+        except LostJob:
+            if unread is None:
+                raise
+            raise unread from None  # The files can hold the receipt of a job without an ID.
         if status is None:
             return None
         self._observe(status.status)
@@ -241,18 +249,32 @@ class JobFollower:
             self.running = True
             if self._past_deadline():
                 self.cancel("deadline")
+            sent = self._cancel_sent_at
+            if sent is not None and time.monotonic() - sent >= STOP_SECONDS:
+                raise LostJob(
+                    "unknown",
+                    f"The provider took the request to stop the job, but {STOP_SECONDS / 60:.0f} "
+                    f"minutes later the job still shows as active ({self.names})",
+                )
             return None
         if self._ended_at is None:
             self._ended_at = datetime.now(UTC)
             self._interval = _FIRST_POLL_SECONDS  # The last upload shows up soon.
-        if not same_storage(self._target, self.attempt.location):
-            message = (
-                f"The storage {self.attempt.location} was deleted or created again, so the files "
-                "of the attempt are gone"
-            )
+        try:
+            if not same_storage(self._target, self.attempt.location):
+                message = (
+                    f"The storage {self.attempt.location} was deleted or created again, so the "
+                    "files of the attempt are gone"
+                )
+                return AttemptEnd(None, "unknown", message)
+            # The job can have saved its receipt after the look above.
+            records = self._records()
+        except ProviderUnavailable:
+            raise
+        except Exception as error:  # noqa: BLE001 - a refusal does not change that the job has ended
+            self.silence = str(error)
+            message = f"The job ended, but Forge cannot read its files. {error}"
             return AttemptEnd(None, "unknown", message)
-        # The job can have saved its receipt after the look above.
-        records = self._records()
         if (end := self._accepted(records)) is not None:
             return end
         wait = self._settle_seconds
@@ -299,7 +321,8 @@ class JobFollower:
 
     def _stop_finished_job(self) -> None:
         """Stop what is left of a job that saved its receipt, which is the last file it uploads."""
-        if not self._ids or self._ended_at is not None:
+        stopped = self._ended_at is not None or self._cancel_sent_at is not None
+        if not self._ids or stopped:
             return
         try:
             self._target.provider.cancel(self._ids)
@@ -312,7 +335,7 @@ class JobFollower:
     def _status(self) -> JobStatus | None:
         """Ask for the status, or look for a job whose ID Forge does not have."""
         provider = self._target.provider
-        if self._cancel_sent:
+        if self._cancel_sent_at is not None:
             if not self._ids:  # Forge saves the first ID before a job can exist.
                 return JobStatus("cancelled", "The provider has no job")
             return provider.status(self._ids, True)

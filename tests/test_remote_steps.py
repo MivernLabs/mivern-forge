@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -632,6 +632,36 @@ def test_g7_retry_of_another_step_starts_nothing_after_it(
     assert project.causes("other") == []
 
 
+def test_g7_silent_files_do_not_hide_a_finished_step(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(
+        hidden_from_lookup=True, drop_submit="after-call", delays={"receipt.json": None}
+    )
+    forge.run(code=1)
+    assert project.causes() == [("first", "unresolved")]
+    project.provider.change(delays={}, silent=("list",))
+    assert "The fake provider does not answer list" in forge.retry("--yes", code=1)
+    with project.start(*project.command("one", "--resume")) as process:
+        until(lambda: any("cannot see the job" in text for text in project.events("waiting")))
+        project.provider.change(silent=())
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 0, err
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+
+
+def test_g7_approved_step_takes_the_result_of_another_run(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers", cache="reuse"))
+    project.provider.change(drop_submit="before-call")
+    forge.run(code=1)
+    project.provider.change(drop_submit=None)
+    forge.run("two")
+    forge.retry("--yes")
+    assert project.status() == "succeeded"
+    assert project.causes() == [("first", "failed")]
+    assert project.jobs() == 1
+
+
 def _age(project: Project) -> float:
     created = datetime.fromisoformat(project.attempts()[0].created_at)
     return (datetime.now(UTC) - created).total_seconds()
@@ -712,11 +742,18 @@ def test_g8_retry_refuses_while_the_job_can_run(project: Project, forge: Forge) 
     assert project.jobs() == 1
 
 
-def test_g8_retry_replaces_a_changed_file_of_the_same_size(project: Project, forge: Forge) -> None:
+@pytest.mark.parametrize("manifest", [True, False])
+def test_g8_retry_replaces_a_changed_file_of_the_same_size(
+    project: Project, forge: Forge, manifest: bool
+) -> None:
     project.pipeline(data=NUMBERS, fit=remote("total", **VALUES))
     forge.run()
     assert "already has a result" in forge.retry(code=1)
-    project.payload().write_text("4")
+    if manifest:
+        path = project.payload().parents[1] / "artifact.json"
+        path.write_bytes(b" " + path.read_bytes()[1:])
+    else:
+        project.payload().write_text("4")
     forge.retry()
     assert project.value() == 3
     assert project.jobs() == 2
@@ -729,6 +766,63 @@ def test_g8_confirmed_retry_does_not_ask_again(project: Project, forge: Forge) -
     message = forge.retry("--yes", code=1)
     assert "Add --yes" not in message and "Run the step again?" not in message
     assert project.jobs() == 2
+
+
+def test_g8_retry_asks_only_before_it_starts_a_job(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("gate", inputs={"value": 1, "folder": str(project.shared)}))
+    forge.run(code=1)
+    (project.shared / "ready").touch()
+    project.provider.change(delays={"receipt.json": None})
+    message = forge.retry(code=1)
+    assert "cannot use its files" in message and "Add --yes" not in message
+    assert project.jobs() == 2
+    assert "Add --yes" in forge.retry(code=1)
+    assert project.jobs() == 2
+
+
+def test_g8_retry_names_a_finished_job_that_it_cannot_stop(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.provider.change(hold_end=True, silent=("cancel",))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.go()
+    until(lambda: bool(list((project.provider.root / "volume").rglob("receipt.json"))))
+    message = forge.retry()
+    assert "could not stop its job" in message and call in message
+    assert project.causes() == [("first", "succeeded")]
+    assert project.jobs() == 1
+    project.provider.change(hold_end=False)
+
+
+def test_g8_no_retry_while_the_files_are_refused(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.go()
+    project.provider.wait(call)
+    project.provider.change(refused=("list",))
+    assert "cannot see what the earlier job left" in forge.retry("--yes", code=1)
+    assert "cannot read its files" in forge.resume(code=1)
+    assert project.jobs() == 1
+    project.provider.change(refused=())
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+
+
+def test_g8_refusal_does_not_open_an_ended_attempt(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(delays={"receipt.json": None})
+    forge.run(code=1)
+    project.provider.change(refused=("status",))
+    message = forge.resume(code=1)
+    assert "refuses status" in message and "can still run" not in message
+    (attempt,) = project.attempts()
+    assert attempt.status == "unknown" and attempt.ended_at is not None
+    project.provider.change(refused=(), silent=("status",))
+    assert project.jobs() == 1
+    project.provider.change(silent=(), delays={})
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
 
 
 def test_g8_new_volume_with_the_same_name(project: Project, forge: Forge) -> None:
@@ -833,6 +927,27 @@ def test_g10_failed_step_cancels_the_other_job(project: Project, forge: Forge) -
     assert project.jobs() == 2
 
 
+def test_g10_refused_step_does_not_cancel_the_other_job(project: Project) -> None:
+    project.pipeline(
+        concurrency=2,
+        fit=waiting(project),
+        data=NUMBERS,
+        sum=remote("total", **VALUES),
+        last=remote("numbers", needs=["fit"]),
+    )
+    project.provider.change(refused=("upload",))
+    with project.start(*project.command("one")) as process:
+        project.until_ran()
+        time.sleep(1)  # The refusal comes while the other job runs.
+        project.go()
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 1 and "refuses upload" in err
+    assert project.causes() == [("first", "succeeded")]
+    assert project.attempts()[0].cancel_reason is None
+    assert project.causes("last") == []
+    assert project.jobs() == 1
+
+
 def test_g10_failed_step_cancels_the_jobs_of_an_earlier_process(
     project: Project, forge: Forge
 ) -> None:
@@ -878,6 +993,63 @@ def test_g10_cancel_works_without_the_old_volume(
         (project.provider.root / "volume-id").write_text("vo-new")
     assert "one  cancelled" in forge.cancel()
     assert (project.provider.root / "jobs" / call / "result.json").exists()
+
+
+def test_g10_cancel_works_while_the_files_are_refused(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.provider.change(refused=("list",))
+    assert "one  cancelled" in forge.cancel()
+    assert (project.provider.root / "jobs" / call / "result.json").exists()
+    (attempt,) = project.attempts()
+    assert attempt.status == "unknown" and attempt.ended_at is not None
+
+
+def test_g10_cancel_needs_only_the_id_of_the_app(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.provider.change(hidden_from_lookup=True, drop_submit="after-call")
+    forge.run(code=1)
+    call = project.call()
+    project.provider.change(refused=("lookup",))
+    assert "one  cancelled" in forge.cancel()
+    assert (project.provider.root / "jobs" / call / "result.json").exists()
+
+
+def test_g10_cancel_gives_up_on_a_job_that_goes_on(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(remote_follow, "STOP_SECONDS", 1)
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.provider.change(ignore_cancel=True)
+    message = forge("cancel", "one", "--workspace", str(project.workspace), code=1)
+    assert "still shows as active" in message and call in message
+    (attempt,) = project.attempts()
+    assert attempt.status == "unknown" and attempt.ended_at is None
+    project.provider.change(ignore_cancel=False)
+    assert "one  cancelled" in forge.cancel()
+
+
+def test_g10_cancel_of_a_finished_step_stops_its_job_once(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(fit=waiting(project))
+    project.provider.change(hold_end=True)
+    project.die(CALL_KIND)
+    project.go()
+    until(lambda: bool(list((project.provider.root / "volume").rglob("receipt.json"))))
+    stops = []
+    cancel = FakeProvider.cancel
+
+    def count(provider: FakeProvider, ids: Mapping[str, str]) -> None:
+        stops.append(ids)
+        cancel(provider, ids)
+
+    monkeypatch.setattr(FakeProvider, "cancel", count)
+    assert "one  succeeded" in forge.cancel()
+    assert len(stops) == 1
 
 
 def test_g10_cancel_of_a_job_that_forge_cannot_name(project: Project, forge: Forge) -> None:
@@ -950,18 +1122,26 @@ def test_g11_deadline_passes_while_forge_is_away(project: Project, forge: Forge)
     assert project.jobs() == 1
 
 
-def test_g11_deadline_counts_while_the_files_do_not_answer(project: Project, forge: Forge) -> None:
+@pytest.mark.parametrize("problem", ["silent", "refused"])
+def test_g11_deadline_counts_without_the_files(
+    project: Project, forge: Forge, problem: str
+) -> None:
     project.pipeline(fit=waiting(project, replay_safe=True))
     project.die(CALL_KIND)
     call = project.call()
     project.until_ran()
     _move_deadline(project)
-    project.provider.change(silent=("list",))
+    project.provider.change(**{problem: ("list",)})
     with project.start(*project.command("one")) as process:
         project.provider.wait(call)
-        project.provider.change(silent=())
+        if problem == "silent":
+            project.provider.change(silent=())
         _, err = process.communicate(timeout=60)
-    assert process.returncode == 1 and "reached its deadline" in err
+    assert process.returncode == 1
+    if problem == "refused":  # The files can hold a result from before the deadline.
+        assert "cannot read its files" in err
+        project.provider.change(refused=())
+        forge.resume(code=1)
     assert project.attempts()[0].outcome_class == "timed-out"
     assert project.jobs() == 1
 

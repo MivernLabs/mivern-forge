@@ -78,6 +78,14 @@ def check_files(
         raise ValueError(f"Unverified artifact at {ref.path}: {error}") from error
 
 
+def check_manifest(
+    files: FileLocation, ref: ArtifactRef, manifest: ArtifactManifest, check: Check
+) -> None:
+    """Raise ValueError if the manifest file of an artifact has other content."""
+    if answered(lambda: files.read(f"{ref.path}/artifact.json"), check) != manifest.encode():
+        raise ValueError(f"Unverified artifact at {ref.path}: Artifact manifest digest mismatch")
+
+
 def upload_copy(
     files: FileLocation,
     payload: Path,

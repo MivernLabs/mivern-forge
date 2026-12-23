@@ -839,6 +839,7 @@ class Server:
         self._worker = worker
         self._job: RemoteJob | None = None
         self.lose_answer = False
+        self.created: list[api.Function] = []
         submit = ModalProvider.submit
 
         def keep_job(provider: ModalProvider, job: RemoteJob, save_id: SaveId) -> None:
@@ -852,6 +853,7 @@ class Server:
             monkeypatch.setattr(ModalVolume, name, self._volume_call(call))
         _bind_submission(transport)
         transport.app_state = transport.api.APP_STATE_DETACHED
+        transport.bind("SecretGetOrCreate", self._secret)
         transport.bind("FunctionCreate", self._create)
         transport.bind("FunctionMap", self._spawn)
         transport.bind("FunctionGetOutputs", self._outputs)
@@ -864,7 +866,17 @@ class Server:
         return lambda volume, *args, **options: call(*args, **options)
 
     @staticmethod
-    def _create(request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+    def _secret(request: api.SecretGetOrCreateRequest) -> api.SecretGetOrCreateResponse:
+        from modal_proto import api_pb2 as a
+
+        assert request.deployment_name == "registry"
+        keys = ["REGISTRY_PASSWORD", "REGISTRY_USERNAME"]
+        return a.SecretGetOrCreateResponse(
+            secret_id="st-registry", metadata=a.SecretMetadata(name="registry", keys=keys)
+        )
+
+    def _create(self, request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+        self.created.append(request.function)
         return _created(request.function)
 
     def _spawn(self, request: api.FunctionMapRequest) -> api.FunctionMapResponse:
@@ -921,7 +933,13 @@ class Server:
 def runs(tmp_path: Path, transport: Transport) -> Iterator[Runs]:
     runs = Runs(tmp_path)
     runs.provider = runs.volume("files")
-    runs.profile(volume="files", environment="training", placement={"region": "us-east"})
+    runs.profile(
+        volume="files",
+        environment="training",
+        placement={"region": "us-east"},
+        preemptible=False,
+        registry_secret="registry",
+    )
     yield runs
     runs.close()
 
@@ -956,10 +974,40 @@ def test_run_sends_a_step_to_modal(
     ids = {str(entry["kind"]): entry["id"] for entry in attempt.provider_ids or ()}
     assert ids == {APP_KIND: APP, CALL_KIND: CALL}
     assert transport.events.count("FunctionMap") == 1
+    # The job uses the whole profile, and not only what finds its files again.
+    (function,) = server.created
+    assert list(function.scheduler_placement.regions) == ["us-east"]
+    assert function.scheduler_placement.nonpreemptible
+    assert "SecretGetOrCreate" in transport.events
     # The receipt is the last file, so Forge does not leave the app to its time limit.
     assert transport.app_state == transport.api.APP_STATE_STOPPED
     forge.resume()
     assert transport.events.count("FunctionMap") == 1
+
+
+@pytest.mark.parametrize("call", ["SecretGetOrCreate", "FunctionCreate"])
+@pytest.mark.parametrize("name", ["NotFoundError", "InvalidError"])
+def test_refused_job_is_no_crash(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    call: str,
+    name: str,
+) -> None:
+    from modal import exception
+
+    Server(transport, runs.provider, monkeypatch)
+
+    def refuse(request: object) -> None:
+        raise getattr(exception, name)("there is no such thing")
+
+    transport.bind(call, refuse)
+    runs.pipeline(fit=remote("numbers"))
+    message = Forge(runs, capsys).run(code=1)
+    assert "Modal refused the job. there is no such thing" in message
+    assert runs.causes() == [("first", "failed")]
+    assert "FunctionMap" not in transport.events
 
 
 def test_expired_login_leaves_the_job_running(

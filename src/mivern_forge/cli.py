@@ -27,9 +27,9 @@ from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_refer
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.runner import (
     ApprovalNeeded,
+    ConfirmationNeeded,
     LocalRunInterruption,
     LocalRunner,
-    UnsettledStep,
 )
 from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
@@ -332,9 +332,7 @@ def _retry(
             f"The pipeline changed since run {arguments.run} started, so this run cannot go on "
             "with it. Undo the change, or start a new run"
         ) from error
-    except UnsettledStep as error:
-        if confirmed or error.step != arguments.step:
-            raise  # The new attempt is unsettled too, or another step needs its own approval.
+    except ConfirmationNeeded as error:
         if not sys.stdin.isatty():
             raise ValueError(f"{error}. Add --yes to confirm it") from error
         print(f"forge: {error}.", file=sys.stderr)

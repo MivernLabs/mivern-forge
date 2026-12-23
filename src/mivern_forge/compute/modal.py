@@ -32,6 +32,7 @@ from mivern_forge.compute.remote import (
     FORGE_FOLDER,
     Content,
     JobStatus,
+    ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
     SaveId,
@@ -74,7 +75,7 @@ def _connection_closed(error: AttributeError) -> bool:
 def _provider_call(*also: type[Exception]) -> Iterator[None]:
     """Report a lost connection as ``ProviderUnavailable``, and the errors in ``also`` too.
 
-    A refusal, such as one of an expired login, leaves as RuntimeError. The caller handles
+    A refusal, such as one of an expired login, leaves as ``ProviderRefused``. The caller handles
     InvalidError and NotFoundError.
     """
     from modal.exception import Error, InvalidError, NotFoundError
@@ -86,7 +87,7 @@ def _provider_call(*also: type[Exception]) -> Iterator[None]:
     except (InvalidError, NotFoundError):
         raise
     except Error as error:
-        raise RuntimeError(
+        raise ProviderRefused(
             f"Modal refused the operation. {error or type(error).__name__}"
         ) from error
     except AttributeError as error:
@@ -309,7 +310,7 @@ class ModalProvider:
 
     def submit(self, job: RemoteJob, save_id: SaveId) -> None:
         import modal
-        from modal.exception import ExecutionError
+        from modal.exception import ExecutionError, InvalidError, NotFoundError
 
         checked = check_modal_request(job.request, self._profile)
         request = checked.request
@@ -394,6 +395,8 @@ class ModalProvider:
                 raise ConnectionError(
                     "Modal did not answer while it prepared the app, so no job started"
                 ) from error
+            except (InvalidError, NotFoundError) as error:
+                raise ValueError(f"Modal refused the job. {error}") from error
             if interrupted:
                 raise KeyboardInterrupt
             if call is None:  # App.run can also consume a lost connection.
