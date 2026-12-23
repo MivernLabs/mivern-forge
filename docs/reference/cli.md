@@ -197,7 +197,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] [--run-i
 
 ### Run steps at a provider
 
-With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. This path is tested against a stubbed Modal server only, and no run on Modal has confirmed it yet. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md) for a walkthrough.
+With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. One [run on Modal](../validation/forge-modal-gpu-run.md) used a T4 and an A10. Retries, cancels and preemptions are tested against a stubbed Modal server only. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md) for a walkthrough.
 
 ```yaml title="modal.yaml"
 provider: modal

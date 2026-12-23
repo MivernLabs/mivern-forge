@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-22",
+  "forge_commit": "8126d1deee17",
+  "modal_sdk": "1.7.0",
+  "volume_version": 2,
+  "refused_run": {
+    "image": "vllm/vllm-openai@sha256:2bc6605febd23ee04e059289f098f85346c403fb43c674df16279ed1aeb7d9ff",
+    "step": "check",
+    "outcome": "infrastructure-failure",
+    "seconds": 267,
+    "billed_usd": 0.001498,
+    "message": "Modal refused the job. We were unable to determine the version of Python installed in the Image provided for the `_run_in_container` Function (im-vPGd1wYQ8ebrLpEVEY1z30). Please contact Modal support for more assistance."
+  },
+  "run": {
+    "image": "huggingface/trl@sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90",
+    "status": "succeeded",
+    "seconds": 252,
+    "image_import_and_submit_seconds": 150,
+    "packages": {
+      "python": "3.13.17",
+      "torch": "2.14.0+cu130",
+      "pydantic": "2.14.4",
+      "pyyaml": "6.0.4"
+    },
+    "steps": {
+      "check": {
+        "compute": {
+          "cpu": 1,
+          "memory": 4096,
+          "max_duration": "5m"
+        },
+        "receipt_device": {
+          "device_type": "cpu",
+          "count": 0
+        },
+        "started_at": "2026-12-23T02:02:09.764803Z",
+        "finished_at": "2026-12-23T02:02:21.580875Z",
+        "billed_usd": 0.001256
+      },
+      "t4": {
+        "compute": {
+          "gpus": 1,
+          "device_type": "t4",
+          "cpu": 2,
+          "memory": 8192,
+          "max_duration": "10m"
+        },
+        "receipt_device": {
+          "device_type": "t4",
+          "count": 1
+        },
+        "torch_device_name": "Tesla T4",
+        "started_at": "2026-12-23T02:02:40.441317Z",
+        "finished_at": "2026-12-23T02:03:00.620156Z",
+        "first_loss": 0.4491231143474579,
+        "last_loss": 0.02974567748606205,
+        "billed_usd": 0.005092
+      },
+      "a10": {
+        "compute": {
+          "gpus": 1,
+          "device_type": "a10",
+          "cpu": 2,
+          "memory": 8192,
+          "max_duration": "10m"
+        },
+        "receipt_device": {
+          "device_type": "a10",
+          "count": 1
+        },
+        "torch_device_name": "NVIDIA A10",
+        "started_at": "2026-12-23T02:03:20.633884Z",
+        "finished_at": "2026-12-23T02:03:35.035840Z",
+        "first_loss": 0.4491231143474579,
+        "last_loss": 0.032656364142894745,
+        "billed_usd": 0.006209
+      }
+    }
+  },
+  "billed_usd_total": 0.014054
+}
