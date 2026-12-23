@@ -20,6 +20,7 @@ from pydantic import JsonValue
 
 from mivern_forge.compute.copies import (
     answered,
+    check_manifest,
     copy_ref,
     fetch_copy,
     holds_copy,
@@ -31,7 +32,7 @@ from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import AttemptIdentity, Receipt
 from mivern_forge.compute.recovery import Recovery
-from mivern_forge.compute.remote import AttemptLimits
+from mivern_forge.compute.remote import AttemptLimits, ProviderRefused
 from mivern_forge.compute.remote_follow import (
     SLICE_SECONDS,
     JobFollower,
@@ -112,6 +113,10 @@ class ReplayRefused(ApprovalNeeded):
 
 class UnsettledStep(ApprovalNeeded):
     """The last attempt of a step ended, and Forge cannot tell whether the step finished."""
+
+
+class ConfirmationNeeded(UnsettledStep):
+    """A retry needs ``confirmed``, and nothing was started."""
 
 
 class _InfrastructureFailure(ValueError):
@@ -405,23 +410,25 @@ class LocalRunner:
                 f"Step {step} ended, and Forge cannot read {path}. Make it readable, then try again"
             )
 
-    def _check_confirmed(self, run_id: str, retry: StepRetry) -> None:
+    def _check_confirmed(
+        self, run_id: str, retry: StepRetry, log: Callable[[str], None] | None
+    ) -> None:
         """Ask for a confirmation if Forge cannot use the files of the last attempt."""
         for attempt in self.state.open_attempts():
             if (attempt.run_id, attempt.step) != (run_id, retry.step):
                 continue
             self._check_readable(retry.step, attempt.attempt_id, attempt.location)
             if attempt.location.remote:
-                problem = self._inspect_job(attempt)
+                problem = self._inspect_job(attempt, log)
                 if problem is not None and not retry.confirmed:
-                    raise UnsettledStep(
+                    raise ConfirmationNeeded(
                         run_id,
                         retry.step,
                         f"{problem}. A new attempt repeats the work of the step and can cost money "
                         f"twice, and Forge then ignores the earlier attempt {attempt.attempt_id}",
                     )
             elif not retry.confirmed:
-                raise UnsettledStep(
+                raise ConfirmationNeeded(
                     run_id,
                     retry.step,
                     f"Step {retry.step} ended, but Forge cannot use its files. "
@@ -429,12 +436,12 @@ class LocalRunner:
                     f"earlier attempt {attempt.attempt_id}",
                 )
 
-    def _inspect_job(self, attempt: OpenAttempt) -> str | None:
+    def _inspect_job(self, attempt: OpenAttempt, log: Callable[[str], None] | None) -> str | None:
         """Settle the last attempt of a step before an approval, and say what stays open.
 
         Raise ValueError if its job still runs, or if Forge cannot see that.
         """
-        follower = self._follower(attempt, None)
+        follower = self._follower(attempt, log)
         end: AttemptEnd | LostJob | None = None
         while end is None:
             try:
@@ -443,9 +450,12 @@ class LocalRunner:
                 end = lost
             accepted = isinstance(end, AttemptEnd) and end.receipt is not None
             if follower.silence is not None and not accepted:
+                unseen = "what the earlier job left"
+                if end is None:
+                    unseen = "whether the earlier job still runs"
                 raise ValueError(
-                    f"Step {attempt.step}: Forge cannot see whether the earlier job still runs. "
-                    f"{follower.silence}. Try again later"
+                    f"Step {attempt.step}: Forge cannot see {unseen}. {follower.silence}. "
+                    "Try again later"
                 )
             if follower.running:
                 raise ValueError(
@@ -494,6 +504,8 @@ class LocalRunner:
                 end = lost
             except Exception as error:  # noqa: BLE001 - it must not stop a run that is not cancelled
                 problem = f"Forge could not cancel the job of step {attempt.step}. {error}"
+                if key in self._cancelling:
+                    problem += f" ({self._cancelling[key].names})"
                 self._cancel_problems[attempt.run_id] = problem
                 continue
             if end is None:
@@ -664,6 +676,8 @@ class LocalRunner:
                 files = self._remote.check_files(
                     source.location, source.result_id, source.ref, check
                 )
+                if again:
+                    check_manifest(files, source.ref, manifest, check)
                 fetch_copy(files, self.store.root, source.ref, manifest, check)
         self.store.contracts.validate(self.store.root / copy.path / "payload", manifest)
         return copy
@@ -768,7 +782,13 @@ class LocalRunner:
             message = f"Forge could not write the copy of input {name} again. {error}"
             self.state.event(attempt.run_id, attempt.step, "warning", message)
 
-    def _follower(self, attempt: OpenAttempt, log: Callable[[str], None] | None) -> JobFollower:
+    def _follower(
+        self,
+        attempt: OpenAttempt,
+        log: Callable[[str], None] | None,
+        target: RemoteTarget | None = None,
+    ) -> JobFollower:
+        """Follow an attempt at ``target``. A saved attempt has only what finds its job again."""
         key = attempt.attempt_id
 
         def notify(message: str) -> None:
@@ -777,7 +797,7 @@ class LocalRunner:
                 log(f"Step {attempt.step}: {message}")
 
         return JobFollower(
-            self._targets.saved(attempt.location),
+            target or self._targets.saved(attempt.location),
             attempt,
             save_id=lambda kind, value: self.state.save_provider_id(key, kind, value),
             save_cancel_reason=lambda reason: self.state.save_cancel_reason(key, reason),
@@ -790,13 +810,15 @@ class LocalRunner:
     ) -> dict[str, ArtifactRef] | Exception:
         """Save how a remote attempt ended, and return its outputs or why it has none."""
         run_id, step = attempt.run_id, attempt.step
+        if isinstance(end, LostJob) and attempt.ended:
+            end = AttemptEnd(None, "unknown", str(end))
         if isinstance(end, LostJob):
             self.state.mark_unknown(run_id, step, attempt.attempt_id, str(end), status=end.status)
             return UnsettledStep(
                 run_id,
                 step,
                 f"Step {step}: {end}. The job can still run and cost money. Look for it at the "
-                "provider, or start the run again later to look once more",
+                "provider, or start or cancel the run again later to look once more",
             )
         outputs = self._save_end(attempt, end)
         if outputs is not None:
@@ -1353,7 +1375,7 @@ class LocalRunner:
         attempt = next(
             item for item in self.state.open_attempts("remote") if item.attempt_id == attempt_id
         )
-        follower = self._follower(attempt, log)
+        follower = self._follower(attempt, log, target)
         try:
             follower.submit(job)
         except Exception as error:
@@ -1645,7 +1667,7 @@ class LocalRunner:
                 self._refuse_unknown(run_id)
             else:
                 self._refuse_live(run_id, "local")
-                self._check_confirmed(run_id, retry)
+                self._check_confirmed(run_id, retry, log)
             details = None
             # A run that exists keeps the record of its first start, or has none.
             if self._describe is not None and not self.state.has_run(run_id):
@@ -1786,13 +1808,13 @@ class LocalRunner:
     ) -> None:
         """Run the steps that have no entry in ``outputs`` yet, and add their outputs to it.
 
-        A remote step that Forge cannot settle starts no other step. The jobs that run already go on
-        to their end, because their work is paid.
+        A remote step that Forge cannot settle, or that the provider refuses, starts no other step.
+        The jobs that run already go on to their end, because their work is paid.
         """
         stop = Event()
         failure_lock, cancellation_lock, log_lock = Lock(), Lock(), Lock()
         failure: BaseException | None = None
-        unsettled: UnsettledStep | None = None
+        unsettled: UnsettledStep | ProviderRefused | None = None
         pending = [step for step in plan.steps if step.name not in outputs]
         active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
         owned_keys: dict[str, str] = {}
@@ -1843,7 +1865,8 @@ class LocalRunner:
                     failure=failures.get(step.name),
                 )
             except BaseException as error:
-                if self._target is not None and isinstance(error, UnsettledStep):
+                left_open = (UnsettledStep, ProviderRefused)
+                if self._target is not None and isinstance(error, left_open):
                     raise
                 # Record the cause before signalling peers so cooperative cancellation
                 # cannot replace the operation failure that stopped the run.
@@ -1881,8 +1904,10 @@ class LocalRunner:
                         task_key = owned_keys.pop(step.name)
                         try:
                             verified = future.result()
-                        except UnsettledStep as error:
-                            unsettled = unsettled or error
+                        except (UnsettledStep, ProviderRefused) as error:
+                            # An unsettled step names a job that can still cost money.
+                            if unsettled is None or isinstance(unsettled, ProviderRefused):
+                                unsettled = error
                             continue
                         if on_step_completed is not None:
                             on_step_completed(

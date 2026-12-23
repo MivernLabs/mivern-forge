@@ -38,6 +38,7 @@ from mivern_forge.compute.remote import (
     FORGE_FOLDER,
     Content,
     JobStatus,
+    ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
     SaveId,
@@ -55,6 +56,8 @@ class Control(ComputeRecord):
 
     # Calls that get no answer, such as "status", "worker-upload" or "claim".
     silent: tuple[str, ...] = ()
+    # Calls that the provider refuses, as after a login expired.
+    refused: tuple[str, ...] = ()
     # Lose the answer of ``submit`` before or after the provider has started the job.
     drop_submit: Literal["before-call", "after-call"] | None = None
     # How many seconds a file stays hidden, by the end of its path. None hides it until a change.
@@ -77,6 +80,8 @@ class Control(ComputeRecord):
     hold_start: bool = False
     # Keep a container alive after its wrapper has ended.
     hold_end: bool = False
+    # Take the requests to stop a job, and let it go on.
+    ignore_cancel: bool = False
     # How often the provider starts a killed container again.
     restarts: int = 0
     # The time limit for each container. The limits of the job apply without it.
@@ -104,6 +109,8 @@ def _answer(root: Path, call: str) -> Control:
     control = _control(root)
     if call in control.silent:
         raise ProviderUnavailable(f"The fake provider does not answer {call}")
+    if call in control.refused:
+        raise ProviderRefused(f"The fake provider refuses {call}")
     return control
 
 
@@ -274,8 +281,8 @@ class FakeProvider:
         return JobStatus("exited", result.detail, succeeded=result.status == "succeeded")
 
     def cancel(self, ids: Mapping[str, str]) -> None:
-        _answer(self.root, "cancel")
-        if (folder := self._folder(ids)) is not None:
+        control = _answer(self.root, "cancel")
+        if (folder := self._folder(ids)) is not None and not control.ignore_cancel:
             (folder / "cancel").touch()
 
     def _folder(self, ids: Mapping[str, str]) -> Path | None:

@@ -368,7 +368,7 @@ def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: in
         "SELECT attempt_id FROM results WHERE result_id=?", (result_id,)
     ).fetchone()[0]
     _succeed_attempt(db, made_by)
-    _settle_unknown(db, run_id, step)
+    _settle_unknown(db, run_id, step, unresolved=True)
 
 
 def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> None:
@@ -394,8 +394,8 @@ def _settle_unknown(
 ) -> None:
     """Close the ended attempts of a step that Forge could not settle.
 
-    The step has a newer attempt or a result, so a late receipt has no effect any more. Only an
-    approved attempt also closes an ``unresolved`` one, whose job nobody found.
+    The step has a newer attempt or a result, so a late receipt has no effect any more. A result or
+    an approved attempt also closes an ``unresolved`` one, whose job nobody found.
     """
     db.execute(
         "UPDATE attempts SET status='failed',updated_at=:now,ended_at=COALESCE(ended_at, :now) "

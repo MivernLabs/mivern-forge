@@ -44,6 +44,10 @@ class ProviderUnavailable(RuntimeError):
     """The provider did not answer in time. The call may or may not have had an effect."""
 
 
+class ProviderRefused(RuntimeError):
+    """The provider answered with a refusal, such as one of an expired login."""
+
+
 class AttemptLimits(ComputeRecord):
     """The time limits that Forge fixes before it submits an attempt."""
 
