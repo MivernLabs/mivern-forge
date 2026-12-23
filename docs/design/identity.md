@@ -285,7 +285,7 @@ Three checks make some of these cases visible.
 ### Files sent to a worker
 
 This section is Done
-([remote_job.py, lines 31 to 85](../../src/mivern_forge/compute/remote_job.py#L31-L85),
+([remote_job.py, lines 31 to 86](../../src/mivern_forge/compute/remote_job.py#L31-L86),
 [test_remote_worker.py](../../tests/test_remote_worker.py)).
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
@@ -356,7 +356,7 @@ the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/ident
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
 other packages out of that key.
-([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L111),
+([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L109),
 [test_modal_compute_request.py](../../tests/test_modal_compute_request.py))
 
 ## Moving from version 1

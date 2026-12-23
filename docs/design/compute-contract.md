@@ -149,7 +149,7 @@ profile asks no provider, so it needs no such flag.
   `preemptible` and `max_queue_time`. The profile's `registry_secret` names the Modal Secret
   for pulling a private image. A step can override only `image` from those settings.
   ([profile.py](../../src/mivern_forge/compute/profile.py#L21),
-  [records.py](../../src/mivern_forge/compute/records.py#L124))
+  [records.py](../../src/mivern_forge/compute/records.py#L162))
 - A step with no `compute` runs on the Forge machine, with or without a profile.
 - A step with `compute` and no profile also runs on the Forge machine. If that machine cannot meet
   the request, `forge plan` says so and nothing runs. Forge never picks a paid provider on its
@@ -185,7 +185,9 @@ Forge process. A step with one goes through the local adapter
   image have different keys.
 - `max_duration` is optional. A step with `image` needs a compute profile
   ([inventory.py](../../src/mivern_forge/compute/inventory.py#L153)).
-- Files stay in the workspace, so nothing is uploaded.
+- Files stay in the workspace, so nothing is uploaded. The wrapper copies each complete checkpoint
+  from the step's work folder to the attempt's folder, so a checkpoint uses its size twice while the
+  trainer keeps its own copy.
 - The step runs as the same user as Forge and inherits its environment, as local steps do today.
   G13 covers remote workers only.
 - One machine with several GPUs works. Several local machines need SkyPilot or a later adapter.
@@ -220,8 +222,8 @@ over a network.
 ## Resource request
 
 Planned by Q3 for the identity column, and by the issue #10 scope for nodes, GPUs and storage.
-Modal step and profile settings are Done in [`Compute`](../../src/mivern_forge/compute/records.py#L108)
-and [`ModalProfile`](../../src/mivern_forge/compute/profile.py#L21). Checkpoint and SkyPilot
+Modal step and profile settings are Done in [`Compute`](../../src/mivern_forge/compute/records.py#L146)
+and [`ModalProfile`](../../src/mivern_forge/compute/profile.py#L21). SkyPilot
 settings are Planned. Durations are written like `30m` or `4h`.
 
 | Field | Meaning | Default | In the result key |
@@ -241,7 +243,7 @@ settings are Planned. Durations are written like `30m` or `4h`.
 | `max_queue_time` | How long the attempt may wait before its first start, set in the profile. | `1h` | No. |
 | `max_duration` | How long the attempt may run after its first start, restarts included. | Required for a remote step | No. |
 | `inputs` | Exact artifact references the step reads. | From the step | Yes, through the input identities. |
-| `resume_checkpoint` | One verified checkpoint to resume from (G12). | None | No. It is execution state for the same result. |
+| `resume_checkpoint` | One verified checkpoint to resume from (G12). `forge retry --checkpoint` sets it. | None. The step then uses the newest good one. | No. It is execution state for the same result. |
 
 Placement also sets the file location of the step's outputs. `forge plan` reports each input that
 must be copied from another location first. The report is Done
@@ -266,7 +268,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L254)). A mismatch is an
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L308)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -292,9 +294,9 @@ on a step. The adapter's Volume check is Done
 | Local disk | Reject more than 3.0 TiB. Modal's `ephemeral_disk` has that maximum, and a disk request raises the billed memory at a 20:1 ratio ([Modal resources](https://modal.com/docs/guide/resources)). | Map to `disk_size`, rounded up to whole gigabytes ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). Vast.ai declares `LOCAL_DISK` unsupported ([vast.py, lines 44 to 45](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L44-L45)), which means attached instance storage and not `disk_size` ([cloud.py, lines 61 to 63](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/cloud.py#L61-L63)). |
 | Non-preemptible capacity | Reject `preemptible=false` for a GPU step. "The `nonpreemptible` parameter is not supported for GPU Functions" ([Modal preemption](https://modal.com/docs/guide/preemption)). | Accept it as on-demand capacity. `use_spot` defaults to on-demand ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
 | Placement | Accept one documented container region through `region=`. It adds a price multiplier of 1.15 for broad regions and 1.75 for narrow ones ([Modal region selection](https://modal.com/docs/guide/region-selection)). Reject a pinned instance type or provider other than Modal, because Modal takes no instance type. | Map provider and region to `infra`, and instance type to `instance_type` ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
-| Container image | Require a digest-pinned registry image from the step or profile ([images.py](../../src/mivern_forge/compute/images.py#L15), [modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L111)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
+| Container image | Require a digest-pinned registry image from the step or profile ([images.py](../../src/mivern_forge/compute/images.py#L15), [modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L109)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
 | File location | Done. Resolve the named Volume in the profile environment and require version 2 ([modal.py](../../src/mivern_forge/compute/modal.py#L109)). Version 2 holds at most 262,144 files in one directory, and each file must be under 1 TiB ([Modal Volumes](https://modal.com/docs/guide/volumes)). Planned: the wrapper fails a step whose output exceeds either limit. Forge does not check them yet. | Reject a step whose placement has no file location. OQ-C3 defines them. |
-| Worker access | Done in the job builder. Check that the job request holds no hub token and no workspace path ([remote_job.py](../../src/mivern_forge/compute/remote_job.py#L225-L255), G13). | Same. Also require the credential settings under "Worker access". |
+| Worker access | Done in the job builder. Check that the job request holds no hub token and no workspace path ([remote_job.py](../../src/mivern_forge/compute/remote_job.py#L226-L256), G13). | Same. Also require the credential settings under "Worker access". |
 | Controller survives a closed laptop | Not applicable. | Reject a local API server with consolidation mode forced on, because the controller would then stop with the laptop. A remote API server, or a local API server with the default separate controller, qualifies. Consolidation mode is on by default only for remote API servers ([SkyPilot config](https://docs.skypilot.ai/en/latest/reference/config.html)). |
 
 ## Time limits
@@ -320,7 +322,7 @@ both the function timeout and the marker lifetime
 | --- | --- | --- |
 | Wrapper | Starts the trainer in its own process group, and kills that group at the stop time. | Same wrapper. |
 | Queue | Modal documents no limit on queue time. Its timeout "does not include scheduling time" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). The wrapper runs no step code on a first start after `start_by`. | `job.wait_for_scheduling_timeout`, set from `max_queue_time`, cancels a job that has not started. Recovery does not arm it again ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
-| Second limit | Done in [submit](../../src/mivern_forge/compute/modal.py#L311). Function `timeout` is the smaller of `max_duration` plus the margin and the time to `deadline`, rounded down to seconds. Each restart gets the full timeout again, and a function can run "a handful of seconds longer" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). | `timeout -k` around the wrapper, set at each start. It ends the wrapper, grace period included, by the stop time plus the margin. If no time is left, the job exits first, because GNU `timeout` reads 0 as no limit ([GNU coreutils](https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html)). |
+| Second limit | Done in [submit](../../src/mivern_forge/compute/modal.py#L317). Function `timeout` is the smaller of `max_duration` plus the margin and the time to `deadline`, rounded down to seconds. Each restart gets the full timeout again, and a function can run "a handful of seconds longer" ([Modal timeouts](https://modal.com/docs/guide/timeouts)). | `timeout -k` around the wrapper, set at each start. It ends the wrapper, grace period included, by the stop time plus the margin. If no time is left, the job exits first, because GNU `timeout` reads 0 as no limit ([GNU coreutils](https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html)). |
 | Forge | Calls `cancel` at the deadline when it is running. | Same. |
 
 The second limit matters only when the wrapper itself hangs. The two providers differ.
@@ -363,14 +365,14 @@ digest. The [state and receipt format](state-format.md) defines the tables and f
 ### Provider job identity
 
 The Modal adapter is Done. Its SDK tests use native response payloads offline.
-([submit](../../src/mivern_forge/compute/modal.py#L311),
-[lookup](../../src/mivern_forge/compute/modal.py#L405),
+([submit](../../src/mivern_forge/compute/modal.py#L317),
+[lookup](../../src/mivern_forge/compute/modal.py#L411),
 [test_modal_compute.py](../../tests/test_modal_compute.py))
 
 | Item | Modal | SkyPilot |
 | --- | --- | --- |
-| Provider IDs | The adapter calls the runner to save the ephemeral app ID before `spawn` and the function call ID as soon as `spawn` returns ([modal.py](../../src/mivern_forge/compute/modal.py#L383)). | `sky.jobs.launch` returns a request ID, and the result of that request holds the job IDs ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Between the two, Forge resolves the stored request ID first and falls back to the name lookup. |
-| Caller-chosen name | The app name is `forge-<execution key>`. The adapter uses the app description to find the marker when it polls a saved call ([modal.py](../../src/mivern_forge/compute/modal.py#L448)). | The job name, set with `-n` or `name` ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)) and derived from the execution key. Name length, characters and uniqueness are `unverified`. |
+| Provider IDs | The adapter calls the runner to save the ephemeral app ID before `spawn` and the function call ID as soon as `spawn` returns ([modal.py](../../src/mivern_forge/compute/modal.py#L389)). | `sky.jobs.launch` returns a request ID, and the result of that request holds the job IDs ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Between the two, Forge resolves the stored request ID first and falls back to the name lookup. |
+| Caller-chosen name | The app name is `forge-<execution key>`. The adapter uses the app description to find the marker when it polls a saved call ([modal.py](../../src/mivern_forge/compute/modal.py#L454)). | The job name, set with `-n` or `name` ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)) and derived from the execution key. Name length, characters and uniqueness are `unverified`. |
 | Lookup by execution key | Forge reads the start marker. The wrapper put the ID from `modal.current_function_call_id()` in it ([Modal reference](https://modal.com/docs/reference/modal.current_function_call_id)). A job that has not started has no marker, so its step stays unresolved until it starts. | `sky.jobs.queue_v2` with `name_match` ([sdk.py at v0.15.0, lines 346 to 374](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/jobs/client/sdk.py#L346-L374)). It matches substrings ([state.py at v0.15.0, line 1932](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/jobs/state.py#L1932)), so Forge keeps only exact names. Several exact matches make the step unresolved (G7). |
 
 An app ID without a function call ID is an ambiguous submit. Forge does not stop that app on its
@@ -406,8 +408,8 @@ its receipt. The adapter waits for zero containers, calls `App.stop()`, and retu
 through `App.info(refresh=True)` and lists containers with
 `python -P -m modal container list --app-id <id> --json` in the profile environment. The command has
 a 10-second timeout. Tests replace the SDK transport and the command.
-([modal.py](../../src/mivern_forge/compute/modal.py#L409),
-[test_g11_attempt_limits](../../tests/test_modal_compute.py#L569))
+([modal.py](../../src/mivern_forge/compute/modal.py#L415),
+[test_g11_attempt_limits](../../tests/test_modal_compute.py#L570))
 
 On SkyPilot, routine status calls pass `refresh=False`, because `refresh=True` restarts a stopped
 jobs controller
@@ -420,7 +422,7 @@ Planned by the issue #10 defaults and G10.
 
 | Operation | Modal | SkyPilot |
 | --- | --- | --- |
-| Cancel | Done in the adapter. Call `FunctionCall.cancel(terminate_containers=True)`, then stop the attempt's app ([modal.py](../../src/mivern_forge/compute/modal.py#L488)). With only the app ID recorded, an explicit cancel still stops the app. Forge reports `cancelled` only after the app shows stopped with zero tasks. | `sky.jobs.cancel(job_ids=[...])`, or by `name`. It returns a request ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Forge records that request ID and reports `cancelled` only after `status` shows `CANCELLED`. |
+| Cancel | Done in the adapter. Call `FunctionCall.cancel(terminate_containers=True)`, then stop the attempt's app ([modal.py](../../src/mivern_forge/compute/modal.py#L494)). With only the app ID recorded, an explicit cancel still stops the app. Forge reports `cancelled` only after the app shows stopped with zero tasks. | `sky.jobs.cancel(job_ids=[...])`, or by `name`. It returns a request ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Forge records that request ID and reports `cancelled` only after `status` shows `CANCELLED`. |
 | Reattach | Done in the adapter. `modal.FunctionCall.from_id(call_id)` rebuilds the handle ([Modal FunctionCall](https://modal.com/docs/reference/modal.FunctionCall)). The output stays readable for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). Forge does not depend on that output, because the result is in the receipt. | `sky.jobs.queue_v2` with `job_ids`, and `sky.jobs.tail_logs` by job ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). The managed-jobs controller keeps the job running without Forge ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). |
 
 ## Retry classes
@@ -449,7 +451,7 @@ is `unknown` and gets no class. Otherwise the first rule that applies gives the 
 | Outcome | Examples | Forge rule |
 | --- | --- | --- |
 | `infrastructure-failure` | Preemption, node loss, container crash outside step code, provisioning failure, no capacity, a first start after `start_by`, controller failure, wrong device received. | A new attempt, up to `max_infrastructure_retries` for one step in one run, which is 2. A provider restart of the same attempt follows G9. |
-| `code-failure` | The step raised an exception, the trainer exited non-zero, setup or prechecks failed, or a source file does not match its digest. | No automatic retry. `max_code_retries` defaults to 0. |
+| `code-failure` | The step raised an exception, the trainer exited non-zero, setup or prechecks failed, a source file does not match its digest, or the checkpoint that the user named is missing or damaged. | No automatic retry. `max_code_retries` defaults to 0. |
 | `timed-out` | Step work reached the stop time, or the second limit ended a hung wrapper. | No automatic retry. |
 | `replay-refused` | A provider restarted a step that is not replay-safe. | No automatic retry. |
 | `cancelled` | The user cancelled the run, or another step failed it. | No automatic retry. |
@@ -509,16 +511,16 @@ Done in the Modal adapter and tested with native SDK payloads offline. The funct
 Volume read-only and uses one container per start. The step writes to local disk. The wrapper
 reloads the mount and uses a separate SDK handle for uploads. It uploads without overwrite and
 treats both SDK forms of a duplicate path as `FileExistsError`.
-([function options](../../src/mivern_forge/compute/modal.py#L354),
-[Volume uploads](../../src/mivern_forge/compute/modal.py#L192),
-[worker file access](../../src/mivern_forge/compute/modal.py#L214))
+([function options](../../src/mivern_forge/compute/modal.py#L360),
+[Volume uploads](../../src/mivern_forge/compute/modal.py#L195),
+[worker file access](../../src/mivern_forge/compute/modal.py#L217))
 
 The container imports the Forge package sent with the job. The step process inherits the image
 environment with `MODAL_*` variables removed. The wrapper captures step output in `log.txt` and
 uploads it before the final record. See the
-[worker entry point](../../src/mivern_forge/compute/modal.py#L259),
-[log capture](../../src/mivern_forge/compute/local.py#L250), and
-[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L304).
+[worker entry point](../../src/mivern_forge/compute/modal.py#L265),
+[log capture](../../src/mivern_forge/compute/local.py#L274), and
+[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L358).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -563,29 +565,31 @@ a node, and `check` rejects a cloud until that probe passes.
 
 This section is Done on a fake backend
 ([test_remote_worker.py](../../tests/test_remote_worker.py)). The Modal adapter calls this
-wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L259). It wrote the
+wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L265). It wrote the
 receipts and outputs of three steps in a [run on Modal](../validation/forge-modal-gpu-run.md).
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py, lines 58 to 77](../../src/mivern_forge/compute/remote_worker.py#L58-L77)).
+([remote_worker.py, lines 73 to 92](../../src/mivern_forge/compute/remote_worker.py#L73-L92)).
 The wrapper follows the steps of
 [G9](guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 
 1. It checks the GPUs and the SHA-256 of each sent file.
-2. It starts the step in its own process group with the code of the local wrapper. That process
+2. It looks for a checkpoint to resume from ([Checkpoints of a step](#checkpoints-of-a-step)).
+3. It starts the step in its own process group with the code of the local wrapper. That process
    checks the module names and the digest of each input before it loads step code. It checks the
    inputs again after the step. A missing or unreadable input is an `infrastructure-failure`, and a
    changed one is `input-corrupt`.
-3. It uploads the output files, then the log, then the receipt alone. It tries the output files and
+4. It uploads the output files, then the log, then the receipt alone. It tries the output files and
    the receipt or outcome up to three times each. After an upload without an answer, it compares the
    files that were saved with its own and uploads only the others. A log that it cannot save fails
    nothing.
-4. It reads the receipt back.
+5. It reads the receipt back.
 
 A start that cannot confirm its receipt ends with an error and writes no outcome, because the
 receipt can be there. If the provider interrupts the wrapper before that, the wrapper tries to save
-an `infrastructure-failure` outcome.
+an `infrastructure-failure` outcome. It then saves the newest complete checkpoint for at most 10
+seconds.
 
 The step process sees these variables and no others.
 
@@ -593,12 +597,51 @@ The step process sees these variables and no others.
 | --- | --- |
 | Those of the container | The provider passes them to the wrapper and leaves out its own credentials. |
 | `PYTHONPATH` | The folders of the sent code, then the sent Forge package, then the value of the image. |
-| `CUDA_VISIBLE_DEVICES`, `FORGE_EXECUTION_KEY` | The wrapper. |
+| `CUDA_VISIBLE_DEVICES`, `FORGE_EXECUTION_KEY`, `FORGE_CHECKPOINT_DIR` | The wrapper. |
+| `FORGE_RESUME_DIR` | The wrapper, only if there is a checkpoint to resume from. It removes a value that the container has. |
 | The variables under [Topology handoff](#topology-handoff) | The wrapper. |
 
 Forge refuses to build a job that holds a path in the workspace, or the value of `HF_TOKEN` or
 `HUGGING_FACE_HUB_TOKEN` on the Forge machine
-([remote_job.py, lines 225 to 252](../../src/mivern_forge/compute/remote_job.py#L225-L252)).
+([remote_job.py, lines 226 to 253](../../src/mivern_forge/compute/remote_job.py#L226-L253)).
+
+## Checkpoints of a step
+
+This section is Done for local steps and on a fake backend
+([test_checkpoints.py](../../tests/test_checkpoints.py)). The Modal adapter's upload order and resume are
+Done with a stubbed Modal server. Checkpoints on Modal itself are `unverified`. G12 states the
+promise, and [checkpoints.py](../../src/mivern_forge/compute/checkpoints.py) has the code for both wrappers.
+
+The step gets an empty folder on local disk in `FORGE_CHECKPOINT_DIR`. The trainer gives each save a
+new folder there and writes `checkpoint.json` last
+([completion manifest](state-format.md#checkpoints)).
+
+- The wrapper looks for a new manifest every 0.5 seconds and saves from a thread. The time limit,
+  the end of the step and a stopped Forge therefore take effect at once, also during an upload.
+- If several checkpoints are complete when an upload ends, the wrapper saves only the newest.
+- A problem with a checkpoint never fails the step. The wrapper writes it to `log.txt`. The trainer
+  may delete or change a checkpoint during its upload. The wrapper then saves no record for it and
+  goes on with the next one.
+- The wrapper tries an upload up to three times. After an upload without an answer, it lists the
+  files that are there and sends only the others. It then waits 30 seconds before it starts again.
+- The wrapper does not reload the Volume for this, because the step can hold files of the mount
+  open.
+- A trainer that uses a folder name again gets a line in the log, and the first save stays.
+
+| Ending of the step | What happens to the newest complete checkpoint |
+| --- | --- |
+| Success | The wrapper starts no other save and does not wait for one that runs. |
+| Failure or time limit, remote | The wrapper saves it until half of the finish margin has passed. The rest is for the log and the outcome. |
+| Failure or time limit, local | The wrapper saves it for at most 10 minutes. If Forge stops meanwhile, 5 seconds are left. |
+| The provider stops the worker | The wrapper writes the outcome first, and then saves the checkpoint for at most 10 seconds. |
+| Forge stops, local | The wrapper saves it for at most 5 seconds. |
+
+A remote start checks the checkpoints within `max_duration`, so the user pays for that time. If the
+time limit passes during the check, the attempt is `timed-out`. For a local step, `max_duration`
+counts from the start of its process, which is after the check.
+
+In the mount of a remote step, `FORGE_RESUME_DIR` is a read-only folder of the Volume, and nothing
+is copied. Local copies are read-only files in the workspace.
 
 ## Remote steps in a run
 
@@ -661,7 +704,7 @@ The sections above hold the sources, the labels and the reason for each open cel
 | --- | --- | --- |
 | Inputs | Paths in the read-only mount | Set in phase 3b (OQ-C3) |
 | Step source files | Local files added at container start (G4) | Set in phase 3b (OQ-C3) |
-| Resume checkpoint | A path in the read-only mount | Set in phase 3b (OQ-C3) |
+| Resume checkpoint | Done. A path in the read-only mount | Set in phase 3b (OQ-C3) |
 | Device type | Exact model names such as `H100!` | Accelerator name in `accelerators` |
 | GPU count | `gpu="<model>:<count>"`, at most 8 per container | `accelerators: <name>:<count>` |
 | Precision | No provider field. Forge's static table | No provider field. Forge's static table |

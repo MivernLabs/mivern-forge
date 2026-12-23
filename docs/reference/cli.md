@@ -89,7 +89,7 @@ A step with a compute request and any processes it started end at once without h
 ## `forge retry`
 
 ```bash
-forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--profile FILE] [--allow-modal] RUN STEP
+forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--checkpoint PATH] [--profile FILE] [--allow-modal] RUN STEP
 ```
 
 | Argument or flag | Type | Default | Meaning |
@@ -99,6 +99,7 @@ forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--profile FI
 | `--workspace WORKSPACE` | Option | `.forge` | Local workspace directory. |
 | `--pipeline FILE` | Option | Saved path | Path to the `mivern.forge/v1` YAML pipeline file. Omit to use the file that the run started from. Pass this option if the file moved or the run started from Python. |
 | `--yes` | Boolean flag | Off | Repeat the step without a prompt if an earlier attempt finished and Forge cannot use its files, or if Forge cannot find its job at the provider. Required when stdin is not a terminal. |
+| `--checkpoint PATH` | Option | Newest good one | Folder of the checkpoint to resume from, relative to the file location of the step, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. The log of the step prints it. |
 | `--profile FILE` | Option | Saved path | [Profile](#run-steps-at-a-provider) of the provider. Omit to use the file that the run started with. |
 | `--allow-modal` | Boolean flag | Off | Authorizes steps on Modal, which cost money. Required when the run has a profile. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
@@ -116,6 +117,11 @@ Forge refuses `forge retry` in these cases:
 - A process of an earlier attempt in `RUN` can still be alive.
 - The artifact store that holds an earlier attempt or result of `STEP` is not available.
 - An earlier attempt of `STEP` finished, and Forge has no permission to read one of its files.
+- `--checkpoint` names a folder without a complete checkpoint, or `STEP` has no compute request.
+
+A step with a compute request resumes from the newest checkpoint that passes its check. Forge looks at the checkpoints that earlier attempts of `STEP` in `RUN` saved with the same code, inputs and settings. If none passes, the step starts from the beginning. If you pass `--checkpoint` and that checkpoint is damaged, the attempt fails before your code runs. At a provider, the check of the files happens on the worker, so the provider charges for it.
+
+Forge does not copy checkpoints between file locations. If you change the Volume, Forge prints that the step starts without a checkpoint.
 
 If an earlier attempt of `STEP` finished but some of its output files are missing, Forge prompts `Run the step again? [y/N]` on stderr when stdin is a terminal. Answering `y` or `yes` rechecks the workspace state and repeats the step if the files are still unusable. Answering anything else stops with `forge: Nothing was started`. When stdin is not a terminal, pass `--yes` to confirm.
 

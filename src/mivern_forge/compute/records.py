@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     AwareDatetime,
     BaseModel,
@@ -81,6 +82,43 @@ class CheckpointRef(ComputeRecord):
     path: str
 
     _path = field_validator("path")(relative_path)
+
+
+class CheckpointSource(ComputeRecord):
+    """Where a start of an attempt looks for the newest checkpoint.
+
+    ``location`` is the file location of the attempt. ``earlier_attempts`` has the execution keys of
+    the attempts whose checkpoints count too, and each names a folder in that location.
+    """
+
+    location: CheckpointLocation
+    earlier_attempts: tuple[PathPart, ...] = ()
+
+
+class CheckpointFile(ComputeRecord):
+    path: str
+    size_bytes: int = Field(ge=0)
+    sha256: str = Field(pattern=SHA256)
+
+    _path = field_validator("path")(relative_path)
+
+
+def _unique_paths(files: tuple[CheckpointFile, ...]) -> tuple[CheckpointFile, ...]:
+    if len({file.path for file in files}) != len(files):
+        raise ValueError("Two entries have the same path")
+    return files
+
+
+CheckpointFiles = Annotated[
+    tuple[CheckpointFile, ...], Field(min_length=1), AfterValidator(_unique_paths)
+]
+
+
+class CheckpointManifest(ComputeRecord):
+    """What a trainer writes to ``checkpoint.json`` after every process finished a checkpoint."""
+
+    api_version: Literal["mivern.checkpoint/v1"] = "mivern.checkpoint/v1"
+    files: CheckpointFiles
 
 
 class ComputeRequest(ComputeRecord):
@@ -173,6 +211,19 @@ class Receipt(AttemptRecord):
     untraced_files: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
+class SavedCheckpoint(AttemptIdentity):
+    """The record that the wrapper adds after the last file of a checkpoint."""
+
+    api_version: Literal["mivern.saved-checkpoint/v1"] = "mivern.saved-checkpoint/v1"
+    checkpoint_id: PathPart
+    saved_at: AwareDatetime
+    files: CheckpointFiles
+
+    @property
+    def path(self) -> str:
+        return f"{self.directory}/checkpoints/{self.checkpoint_id}"
+
+
 class Outcome(AttemptRecord):
     api_version: Literal["mivern.outcome/v1"] = "mivern.outcome/v1"
     outcome_class: OutcomeClass = Field(
@@ -226,7 +277,8 @@ class StartMarker(ComputeRecord):
     provider_job_id: str
 
 
-RecordModel = TypeVar("RecordModel", ComputeRequest, Receipt, Outcome, StartMarker)
+Recorded = ComputeRequest | Receipt | Outcome | StartMarker | SavedCheckpoint
+RecordModel = TypeVar("RecordModel", ComputeRequest, Receipt, Outcome, StartMarker, SavedCheckpoint)
 
 
 @dataclass(frozen=True)
@@ -274,15 +326,13 @@ def decode_record(content: bytes, model: type[RecordModel]) -> RecordRead[Record
         return RecordRead("unknown", reason="The record does not match its schema")
 
 
-def encode_record(record: ComputeRequest | Receipt | Outcome | StartMarker) -> bytes:
+def encode_record(record: Recorded) -> bytes:
     body = record.model_dump(mode="json", by_alias=True)
     wire = body if isinstance(record, StartMarker) else {"body": body, "sha256": digest(body)}
     return canonical_bytes(wire)
 
 
-def write_record(
-    path: Path, record: ComputeRequest | Receipt | Outcome | StartMarker, *, claim: bool = False
-) -> None:
+def write_record(path: Path, record: Recorded, *, claim: bool = False) -> None:
     write_atomic(path, encode_record(record), claim=claim)
 
 

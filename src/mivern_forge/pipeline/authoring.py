@@ -634,13 +634,15 @@ class Pipeline:
         run_id: str | None = None,
         confirmed: bool = False,
         profile: ModalProfile | None = None,
+        checkpoint: str | None = None,
     ) -> PipelineResult:
         """Approve one more attempt of a step in a local run, and resume the run.
 
         The step can be one that is not replay-safe. Results that the run has stay accepted.
         UnsettledStep means that the step finished, but Forge cannot use its files. Restore the
         files, or pass ``confirmed=True`` to repeat the work. A run that started with a ``profile``
-        needs one here too.
+        needs one here too. The step resumes from its newest good checkpoint, or from
+        ``checkpoint``, the folder of one in the file location, and fails if that one is not good.
         """
         from mivern_forge.adapters.execution import LocalExecutor
 
@@ -653,7 +655,7 @@ class Pipeline:
             concurrency=selected.concurrency,
             run_id=run_id,
             resume=True,
-            retry=StepRetry(name, confirmed),
+            retry=StepRetry(name, confirmed, checkpoint),
             profile=profile,
         )
 

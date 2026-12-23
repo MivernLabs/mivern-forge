@@ -72,6 +72,7 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
         counted=counted,
         import_path=tuple(_place(folder, root) for folder in folders),
         modules={name: _place(path, root) for _, name, path in found},
+        checkpoints=launch.checkpoints,
         forge_version=version("mivern-forge"),
     )
     _refuse_workspace(task, code, base, workspace.resolve())

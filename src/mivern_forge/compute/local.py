@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import select
 import signal
@@ -11,7 +12,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,11 +23,24 @@ from typing import IO, BinaryIO
 from pydantic import Field
 
 from mivern_forge.compute.acceptance import local_file_size, verify_receipt
+from mivern_forge.compute.checkpoints import (
+    CHECKPOINT_DIR_ENV,
+    RESUME_DIR_ENV,
+    CheckpointSaver,
+    CheckpointUnusable,
+    SearchStopped,
+    StoreFiles,
+    find_checkpoint,
+    log_note,
+    resume_folder,
+)
 from mivern_forge.compute.images import image_digest
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.records import (
     AttemptIdentity,
     AttemptRecord,
+    CheckpointRef,
+    CheckpointSource,
     ComputeRecord,
     ComputeRequest,
     Device,
@@ -51,6 +65,10 @@ from mivern_forge.pipeline.operations import Port
 _MODULE = "mivern_forge.compute"
 _SETUP_TIMEOUT = 10
 _CLEANUP_TIMEOUT = 5
+# How long the wrapper saves the newest checkpoint after a failure of the step, and after Forge has
+# stopped. Forge gives a wrapper that it stops 15 seconds in all.
+_LAST_SAVE_TIMEOUT = 600
+_STOPPED_SAVE_TIMEOUT = 5
 # The wrapper cannot tell a cancel from a dead Forge. A saved cancel reason takes precedence.
 _FORGE_STOPPED = "Forge stopped the local step or exited"
 
@@ -67,6 +85,9 @@ class LocalLaunch(ComputeRecord):
     command: tuple[str, ...] = Field(min_length=1)
     cwd: Path
     device: Device
+    # An empty folder in which the command leaves its checkpoints.
+    checkpoint_dir: Path
+    checkpoints: CheckpointSource
     main_port: int | None = Field(default=None, ge=1, le=65535)
     # Where the command leaves its StepReport, if it writes one.
     report: Path | None = None
@@ -92,8 +113,9 @@ class ProcessGroup:
     gate: IO[bytes]
     report: IO[bytes]
 
-    def start(self) -> None:
-        self.gate.write(b"1")
+    def start(self, environment: Mapping[str, str] | None = None) -> None:
+        """Start the command with these variables besides those of the group."""
+        self.gate.write(json.dumps(dict(environment or {})).encode() + b"\n")
 
     def ending(self) -> StepEnding:
         status = self.report.readline()
@@ -158,8 +180,10 @@ def step_environment(
             "FORGE_MAIN_ADDR": "127.0.0.1",
             "FORGE_PROCS_PER_NODE": str(max(1, launch.device.count)),
             "FORGE_WORLD_SIZE": str(launch.device.world_size),
+            CHECKPOINT_DIR_ENV: str(launch.checkpoint_dir),
         }
     )
+    environment.pop(RESUME_DIR_ENV, None)  # Only a start that has a checkpoint sets it.
     if launch.main_port is not None:
         environment["FORGE_MAIN_PORT"] = str(launch.main_port)
     else:
@@ -182,7 +206,6 @@ def local_job(root: Path, launch: LocalLaunch, *, gpus: tuple[GPU, ...] = ()) ->
     if (
         request.nodes != 1
         or request.image is not None
-        or request.resume_checkpoint is not None
         or request.placement is not None
         or request.preemptible is not None
         or request.max_queue_time is not None
@@ -247,7 +270,8 @@ def _confirm_end(directory: Path, group: int, execution_key: str) -> None:
 @contextmanager
 def _log(directory: Path) -> Iterator[BinaryIO | int]:
     try:
-        log = (directory / "log.txt").open("wb")
+        # The wrapper adds its own lines while the step prints.
+        log = (directory / "log.txt").open("ab")
     except OSError:
         yield subprocess.DEVNULL
         return
@@ -259,10 +283,13 @@ def _group_main(gate: int, report: int, command: tuple[str, ...]) -> None:
     # The leader stays unreaped until the wrapper finishes signaling its group.
     # The trainer can exit before its descendants do.
     os.write(report, b"R")
-    if os.read(gate, 1) != b"1":
-        return
+    with os.fdopen(gate, "rb") as start:
+        line = start.readline()
+    if not line.endswith(b"\n"):
+        return  # The wrapper closed the gate or died.
+    environment = {**os.environ, **json.loads(line)}
     try:
-        exit_code = subprocess.call(command, stdin=subprocess.DEVNULL)
+        exit_code = subprocess.call(command, stdin=subprocess.DEVNULL, env=environment)
     except OSError as error:
         print(f"Cannot start the trainer: {error.strerror}", file=sys.stderr, flush=True)
         os.write(report, b"E")
@@ -352,14 +379,23 @@ def process_group(
             _drain_group(group)
 
 
+def _forge_stopped(control: BinaryIO) -> bool:
+    return bool(select.select((control,), (), (), 0)[0])
+
+
 def _run_group(
-    launch: LocalLaunch, directory: Path, control: BinaryIO
-) -> tuple[StepEnding, datetime]:
+    root: Path,
+    launch: LocalLaunch,
+    directory: Path,
+    control: BinaryIO,
+    saver: CheckpointSaver,
+) -> tuple[StepEnding, datetime, CheckpointRef | None]:
+    """Run the command. Return its ending, its start and the checkpoint that it resumed from."""
     started = datetime.now(UTC)
     with process_group(launch, directory) as group:
         print(group.pid, flush=True)
         if control.read(1) != b"1":
-            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started
+            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started, None
         started = datetime.now(UTC)
         marker = StartMarker(
             run_id=launch.attempt.run_id,
@@ -375,8 +411,9 @@ def _run_group(
             existing = read_record(directory.parent / "start.json", StartMarker)
             if existing.record is None:
                 message = "Cannot read the start marker"
-                return StepEnding("infrastructure-failure", message), started
-            return StepEnding("replay-refused", "This local attempt already started"), started
+                return StepEnding("infrastructure-failure", message), started, None
+            message = "This local attempt already started"
+            return StepEnding("replay-refused", message), started, None
 
         if launch.device.count:
             assigned = visible_gpus(
@@ -386,24 +423,65 @@ def _run_group(
                 gpu.device_type != launch.device.device_type for gpu in assigned
             ):
                 message = "The allocated GPUs changed"
-                return StepEnding("infrastructure-failure", message), started
+                return StepEnding("infrastructure-failure", message), started, None
 
-        if select.select((control,), (), (), 0)[0]:
-            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started
+        def check() -> None:
+            if _forge_stopped(control):
+                raise SearchStopped
+
+        try:
+            check()
+            checkpoint = find_checkpoint(
+                root,
+                launch.attempt,
+                launch.checkpoints,
+                launch.request.resume_checkpoint,
+                check=check,
+                note=log_note(directory),
+            )
+            check()
+        except SearchStopped:
+            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started, None
+        except CheckpointUnusable as error:
+            return StepEnding("code-failure", str(error)), started, None
+        environment = {}
+        if checkpoint is not None:
+            environment[RESUME_DIR_ENV] = str(resume_folder(root, checkpoint))
         start_time = time.monotonic()
-        group.start()
+        group.start(environment)
+        saver.start()
         ready, _, _ = select.select((control, group.report), (), (), launch.request.max_duration)
         if not ready or (
             launch.request.max_duration is not None
             and time.monotonic() - start_time >= launch.request.max_duration
         ):
-            return StepEnding("timed-out", "The local step reached max_duration"), started
+            message = "The local step reached max_duration"
+            return StepEnding("timed-out", message), started, checkpoint
         if control in ready:
-            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started
-        return group.ending(), started
+            return StepEnding("infrastructure-failure", _FORGE_STOPPED), started, checkpoint
+        return group.ending(), started, checkpoint
 
 
-def collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> Receipt:
+def _last_save_time(control: BinaryIO) -> Callable[[], float]:
+    """Return how much time a last save has left. It gets little once Forge has stopped."""
+    end = time.monotonic() + _LAST_SAVE_TIMEOUT
+
+    def left() -> float:
+        nonlocal end
+        if _forge_stopped(control):
+            end = min(end, time.monotonic() + _STOPPED_SAVE_TIMEOUT)
+        return end - time.monotonic()
+
+    return left
+
+
+def collect_receipt(
+    root: Path,
+    launch: LocalLaunch,
+    fields: AttemptRecord,
+    *,
+    resumed_from: CheckpointRef | None = None,
+) -> Receipt:
     """Describe the outputs that a command left below ``root``, after a check of each digest."""
     outputs: dict[str, ReceiptOutput] = {}
     for name, port in launch.outputs.items():
@@ -433,6 +511,7 @@ def collect_receipt(root: Path, launch: LocalLaunch, fields: AttemptRecord) -> R
         code_sha256=launch.producer.code_sha256,
         image=None if image is None else image_digest(image),
         outputs=outputs,
+        resumed_from=resumed_from,
         untraced_files=_read_report(launch).untraced_files,
     )
     result = verify_receipt(
@@ -485,8 +564,16 @@ def failed_outcome(launch: LocalLaunch, fields: AttemptRecord, ending: StepEndin
 
 
 def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: BinaryIO) -> int:
+    saver = CheckpointSaver(
+        launch.checkpoint_dir,
+        StoreFiles(root),
+        launch.attempt,
+        clock=lambda: datetime.now(UTC),
+        note=log_note(directory),
+    )
+    checkpoint = None
     try:
-        ending, started = _run_group(launch, directory, control)
+        ending, started, checkpoint = _run_group(root, launch, directory, control, saver)
     except (OSError, ValueError, subprocess.SubprocessError, TimeoutError):
         message = "The local wrapper could not supervise the process group"
         ending, started = StepEnding("infrastructure-failure", message), datetime.now(UTC)
@@ -498,8 +585,9 @@ def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: Binary
         forge_version=version("mivern-forge"),
     )
     if ending.outcome is None:
+        saver.pause()
         try:
-            receipt = collect_receipt(root, launch, fields)
+            receipt = collect_receipt(root, launch, fields, resumed_from=checkpoint)
         except (OSError, ValueError, RuntimeError):
             ending = invalid_outputs(ending)
         else:
@@ -508,6 +596,7 @@ def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: Binary
                 receipt.model_copy(update={"finished_at": datetime.now(UTC)}),
             )
             return 0
+    saver.finish(_last_save_time(control))
     write_record(directory / "outcome.json", failed_outcome(launch, fields, ending))
     return 1
 

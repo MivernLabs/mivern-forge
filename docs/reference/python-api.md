@@ -18,6 +18,7 @@ Import these classes from `mivern_forge`.
 - `ArtifactLimits`
 - `Compute`
 - `Workspace`
+- `complete_checkpoint`
 
 ### `Workspace`
 
@@ -147,6 +148,7 @@ Pipeline.retry(
     executor: ExecutionAdapter | None = None,
     run_id: str | None = None,
     confirmed: bool = False,
+    checkpoint: str | None = None,
     profile: ModalProfile | None = None,
 ) -> PipelineResult
 ```
@@ -158,11 +160,12 @@ Pipeline.retry(
 | `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Must resolve to `LocalExecutor`. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `confirmed` | `bool` | `False` | Confirms repeating a step that finished without usable output files, or whose job Forge cannot find at the provider. When `False`, Forge raises `UnsettledStep` instead of repeating that step. |
+| `checkpoint` | `str \| None` | `None` | Folder of the [checkpoint](#checkpoints-of-a-step) to resume from, relative to the file location of the step. `None` takes the newest one that passes its check. |
 | `profile` | `ModalProfile \| None` | `None` | [Profile](#compute-profiles) for the steps with a compute request. Pass one if the run started with one. |
 
 Returns `PipelineResult`. Approves one more attempt of `step` in an existing local run, including when `replay_safe` is `False`, and resumes the remaining steps. Results that the run already holds stay accepted. Forge runs `step` and the steps it needs first. Another step that needs approval stops the run afterward with `mivern_forge.ReplayRefused` (a `ValueError`) and needs its own `Pipeline.retry` call.
 
-Raises `mivern_forge.UnsettledStep` (a `ValueError`) when an earlier attempt of `step` finished without usable files and `confirmed` is `False`. Restore the files, or call `Pipeline.retry` again with `confirmed=True` so Forge repeats the work and ignores the earlier attempt. Raises `ValueError` for a non-local executor, a missing workspace or run, a changed plan, an unknown step, a step that already has a verified result, an earlier process that can still be alive, or an unavailable artifact store. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Operation failures propagate their original exception.
+Raises `mivern_forge.UnsettledStep` (a `ValueError`) when an earlier attempt of `step` finished without usable files and `confirmed` is `False`. Restore the files, or call `Pipeline.retry` again with `confirmed=True` so Forge repeats the work and ignores the earlier attempt. Raises `ValueError` for a non-local executor, a missing workspace or run, a changed plan, an unknown step, a step that already has a verified result, an earlier process that can still be alive, an unavailable artifact store, or a `checkpoint` that is not the path of a checkpoint folder or belongs to a step without a compute request. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Operation failures propagate their original exception.
 
 #### Compute profiles
 
@@ -419,6 +422,53 @@ Compute(
 | `max_duration` | `float \| str \| None` | `None` | Positive wall-clock limit in seconds or text such as `"30m"` or `"4h"`. `None` sets no limit. Waiting for GPUs does not count against the limit. |
 
 Pass it as `Step(..., compute=...)`. Unknown fields and wrong types raise Pydantic `ValidationError`. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) and [Limits](limits.md#compute-requests).
+
+### Checkpoints of a step
+
+A step with a compute request can save checkpoints while it runs. If an attempt fails, the next one resumes from the newest good checkpoint. The rules are the same on this machine and at a provider.
+
+| Variable | Meaning |
+| --- | --- |
+| `FORGE_CHECKPOINT_DIR` | Empty folder on local disk. Write each checkpoint to a new folder in it. |
+| `FORGE_RESUME_DIR` | Read-only files of the checkpoint to resume from. Not set when there is none, so the step then starts from the beginning. |
+
+#### `complete_checkpoint`
+
+```python
+complete_checkpoint(folder: str | Path) -> None
+```
+
+Marks a checkpoint as complete, so that Forge saves it. Call it in one process, after every process has written its files to `folder`. It hashes the files and writes `checkpoint.json` last. Forge then saves the checkpoint in the background, and your code goes on.
+
+Raises `FileNotFoundError` if `folder` does not exist, `ValueError` if it has no files or has a link or another special file, and `FileExistsError` if the checkpoint is complete already.
+
+```python
+import json
+import os
+from pathlib import Path
+
+from mivern_forge import complete_checkpoint
+
+
+def train(steps: int) -> int:
+    start = 0
+    if resume := os.environ.get("FORGE_RESUME_DIR"):
+        start = json.loads(Path(resume, "state.json").read_text())["step"]
+    for step in range(start + 1, steps + 1):
+        folder = Path(os.environ["FORGE_CHECKPOINT_DIR"], f"step-{step}")
+        folder.mkdir()
+        (folder / "state.json").write_text(json.dumps({"step": step}))
+        complete_checkpoint(folder)
+    return steps
+```
+
+A trainer can also write `checkpoint.json` without Forge, under a temporary name that it then renames. The file has this content:
+
+```json
+{"api_version": "mivern.checkpoint/v1", "files": [{"path": "state.json", "size_bytes": 11, "sha256": "<digest>"}]}
+```
+
+A checkpoint that Forge cannot save never fails the step. The log of the step says what happened to each one. See [Limits](limits.md#checkpoints).
 
 ## Dataset adapters (`mivern_forge.adapters.datasets`)
 

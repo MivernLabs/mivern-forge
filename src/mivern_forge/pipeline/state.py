@@ -774,6 +774,19 @@ class StateStore:
             started=bool(results or attempts or unfinished),
         )
 
+    def compute_attempts(self, run_id: str, step: str, task_key: str) -> list[tuple[str, Location]]:
+        """Return each attempt of a step that could save checkpoints, with its file location."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT attempt_id, kind, identity_json "
+                "FROM attempts JOIN locations USING (location_id) "
+                "WHERE run_id=? AND step=? AND task_key=? AND adapter!=? ORDER BY attempts.rowid",
+                (run_id, step, task_key, IN_PROCESS),
+            )
+            return [
+                (row["attempt_id"], Location(row["kind"], row["identity_json"])) for row in rows
+            ]
+
     def automatic_attempts(self, run_id: str, step: str) -> int:
         with self.connection() as db:
             row = db.execute(

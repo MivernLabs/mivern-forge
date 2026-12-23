@@ -30,6 +30,8 @@ from mivern_forge.compute.inventory import GPU, GPUAllocator
 from mivern_forge.compute.local import LocalJob, LocalLaunch, free_port, local_job
 from mivern_forge.compute.records import (
     AttemptIdentity,
+    CheckpointRef,
+    CheckpointSource,
     ComputeRequest,
     Outcome,
     Receipt,
@@ -69,10 +71,15 @@ class StepLaunch:
     attempt: AttemptIdentity
     inputs: Mapping[str, ArtifactRef]
     input_stores: Mapping[str, Path]
+    checkpoints: CheckpointSource
+    # The checkpoint that the user chose for this attempt.
+    resume_checkpoint: CheckpointRef | None = None
 
     @property
     def request(self) -> ComputeRequest:
-        return self.compute.request.model_copy(update={"inputs": dict(self.inputs)})
+        return self.compute.request.model_copy(
+            update={"inputs": dict(self.inputs), "resume_checkpoint": self.resume_checkpoint}
+        )
 
     @property
     def producer(self) -> Producer:
@@ -199,6 +206,8 @@ class LocalCompute:
         folder = self._workspace / "work" / launch.attempt.execution_key
         workdir = folder / "step"  # The step finds it empty.
         workdir.mkdir(parents=True)
+        checkpoint_dir = folder / "checkpoints"
+        checkpoint_dir.mkdir()
         task, report = folder / "task.json", folder / "report.json"
         task.write_text(_task_json(launch, store, workdir), encoding="utf-8")
         device = launch.compute.check.device
@@ -221,6 +230,8 @@ class LocalCompute:
                 ),
                 cwd=Path.cwd(),
                 device=device,
+                checkpoint_dir=checkpoint_dir,
+                checkpoints=launch.checkpoints,
                 main_port=port,
                 report=report,
             )

@@ -11,7 +11,8 @@ State version 2, its migration, the rules for writers and the read interface are
 request, and `test_compute_steps.py` covers them. `forge retry` is Done for local runs, and
 `test_step_retry.py` covers it. The wrapper for a remote worker writes the same files, and
 `test_remote_worker.py` covers it on a fake backend. The rows of remote attempts are Done on the
-same backend, and `test_remote_steps.py` covers them. Checkpoints are not built yet.
+same backend, and `test_remote_steps.py` covers them. Checkpoints are Done for local steps and on
+the same backend, and `test_checkpoints.py` covers them.
 
 The two rules behind the page are Planned by Q6 in
 [issue #9](https://github.com/MivernLabs/mivern-forge/issues/9). State is the workspace's SQLite
@@ -31,7 +32,7 @@ Three version numbers stay separate, so that each can change alone.
 | Number | Where | Now | Next |
 | --- | --- | --- | --- |
 | State version | SQLite `user_version` | 2 ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)) | None planned |
-| Record version | `api_version` in each worker record | None | `mivern.receipt/v1`, `mivern.outcome/v1`, `mivern.start/v1` |
+| Record version | `api_version` in each worker record | `mivern.receipt/v1`, `mivern.outcome/v1`, `mivern.start/v1`, `mivern.saved-checkpoint/v1` ([records.py](../../src/mivern_forge/compute/records.py)) | None planned |
 | Identity version | `identity_version` on each run | 2 ([state.py, line 26](../../src/mivern_forge/pipeline/state.py#L26)) | None planned |
 
 ## State version 1
@@ -82,7 +83,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 595 to 621](../../src/mivern_forge/pipeline/runner.py#L595-L621)). Forge marks
+([runner.py, lines 643 to 669](../../src/mivern_forge/pipeline/runner.py#L643-L669)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -95,7 +96,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1494](../../src/mivern_forge/pipeline/runner.py#L1494)).
+([runner.py, line 1589](../../src/mivern_forge/pipeline/runner.py#L1589)).
 
 | Column | Meaning |
 | --- | --- |
@@ -160,7 +161,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 540 to 545](../../src/mivern_forge/pipeline/runner.py#L540-L545)). Each local store
+([runner.py, lines 588 to 593](../../src/mivern_forge/pipeline/runner.py#L588-L593)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -247,7 +248,8 @@ A step with a compute request uses this layout, locally and on a provider. The w
 attempts/<execution key>/gen-<id>/
   outputs/<output>/artifact.json    manifest, as today
   outputs/<output>/payload/...      files, as today
-  checkpoints/<checkpoint id>/...   see G12
+  checkpoints/<checkpoint id>/files/...        files of the trainer
+  checkpoints/<checkpoint id>/checkpoint.json  last, once the files are saved (G12)
   log.txt                           what the step printed
   receipt.json                      last, only on success
   outcome.json                      last, only without a receipt
@@ -264,14 +266,15 @@ writes no receipt. Its manifests are the proof that Forge checks, as today
 
 On the Forge machine, `work/<execution key>/` holds what the new process needs and nothing that
 counts as proof. `task.json` describes the step, `report.json` lists the output manifests that the
-step made, and the step's work directory is next to them. The wrapper holds `wrapper.lock` in the
+step made, and the step's work directory is next to them. `checkpoints/` is the folder in which the
+step leaves its own checkpoints. The wrapper holds `wrapper.lock` in the
 attempt directory while it runs, so the next Forge can wait until it has ended
 ([steps.py](../../src/mivern_forge/compute/steps.py),
 [local.py](../../src/mivern_forge/compute/local.py)).
 
 ### How each record proves it is whole
 
-The receipt and the outcome share one shape. `sha256` is the digest of the
+The receipt, the outcome and the checkpoint record share one shape. `sha256` is the digest of the
 canonical JSON of `body`, which Forge computes today for other records
 ([artifacts.py, lines 16 to 23](../../src/mivern_forge/pipeline/artifacts.py#L16-L23)).
 
@@ -302,7 +305,7 @@ version of itself. The start marker has no digest, because the provider either a
 | `forge_version` | The version of the wrapper. |
 
 The manifest already lists each file with its size and SHA-256
-([artifacts.py, lines 82 to 114](../../src/mivern_forge/pipeline/artifacts.py#L82-L114)). With it
+([artifacts.py, lines 85 to 117](../../src/mivern_forge/pipeline/artifacts.py#L85-L117)). With it
 inside the receipt, `forge show` can describe a remote result without a download.
 
 Forge accepts a receipt only when all of these hold.
@@ -363,6 +366,39 @@ One entry per attempt, keyed by the execution key.
 A marker that cannot be read, or has an unknown version, stops the start without step code. The
 wrapper then writes an `infrastructure-failure` outcome (G9).
 
+### Checkpoints
+
+This section is Done ([records.py](../../src/mivern_forge/compute/records.py),
+[checkpoints.py](../../src/mivern_forge/compute/checkpoints.py)). A checkpoint has two files with
+the name `checkpoint.json`. The trainer writes the first one, and the wrapper the second.
+
+The completion manifest is `$FORGE_CHECKPOINT_DIR/<checkpoint id>/checkpoint.json`. The trainer
+writes it under a temporary name after every rank has finished, and renames it. It has no digest of
+its own. `mivern_forge.complete_checkpoint` writes one, and a trainer can also do it without Forge.
+
+| Field | Meaning |
+| --- | --- |
+| `api_version` | `mivern.checkpoint/v1`. |
+| `files` | At least one entry. Each has `path`, `size_bytes` and `sha256`. The path is relative to the folder of the checkpoint, and no path appears twice. |
+
+The wrapper refuses a manifest that names a path outside its folder, a link or a file that is not a
+regular one. The checkpoint ID is the name of the folder. It has letters, digits, dots, dashes and
+underscores, and a folder whose name starts with a dot is not a checkpoint. A link to a folder is
+not one either.
+
+The checkpoint record is `checkpoints/<checkpoint id>/checkpoint.json` in the attempt's folder.
+
+| Field | Meaning |
+| --- | --- |
+| `api_version` | `mivern.saved-checkpoint/v1`. |
+| `run_id`, `step`, `result_key`, `execution_key`, `generation` | As in the receipt. |
+| `checkpoint_id` | The name of the trainer's folder. |
+| `saved_at` | When the wrapper wrote the record. A resume takes the newest one first. |
+| `files` | The entries of the completion manifest. The files are in `files/` next to the record. |
+
+A start uses a checkpoint only if its record is whole, names the folder that holds it, and has the
+run, step and result key of the start. Every file must have its size and digest.
+
 ### Checkpoint reference
 
 The request and the receipt name a checkpoint in the same way. It has two fields.
@@ -373,8 +409,8 @@ The request and the receipt name a checkpoint in the same way. It has two fields
 | `path` | The path of the checkpoint's directory in that location. It names the attempt, the generation and the checkpoint ID. |
 
 A retry can run in another location than the attempt that saved the checkpoint, so a path alone is
-not enough. The completion manifest, and how a checkpoint reaches another location, belong to the
-phase 3a item that builds checkpoints (Q9).
+not enough. Forge copies no checkpoint to another location
+([G12](guarantees.md#g12-a-checkpoint-counts-only-with-a-verified-completion-manifest)).
 
 ## Read interface
 

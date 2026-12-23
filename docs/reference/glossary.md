@@ -12,7 +12,8 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Bound semantics | Behavior-relevant normalized values bound from user parameters during planning and included in step identity. |
 | Cancelled | Local run state when Forge observes a cancellation request before completion. Resumable with `--resume` or `resume=True`. |
 | Cancelling | Run state recording a cancellation request while Forge waits for a cooperative check. |
-| Checkpoint | Application-defined, attempt-owned recovery payload distinct from a completed inference artifact. |
+| Checkpoint | Application-defined, attempt-owned recovery payload distinct from a completed inference artifact. A step with a compute request writes it to a folder in `FORGE_CHECKPOINT_DIR`. |
+| Checkpoint manifest (`checkpoint.json`) | File that a trainer writes last into a checkpoint folder. It lists the size and SHA-256 digest of each file, and a checkpoint without it does not count. |
 | Code digest (`code_sha256`) | For a callable step, SHA-256 digest over the parts of your source files that the step uses, and over its `code_dependencies`. |
 | Compute request (`Compute`) | Per-step declaration of NVIDIA GPUs, minimum host CPU, memory, or disk space, precision, or a time limit. Forge runs the step in its own local Python process. |
 | Contract | Versioned artifact format name matching `[a-z][a-z0-9_.-]*/v[1-9][0-9]*` (such as `mivern.forge.json/v1`). |
