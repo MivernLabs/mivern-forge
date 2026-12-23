@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
+import signal
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from threading import Event
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from test_remote_steps import Forge, Project, until
@@ -28,6 +31,7 @@ from mivern_forge.compute.records import (
     write_atomic,
 )
 from mivern_forge.compute.remote import Content, ProviderUnavailable
+from mivern_forge.compute.remote_worker import _Start
 from mivern_forge.config import load_pipeline
 
 # A trainer with two processes. Each start of the step follows its own list of actions.
@@ -76,6 +80,9 @@ def train(folder: str) -> dict[str, str]:
             shutil.rmtree(saves / name)
         elif action == "touch":
             (shared / name).touch()
+        elif action == "pid":
+            (shared / "new").write_text(str(os.getpid()))
+            (shared / "new").rename(shared / name)
         elif action == "until":
             until(name)
         elif action == "saved":
@@ -324,6 +331,17 @@ def test_g12_checkpoint_needs_completion_manifest_from_any_attempt(training: Tra
     assert training.resumed_from() == training.path("a")
 
 
+def test_g12_checkpoint_needs_completion_manifest_that_forge_can_read(training: Training) -> None:
+    """The log says why Forge skips a checkpoint with a damaged record."""
+    training.run([*saves("a", "b"), "fail"], DONE, code=1)
+    record = training.folder("b") / "checkpoint.json"
+    record.unlink()
+    record.write_text("{")
+    training.forge.retry()
+    assert training.found() == [None, "a"]
+    assert f"Forge skips checkpoint {training.path('b')}. " in training.logs()
+
+
 @pytest.mark.parametrize("problem", ["damaged", "broken record"])
 def test_g12_checkpoint_needs_completion_manifest_when_chosen(
     training: Training, problem: str
@@ -452,6 +470,41 @@ def test_last_save_leaves_time_for_the_outcome(remote_training: Training) -> Non
     assert "There was no time left to save the newest checkpoint" in training.logs()
 
 
+def test_interrupt_during_the_last_save_keeps_the_outcome(remote_training: Training) -> None:
+    training, provider = remote_training, remote_training.project.provider
+    provider.change(hold_upload="/checkpoints/")
+    with training.start(
+        ["save a", f"until {provider.root / 'held'}", "pid trainer", "fail"]
+    ) as run:
+        pid = training.project.shared / "trainer"
+        until(pid.exists)
+        until(lambda: not _runs(int(pid.read_text())))
+        time.sleep(0.5)  # The wrapper starts to wait for the save.
+        provider.signal(training.project.call(), signal.SIGINT)
+        run.communicate(timeout=60)
+    assert training.classes() == ["code-failure"]
+
+
+def _runs(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_last_save_has_a_limit_of_its_own() -> None:
+    """A step that fails early must not hold its GPU for the rest of its time limit."""
+    now = datetime.now(UTC)
+    start = object.__new__(_Start)
+    start.clock = lambda: now
+    start.task = cast(Any, SimpleNamespace(limits=SimpleNamespace(finish_margin=60)))
+    start.stop_time = now + timedelta(hours=9)
+    assert 590 < start._last_save_time()() <= 600
+    start.stop_time = now + timedelta(seconds=100)
+    assert start._last_save_time()() == pytest.approx(130)
+
+
 def test_g9_interrupted_worker_saves_its_newest_checkpoint(remote_training: Training) -> None:
     """A step that is not replay-safe stops there, and an approved attempt goes on."""
     training = remote_training
@@ -528,20 +581,32 @@ def test_step_in_another_location_starts_without_a_checkpoint(remote_training: T
     assert training.resumed_from() == first
 
 
-def test_checkpoint_of_another_step_cannot_be_chosen(training: Training) -> None:
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"result_key": "0" * 64}, "It belongs to a step with other code, inputs or settings"),
+        ({"run_id": "two"}, "It belongs to step fit of run two"),
+        ({"step": "eval"}, "It belongs to step eval of run one"),
+    ],
+)
+def test_checkpoint_of_another_step_cannot_be_chosen(
+    training: Training, change: dict[str, str], reason: str
+) -> None:
     training.run([*saves("a"), "fail"], DONE, code=1)
     record = training.folder("a") / "checkpoint.json"
     saved = read_record(record, SavedCheckpoint).record
     assert saved is not None
     record.unlink()
-    write_atomic(record, encode_record(saved.model_copy(update={"result_key": "0" * 64})))
+    write_atomic(record, encode_record(saved.model_copy(update=change)))
     output = training.forge.retry("--checkpoint", training.path("a"), code=1)
-    assert "It belongs to a step with other code, inputs or settings" in output
+    assert reason in output
     training.forge.retry()
     assert training.found() == [None, None]
 
 
-@pytest.mark.parametrize("path", ["", "a", "/attempts/a/gen-b/checkpoints/c", "../x"])
+@pytest.mark.parametrize(
+    "path", ["", "a", "/attempts/a/gen-b/checkpoints/c", "../x", "attempts/../gen-b/checkpoints/c"]
+)
 def test_path_that_names_no_checkpoint_starts_nothing(training: Training, path: str) -> None:
     training.run(["fail"], code=1)
     output = training.forge.retry("--checkpoint", path, code=1)
@@ -648,6 +713,7 @@ class Saves:
             ATTEMPT,
             clock=lambda: datetime.now(UTC),
             note=self.notes.append,
+            discard=StoreFiles(self.store).discard,
         )
 
     def run(self) -> None:
@@ -679,6 +745,7 @@ def _document(*files: Mapping[str, object]) -> dict[str, object]:
         ("{", "is not valid"),
         (_document(), "is not valid"),
         ({**_document(ONE), "api_version": "mivern.checkpoint/v2"}, "is not valid"),
+        ({"files": [ONE]}, "is not valid"),
         (_document(ONE, ONE), "is not valid"),
         (_document({**ONE, "path": "../outside"}), "is not valid"),
         (_document({**ONE, "path": "/etc/hosts"}), "is not valid"),
@@ -700,7 +767,8 @@ def test_manifest_that_does_not_fit_its_files(
     assert saves_of.saved() == []
     (note,) = saves_of.notes
     assert note.startswith("Forge did not save checkpoint bad.") and problem in note
-    assert not list(saves_of.store.rglob("secret"))
+    # A store on this machine keeps nothing of a checkpoint without a record.
+    assert not [path for path in saves_of.store.rglob("*") if path.is_file()]
 
 
 def test_saved_checkpoint_has_the_identity_of_its_attempt(saves_of: Saves) -> None:
@@ -755,9 +823,9 @@ class Unreliable:
     def __init__(self, target: checkpoints.SaveTarget, error: Exception, times: int) -> None:
         self._target, self._error, self.times = target, error, times
 
-    def upload(self, files: Mapping[str, Content]) -> None:
+    def upload(self, files: Mapping[str, Content], check: Callable[[], None]) -> None:
         self._fail()
-        self._target.upload(files)
+        self._target.upload(files, check)
 
     def list(self, path: str) -> dict[str, int]:
         self._fail()
@@ -785,18 +853,107 @@ def test_save_that_fails_is_tried_again(
     assert saves_of.notes[-1] == f"Saved checkpoint {ATTEMPT.directory}/checkpoints/a"
 
 
-def test_full_disk_leaves_no_part_of_a_checkpoint(
+def test_record_that_fails_is_sent_again_without_the_files(
     saves_of: Saves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    copy: Callable[..., Any] = shutil.copyfile
+    monkeypatch.setattr(checkpoints, "_SAVE_WAITS", (0,))
+    monkeypatch.setattr(checkpoints, "_RETRY_SECONDS", 0.01)
+    sent: list[str] = []
 
-    def full(source: Path, target: Path) -> None:
-        copy(source, target)
-        if target.name == "state":
-            raise OSError(28, "No space left on device")
+    class NoRecord(StoreFiles):
+        def upload(self, files: Mapping[str, Content], check: Callable[[], None]) -> None:
+            names = [path.rpartition("/")[2] for path in files]
+            sent.extend(names)
+            if sent.count("checkpoint.json") in (1, 2) and names == ["checkpoint.json"]:
+                raise ProviderUnavailable("no answer")
+            super().upload(files, check)
 
-    monkeypatch.setattr(shutil, "copyfile", full)
+    saves_of.target = NoRecord(saves_of.store)
+    saves_of.complete("a")
+    saver = saves_of.saver()
+    saver.start()
+    until(lambda: saves_of.saved() == ["a"])
+    saver.finish(lambda: 30)
+    assert sent == ["model", *["checkpoint.json"] * 3]
+
+
+def test_full_disk_leaves_no_part_of_a_checkpoint(saves_of: Saves) -> None:
+    class Full(StoreFiles):
+        def upload(self, files: Mapping[str, Content], check: Callable[[], None]) -> None:
+            def full() -> None:
+                # The first file is complete, and the second has an empty copy.
+                if len([path for path in saves_of.store.rglob("*") if path.is_file()]) == 2:
+                    raise OSError(28, "No space left on device")
+
+            super().upload(files, full)
+
+    saves_of.target = Full(saves_of.store)
     saves_of.complete("a", model="1", state="2")
     saves_of.run()
     assert "No space left on device" in saves_of.notes[0]
     assert not [path for path in saves_of.store.rglob("*") if path.is_file()]
+
+
+def test_end_of_the_step_ends_a_copy_on_this_machine(saves_of: Saves) -> None:
+    copying, go = Event(), Event()
+
+    class Slow(StoreFiles):
+        def upload(self, files: Mapping[str, Content], check: Callable[[], None]) -> None:
+            def wait() -> None:
+                copying.set()
+                go.wait(30)
+                check()
+
+            super().upload(files, wait)
+
+    saves_of.target = Slow(saves_of.store)
+    saves_of.complete("a")
+    saver = saves_of.saver()
+    saver.start()
+    assert copying.wait(30)
+    saver.pause()
+    go.set()
+    until(lambda: not [path for path in saves_of.store.rglob("*") if path.is_file()])
+    assert saves_of.notes == []
+    # A step whose outputs are wrong has failed after all, and keeps its checkpoint.
+    saver.finish(lambda: 30)
+    assert saves_of.saved() == ["a"]
+
+
+@pytest.mark.parametrize("earlier", [0, 5])
+def test_change_of_the_clock_hides_no_checkpoint(saves_of: Saves, earlier: int) -> None:
+    """The time of a file can go back, for example after the machine corrects its clock."""
+
+    def complete(name: str, time_ns: int) -> None:
+        folder = saves_of.complete(f".{name}")
+        os.utime(folder / "checkpoint.json", ns=(time_ns, time_ns))
+        folder.rename(saves_of.trainer / name)
+
+    complete("b", 10)
+    saver = saves_of.saver()
+    saver.start()
+    until(lambda: saves_of.saved() == ["b"])
+    complete("a", 10 - earlier)
+    saver.finish(lambda: 30)
+    assert saves_of.saved() == ["a", "b"]
+
+
+def test_bad_newest_checkpoint_hides_no_good_one(saves_of: Saves) -> None:
+    for name in ("a", "b"):
+        folder = saves_of.complete(name)
+        os.utime(folder / "checkpoint.json", ns=(ord(name), ord(name)))
+    saves_of.manifest("c", "{")
+    saves_of.run()
+    assert saves_of.saved() == ["b"]
+    assert saves_of.notes[0].startswith("Forge did not save checkpoint c.")
+
+
+def test_corrected_manifest_can_still_be_saved(saves_of: Saves) -> None:
+    saves_of.manifest("a", "{")
+    saver = saves_of.saver()
+    saver.start()
+    until(lambda: bool(saves_of.notes))
+    (saves_of.trainer / "a/checkpoint.json").unlink()
+    complete_checkpoint(saves_of.trainer / "a")
+    saver.finish(lambda: 30)
+    assert saves_of.saved() == ["a"]

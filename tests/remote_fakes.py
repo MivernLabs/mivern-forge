@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -377,10 +377,12 @@ class _WorkerFiles:
             if control.unreadable is not None and path.name.endswith(control.unreadable):
                 path.chmod(0)
 
-    def upload(self, files: Mapping[str, Content]) -> None:
+    def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
         control = _answer(self._root, "worker-upload")
         while control.hold_upload is not None and any(control.hold_upload in p for p in files):
             (self._root / "held").touch()
+            if check is not None:
+                check()
             time.sleep(_POLL)
             control = _control(self._root)
         if control.lose_upload_answer == "half":

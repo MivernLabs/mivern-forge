@@ -6,7 +6,7 @@ import inspect
 import json
 import subprocess
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from importlib.util import module_from_spec, spec_from_file_location
@@ -26,6 +26,7 @@ from mivern_forge.compute.modal_limits import (
     check_modal_request,
     modal_gpu,
 )
+from mivern_forge.compute.modal_upload import upload_in_process
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import StartMarker
 from mivern_forge.compute.remote import (
@@ -141,7 +142,7 @@ class ModalVolume:
         return _read(self._open(), path)
 
     def upload(self, files: Mapping[str, Content], *, overwrite: bool = False) -> None:
-        _upload(self._open(), files, overwrite=overwrite)
+        upload_files(self._open(), files, overwrite=overwrite)
 
     def download(self, path: str, target: Path) -> None:
         from modal.exception import ExecutionError
@@ -192,7 +193,9 @@ def _read(volume: modal.Volume, path: str) -> bytes | None:
         return None
 
 
-def _upload(volume: modal.Volume, files: Mapping[str, Content], *, overwrite: bool = False) -> None:
+def upload_files(
+    volume: modal.Volume, files: Mapping[str, Content], *, overwrite: bool = False
+) -> None:
     from modal.exception import ConflictError, ExecutionError, InvalidError
 
     if not files:
@@ -217,15 +220,21 @@ def _upload(volume: modal.Volume, files: Mapping[str, Content], *, overwrite: bo
 class _ModalWorkerFiles:
     mount = Path(_VOLUME_MOUNT)
 
-    def __init__(self, volume: modal.Volume) -> None:
-        self._volume = volume
+    def __init__(self, volume_id: str) -> None:
+        import modal
+
+        self._volume_id = volume_id
+        self._volume = modal.Volume.from_id(volume_id)
 
     def reload(self) -> None:
         with _provider_call():
             self._volume.reload()
 
-    def upload(self, files: Mapping[str, Content]) -> None:
-        _upload(self._volume, files)
+    def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
+        if check is None:
+            upload_files(self._volume, files)
+        else:
+            upload_in_process(self._volume_id, files, check)
 
     def read(self, path: str) -> bytes | None:
         return _read(self._volume, path)
@@ -284,7 +293,7 @@ def _run_in_container(
     environment = {key: value for key, value in os.environ.items() if not key.startswith("MODAL_")}
     run_attempt(
         task,
-        _ModalWorkerFiles(modal.Volume.from_id(volume_id)),
+        _ModalWorkerFiles(volume_id),
         _ModalStartMarkers(environment_name, create=True),
         call_id,
         clock=lambda: datetime.now(UTC),

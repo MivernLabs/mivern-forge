@@ -218,8 +218,12 @@ class WorkerFiles(Protocol):
     def reload(self) -> None:
         """Make ``mount`` show what other machines have saved."""
 
-    def upload(self, files: Mapping[str, Content]) -> None:
-        """Save files. Raise FileExistsError if one exists, and ValueError if one is refused."""
+    def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
+        """Save files. Raise FileExistsError if one exists, and ValueError if one is refused.
+
+        An upload with ``check`` does not hold up one without it, and an exception from ``check``
+        ends it.
+        """
 
     def read(self, path: str) -> bytes | None:
         """Read a file from the location itself, not from ``mount``."""

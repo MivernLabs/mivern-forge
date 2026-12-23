@@ -633,13 +633,12 @@ def test_g11_attempt_limits(transport: Transport, ending: str) -> None:
 
 
 def test_g13_worker_access_confined(transport: Transport) -> None:
-    import modal
     from modal.exception import AlreadyExistsError, ConflictError, ExecutionError, InvalidError
     from modal_proto import api_pb2 as a
 
     from mivern_forge.compute.modal import _ModalWorkerFiles
 
-    files = _ModalWorkerFiles(modal.Volume.from_id(VOLUME))
+    files = _ModalWorkerFiles(VOLUME)
     seen: list[str] = []
 
     def volume_by_id(request: api.VolumeGetByIdRequest) -> api.VolumeGetByIdResponse:
@@ -1114,7 +1113,7 @@ def test_g12_checkpoint_needs_completion_manifest(
     from modal_proto import api_pb2 as a
 
     from mivern_forge.compute import remote_worker
-    from mivern_forge.compute.modal import _ModalStartMarkers, _ModalWorkerFiles
+    from mivern_forge.compute.modal import _ModalStartMarkers, _ModalWorkerFiles, upload_files
 
     volume = tmp_path / "forge-volume"
     volume.mkdir()
@@ -1179,6 +1178,11 @@ def test_g12_checkpoint_needs_completion_manifest(
     transport.bind("VolumePutFiles2", put)
     transport.stub.VolumeListFiles2 = SimpleNamespace(unary_stream=list_files)
     monkeypatch.setattr("modal.volume._put_missing_blocks", send_blocks)
+    # The transport of this test exists only in this process, so the upload runs here.
+    monkeypatch.setattr(
+        "mivern_forge.compute.modal.upload_in_process",
+        lambda volume_id, files, check: upload_files(modal.Volume.from_id(volume_id), files),
+    )
     monkeypatch.setattr(_ModalWorkerFiles, "mount", volume)
     # The SDK downloads content over HTTP, so the check of a saved record reads the folder.
     monkeypatch.setattr(_ModalWorkerFiles, "read", lambda files, path: (volume / path).read_bytes())
@@ -1197,7 +1201,7 @@ def test_g12_checkpoint_needs_completion_manifest(
     def start() -> None:
         remote_worker.run_attempt(
             job.task,
-            _ModalWorkerFiles(modal.Volume.from_id(VOLUME)),
+            _ModalWorkerFiles(VOLUME),
             _ModalStartMarkers("training", create=True),
             CALL,
             clock=lambda: datetime.now(UTC),

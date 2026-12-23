@@ -103,7 +103,9 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 - Forge deletes no checkpoint. Checkpoints use disk or Volume storage until you remove them.
 - A local checkpoint takes its size twice while your trainer keeps its own copy.
 - If your trainer completes several checkpoints during one upload, Forge saves only the newest of them.
-- After a failure at a provider, Forge stops saving the newest checkpoint 15 seconds after the time limit of the step. After a preemption, it stops after 10 seconds. If that is too short for your files, the next start uses an older checkpoint.
+- After a failure, Forge saves the newest checkpoint for at most 10 minutes. At a provider, it also stops 15 seconds after the time limit of the step. After a preemption, it stops after 10 seconds. If that is too short for your files, the next start uses an older checkpoint.
+- At Modal, an upload of a checkpoint that takes more than an hour fails. Forge then starts it again.
+- A step that succeeds ends the upload of its last checkpoint.
 - Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
 - The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
 - `SentenceTransformersAdapter.train` and `SentenceTransformersAdapter.fine_tune` disable checkpoint saving and pass `resume_from_checkpoint=False`.
