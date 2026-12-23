@@ -597,6 +597,7 @@ def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: Binary
                 directory / "receipt.json",
                 receipt.model_copy(update={"finished_at": datetime.now(UTC)}),
             )
+            saver.stop()
             return 0
     saver.finish(_last_save_time(control))
     write_record(directory / "outcome.json", failed_outcome(launch, fields, ending))

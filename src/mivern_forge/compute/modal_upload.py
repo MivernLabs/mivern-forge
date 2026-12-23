@@ -42,14 +42,14 @@ def upload_in_process(
     search = (str(Path(mivern_forge.__file__).resolve().parents[1]), os.environ.get("PYTHONPATH"))
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, search))}
     end = time.monotonic() + _TIMEOUT
-    with TemporaryFile() as request, TemporaryFile() as output:
+    with TemporaryFile() as request, TemporaryFile() as answer, TemporaryFile() as log:
         request.write(json.dumps({"volume": volume_id, "files": contents}).encode())
         request.seek(0)
         process = subprocess.Popen(
             (sys.executable, "-P", "-m", __name__),
             stdin=request,
-            stdout=output,
-            stderr=subprocess.STDOUT,
+            stdout=answer,
+            stderr=log,
             env=environment,
             start_new_session=True,  # A signal to stop the wrapper leaves it time for this upload.
         )
@@ -64,19 +64,20 @@ def upload_in_process(
             process.wait()
         if process.returncode == 0:
             return
-        output.seek(0)
-        lines = output.read().decode(errors="replace").strip().splitlines()
-    last = lines[-1] if lines else ""
-    try:
-        answer = json.loads(last)
-        error = _ERRORS[answer["error"]](answer["message"])
-    except (ValueError, KeyError, TypeError):
-        message = f"The upload to Modal ended with status {process.returncode}. {last}"
-        error = ProviderUnavailable(message.rstrip())
-    raise error
+        answer.seek(0)
+        log.seek(0)
+        if content := answer.read():
+            failure = json.loads(content)
+            raise _ERRORS[failure["error"]](failure["message"])
+        last = log.read().decode(errors="replace").strip().rpartition("\n")[2]
+    message = f"The upload to Modal ended with status {process.returncode}. {last}"
+    raise ProviderUnavailable(message.rstrip())
 
 
 def _main() -> int:
+    # Only the answer goes to the output. The SDK and other code can print at any time.
+    answer = os.dup(sys.stdout.fileno())
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     import modal
 
     from mivern_forge.compute.modal import upload_files
@@ -90,7 +91,8 @@ def _main() -> int:
         upload_files(modal.Volume.from_id(request["volume"]), files)
     except tuple(_ERRORS.values()) as error:
         kind = next(name for name, known in _ERRORS.items() if isinstance(error, known))
-        print(json.dumps({"error": kind, "message": str(error)}), flush=True)
+        with os.fdopen(answer, "w", encoding="utf-8") as output:
+            json.dump({"error": kind, "message": str(error)}, output)
         return 1
     return 0
 
