@@ -2,7 +2,7 @@
 
 Use this guide when a pipeline has a step with a compute request and you want to run that step on a Modal GPU while the other steps stay on this machine. Unlike [Run a pipeline on Modal](run-on-modal.md), which runs a whole CPU pipeline on Modal with an older adapter and a version 1 Volume, a compute profile sends only steps with `compute` to Modal and uses a version 2 Volume.
 
-Tests cover this path against a stubbed Modal server only, and no real run on Modal has confirmed it yet.
+A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). Retries, cancels and preemptions are tested against a stubbed Modal server only.
 
 ## Prerequisites
 
@@ -24,7 +24,10 @@ Every Modal step runs inside a container image that you provide in the profile o
 - Build it for Linux amd64.
 - Pin it by digest with `@sha256:` followed by 64 lowercase hex digits.
 - Install Python 3.11 or later, Pydantic, PyYAML, and every package that your step imports.
-- Make sure `python` and `pip` are on `PATH`, as `modal.Image.from_registry` expects.
+- Make sure `python` and `pip` are on `PATH`, as [Modal requires](https://modal.com/docs/guide/existing-images). An image that has only `python3` does not meet this rule.
+- If the image sets an `ENTRYPOINT`, that command must `exec` the arguments it receives, for example with `exec "$@"`. An image whose entry point is a server, such as `vllm serve`, does not meet this rule.
+
+The public image `huggingface/trl:1.19.0` worked in the [test run](../validation/forge-modal-gpu-run.md). It has Python 3.13 and PyTorch 2.14, and its digest is `sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90`.
 
 Forge sends its own package and your step's source files with each job, so the image needs neither Forge nor your project files. On a GPU machine, Modal supplies `nvidia-smi`, which the worker calls to check the GPU model and count before step code starts.
 
@@ -162,7 +165,7 @@ What Forge does during the run:
 
 1. Forge runs `data` locally on this machine and verifies its output.
 2. Forge uploads a copy of `values` to `copies/<artifact_id>/` in the Volume unless a matching copy is already there.
-3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them.
+3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge prints nothing during the import, and `forge show` has no app ID until it ends. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
 4. Forge polls the Volume and Modal for completion, starting every 0.5 seconds and backing off up to 15 seconds.
 5. On the worker, Forge checks the GPU model and count with `nvidia-smi` and verifies the sent code and input digests. It then runs `fit` and uploads the outputs, `log.txt`, and `receipt.json` to the attempt directory in the Volume.
 6. Forge accepts `model` from the receipt and file list without downloading it yet, then asks Modal to stop the app.
@@ -247,6 +250,7 @@ What limits cost:
 
 What does not limit cost:
 
+- Modal bills the import of a new image, even when it then refuses the job. In the test run, one refused import of a 10 GB image cost $0.0015.
 - Neither `max_duration` nor `max_queue_time` is a dollar cap or account spending limit.
 - Ctrl-C or a closed laptop leaves the Modal job running and billing until it ends, reaches its stop time, or you run `forge cancel`.
 - Modal resets its function `timeout` on each container restart and can run a few seconds past the timeout. If the worker wrapper hangs after a restart while Forge is not running, that start can bill for up to `max_duration` plus 30 seconds from that restart, plus Modal's overshoot.
@@ -267,6 +271,10 @@ Omitting `device_type` or `max_duration`, setting `preemptible: false` for a GPU
 ### Missing Volume or version 1 Volume
 
 Forge opens the named Volume in the profile's environment as version 2 before submitting. If the Volume does not exist in that environment or is a version 1 Volume, `forge run` fails before starting any job. Create a version 2 Volume with `modal volume create --version=2` and update `volume` and `environment` in `modal.yaml`.
+
+### Modal cannot find Python in the image
+
+The step fails with `infrastructure-failure` and the message `Modal refused the job. We were unable to determine the version of Python installed in the Image`. The step code never starts. Check that the image has `python` on `PATH`, not only `python3`, and that its `ENTRYPOINT` runs the arguments it receives. A different image changes the plan, so start the run again with a new run ID.
 
 ### Workspace path or Hugging Face token in step inputs or files
 

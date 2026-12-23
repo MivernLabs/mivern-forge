@@ -259,12 +259,14 @@ names.
 - An adapter requests the exact model. Modal "may automatically upgrade a `gpu="H100"` request to
   run on an H200", and `gpu=H100!` avoids that. Modal may also run an `A100` request on an 80 GB
   A100 ([Modal GPUs](https://modal.com/docs/guide/gpu)). The Modal adapter therefore requests
-  `H100!` and the sized A100 names. Live allocation of the requested model is `unverified`. That
-  includes whether Modal's `A10` reports itself as an A10 or an A10G, which Forge tells apart.
+  `H100!` and the sized A100 names. In a [run on Modal](../validation/forge-modal-gpu-run.md),
+  `T4` gave a `Tesla T4` and `A10` gave an `NVIDIA A10`. Live allocation of the other models is
+  `unverified`.
 - Proposed. A fallback list must keep every Q3 setting. A list that keeps the count and changes
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
-- Planned. The worker reads the device it received before it runs step code. A mismatch is an
+- Done. The worker reads the device it received before it runs step code
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L254)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -519,7 +521,8 @@ uploads it before the final record. See the
 [receipt upload](../../src/mivern_forge/compute/remote_worker.py#L304).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
-version 2 Volume. The full adapter run is unverified on Modal.
+version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter
+with one CPU step and two GPU steps.
 
 The start marker and the upload both need access to Modal from the container, so the function
 cannot set `restrict_modal_access=True`
@@ -560,8 +563,8 @@ a node, and `check` rejects a cloud until that probe passes.
 
 This section is Done on a fake backend
 ([test_remote_worker.py](../../tests/test_remote_worker.py)). The Modal adapter calls this
-wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L259). The full
-adapter run is unverified on Modal.
+wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L259). It wrote the
+receipts and outputs of three steps in a [run on Modal](../validation/forge-modal-gpu-run.md).
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
@@ -602,7 +605,10 @@ Forge refuses to build a job that holds a path in the workspace, or the value of
 This section is Done on a fake backend
 ([test_remote_steps.py](../../tests/test_remote_steps.py)). `test_run_sends_a_step_to_modal` runs it
 with the Modal adapter and a stubbed Modal server
-([test_modal_compute.py](../../tests/test_modal_compute.py)). A run on Modal itself is `unverified`.
+([test_modal_compute.py](../../tests/test_modal_compute.py)). A
+[run on Modal](../validation/forge-modal-gpu-run.md) confirmed the path from submit to a local step
+that reads the remote outputs. Retries, cancels, reconnects and preemptions on Modal are
+`unverified`.
 [targets.py](../../src/mivern_forge/compute/targets.py) opens the adapter for a profile. Without the
 `modal` package, a run with a profile stops with a message before it saves anything.
 
