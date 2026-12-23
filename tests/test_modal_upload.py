@@ -69,7 +69,11 @@ def test_process_uploads_files_and_bytes(upload: Upload) -> None:
     "error", [FileExistsError, ProviderUnavailable, ProviderRefused, ValueError, OSError]
 )
 def test_caller_gets_the_error_of_the_upload(upload: Upload, error: type[Exception]) -> None:
-    upload.does(f"print('a warning')\nraise {error.__name__}('line one\\nline two')")
+    upload.does(
+        "import atexit, sys\n"
+        "atexit.register(print, 'a late warning', file=sys.stderr)\n"
+        f"print('a warning')\nraise {error.__name__}('line one\\nline two')"
+    )
     with pytest.raises(error) as raised:
         upload_in_process("vo-1", {"a": b"1"}, _nothing)
     assert type(raised.value) is error

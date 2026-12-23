@@ -1111,3 +1111,20 @@ def test_fake_provider_follows_a_job_of_another_process(project: Project) -> Non
         provider.submit(project.build(launch), ids.__setitem__)
     assert ids.keys() == {APP_KIND} and other.jobs(launch.attempt.execution_key) == []
     assert other.status(ids, False).status == "unknown"
+
+
+def test_wrapper_that_succeeds_leaves_no_upload_behind(project: Project) -> None:
+    project.write(
+        "steps.py",
+        "import os, time\nfrom pathlib import Path\nfrom mivern_forge import complete_checkpoint\n\n"
+        "def train(held: str) -> int:\n"
+        "    folder = Path(os.environ['FORGE_CHECKPOINT_DIR'], 'a')\n    folder.mkdir()\n"
+        "    (folder / 'model').write_text('1')\n    complete_checkpoint(folder)\n"
+        "    while not Path(held).exists():\n        time.sleep(0.02)\n    return 1\n",
+    )
+    project.provider.change(hold_upload="/checkpoints/")
+    root = project.provider.root
+    launch = project.launch(project.step("train", inputs={"held": str(root / "held")}))
+    assert project.provider.wait(project.submit(launch)).succeeded
+    assert (root / "upload-ended").exists()
+    assert not [name for name in project.volume() if "/checkpoints/" in name]

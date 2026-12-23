@@ -410,6 +410,88 @@ def test_step_goes_on_from_its_own_checkpoint_after_a_chosen_one(training: Train
     assert training.found() == [None, "a", "a", "c"]
 
 
+_TORCHRUN = """
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+
+def train(folder: str) -> dict[str, str]:
+    command = (
+        *(sys.executable, "-m", "torch.distributed.run", "--nproc-per-node", "2"),
+        *("--master-addr", os.environ["FORGE_MAIN_ADDR"]),
+        *("--master-port", os.environ["FORGE_MAIN_PORT"]),
+        *(__file__, folder),
+    )
+    subprocess.run(command, check=True)
+    return {path.name: path.read_text() for path in sorted(Path(folder).glob("rank-*"))}
+
+
+def train_rank(folder: Path) -> None:
+    import torch
+    import torch.distributed as dist
+
+    from mivern_forge import complete_checkpoint
+
+    dist.init_process_group("gloo")
+    rank = dist.get_rank()
+    torch.manual_seed(0)
+    model = torch.nn.parallel.DistributedDataParallel(torch.nn.Linear(1, 1))
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9)
+    start = 0
+    if resume := os.environ.get("FORGE_RESUME_DIR"):
+        state = torch.load(Path(resume, f"rank-{rank}.pt"))
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        start = state["step"]
+    for step in range(start + 1, 11):
+        if step == 7 and rank == 1 and (folder / "kill").exists():
+            (folder / "kill").unlink()
+            os.kill(os.getpid(), signal.SIGKILL)
+        optimizer.zero_grad()
+        x = torch.tensor([[float(rank + step)]])
+        ((model(x) - 2 * x) ** 2).mean().mul(0.01).backward()
+        optimizer.step()
+        if step % 3 == 0:
+            save = Path(os.environ["FORGE_CHECKPOINT_DIR"], f"step-{step}")
+            save.mkdir(exist_ok=True)
+            state = {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step}
+            torch.save(state, save / f"rank-{rank}.pt")
+            dist.barrier()
+            if rank == 0:
+                complete_checkpoint(save)
+    (folder / f"rank-{rank}").write_text(f"{start} {model.module.weight.item()}")
+    dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    train_rank(Path(sys.argv[1]))
+"""
+
+
+def test_g12_checkpoint_needs_completion_manifest_with_torchrun(
+    project: Project, forge: Forge
+) -> None:
+    """A killed job with two processes ends with the weight of a job that nobody killed."""
+    pytest.importorskip("torch")
+    training = Training(project, forge, remote=False)
+    (project.root / "steps.py").write_text(_TORCHRUN)
+
+    def ranks() -> list[list[str]]:
+        return [(project.shared / f"rank-{rank}").read_text().split() for rank in (0, 1)]
+
+    forge.run(remote=False, run_id="whole")
+    whole = ranks()
+    assert whole[0] == whole[1] and whole[0][0] == "0"
+    (project.shared / "kill").touch()
+    forge.run(remote=False, code=1)
+    forge.retry()
+    assert ranks() == [["6", whole[0][1]]] * 2
+    assert (training.resumed_from() or "").endswith("/checkpoints/step-6")
+
+
 # When the wrapper saves.
 
 
@@ -892,6 +974,59 @@ def test_full_disk_leaves_no_part_of_a_checkpoint(saves_of: Saves) -> None:
     saves_of.run()
     assert "No space left on device" in saves_of.notes[0]
     assert not [path for path in saves_of.store.rglob("*") if path.is_file()]
+
+
+@pytest.mark.parametrize("end", ["stop", "no time left"])
+def test_save_that_ends_early_leaves_no_files(
+    saves_of: Saves, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    saves_of.complete("a")
+    checking = Event()
+
+    def digest(path: Path, check: Callable[[], None]) -> tuple[str, int]:
+        checking.set()
+        while True:
+            check()
+            time.sleep(0.01)
+
+    monkeypatch.setattr(checkpoints, "file_digest", digest)
+    saver = saves_of.saver()
+    saver.start()
+    assert checking.wait(30)
+    if end == "stop":
+        saver.pause()
+        saver.stop()
+    else:
+        saver.finish(lambda: 0)
+    assert not [path for path in saves_of.store.rglob("*") if path.is_file()]
+
+
+def test_stop_keeps_a_saved_checkpoint(saves_of: Saves) -> None:
+    saves_of.complete("a")
+    saver = saves_of.saver()
+    saver.start()
+    until(lambda: bool(saves_of.notes))
+    saver.stop()
+    assert saves_of.saved() == ["a"]
+    assert (saves_of.store / ATTEMPT.directory / "checkpoints/a/files/model").exists()
+
+
+def test_failed_upload_makes_way_for_a_newer_checkpoint(saves_of: Saves) -> None:
+    tries: list[str] = []
+
+    class Stuck(StoreFiles):
+        def upload(self, files: Mapping[str, Content], check: Callable[[], None]) -> None:
+            tries.append(next(iter(files)).split("/checkpoints/")[1])
+            if tries[-1].startswith("a/"):
+                saves_of.complete("b")
+                raise ProviderUnavailable("The upload took too long")
+            super().upload(files, check)
+
+    saves_of.target = Stuck(saves_of.store)
+    saves_of.complete("a")
+    saves_of.run()
+    assert tries == ["a/files/model", "b/files/model", "b/checkpoint.json"]
+    assert saves_of.saved() == ["b"]
 
 
 def test_end_of_the_step_ends_a_copy_on_this_machine(saves_of: Saves) -> None:

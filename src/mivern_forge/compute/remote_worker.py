@@ -152,6 +152,12 @@ class _Start:
         self.resumed_from: CheckpointRef | None = None
 
     def run(self) -> None:
+        try:
+            self._run()
+        finally:
+            self.saver.stop()
+
+    def _run(self) -> None:
         receipt = None
         try:
             self.files.reload()

@@ -382,7 +382,12 @@ class _WorkerFiles:
         while control.hold_upload is not None and any(control.hold_upload in p for p in files):
             (self._root / "held").touch()
             if check is not None:
-                check()
+                try:
+                    check()
+                except BaseException:
+                    time.sleep(0.5)  # An upload needs a moment to end.
+                    (self._root / "upload-ended").touch()
+                    raise
             time.sleep(_POLL)
             control = _control(self._root)
         if control.lose_upload_answer == "half":

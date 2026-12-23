@@ -268,7 +268,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L317)). A mismatch is an
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L323)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -520,7 +520,7 @@ environment with `MODAL_*` variables removed. The wrapper captures step output i
 uploads it before the final record. See the
 [worker entry point](../../src/mivern_forge/compute/modal.py#L274),
 [log capture](../../src/mivern_forge/compute/local.py#L274), and
-[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L367).
+[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L373).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -632,6 +632,8 @@ new folder there and writes `checkpoint.json` last
   goes on with the next one.
 - The wrapper tries an upload up to three times. After an upload without an answer, it lists the
   files that are there and sends only the others. It then waits 30 seconds before it starts again.
+  If a newer checkpoint is complete after a failed try, the wrapper saves that one instead. A newer
+  checkpoint does not end an upload that still runs.
 - The wrapper does not reload the Volume for this, because the step can hold files of the mount
   open.
 - A trainer that uses a folder name again gets a line in the log, and the first save stays.

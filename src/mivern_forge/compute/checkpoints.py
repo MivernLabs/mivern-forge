@@ -170,6 +170,7 @@ class CheckpointSaver:
         # The checkpoint that has files below its ID in the location.
         self._sent: dict[str, _Completed] = {}
         self._records: dict[str, bytes] = {}
+        self._saved: set[str] = set()
 
     def start(self) -> None:
         # A daemon, so that an upload that hangs cannot keep the wrapper alive.
@@ -189,19 +190,31 @@ class CheckpointSaver:
         while self._thread.is_alive():
             left = time_left()
             if left <= 0:
-                self._stopped.set()
                 self._note("There was no time left to save the newest checkpoint")
-                self._thread.join(_STOP_SECONDS)
+                self.stop()
                 return
             self._thread.join(min(left, 0.1))
 
+    def stop(self) -> None:
+        """End a running save for good, and wait a moment so that it leaves nothing behind."""
+        self._stopped.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(_STOP_SECONDS)
+
     def _run(self) -> None:
+        self._save_all()
+        for found in list(self._sent.values()):
+            self._drop(found)
+
+    def _save_all(self) -> None:
         while not self._stopped.is_set():
             finishing = self._finishing  # Read this first, so that the last look sees everything.
             self._look()
             newest = None if self._paused or not self._waiting else self._waiting[-1]
+            seen = len(self._seen)
             settled = newest is None or self._save(newest)
-            if newest is not None and settled:
+            if newest is not None and (settled or len(self._seen) > seen):
                 continue
             if finishing:
                 return
@@ -233,15 +246,25 @@ class CheckpointSaver:
             # The trainer can have deleted or changed the files. Another save can still work.
             self._note(f"Forge did not save checkpoint {found.checkpoint_id}. {error}")
             self._waiting.remove(found)
-            if self._discard is not None and self._sent.get(found.checkpoint_id) == found:
-                self._discard(self._path(found.checkpoint_id))
+            self._drop(found)
         except Exception as error:  # noqa: BLE001 - a checkpoint must not stop the step
             self._note(f"Forge could not save checkpoint {found.checkpoint_id} yet. {error}")
             return False
         else:
             self._note(f"Saved checkpoint {path}")
+            self._saved.add(found.checkpoint_id)
             self._waiting.clear()  # The others are older.
         return True
+
+    def _drop(self, found: _Completed) -> None:
+        """Remove what a save without a record left in the location."""
+        checkpoint_id = found.checkpoint_id
+        if (
+            self._discard is not None
+            and checkpoint_id not in self._saved
+            and self._sent.get(checkpoint_id) == found
+        ):
+            self._discard(self._path(checkpoint_id))
 
     def _path(self, checkpoint_id: str) -> str:
         # The generation and the checkpoint ID make this path new.
@@ -284,6 +307,7 @@ class CheckpointSaver:
             for name, content in files.items()
         }
         missing = {f"{base}/{name}": content for name, content in files.items()}
+        seen = len(self._seen)
         for wait in _SAVE_WAITS:
             if self._stopped.wait(wait):
                 raise _SaverStopped
@@ -297,6 +321,9 @@ class CheckpointSaver:
                     missing = {p: c for p, c in missing.items() if there.get(p) != sizes[p]}
             if not missing:
                 return
+            self._look()
+            if len(self._seen) > seen:
+                break  # A newer checkpoint is worth more than another try.
         raise ProviderUnavailable("The storage did not confirm the upload")
 
     def _check(self) -> None:
