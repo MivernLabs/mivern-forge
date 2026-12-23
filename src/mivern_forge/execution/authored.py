@@ -176,6 +176,7 @@ def authored_worker_key(
         "adapters/training/request.py",
         "adapters/training/sentence_transformers.py",
         "compute/acceptance.py",
+        "compute/checkpoints.py",
         "compute/copies.py",
         "compute/images.py",
         "compute/inventory.py",
