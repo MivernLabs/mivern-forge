@@ -286,7 +286,8 @@ def test_g1_run_with_remote_and_local_steps(project: Project, forge: Forge) -> N
         report={"operation": "double", "inputs": {"value": "step://again/result"}},
     )
     output = forge.run()
-    assert f"sent to fake ({APP_KIND} ap-" in output
+    sending = output.index("sending to fake. A new image can take fake some minutes")
+    assert sending < output.index(f"sent to fake ({APP_KIND} ap-")
     assert [project.value(step) for step in ("fit", "again", "report")] == [3, 6, 12]
     assert project.jobs() == 2
     store = project.workspace / "artifacts"
