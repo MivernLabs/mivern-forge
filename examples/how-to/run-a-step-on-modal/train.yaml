@@ -1,0 +1,13 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: modal-step-train
+steps:
+  data:
+    operation: {python: ./train.py:load}
+  model:
+    operation: {python: ./train.py:fit}
+    inputs: {values: step://data/result}
+    compute: {gpus: 1, device_type: h100, precision: bf16, max_duration: 30m}
+  summary:
+    operation: {python: ./train.py:report}
+    inputs: {model: step://model/result}

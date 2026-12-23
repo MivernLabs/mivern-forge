@@ -197,7 +197,7 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] [--run-i
 
 ### Run steps at a provider
 
-With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. This path is tested against a stubbed Modal server only, and no run on Modal has confirmed it yet. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy.
+With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. This path is tested against a stubbed Modal server only, and no run on Modal has confirmed it yet. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md) for a walkthrough.
 
 ```yaml title="modal.yaml"
 provider: modal
@@ -210,7 +210,7 @@ image: ghcr.io/me/train@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 | `provider` | Required | `modal`. |
 | `volume` | Required | Name of the Modal Volume that holds the files of the steps. |
 | `environment` | `null` | Name of the Modal environment. |
-| `image` | `null` | Container image pinned by digest. A step can set its own in `compute`. |
+| `image` | `null` | Linux amd64 container image pinned by digest. It must include Python 3.11 or later, Pydantic, PyYAML, and what the step imports. Forge sends its own code and the step files, so the image needs neither. Modal supplies `nvidia-smi` on a GPU machine. A step can set its own in `compute`. |
 | `registry_secret` | `null` | Name of the Modal Secret for a private image. |
 | `placement` | `null` | `region`, the Modal region. |
 | `preemptible` | `true` | Whether Modal can take the machine back. Modal does not support `false` for GPU steps. |
