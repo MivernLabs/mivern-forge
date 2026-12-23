@@ -26,6 +26,7 @@ from mivern_forge.compute.modal import APP_KIND, CALL_KIND, ModalProvider, Modal
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile
 from mivern_forge.compute.records import StartMarker
 from mivern_forge.compute.remote import (
+    ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
     SaveId,
@@ -1008,6 +1009,20 @@ def test_refused_job_is_no_crash(
     assert "Modal refused the job. there is no such thing" in message
     assert runs.causes() == [("first", "failed")]
     assert "FunctionMap" not in transport.events
+
+
+@pytest.mark.parametrize("name", ["NotFoundError", "InvalidError", "AuthError"])
+def test_refused_job_is_a_refusal(transport: Transport, project: Project, name: str) -> None:
+    from modal import exception
+
+    _bind_submission(transport)
+
+    def refuse(request: object) -> None:
+        raise getattr(exception, name)("there is no such thing")
+
+    transport.bind("FunctionCreate", refuse)
+    with pytest.raises(ProviderRefused, match="there is no such thing"):
+        ModalProvider(PROFILE).submit(_job(project), lambda kind, value: None)
 
 
 def test_expired_login_leaves_the_job_running(
