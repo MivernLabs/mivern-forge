@@ -405,7 +405,7 @@ through `App.info(refresh=True)` and lists containers with
 `python -P -m modal container list --app-id <id> --json` in the profile environment. The command has
 a 10-second timeout. Tests replace the SDK transport and the command.
 ([modal.py](../../src/mivern_forge/compute/modal.py#L409),
-[test_g11_attempt_limits](../../tests/test_modal_compute.py#L568))
+[test_g11_attempt_limits](../../tests/test_modal_compute.py#L569))
 
 On SkyPilot, routine status calls pass `refresh=False`, because `refresh=True` restarts a stopped
 jobs controller
@@ -630,7 +630,7 @@ when the program reads `path` or `value`.
 | Event | What Forge does |
 | --- | --- |
 | The provider does not answer. | It says so once and keeps trying. It gives up once the deadline has passed and the provider has been silent for 10 minutes. The step is then `unknown`. If only the files do not answer, the deadline and a cancel still count. |
-| The provider refuses to answer, for example because a login expired. | It stops following the job and cancels nothing. The step is `unknown`, and the message names the job. The next start of the run follows it again. If the provider refuses only the files, the deadline and a cancel still count. A job that ended then leaves its step `unknown` until Forge can read the files. If the provider refuses an upload or a submit, Forge starts no further step and lets the running jobs finish. |
+| The provider refuses to answer, for example because a login expired. | It stops following the job and cancels nothing. The step is `unknown`, and the message names the job. The next start of the run follows it again. If the provider refuses only the files, the deadline and a cancel still count. A job that ended then leaves its step `unknown` until Forge can read the files. If the provider refuses an upload or a submit, Forge starts no further step and lets the running jobs finish. A step that already uploads its inputs goes on, and its result counts. |
 | The submit gets no answer. | It looks the job up by its execution key for 60 seconds. If it does not find exactly one, the step is `unresolved` (G7). While the files do not answer, it keeps trying, because they can hold the receipt. A connection that breaks before Modal has an app cannot leave a job, so that is an infrastructure failure. |
 | Ctrl-C, or the Forge process dies. | The job goes on. After Ctrl-C, Forge prints the command that follows it again and the one that cancels it. |
 | Forge starts the run again. | It follows every open job of the run to its end before it starts a step. |

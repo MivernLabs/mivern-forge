@@ -450,9 +450,10 @@ class LocalRunner:
                 end = lost
             accepted = isinstance(end, AttemptEnd) and end.receipt is not None
             if follower.silence is not None and not accepted:
-                unseen = "what the earlier job left"
-                if end is None:
-                    unseen = "whether the earlier job still runs"
+                unseen = "whether the earlier job still runs"
+                if isinstance(end, AttemptEnd):
+                    self._finish_job(attempt, end)
+                    unseen = "what the earlier job left"
                 raise ValueError(
                     f"Step {attempt.step}: Forge cannot see {unseen}. {follower.silence}. "
                     "Try again later"

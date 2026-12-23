@@ -396,7 +396,7 @@ class ModalProvider:
                     "Modal did not answer while it prepared the app, so no job started"
                 ) from error
             except (InvalidError, NotFoundError) as error:
-                raise ValueError(f"Modal refused the job. {error}") from error
+                raise ProviderRefused(f"Modal refused the job. {error}") from error
             if interrupted:
                 raise KeyboardInterrupt
             if call is None:  # App.run can also consume a lost connection.

@@ -70,7 +70,7 @@ This section is Done. It records the behavior that the guarantees change or keep
 
 - A normal local step completes when the runner verifies its outputs and marks the task row
   `succeeded` in SQLite
-  ([runner.py, lines 1089 to 1120](../../src/mivern_forge/pipeline/runner.py#L1089-L1120),
+  ([runner.py, lines 1090 to 1121](../../src/mivern_forge/pipeline/runner.py#L1090-L1121),
   [state.py, lines 847 to 898](../../src/mivern_forge/pipeline/state.py#L847-L898)).
 - The task key is a digest of the operation identity, the semantic parameters and the input
   artifact identities
@@ -81,9 +81,9 @@ This section is Done. It records the behavior that the guarantees change or keep
   ([state.py, lines 108 to 113](../../src/mivern_forge/pipeline/state.py#L108-L113)). A step with
   `cache="never"`, the default for a plain callable, never writes that row
   ([authoring.py, line 324](../../src/mivern_forge/pipeline/authoring.py#L324),
-  [runner.py, line 1107](../../src/mivern_forge/pipeline/runner.py#L1107)).
+  [runner.py, line 1108](../../src/mivern_forge/pipeline/runner.py#L1108)).
 - A step whose earlier attempt left no verified output runs again only when it is replay-safe
-  ([runner.py, lines 1049 to 1053](../../src/mivern_forge/pipeline/runner.py#L1049-L1053)).
+  ([runner.py, lines 1050 to 1054](../../src/mivern_forge/pipeline/runner.py#L1050-L1054)).
   `replay_safe` defaults to `False`
   ([authoring.py, line 85](../../src/mivern_forge/pipeline/authoring.py#L85)). The
   sentence-transformers adapter keeps that default, so a default training step is not replay-safe
@@ -119,7 +119,7 @@ The terms are Proposed unless the row cites a decision.
 | --- | --- | --- |
 | State | The workspace's SQLite file. Only the Forge process that holds the workspace lock writes it, except for a cancel request. | Planned (Q6 as revised). The file and the lock are Done ([state.py, lines 62 to 79](../../src/mivern_forge/pipeline/state.py#L62-L79)). |
 | Result key | The identity used for reuse. For a registered operation with no compute request it is today's task key, byte for byte. A callable step has the code and environment part of [identity version 2](identity.md). A compute request adds more settings to the digest (G4). | Done for a local step without a compute request ([authoring.py, lines 314 to 326](../../src/mivern_forge/pipeline/authoring.py#L314-L326)). The compute part is Done too ([identity_keys.py](../../src/mivern_forge/pipeline/identity_keys.py)). |
-| Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 1490](../../src/mivern_forge/pipeline/runner.py#L1490)). |
+| Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 1491](../../src/mivern_forge/pipeline/runner.py#L1491)). |
 | Execution key | The attempt's random ID. Forge saves it before submit and names the provider job from it. A random ID keeps two workspaces from finding each other's jobs. | Planned (Q4) for the split from the result key. The random ID is Proposed. |
 | Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. | Done for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
 | Wrapper | The Forge code that starts the step, enforces its limits and saves its files. It runs on the worker, and also around each local step that has a compute request. | Done for local steps ([local.py](../../src/mivern_forge/compute/local.py)), and for workers on a fake backend ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py)). |
@@ -176,7 +176,7 @@ Forge never downloads a remote result to accept it.
 3. The consumer hashes each input before the step opens it, where the consumer runs. On a remote
    worker, GPU time is billed while it does. The wrapper hashes the inputs again after the step,
    as the local runner does today
-   ([runner.py, lines 1528 to 1529](../../src/mivern_forge/pipeline/runner.py#L1528-L1529)).
+   ([runner.py, lines 1529 to 1530](../../src/mivern_forge/pipeline/runner.py#L1529-L1530)).
 
 Accepting a result proves that the worker finished and that its files exist. It does not prove
 that the stored bytes still match. A file that changes while the step reads it is caught only by
@@ -308,14 +308,14 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 | Part | Content |
 | --- | --- |
 | Promise | Forge checks the digests of every input before the step opens it, whether it comes from the same run, from a reused result or from a checkpoint. Across runs, a `cache="never"` producer is never offered for reuse, and a `cache="never"` consumer never reuses. |
-| Decision | Q4. The repository rules also require artifacts to be verified before reuse. The cache opt-in keeps today's behavior ([runner.py, line 1107](../../src/mivern_forge/pipeline/runner.py#L1107)). |
+| Decision | Q4. The repository rules also require artifacts to be verified before reuse. The cache opt-in keeps today's behavior ([runner.py, line 1108](../../src/mivern_forge/pipeline/runner.py#L1108)). |
 | Mechanism | A `cache="reuse"` lookup is a query on accepted results in one workspace. A local file is checked at lookup. For a remote file, Forge checks at lookup that it exists, and the consumer's wrapper checks the digest. The rules below say what a failure does. |
 | Covers | A file changed or lost after acceptance. A partial upload. |
 | Does not cover | A final output that nothing downloads or publishes. |
 | Test | `test_g3_verify_and_reuse`. Phase 2, local workspace. The test changes one byte after acceptance. A `cache="reuse"` lookup must drop the hit and run a fresh attempt. An explicit resume of the same run must run a replay-safe producer again. The two `cache="never"` rules must hold. Phase 3a, fake backend. The same change in a remote file must end the consumer as `input-corrupt` before step code runs. A resume must not dispatch that consumer against the same file. A missing remote file at lookup must be a miss. Phase 3b, SkyPilot dry run, repeats the remote cases on that file location. |
 
 - At lookup, a missing file or a failed digest is a miss, and the step runs, as today
-  ([runner.py, lines 1061 to 1073](../../src/mivern_forge/pipeline/runner.py#L1061-L1073)).
+  ([runner.py, lines 1062 to 1074](../../src/mivern_forge/pipeline/runner.py#L1062-L1074)).
 - In a consumer or a copy, a mismatch marks the producer's result corrupt and fails the run. The
   wrapper reports `input-corrupt`, or Forge finds the mismatch when a copy arrives. Forge never
   offers that result again. The wrapper checks each input before the step and runs no step code
@@ -324,7 +324,7 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 - If a worker finds wrong content in a copy that Forge uploaded, the copy can be bad and the
   producer's result good. Forge checks the result, marks it only if that check fails, and writes the
   copy again otherwise. The run still fails. This is Done on a fake backend
-  ([runner.py, lines 750 to 783](../../src/mivern_forge/pipeline/runner.py#L750-L783)).
+  ([runner.py, lines 751 to 784](../../src/mivern_forge/pipeline/runner.py#L751-L784)).
 - A worker that cannot see or read a file of an input reports an `infrastructure-failure` instead,
   and runs no step code. The upload can still show up, or the next read can work, so this does not
   mark the producer's result corrupt. This is Done on a fake backend
@@ -404,7 +404,7 @@ Forge looks for 60 seconds, counted from the start of the attempt. After that th
 | Part | Content |
 | --- | --- |
 | Promise | When an attempt ends without a whole receipt, Forge starts another on its own only if the step is replay-safe and the failure class allows it. |
-| Decision | Q4 and the restart rule in issue #9. This keeps today's local rule ([runner.py, lines 1049 to 1053](../../src/mivern_forge/pipeline/runner.py#L1049-L1053)). The two retry classes are a remote adapter default in issue #10. |
+| Decision | Q4 and the restart rule in issue #9. This keeps today's local rule ([runner.py, lines 1050 to 1054](../../src/mivern_forge/pipeline/runner.py#L1050-L1054)). The two retry classes are a remote adapter default in issue #10. |
 | Mechanism | The order of checks runs first. An infrastructure failure of a replay-safe step allows a new attempt up to the retry limit. A code failure allows none by default. The compute contract defines the classes. In every other case the user can approve one more attempt with `forge retry`, as described below. |
 | Covers | A worker, node or process lost before the receipt. A code failure. |
 | Does not cover | A step that declares itself replay-safe while it has undeclared outside effects. Forge trusts the declaration. A local process that left its process group or cleared its environment. |

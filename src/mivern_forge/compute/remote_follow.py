@@ -23,6 +23,7 @@ from mivern_forge.compute.records import AttemptIdentity, ComputeRequest, Outcom
 from mivern_forge.compute.remote import (
     FileLocation,
     JobStatus,
+    ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
     generations,
@@ -67,11 +68,11 @@ class AttemptRecords:
 
 
 class _WatchedFiles:
-    """Remember a missing answer, because the receipt checks report it like a missing file."""
+    """Remember what kept a file from being read. The receipt checks report it like a missing file."""
 
     def __init__(self, files: FileLocation) -> None:
         self._files = files
-        self.silence: ProviderUnavailable | None = None
+        self.problem: ProviderUnavailable | ProviderRefused | None = None
         self.kind = files.kind
         self.identity = files.identity
         self.settle_seconds = files.settle_seconds
@@ -81,15 +82,15 @@ class _WatchedFiles:
     def list(self, path: str) -> dict[str, int]:
         try:
             return self._files.list(path)
-        except ProviderUnavailable as error:
-            self.silence = error
+        except (ProviderUnavailable, ProviderRefused) as error:
+            self.problem = error
             raise
 
     def read(self, path: str) -> bytes | None:
         try:
             return self._files.read(path)
-        except ProviderUnavailable as error:
-            self.silence = error
+        except (ProviderUnavailable, ProviderRefused) as error:
+            self.problem = error
             raise
 
 
@@ -103,7 +104,7 @@ def read_records(
 ) -> AttemptRecords:
     """Read what every generation of an attempt left. ``identity`` can name any of them.
 
-    Raise ProviderUnavailable if the location does not answer.
+    Raise ProviderUnavailable or ProviderRefused if the location does not let Forge read them.
     """
     watched = _WatchedFiles(files)
     receipts, outcomes, outcome_unknown = [], [], False
@@ -117,8 +118,8 @@ def read_records(
         if outcome.record is not None:
             outcomes.append(outcome.record)
         outcome_unknown = outcome_unknown or outcome.state == "unknown"
-        if watched.silence is not None:
-            raise watched.silence
+        if watched.problem is not None:
+            raise watched.problem
     return AttemptRecords(tuple(receipts), tuple(outcomes), outcome_unknown)
 
 
@@ -143,6 +144,7 @@ class JobFollower:
         # Why the last look did not say how the job is doing, if it did not.
         self.silence: str | None = None
         self.running = False
+        self._files_read = False
         self._target = target
         self._save_id = save_id
         self._save_cancel_reason = save_cancel_reason
@@ -201,7 +203,7 @@ class JobFollower:
         """
         if time.monotonic() < self._next_look:
             return None
-        self.silence, self.running = None, False
+        self.silence, self.running, self._files_read = None, False, False
         self._next_look = time.monotonic() + self._interval
         self._interval = min(self._interval * 1.5, _MAX_POLL_SECONDS)
         try:
@@ -231,6 +233,7 @@ class JobFollower:
             same_files = same_storage(self._target, self.attempt.location)
             if same_files and (end := self._accepted(self._records())) is not None:
                 return end
+            self._files_read = True
         except Exception as error:  # noqa: BLE001 - the job has to stop at its deadline anyway
             unread = error  # Forge reads the files again when the job has ended.
 
@@ -376,6 +379,8 @@ class JobFollower:
         """Keep an attempt that Forge cannot see now. A missing answer is no failure."""
         self.silence = problem
         if self.attempt.ended:
+            if self._files_read:
+                self.silence = None  # The files are all that an ended job left.
             return AttemptEnd(None, "unknown", self.attempt.error or problem)
         silent = time.monotonic() - self._heard_at
         if self._past_deadline() and silent >= SILENCE_SECONDS:

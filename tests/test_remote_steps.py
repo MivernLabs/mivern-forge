@@ -15,13 +15,13 @@ from typing import Any
 
 import pytest
 import yaml
-from remote_fakes import APP_KIND, CALL_KIND, FakeProvider
+from remote_fakes import APP_KIND, CALL_KIND, FakeFiles, FakeProvider
 
 from mivern_forge import Workspace
 from mivern_forge.cli import main
 from mivern_forge.compute import remote_follow, targets
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.remote import ProviderUnavailable, RemoteJob, SaveId
+from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, RemoteJob, SaveId
 from mivern_forge.compute.targets import RemoteTarget
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline.state import StateStore
@@ -50,6 +50,12 @@ def gate(value: int, folder: str) -> int:
     if not Path(folder, "ready").exists():
         raise ValueError("The gate is closed")
     return value
+
+
+def later(folder: str) -> list[int]:
+    while not Path(folder, "ready").exists():
+        time.sleep(0.02)
+    return [1, 2]
 
 
 def fail(folder: str = "") -> int:
@@ -802,11 +808,57 @@ def test_g8_no_retry_while_the_files_are_refused(project: Project, forge: Forge)
     project.provider.wait(call)
     project.provider.change(refused=("list",))
     assert "cannot see what the earlier job left" in forge.retry("--yes", code=1)
+    (attempt,) = project.attempts()
+    assert attempt.status == "unknown" and attempt.ended_at is not None
     assert "cannot read its files" in forge.resume(code=1)
     assert project.jobs() == 1
     project.provider.change(refused=())
     forge.resume()
     assert project.causes() == [("first", "succeeded")]
+
+
+def test_g8_no_retry_while_the_outputs_are_refused(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    call = project.call()
+    project.go()
+    project.provider.wait(call)
+    list_files = FakeFiles.list
+
+    def refuse(files: FakeFiles, path: str) -> dict[str, int]:
+        if "/gen-" in path:  # Only the folder with the receipt and the outputs.
+            raise ProviderRefused("The fake provider refuses the outputs")
+        return list_files(files, path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeFiles, "list", refuse)
+        assert "refuses the outputs" in forge.retry("--yes", code=1)
+    assert project.jobs() == 1
+    forge.resume()
+    assert project.causes() == [("first", "succeeded")]
+
+
+@pytest.mark.parametrize("problem", ["silent", "forgotten"])
+def test_g8_retry_of_an_ended_job_needs_only_its_files(
+    project: Project, forge: Forge, problem: str
+) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.provider.change(delays={"receipt.json": None})
+    forge.run(code=1)
+    project.provider.change(delays={})
+    (receipt,) = (project.provider.root / "volume").rglob("receipt.json")
+    receipt.unlink()
+    if problem == "silent":
+        project.provider.change(silent=("status",))
+    else:
+        (job,) = (project.provider.root / "jobs").glob("fc-*")
+        job.rename(project.root / "forgotten")
+    assert "Add --yes" in forge.retry(code=1)
+    project.provider.change(silent=())
+    forge.retry("--yes")
+    assert project.causes() == [("first", "failed"), ("approved", "succeeded")]
 
 
 def test_g8_refusal_does_not_open_an_ended_attempt(project: Project, forge: Forge) -> None:
@@ -927,24 +979,24 @@ def test_g10_failed_step_cancels_the_other_job(project: Project, forge: Forge) -
     assert project.jobs() == 2
 
 
-def test_g10_refused_step_does_not_cancel_the_other_job(project: Project) -> None:
+@pytest.mark.parametrize("call", ["upload", "submit"])
+def test_g10_refused_step_does_not_cancel_the_other_job(project: Project, call: str) -> None:
     project.pipeline(
         concurrency=2,
         fit=waiting(project),
-        data=NUMBERS,
+        data={"operation": "later", "inputs": {"folder": str(project.shared)}},
         sum=remote("total", **VALUES),
-        last=remote("numbers", needs=["fit"]),
     )
-    project.provider.change(refused=("upload",))
     with project.start(*project.command("one")) as process:
         project.until_ran()
+        project.provider.change(refused=(call,))
+        (project.shared / "ready").touch()
         time.sleep(1)  # The refusal comes while the other job runs.
         project.go()
         _, err = process.communicate(timeout=60)
-    assert process.returncode == 1 and "refuses upload" in err
+    assert process.returncode == 1 and f"refuses {call}" in err
     assert project.causes() == [("first", "succeeded")]
     assert project.attempts()[0].cancel_reason is None
-    assert project.causes("last") == []
     assert project.jobs() == 1
 
 
