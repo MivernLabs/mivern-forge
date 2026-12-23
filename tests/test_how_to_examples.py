@@ -521,6 +521,68 @@ def test_modal_refuses_resume(example: Callable[[str], Path]) -> None:
     assert not (folder / "modal-runs").exists()
 
 
+def test_run_a_step_on_modal_plan_and_guard(
+    example: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "empty-modal.toml"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("MODAL_CONFIG_PATH", str(config))
+    folder = example("how-to/run-a-step-on-modal")
+
+    planned = run(folder, *FORGE, "plan", "train.yaml", "--profile", "modal.yaml")
+    assert planned.stderr.splitlines() == [
+        "forge: model runs on Modal, with its files in Volume my-forge-files (1 h100 GPU)",
+        "forge: Note for step model. A Modal preemption may end this step with replay-refused.",
+        "forge: Forge uploads input values of model to the Volume, unless it is there",
+        "forge: Forge downloads input model of summary from the Volume",
+    ]
+    plan = json.loads(planned.stdout)
+    assert list(plan["steps"]) == ["data", "model", "summary"]
+    assert plan["steps"]["model"]["compute"] == {
+        "device_type": "h100",
+        "precision": "bf16",
+        "world_size": 1,
+    }
+    assert plan["steps"]["model"]["replay_safe"] is False
+    assert not (folder / ".forge").exists()
+
+    denied = run(
+        folder,
+        *FORGE,
+        "run",
+        "train.yaml",
+        "--profile",
+        "modal.yaml",
+        "--workspace",
+        "modal-runs",
+        expected_exit=1,
+    )
+    assert denied.stderr == (
+        "forge: With the profile modal.yaml, steps run on Modal and cost money. "
+        "Add --allow-modal to allow that\n"
+    )
+    assert denied.stdout == ""
+    assert not (folder / "modal-runs").exists()
+
+
+def test_run_a_step_on_modal_rejects_nonpreemptible_gpu(
+    example: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "empty-modal.toml"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("MODAL_CONFIG_PATH", str(config))
+    folder = example("how-to/run-a-step-on-modal")
+    profile = folder / "modal.yaml"
+    profile.write_text(
+        profile.read_text(encoding="utf-8") + "preemptible: false\n", encoding="utf-8"
+    )
+    invalid = run(folder, *FORGE, "plan", "train.yaml", "--profile", "modal.yaml", expected_exit=1)
+    assert "profile.preemptible: Write true, because Modal can preempt every GPU step" in (
+        invalid.stderr
+    )
+    assert invalid.stdout == ""
+
+
 def test_inspect_python_and_cli_result(example: Callable[[str], Path]) -> None:
     folder = example("how-to/inspect-a-run")
     python = run(folder, sys.executable, "inspect_run.py")
