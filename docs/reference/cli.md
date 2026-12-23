@@ -121,6 +121,10 @@ Forge refuses `forge retry` in these cases:
 
 A step with a compute request resumes from the newest checkpoint that passes its check. Forge looks at the checkpoints that earlier attempts of `STEP` in `RUN` saved with the same code, inputs and settings. If none passes, the step starts from the beginning. If you pass `--checkpoint` and that checkpoint is damaged, the attempt fails before your code runs. At a provider, the check of the files happens on the worker, so the provider charges for it.
 
+If another run already has a result for `STEP` with the same code, inputs and settings, and the step allows reuse, Forge takes that result. It then starts no attempt and does not use the checkpoint.
+
+A checkpoint that Forge saved while the provider stopped the worker can be missing from the log. The newest good checkpoint still includes it.
+
 Forge does not copy checkpoints between file locations. If you change the Volume, Forge prints that the step starts without a checkpoint.
 
 If an earlier attempt of `STEP` finished but some of its output files are missing, Forge prompts `Run the step again? [y/N]` on stderr when stdin is a terminal. Answering `y` or `yes` rechecks the workspace state and repeats the step if the files are still unusable. Answering anything else stops with `forge: Nothing was started`. When stdin is not a terminal, pass `--yes` to confirm.

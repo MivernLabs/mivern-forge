@@ -67,7 +67,7 @@ _SETUP_TIMEOUT = 10
 _CLEANUP_TIMEOUT = 5
 # How long the wrapper saves the newest checkpoint after a failure of the step, and after Forge has
 # stopped. Forge gives a wrapper that it stops 15 seconds in all.
-_LAST_SAVE_TIMEOUT = 600
+LAST_SAVE_TIMEOUT = 600
 _STOPPED_SAVE_TIMEOUT = 5
 # The wrapper cannot tell a cancel from a dead Forge. A saved cancel reason takes precedence.
 _FORGE_STOPPED = "Forge stopped the local step or exited"
@@ -464,7 +464,7 @@ def _run_group(
 
 def _last_save_time(control: BinaryIO) -> Callable[[], float]:
     """Return how much time a last save has left. It gets little once Forge has stopped."""
-    end = time.monotonic() + _LAST_SAVE_TIMEOUT
+    end = time.monotonic() + LAST_SAVE_TIMEOUT
 
     def left() -> float:
         nonlocal end
@@ -564,12 +564,14 @@ def failed_outcome(launch: LocalLaunch, fields: AttemptRecord, ending: StepEndin
 
 
 def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: BinaryIO) -> int:
+    store = StoreFiles(root)
     saver = CheckpointSaver(
         launch.checkpoint_dir,
-        StoreFiles(root),
+        store,
         launch.attempt,
         clock=lambda: datetime.now(UTC),
         note=log_note(directory),
+        discard=store.discard,
     )
     checkpoint = None
     try:

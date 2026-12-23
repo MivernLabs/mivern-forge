@@ -27,6 +27,7 @@ from mivern_forge.compute.checkpoints import (
 )
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.local import (
+    LAST_SAVE_TIMEOUT,
     LiveProcessesError,
     LocalLaunch,
     ProcessGroup,
@@ -173,10 +174,12 @@ class _Start:
             self.saver.finish(lambda: end - time.monotonic())
             raise
         if receipt is None:
-            self.saver.finish(self._last_save_time)
             problem = AttemptFailed(f"{ending.outcome}. {ending.message}")
             try:
-                self._save_outcome(ending)
+                try:
+                    self.saver.finish(self._last_save_time())
+                finally:  # The provider can stop the worker during the wait.
+                    self._save_outcome(ending)
             except Exception as error:
                 raise problem from error
             raise problem
@@ -231,8 +234,14 @@ class _Start:
     def _seconds_left(self) -> float:
         return (self.stop_time - self.clock()).total_seconds()
 
-    def _last_save_time(self) -> float:
-        return self._seconds_left() + self.task.limits.finish_margin * _LAST_SAVE_SHARE
+    def _last_save_time(self) -> Callable[[], float]:
+        """Return how much time a last save has left."""
+        end, margin = time.monotonic() + LAST_SAVE_TIMEOUT, self.task.limits.finish_margin
+
+        def left() -> float:
+            return min(end - time.monotonic(), self._seconds_left() + margin * _LAST_SAVE_SHARE)
+
+        return left
 
     def _run_step(self) -> StepEnding:
         if self._seconds_left() <= 0:

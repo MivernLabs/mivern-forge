@@ -100,7 +100,9 @@ from mivern_forge.pipeline.verification import (
 # How often one run starts a replay-safe step again by itself after an infrastructure failure.
 MAX_INFRASTRUCTURE_RETRIES = 2
 CANCEL_REQUESTED = "Pipeline cancellation requested"
-_CHECKPOINT_PATH = re.compile(r"attempts/[\w.-]+/gen-[\w.-]+/checkpoints/[\w-][\w.-]*", re.ASCII)
+_CHECKPOINT_PATH = re.compile(
+    r"attempts/[\w-][\w.-]*/gen-[\w-][\w.-]*/checkpoints/[\w-][\w.-]*", re.ASCII
+)
 
 
 class PipelineCancelled(ValueError):

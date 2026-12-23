@@ -117,7 +117,7 @@ CheckpointFiles = Annotated[
 class CheckpointManifest(ComputeRecord):
     """What a trainer writes to ``checkpoint.json`` after every process finished a checkpoint."""
 
-    api_version: Literal["mivern.checkpoint/v1"] = "mivern.checkpoint/v1"
+    api_version: Literal["mivern.checkpoint/v1"]
     files: CheckpointFiles
 
 
