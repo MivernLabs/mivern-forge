@@ -7,7 +7,7 @@ This page lists the current size bounds, platform constraints, and execution lim
 - Documented local host platforms are macOS and Linux.
 - Native Windows is not supported because local control imports `fcntl` and uses nonblocking exclusive `flock` locks alongside SQLite.
 - One local controller holds `controller.lock` per workspace at a time. It holds an exclusive lock on `active-run` while it drives the named run.
-- Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](../concepts/pipelines-steps-runs.md#upgrade-a-workspace). An older Forge refuses version 2. Hosted worker state is temporary and does not appear in the local catalog.
+- Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](../concepts/pipelines-steps-runs.md#upgrade-a-workspace). An older Forge refuses version 2. Forge records remote step attempts in the local workspace.
 - `LocalExecutor` `concurrency` must be an exact integer from `1` through `64`.
 
 ## Artifact and codec size limits
@@ -69,7 +69,7 @@ Publication needs free disk space for a second copy of the output. Forge also re
 
 ## Compute requests
 
-- Compute requests run on the local machine only. Modal refuses any pipeline that has a step with `compute`.
+- Compute requests run on the local machine unless you pass a Modal profile. The local limits below apply without a profile.
 - `gpus` discovers NVIDIA GPUs through `nvidia-smi` and accepts up to `8` GPUs per step. Apple GPUs and AMD GPUs are not supported.
 - Forge starts one process per step, not one per GPU. A multi-GPU step starts its own launcher.
 - `cpu`, `memory`, and `local_disk` are lower limits checked at planning time. Forge does not limit a step to them or reserve them.
@@ -80,25 +80,20 @@ Publication needs free disk space for a second copy of the output. Forge also re
 
 ## Modal execution limits
 
-- Built-in Modal profiles are CPU-only and execute one serial graph on a single worker. There is no GPU field and no per-step mixed placement field.
-- A Modal run admits at most 64 compiled steps, counting generated dataset steps.
-- The authored control payload for a hosted Modal request or result is capped at 960 KiB.
-- Plan, execute, and verify run as separate hosted phases.
-- Built-in Modal rejects any `SentenceTransformersAdapter` device other than `"cpu"` and requires known dataset and model paths to stay under `profile.paths.resources`.
-- Built-in Modal rejects `resume=True` and `--resume` because worker SQLite state is temporary and discarded.
-- Canonical JSON of `executor.profile` is capped at 32 KiB.
-- `profile.python_references` and `profile.code_dependencies` each allow at most 256 unique strings. Admitted image files must be ordinary files outside the Volume mount and at most 1 MiB each.
-- `profile.volume.version` must be `1`, and `mount_path` cannot be `/`, `/root`, or `/tmp`.
-- `profile.resources.max_control_bytes` must be `1,048,576` (1 MiB), and `max_log_entries` must be `1` through `1,000`.
-- YAML `executor.type` supports only `local` and `modal`. Custom non-Modal `ExecutionAdapter` subclasses are available only in Python.
+- A Modal profile places each step with a compute request in its own job. Each
+  job runs on one node. The GPU count limits depend on the device.
+- The profile requires an existing version 2 Modal Volume. Forge uploads local
+  input files and stores remote step outputs on that Volume.
+- The maximum step duration plus a 30-second finish margin must fit within the
+  24-hour function timeout. The sum of `max_queue_time`, `max_duration` and the
+  finish margin must stay below seven days.
 
-## Remote artifact access
-
-Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on the mounted remote volume. Calling `.path` or `.value` locally raises `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. Read remote payloads inside a hosted step or arrange an explicit transfer outside those accessors.
+See the [Modal step guide](../how-to/run-a-step-on-modal.md) for supported
+requests, time limits and how to read outputs.
 
 ## Checkpoints
 
-- Forge saves and restores checkpoints only for steps with a compute request, on this machine or with a profile. Other local steps get no `FORGE_CHECKPOINT_DIR`.
+- The `FORGE_CHECKPOINT_DIR` protocol applies to steps with a compute request, locally or with a profile.
 - Your trainer loads its own checkpoint from `FORGE_RESUME_DIR`. Forge checks the bytes of the files and knows nothing about their content.
 - Forge deletes no checkpoint. Checkpoints use disk or Volume storage until you remove them.
 - A local checkpoint takes its size twice while your trainer keeps its own copy.
@@ -109,11 +104,11 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 - Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
 - The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
 - `SentenceTransformersAdapter.train` and `SentenceTransformersAdapter.fine_tune` disable checkpoint saving and pass `resume_from_checkpoint=False`.
-- Built-in Modal profiles can declare `profile.checkpoints` to provide a hosted checkpoint publisher to custom task code only.
+- A registered operation can also publish checkpoint artifacts through [`TaskContext.checkpoints`](../forge-learning.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
 
 ## Cancellation, Ctrl-C, and replay limits
 
-- `forge cancel` works on local runs only. Forge has no public `Pipeline.cancel()` method.
+- `forge cancel` accepts runs in the local workspace, including runs with Modal steps. Forge has no public `Pipeline.cancel()` method.
 - Forge looks for requests of other runs between steps, so a long step delays them.
 - For a step without a compute request, step code stops on cancellation only when it calls `current_task_context().check_cancelled()`. A step with a compute request and the processes it started end at once without help from step code.
 - A cancelled local `forge run` or `forge retry` exits `3` and reports `"status": "cancelled"` on stdout.
@@ -122,4 +117,4 @@ Hosted Modal runs return `RemoteArtifactValue` objects whose payloads remain on 
 - A run also shows as `interrupted` when its controller was killed. In a workspace that is not converted yet, runs from Forge versions without `active-run` show the saved status.
 - Forge reads and hashes every result that a run already has when you resume it or attach to it again. The time grows with the size of the saved files.
 - Forge automatically starts a new attempt only for a step with a compute request and `replay_safe=True` after an infrastructure failure (the machine or a Forge helper process failed, not the step code). Each step gets at most 2 automatic attempts in one run, and this limit has no setting. Failures of the step code (including a step killed by a signal, such as out-of-memory), timeouts, and cancellations get no automatic attempt.
-- On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Use `forge retry` or `Pipeline.retry` to approve one more attempt of one step in a local run without changing the plan. `forge retry` and `Pipeline.retry` work for local runs only. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.
+- On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Use `forge retry` or `Pipeline.retry` to approve one more attempt of one step in a local run without changing the plan. Both accept runs with Modal steps. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.

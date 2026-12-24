@@ -143,7 +143,9 @@ Removing `letters: step://letters/result` from `summary.inputs` causes `forge pl
 
 ## Limits
 
-Built-in Modal execution runs one serial CPU graph and does not use local thread concurrency. See [Limits](../reference/limits.md) for all local execution and platform bounds.
+With a Modal profile, a step with a compute request uses one concurrency slot
+while Forge follows its job. See [Limits](../reference/limits.md) for execution
+and platform bounds.
 
 ## Related pages
 

@@ -2,18 +2,18 @@
 
 This page is a specification. [Local compute](#local-compute), [The wrapper on a
 worker](#the-wrapper-on-a-worker) and [Remote steps in a run](#remote-steps-in-a-run) are Done. The
-operations of the Modal adapter are Done too, and tested only offline with native SDK payloads. The
-rest is not built yet, except where a statement is labelled Done. This page defines what a compute
+per-step Modal adapter is Done and has replaced the serial worker. Offline tests
+use native SDK payloads, and a [live run](../validation/forge-modal-gpu-run.md)
+exercised step placement and output transfer. The remaining work is marked
+Planned or Proposed. This page defines what a compute
 adapter must provide so that Forge can place one step on a machine, watch it, stop it and collect
 its result. It implements the decisions recorded in [issue
 #10](https://github.com/MivernLabs/mivern-forge/issues/10) and maps every field and operation to
 Modal and to SkyPilot. Local compute has its own section. Writing it against both providers first
 keeps the contract from taking Modal's shape.
 
-Modal is one compute adapter among several, not a requirement. The local adapter came first (the
-authoring rule in issue #10). The Modal one is next in phase 3a, and phase 3b builds the SkyPilot
-adapter (Q7). The [execution guarantees](guarantees.md) define the promises these operations
-support, with IDs G1 to G14.
+The local and Modal compute adapters are Done. The SkyPilot adapter is Planned (Q7).
+The [execution guarantees](guarantees.md) define G1 to G14.
 
 Forge runs on one machine, keeps its state there and submits jobs from there. A worker reads its
 inputs, writes files and a receipt into its own attempt directory, and never writes state. The
@@ -35,25 +35,19 @@ This section is Done.
 
 - The execution adapter interface takes a whole pipeline. It has `plan` and `run` and no per-step
   operations
-  ([adapters/execution/base.py, lines 31 to 40](../../src/mivern_forge/adapters/execution/base.py#L31-L40)).
+  ([adapters/execution/base.py, lines 14 to 23](../../src/mivern_forge/adapters/execution/base.py#L14-L23)).
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
   ([records.py](../../src/mivern_forge/compute/records.py)). Forge runs it through
-  [local compute](#local-compute). A separate Modal profile enables offline planning
+  [local compute](#local-compute) or through Modal. A separate Modal profile enables offline planning
   ([planning.py](../../src/mivern_forge/pipeline/planning.py#L221)).
-- Modal limits are CPU, memory and three timeouts, with no GPU field
-  ([_modal_contracts.py, lines 79 to 86](../../src/mivern_forge/execution/_modal_contracts.py#L79-L86)).
-  The built-in profile rejects any model device other than `cpu`
-  ([modal_profile.py, lines 363 to 365](../../src/mivern_forge/execution/modal_profile.py#L363-L365)).
-- Each Modal invocation runs in its own ephemeral app, started with `app.run(detach=True)`, and
-  calls `spawn` once
-  ([_modal_sdk.py, lines 264 to 272](../../src/mivern_forge/execution/_modal_sdk.py#L264-L272)).
-  Forge records the app ID and the function call ID before it polls
-  ([modal.py, lines 279 to 302](../../src/mivern_forge/execution/modal.py#L279-L302)).
-- Artifacts live on a mounted Modal Volume
-  ([modal_worker.py, lines 118 to 187](../../src/mivern_forge/execution/modal_worker.py#L118-L187)).
-  The adapter accepts only a version 1 Volume
-  ([_modal_contracts.py, lines 51 to 56](../../src/mivern_forge/execution/_modal_contracts.py#L51-L56),
-  [_modal_sdk.py, line 205](../../src/mivern_forge/execution/_modal_sdk.py#L205)).
+- A Modal compute profile places each requested step in a detached app with one
+  function call. The adapter requests CPU, GPU, memory and disk according to the
+  step and records the app ID and call ID as they arrive.
+  [Modal submission](../../src/mivern_forge/compute/modal.py#L369-L402).
+- Forge uploads local inputs and uses a version 2 Modal Volume for the files of
+  the steps it places there. The Volume can also hold outputs passed from one
+  step to another. [Input placement](../../src/mivern_forge/pipeline/runner.py#L776-L797)
+  [Volume resolution](../../src/mivern_forge/compute/modal.py#L100-L123).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](../../src/mivern_forge/compute/images.py#L15)).
 - A search of `src/` and `pyproject.toml` for `skypilot` finds nothing, so Forge has no SkyPilot
@@ -100,7 +94,7 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L579) or
+through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L563) or
 [`compile_pipeline_spec`](../../src/mivern_forge/pipeline/planning.py#L221). The
 [profile loader](../../src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
@@ -393,7 +387,7 @@ states come from `ManagedJobStatus` in
 | `cancelling` | Forge requested cancel and the app is not yet stopped with zero tasks. | `CANCELLING`. |
 | `exited` | `get` returns a value or raises the step's exception, and the app is stopped with zero tasks. While a task still runs, the status stays `running`. An app that stopped without an output, or whose container failed to start, is `exited` too. `get` can also raise `OutputExpiredError`, because results are kept for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). The call has then ended with an unknown cause. A receipt means success. Otherwise the outcome record gives the class. | `SUCCEEDED` and `FAILED`, classified by the receipt or the outcome record. `FAILED_SETUP` and `FAILED_PRECHECKS`, which can have no outcome record and are deterministic failures, so they count as code-class. `FAILED_NO_RESOURCE`, which is infrastructure-class. `FAILED_CONTROLLER`, which is infrastructure-class and also triggers a check that the cluster was released. |
 | `timed_out` | `get` raises `modal.exception.FunctionTimeoutError` ([Modal timeouts](https://modal.com/docs/guide/timeouts)), and the app is stopped with zero tasks. | Not a SkyPilot status. See "Retry classes". |
-| `cancelled` | Forge requested cancel and the app is stopped with zero tasks, as today ([_modal_contracts.py, lines 270 to 272](../../src/mivern_forge/execution/_modal_contracts.py#L270-L272)). | `CANCELLED`. The v0.15.0 source says the cluster "has been cleaned up" in that state. A scheduling timeout also "ends CANCELLED" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). If Forge did not ask for the cancel, it records no capacity, which is infrastructure-class. |
+| `cancelled` | Forge requested cancel and the app has stopped with no containers ([modal.py](../../src/mivern_forge/compute/modal.py#L493-L499)). | `CANCELLED`. The v0.15.0 source says the cluster "has been cleaned up" in that state. A scheduling timeout also "ends CANCELLED" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). If Forge did not ask for the cancel, it records no capacity, which is infrastructure-class. |
 | `unknown` | The provider did not answer. | The API server did not answer. |
 
 `get(timeout=0)` raises Python's built-in `TimeoutError` when the call has no output yet
@@ -462,7 +456,7 @@ After any of these outcomes the user can approve one more attempt with `forge re
 
 | Provider setting | Modal | SkyPilot |
 | --- | --- | --- |
-| Code retries off | `retries=0`, as today ([_modal_sdk.py, line 219](../../src/mivern_forge/execution/_modal_sdk.py#L219)). | `max_restarts_on_errors` left at its default. User-code failures "are not retried by default" ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). |
+| Code retries off | `retries=0` ([modal.py, line 380](../../src/mivern_forge/compute/modal.py#L380)). | `max_restarts_on_errors` left at its default. User-code failures "are not retried by default" ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). |
 | Infrastructure restarts | Cannot be turned off for GPU functions ([Modal preemption](https://modal.com/docs/guide/preemption)). In ephemeral apps, container crashes are retried until a failure rate is exceeded ([Modal retries](https://modal.com/docs/guide/retries)). Whether a preemption restart counts against `retries` is `unverified`. | On by default. `EAGER_NEXT_REGION` is the default strategy. `FAILOVER` restarts in the same region and moves to the next region when the first has no capacity ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). `job_recovery: none` does not stop recovery in v0.15.0 (G9). See OQ-C2. |
 | Replay refusal | The wrapper raises an error. With `retries=0`, Modal does not retry the exception. | The wrapper exits non-zero. With `max_restarts_on_errors` at 0, the job ends as `FAILED`. |
 

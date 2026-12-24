@@ -1,6 +1,10 @@
 # Run a step on a Modal GPU
 
-Use this guide when a pipeline has a step with a compute request and you want to run that step on a Modal GPU while the other steps stay on this machine. Unlike [Run a pipeline on Modal](run-on-modal.md), which runs a whole CPU pipeline on Modal with an older adapter and a version 1 Volume, a compute profile sends only steps with `compute` to Modal and uses a version 2 Volume.
+Use this guide when a pipeline has a step with a compute request and you want to run that step on a Modal GPU while the other steps stay on this machine. The compute profile uses a version 2 Volume for the files of the steps it runs.
+
+Forge uploads inputs from the machine that runs Forge. It cannot use data already
+on a Modal Volume as a pipeline input. Download those files to this machine and
+use their local paths in the pipeline.
 
 A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). Retries, cancels and preemptions are tested against a stubbed Modal server only.
 
@@ -283,7 +287,6 @@ Forge refuses to build a remote job that contains a path inside the local worksp
 ## Related pages
 
 - [Run a step on a GPU or with a time limit](request-compute.md)
-- [Run a pipeline on Modal](run-on-modal.md)
 - [CLI reference](../reference/cli.md#run-steps-at-a-provider)
 - [Python API reference](../reference/python-api.md#compute-profiles)
 - [Compute contract](../design/compute-contract.md)

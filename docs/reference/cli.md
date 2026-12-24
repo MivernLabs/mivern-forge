@@ -140,8 +140,8 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] pipelin
 | Argument or flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `pipeline` | Positional path | Required | Path to a `mivern.forge/v1` YAML pipeline file. |
-| `--workspace WORKSPACE` | Option | `.forge` | Workspace path. Passing it explicitly for a local pipeline adds a reuse preview. Local planning does not create this directory. |
-| `--allow-modal` | Boolean flag | Off | Authorizes hosted planning for the exact built-in Modal profile and deadline in the YAML file. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
+| `--workspace WORKSPACE` | Option | `.forge` | Workspace path. Passing it explicitly adds a reuse preview. Local planning does not create this directory. |
+| `--allow-modal` | Boolean flag | Off | Requires `--profile FILE`. Planning starts no Modal jobs regardless of this flag. |
 | `--profile FILE` | Option | None | [Profile](#run-steps-at-a-provider) of the provider that runs the steps with a compute request. Planning asks no provider, so it needs no `--allow-modal`. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
@@ -154,12 +154,12 @@ forge plan [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] pipelin
 | Field | Meaning |
 | --- | --- |
 | `plan_key` | SHA-256 digest of the compiled semantic plan. |
-| `run_id` | Default logical run ID. Locally, Forge uses `run-` plus the first 24 hex characters of `plan_key`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files. For a built-in Modal profile, Forge uses `run-` plus the first 24 hex characters of the digest of the pipeline declaration (without `deadline`) and the worker `profile.paths.base_dir`. |
+| `run_id` | Default logical run ID. Forge uses `run-` plus the first 24 hex characters of `plan_key`. It appends a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files. |
 | `apiVersion` | `"mivern.pipeline/v1"`, the internal compiled format rather than authoring `"mivern.forge/v1"`. |
 | `steps` | Map from each step name to its `operation`, `params`, `inputs`, `needs`, and `cache`. A callable step also has `replay_safe`. A step with a compute request has it too, and also `compute` with `device_type`, `precision`, and `world_size`. |
-| `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace` for a local pipeline. |
+| `reuse_preview` | Map from each step name to a reuse prediction. Present only when you pass `--workspace`. |
 
-For a local pipeline, `forge plan` also writes one line to stderr for each problem or warning about the code of a step with `cache: reuse`, with and without `--workspace`.
+`forge plan` also writes one line to stderr for each problem or warning about the code of a step with `cache: reuse`, with and without `--workspace`.
 
 When a local step has a compute request, `forge plan` compares the request with the machine without starting any step. If the machine meets every request, `forge plan` prints one line on stderr per step with a compute request, such as `forge: model runs on this machine in its own process (1 h100 GPU)`. If the machine cannot meet a request, `forge plan` and `forge run` exit with code `1` and print one line on stderr per missing requirement.
 
@@ -187,7 +187,6 @@ An ordering dependency alone does not prevent verification during planning. When
 the workspace has no saved state, only an `equal_step` shows `reuses`. Planning verifies
 saved files without launching local work or invalidating any result. A run checks
 again before reuse. A run that reattaches to an existing run ID can also reuse that run's own outputs.
-Hosted Modal planning keeps its existing output.
 
 ## `forge run`
 
@@ -198,16 +197,16 @@ forge run [-h] [--workspace WORKSPACE] [--allow-modal] [--profile FILE] [--run-i
 | Argument or flag | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `pipeline` | Positional path | Required | Path to a `mivern.forge/v1` YAML pipeline file. |
-| `--workspace WORKSPACE` | Option | `.forge` | Workspace directory for local state, locks, work directories, and artifacts (or local Modal controller state). |
-| `--allow-modal` | Boolean flag | Off | Authorizes hosted execution for the exact built-in Modal profile, declaration, run ID, and future deadline. Fails with `forge: --allow-modal requires a built-in Modal profile` for local executors or custom Modal factories. |
+| `--workspace WORKSPACE` | Option | `.forge` | Workspace directory for state, locks, work directories and local artifacts. |
+| `--allow-modal` | Boolean flag | Off | Authorizes Modal jobs for the run. Requires `--profile FILE`. |
 | `--profile FILE` | Option | None | [Profile](#run-steps-at-a-provider) of the provider that runs the steps with a compute request. Needs `--allow-modal`. |
-| `--run-id RUN_ID` | Option | Omitted | Logical run ID within the workspace. Locally, omitting it uses the plan's default run ID (`run-<first 24 hex chars of plan_key>`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files). On built-in Modal, omitting it derives the ID from the declaration (without `deadline`) and the worker `profile.paths.base_dir`, while passing `--run-id custom` selects its own hosted job. |
-| `--resume` | Boolean flag | Off | Explicitly resumes a local run after failure, cancellation, or interruption. Rejected on Modal. |
+| `--run-id RUN_ID` | Option | Omitted | Logical run ID within the workspace. Defaults to the plan's `run_id`. |
+| `--resume` | Boolean flag | Off | Explicitly resumes a run after failure, cancellation or interruption. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
 ### Run steps at a provider
 
-With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. One [run on Modal](../validation/forge-modal-gpu-run.md) used a T4 and an A10. Retries, cancels and preemptions are tested against a stubbed Modal server only. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md) for a walkthrough.
+With `--profile FILE`, Forge sends each step with a [compute request](yaml-schema.md#stepsnamecompute) to the provider that the file names. The other steps run in the Forge process. A run with a profile needs the `modal` extra, `mivern-forge[modal]`, and a Modal login on this machine. The Volume must exist and be a version 2 Volume. Forge uploads input files from this machine. To use inputs stored on a Volume, download them to this machine first. One [run on Modal](../validation/forge-modal-gpu-run.md) used a T4 and an A10. Retries, cancels and preemptions are tested against a stubbed Modal server only. `forge plan --profile FILE` needs no login. It prints on stderr where each step runs, the notes on each step and the inputs that Forge has to copy. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md) for a walkthrough.
 
 ```yaml title="modal.yaml"
 provider: modal
@@ -245,17 +244,16 @@ If Forge cannot tell whether a job exists, the step becomes `unresolved` and For
 
 `forge run` serializes the result through `PipelineResult.as_dict()`, which enforces a 1 MiB canonical JSON cap on the whole result. Because serialization happens after `pipeline.run()` returns, exceeding 1 MiB can fail the CLI command even after every step has succeeded.
 
-The CLI `path` field differs from Python's `.path` property and depends on the executor:
+The CLI `path` field is relative to the store that holds the output.
 
-- For **local runs**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` is the full path of `payload/` in the store that holds the result.
+- For **local steps**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` is the full path of `payload/` in the store that holds the result.
 - For **steps at a provider**, `outputs.<step>.<port>.path` is relative to the provider's storage. `forge show` prints which storage that is.
-- For **built-in Modal runs**, `outputs.<step>.<port>.path` is relative to `profile.paths.artifacts` on the worker, not `<workspace>/artifacts/` on the local host.
 
 ## Output streams
 
 - **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan`, `forge run`, or `forge retry` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
 - **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
-- Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) on local runs, and hosted workers publish bounded log records (up to `profile.resources.max_log_entries`).
+- Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) for in-process steps. A compute worker writes `log.txt` in its attempt directory.
 
 ## Exit codes
 
@@ -269,7 +267,7 @@ The CLI `path` field differs from Python's `.path` property and depends on the e
 
 If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
 
-When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including terminal hosted Modal failures), it prints `forge: <error>` to stderr, prints nothing to stdout, and exits `1`. Unhandled ordinary exceptions (such as `TypeError` from missing callable arguments) print a Python traceback to stderr, print nothing to stdout, and exit `1`.
+When `forge` catches `OSError`, `ValueError`, or `RuntimeError`, it prints `forge: <error>` to stderr, prints nothing to stdout, and exits `1`. Unhandled ordinary exceptions (such as `TypeError` from missing callable arguments) print a Python traceback to stderr, print nothing to stdout, and exit `1`.
 
 ## Common local error messages
 
@@ -280,7 +278,6 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: Run <id> did not start from a pipeline file. Pass the file with --pipeline, or call Pipeline.retry in the Python program that defines the pipeline` | Running `forge retry` without `--pipeline` on a run that started from Python. |
 | `forge: The pipeline file <path> of run <id> does not exist. Pass its new path with --pipeline` | Running `forge retry` when the saved YAML pipeline file moved or no longer exists. |
 | `forge: The pipeline changed since run <id> started, so this run cannot go on with it. Undo the change, or start a new run` | Running `forge retry` after changing the compiled plan of the pipeline. |
-| `forge: Only a local run can retry a step` | Running `forge retry` on a pipeline with a non-local executor such as Modal. |
 | `forge: Run <id> has no step <step>` | Passing a step name that is not in the saved run to `forge retry`. |
 | `forge: Step <step> already has a result in run <id>, so there is nothing to retry` | Running `forge retry` on a step that already has a verified result. |
 | `forge: Forge cannot tell whether an earlier process of step <step> still runs, so run <id> cannot go on. <error>. Stop the process, then try again` | Running `forge run`, `forge retry`, or `forge cancel` while a process of an earlier attempt can still be alive. |
@@ -299,7 +296,7 @@ When `forge` catches `OSError`, `ValueError`, or `RuntimeError` (including termi
 | `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |
 | `forge: A result that the run used failed a later check` | A saved file changed while the run was in progress. Resume the run to make that result again. |
 | `forge: Unknown pipeline run: <id>` | Passing `--resume` for a workspace that has `control.sqlite`, but no run with that ID. |
-| `forge: --allow-modal requires a built-in Modal profile` | Passing `--allow-modal` without `--profile` and with a local executor or custom Modal factory. |
+| `forge: --allow-modal requires --profile FILE` | Passing `--allow-modal` without a profile. |
 | `forge: With the profile <file>, steps run on Modal and cost money. Add --allow-modal to allow that` | Running `forge run` or `forge retry` with a profile and without `--allow-modal`. |
 | `forge: Steps on Modal need the modal package. Install mivern-forge[modal]` | Running a pipeline with a profile without the `modal` extra. |
 | `forge: This machine cannot meet the compute request of each step:` | One or more steps request GPUs, CPU, memory, or local disk that this machine cannot provide. Each following line names the step and missing requirement. |

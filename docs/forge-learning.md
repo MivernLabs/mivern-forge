@@ -132,8 +132,32 @@ explicit prepared artifacts to those existing trainers and the retrieval evaluat
 they preserve the narrower scope and validation qualifications documented there.
 
 See [operation tasks](forge-operation-tasks.md), [invocations](forge-invocations.md)
-and [Forge scope](https://github.com/MivernLabs/mivern-embed/blob/main/docs/mivern-forge.md). The optional [Modal adapter](forge-modal.md)
-remains disabled for live execution.
+and [Forge scope](https://github.com/MivernLabs/mivern-embed/blob/main/docs/mivern-forge.md).
+
+## Publish native checkpoints from a registered operation
+
+Pass `checkpoint_limits=CheckpointLimits(...)` when you construct a `LocalRunner`
+to give each operation attempt a publisher at `TaskContext.checkpoints`. The
+publisher is `None` when the runner has no checkpoint limits. The trainer freezes
+a coherent native snapshot and publishes an `ArtifactDraft` from its staging
+directory with `context.checkpoints.publish(draft, source)`.
+
+Each attempt owns its checkpoint generation paths. `CheckpointLimits` bounds the
+generation count, total payload bytes per attempt, files per generation and manifest
+bytes. The defaults allow 16 generations, 8 GiB of payloads per attempt, and
+4,096 files and a 4 MiB manifest per generation. The publisher reserves the
+generation and payload bytes before writing. A publication failure stops that
+publisher and leaves earlier artifacts available for verification.
+
+The runner's artifact store writes and syncs the payloads first. It then writes
+the completion manifest and verifies the artifact. The publisher returns a
+`CheckpointPublication` with the exact reference and its source store.
+[Checkpoint publisher](../src/mivern_forge/pipeline/checkpoint_publication.py).
+
+The application owns the native state format, checkpoint selection and decoding.
+Pass a selected, verified checkpoint into the recovery operation. The runner's
+resume option does not restore native trainer state. Callable steps with a compute
+request can use the [checkpoint file protocol](how-to/save-checkpoints.md).
 
 ## Validation
 

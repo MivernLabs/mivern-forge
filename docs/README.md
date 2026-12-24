@@ -21,7 +21,6 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 - [Resume a failed or interrupted local run](how-to/resume-a-run.md)
 - [Inspect a run and its artifacts](how-to/inspect-a-run.md)
 - [Wrap a library in an adapter](how-to/wrap-a-library.md)
-- [Run a pipeline on Modal](how-to/run-on-modal.md)
 
 ## Design specifications
 
@@ -54,12 +53,6 @@ checkout as their working directory unless stated otherwise.
   resources, training provenance and explicit metric coverage.
 - [Fit and evaluate a custom model](forge-custom-learning.md): a runnable example of
   the learning bindings with a custom trainer and evaluator.
-- [Modal configuration](forge-modal-configuration.md): whole-pipeline CPU placement,
-  mounted storage, explicit launch authority and ownership after disconnection.
-- [Modal adapter internals](forge-modal.md): transport boundaries, provider journals,
-  worker receipts and the limits of stop and persistence evidence.
-- [Mounted pipeline hosting](forge-provider-pipelines.md): plan, execute and verify
-  inside a mounted worker, with exact preparation and output evidence.
 - [Typed invocations](forge-invocations.md): submission ownership, reconciliation,
   cancellation, logs and the explicitly driven local provider.
 - [Registered operation tasks](forge-operation-tasks.md): the lower-level typed
@@ -73,8 +66,6 @@ checkout as their working directory unless stated otherwise.
   pretrained model, sixteen authored pairs and two CPU optimization steps.
 - [Dataset construction, training and evaluation](../examples/learning/minilm-composed/README.md):
   reconcile two source schemas, train and evaluate on a separate benchmark.
-- [Interrupted worker and explicit recovery](../examples/execution/modal-recovery/README.md):
-  a disposable integer workflow, with no model or dataset download.
 
 The package also contains lower-level examples for
 [artifact operations](../examples/number_pipeline.py),

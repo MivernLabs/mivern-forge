@@ -106,17 +106,13 @@ How a running local step stops depends on whether it has a compute request:
 - On the command line, a cancelled local run exits with code `3` and prints JSON with `"status": "cancelled"`.
 - A request for another run waits until the running step ends, because Forge looks for requests between steps.
 
-## Hosted Modal reattach and recovery
+## Reattach to Modal steps
 
-Built-in Modal execution works differently from local recovery because the worker discards its SQLite state after a phase finishes:
-
-- Modal rejects `resume=True` and `--resume` with `ValueError`.
-- Changing the pipeline declaration, even only the pipeline `name`, changes the hosted job identity and can select a fresh hosted job.
-- Changing only the `deadline` for an existing selection fails validation and rejects the request.
-- To reattach, keep the original pipeline declaration, absolute `deadline`, local workspace (`<workspace>/modal/<job-id>/`), and `run_id`.
-- Phases the run already owns reattach without `--allow-modal`, including after the deadline expires, and reattaching to a recorded verification receipt can return previously verified references without rereading payload bodies.
-- A phase that still needs a launch requires `--allow-modal` and a `deadline` in the future.
-- Forge refuses to launch an automatic replacement for a submitted job that lacks terminal evidence.
+Run again with the same pipeline, workspace, run ID and profile. Pass `--resume`
+and `--allow-modal`. Forge checks the recorded jobs before it starts more work.
+If Forge cannot determine whether a job exists, it reports the step as unresolved.
+See [Inspect and retry a step](../how-to/run-a-step-on-modal.md#recover-a-failed-or-unsettled-step-with-forge-retry)
+to decide whether to start another attempt.
 
 ## Related pages
 

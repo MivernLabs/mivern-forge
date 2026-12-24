@@ -176,66 +176,31 @@ adapters/
   execution/
     base.py                        # ExecutionAdapter
     local.py                       # LocalExecutor
-    modal.py                       # ModalExecutor and controller-backed client
 ```
 
 Each new integration gets its own implementation module and nearby helpers, rather
 than another class appended to one family-wide file. Family `__init__.py` files
 expose the public imports used above; they contain no adapter implementation.
 
-## Modal and the public pipeline interface
+## Place steps on Modal
 
-Local execution is the default. Modal placement supports a built-in inline profile
-with a digest-pinned image, existing Volume, mounted paths, CPU/memory limits and
-absolute deadline. See [a complete one-file declaration](forge-modal-configuration.md).
-Run it with `forge run pipeline.yaml --allow-modal`; remote planning needs the same
-authorization when it launches a worker. YAML alone grants no launch authority.
+Add `compute` to each step that needs a Modal CPU or GPU. Keep the pipeline's
+local executor and pass a separate compute profile. Forge plans on this machine
+and submits one job per selected step. The other steps run on this machine.
 
-Custom application factories remain available for additional admission policies:
-
-```yaml
-executor:
-  type: modal
-  python: my_application.execution:open_executor
-  config: {profile: ./reviewed-modal-profile.yaml}
+```bash
+forge plan pipeline.yaml --profile modal.yaml
+forge run pipeline.yaml --profile modal.yaml --allow-modal
 ```
 
-The factory returns `ModalExecutor(ModalPipelineClient(...), base_dir=...)`, binding
-the existing invocation controller/provider, durable phase workspaces, fixed reviewed
-image/code, existing Volume v1, original absolute deadline and application spending
-admission. In this custom-factory form, the profile path is application-owned
-configuration. A YAML declaration alone grants no network or spending authority;
-there is no environment enable flag, implicit Volume creation or automatic upload.
+Forge uploads local input files and writes remote step outputs to a version 2
+Modal Volume. See the [Modal walkthrough](how-to/run-a-step-on-modal.md) for
+profile setup, output access and recovery.
 
-The built-in path needs no user-written factory or worker entrypoint; the custom
-form imports only its trusted executor factory. Both forward the exact
-normalized authored document without importing the document's operation/adapter
-code, binding source bodies or constructing local mounted paths. The fixed worker
-admits the document and compiles its code inside the mounted namespace. Its loader
-uses `load_pipeline_document(data, base_dir=..., execution_override=LocalExecutor())`
-to avoid constructing a submission factory recursively; the original full document
-remains bound in the outer invocation. Explicit plan, execute and verify invocations
-reuse the existing guarded claim/log/receipt lifecycle and artifact verification.
-
-Controller factories must provide a separate durable workspace for each deterministic
-phase invocation and retain the same provider, worker identity and deadline on reentry.
-Unknown or failed phases never authorize automatic replacement work. Polling is bounded;
-deadline cancellation is a request, not evidence of shutdown. Successful remote results
-contain references whose `.path` and `.value` cannot be opened on the laptop.
-
-Python pipelines use `pipeline.to_document()` automatically for remote placement.
-This exports public module-level functions, built-in adapter constructor settings
-and explicit custom adapter declarations; it never pickles closures or live clients.
-The worker still needs those exact code references in its reviewed image. A loaded
-document cannot silently ignore later edits to its local graph: export checks that
-the graph still matches its declaration. `load_pipeline_document(...)` also supports
-programmatically constructed documents without an intermediate YAML file.
-
-This hosts an entire graph in one admitted allocation, not per-step CPU/GPU placement.
-Resources and application code must already be staged/packaged at the admitted locations.
-Live production validation remains pending; no compute allocation is implied. See
-[mounted pipeline execution](forge-provider-pipelines.md) and
-[dataset bindings](forge-dataset-bindings.md) for the execution/storage boundary.
+`pipeline.to_document()` exports public module-level functions, built-in adapter
+settings and explicit custom adapter declarations. Export checks that a loaded
+graph still matches its declaration. Use `load_pipeline_document(data, base_dir=...)`
+to load a programmatically constructed declaration.
 
 ## Local model training
 
@@ -282,16 +247,15 @@ and YAML declarations; `fine_tune()` retains its pair-only behavior.
 
 Applications own their model, data and training settings. Pass behavior-changing
 settings as step inputs or adapter configuration, and declare execution placement
-separately through the executor. Existing application configuration files are not
+separately through step compute requests and a profile. Existing application configuration files are not
 automatically Forge pipelines: a caller or adapter must explicitly interpret them.
 
 This interface lowers into the established registered-operation engine and retains
 artifact manifests, the saved state, strict plan checks, explicit resume
 and verified reuse. A changed plan requires a new run ID. An unfinished run of an older
-Forge [cannot go on](concepts/pipelines-steps-runs.md#upgrade-a-workspace) if it has callable steps. Local concurrency defaults to one in existing
-callers, including mounted workers. The public Modal executor composes application
-admission; it does not bypass it. Worker-loss recovery still uses explicit selected
-checkpoint import/resume, not transparent reconstruction of discarded worker SQLite.
+Forge [cannot go on](concepts/pipelines-steps-runs.md#upgrade-a-workspace) if
+it has callable steps. Local concurrency defaults to one. For a run with Modal
+steps, Forge keeps the run state on the machine that started it.
 
 Adapter module organization changed after this interface's initial introduction.
 The public family imports above are retained. Runs from before that change require their
@@ -327,5 +291,5 @@ Ruff, Python 3.11 grammar and documentation link checks passed. An extracted whe
 ran preparation, runtime field resolution and validation outside the checkout,
 retaining physical columns and reusing verified outputs with Embed, ML/provider
 imports and network blocked. Repository-wide test collection exceeded the unchanged
-512 MiB guard, so it is not a completed full-suite result. Live Modal execution and
-production capacity remain unvalidated.
+512 MiB guard. See the [validation index](README.md#validation-records) for
+separate live Modal exercises.

@@ -24,7 +24,7 @@ mypy --strict tests
 The install uses package releases that are at least seven days old. The
 `pandas` extra provides Pandas, PyArrow and NumPy for dataset adapters, table
 artifacts and the offline MiniLM examples. The `modal` extra provides the SDK
-for the admission, registry secret, SDK and SDK profile tests. Those tests use
+for the per-step Modal adapter tests. Those tests use native SDK payloads,
 local fixtures and fake transports. The stub packages let strict mypy check the
 Pandas and Modal test code.
 

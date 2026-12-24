@@ -103,5 +103,5 @@ an estimated balance.
 
 This establishes the bounded CPU/Volume v1 workflow. It does not establish model
 quality, production dataset capacity, GPU or mixed placement, distributed fencing,
-or live checkpoint recovery. See [Modal configuration](../forge-modal-configuration.md)
+or live checkpoint recovery. See [Modal configuration](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/docs/forge-modal-configuration.md)
 for the supported interface and limits.

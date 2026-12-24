@@ -94,25 +94,20 @@ This section is Done. It records the behavior that the guarantees change or keep
 
 ### Runs on Modal
 
-- The Modal worker runs the whole graph serially in one container
-  ([modal_worker.py, line 273](../../src/mivern_forge/execution/modal_worker.py#L273),
-  [limits.md](../reference/limits.md)). Its function requests CPU and memory only
-  ([_modal_sdk.py, lines 212 to 225](../../src/mivern_forge/execution/_modal_sdk.py#L212-L225)).
-- Forge writes a local journal before it submits, then records the app ID and the function call
-  ID ([modal.py, lines 255 to 302](../../src/mivern_forge/execution/modal.py#L255-L302)). Without
-  an app ID it reports the invocation as unknown and never resubmits
-  ([modal.py, lines 387 to 390](../../src/mivern_forge/execution/modal.py#L387-L390)).
-- The worker writes a claim file, and refuses a second start that finds the claim without a final
-  receipt
-  ([modal_worker.py, lines 228 to 239](../../src/mivern_forge/execution/modal_worker.py#L228-L239)).
-  It opens the file and then writes it, so a crash between the two leaves a partial claim
-  ([lines 180 to 181](../../src/mivern_forge/execution/modal_worker.py#L180-L181)).
-- The worker checks its deadline only when step code calls back
-  ([modal_worker.py, lines 248 to 251](../../src/mivern_forge/execution/modal_worker.py#L248-L251)).
-- The Modal executor rejects `resume=True`
-  ([adapters/execution/modal.py, lines 241 to 245](../../src/mivern_forge/adapters/execution/modal.py#L241-L245)),
-  and the sentence-transformers adapter turns checkpoint saving off
-  ([sentence_transformers.py, line 494](../../src/mivern_forge/adapters/training/sentence_transformers.py#L494)).
+- With a compute profile, Forge submits each step with `compute` as its own CPU
+  or GPU job. The Forge process plans the graph and keeps state in its local
+  workspace. The worker uses a version 2 Volume for inputs and outputs.
+  [Compute contract](compute-contract.md#forge-today).
+- Forge saves the attempt before submission and records the app and function call
+  IDs as it receives them. If the function call ID is missing, Forge looks for
+  the start marker and can report the attempt as unresolved. See G6 and G7.
+  [Modal submission](../../src/mivern_forge/compute/modal.py#L392-L402).
+- A provider restart uses the first start marker to enforce the original time
+  limit. The worker refuses to repeat a step that was not marked replay-safe.
+  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L211-L238).
+- A later `forge run --resume` can follow a job using the local workspace. The
+  worker writes its terminal evidence to the Volume. Forge checks that evidence
+  before accepting a result. [Modal run guide](../how-to/run-a-step-on-modal.md#follow-interrupt-and-resume-a-run).
 
 ## Terms
 
@@ -383,7 +378,7 @@ planning runs
 | --- | --- |
 | Promise | Forge saves an attempt row before it submits, and saves each provider ID on that row before it waits on the job. Forge submits a given execution key at most once. |
 | Decision | The remote adapter defaults in issue #10 for recording the provider job ID before waiting. Q4 for the execution key. |
-| Mechanism | Each save is its own SQLite transaction. On Modal the IDs are the app ID, then the function call ID. On SkyPilot they are the launch request ID, then the managed job ID. Submission is detached, as today ([_modal_sdk.py, lines 264 to 272](../../src/mivern_forge/execution/_modal_sdk.py#L264-L272)). |
+| Mechanism | Each save is its own SQLite transaction. On Modal the IDs are the app ID, then the function call ID. On SkyPilot they are the launch request ID, then the managed job ID. Submission is detached ([modal.py, lines 392 to 402](../../src/mivern_forge/compute/modal.py#L392-L402)). |
 | Covers | A Forge process that dies after it saved the function call ID on Modal, or the request ID or job ID on SkyPilot. The next one reattaches. |
 | Does not cover | A process that dies earlier. A Modal app ID alone names no job, so G7 covers it. |
 | Test | `test_g6_ids_saved_before_wait`. Phase 3a, fake backend and Modal dry run. The test kills Forge after the call ID is saved. The next process must reattach and must not submit again. Phase 3b, SkyPilot dry run, repeats it after the request ID and after the job ID. |
@@ -491,7 +486,7 @@ The live tests have to cause a restart.
   its first start. Modal ran the input again with the same function call ID, although `retries`
   was 0, so the acceptance test can cause a restart in this way. Modal retries container crashes
   in ephemeral apps ([Modal retries](https://modal.com/docs/guide/retries)), which Forge uses
-  ([_modal_sdk.py, lines 264 to 266](../../src/mivern_forge/execution/_modal_sdk.py#L264-L266)).
+  ([modal.py, line 392](../../src/mivern_forge/compute/modal.py#L392)).
 - On SkyPilot, `recover_on_exit_codes` triggers recovery for the listed codes
   ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). Only
   this live test sets it, for a replay-safe step.
@@ -583,7 +578,7 @@ the state format has [the files](state-format.md#checkpoints).
 | Promise | A reader sees a record whole or treats it as missing. This covers state rows, receipts, outcome records and completion manifests. |
 | Decision | Q4. |
 | Mechanism | State changes are SQLite transactions. In the workspace, a file record is written to a temporary file, flushed, then moved to its final name. A remote record carries a digest of its own content. The start marker needs no such check, because the provider either adds it or does not. |
-| Covers | Process loss while a record is written. A reader that reads while a writer writes. The partial-claim case in today's Modal worker. |
+| Covers | Process loss while a record is written. A reader that reads while a writer writes. |
 | Does not cover | A file location that loses a record after its upload succeeded. |
 | Test | `test_g14_no_partial_records`. Phase 2, local workspace. The test kills the writer at each point of a write, and a reader must see nothing or the whole record. Phase 3a, fake backend. A truncated receipt must read as missing. Phase 3b, SkyPilot dry run, repeats it on that file location. |
 
@@ -601,9 +596,11 @@ migration.
 
 ## Replacing the serial Modal worker
 
-Planned by Q13. The rebuilt Modal adapter replaces today's serial graph worker once the phase 3a
-offline checks pass and one opt-in live Modal GPU run succeeds. The offline checks are the tests
-above that name a phase 3a fake backend or a Modal dry run.
+Done. The [offline Modal tests](../../tests/test_modal_compute.py) cover submission
+and status with SDK payloads. A [live GPU run](../validation/forge-modal-gpu-run.md)
+ran the per-step adapter with a T4 and an A10. Forge now rejects the retired
+`executor.type: modal` declaration during loading.
+[YAML migration](../reference/yaml-schema.md#executor-fields).
 
 ## Test summary
 

@@ -1,7 +1,7 @@
 # Live Modal interruption and explicit recovery
 
 Completed 2026-11-01 UTC under a newly approved **USD 1 total manual allocation**.
-The disposable [integer fixture](../../examples/execution/modal-recovery/README.md)
+The disposable [integer fixture](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/examples/execution/modal-recovery/README.md)
 completed the live cancellation, reattachment and explicit recovery exercise.
 The [machine-readable result](forge-modal-recovery-live-result.json) records
 requests, accepted plans, apps, artifacts, verification, bounds and cleanup.

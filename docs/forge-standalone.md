@@ -222,31 +222,14 @@ Training is non-replayable with `cache="never"`. Reattaching to a completed,
 unchanged run verifies its outputs; a new run normally trains again. Pipeline
 resume does not restore Sentence Transformers optimizer state automatically.
 
-## Moving the graph to Modal
+## Running a step on Modal
 
-The graph can retain the same dataset, mapping and training behavior. Its execution
-configuration must describe an actual remote environment: a digest-pinned image
-containing the matching installed Forge package and application code, an existing
-Volume v1, staged resource/model files, admitted mounted paths, resource limits and
-an absolute deadline. Python references must name code in that image: use an
-installed module reference or an explicitly admitted absolute image path in place
-of the local `./learning.py` reference.
-
-See [the complete Modal configuration](forge-modal-configuration.md) and
-[the MiniLM template](../examples/learning/minilm-smoke/pipeline.modal.yaml.example).
-Launch with `forge run pipeline.yaml --allow-modal` only after reviewing the exact
-configuration and allocation. Remote planning may itself launch a worker.
-
-Local paths do not become Modal storage by changing an executor name. Resources
-must already be staged remotely, and remote artifact references are not readable
-as laptop directories. Storage and mounted publication belong to the executor's
-environment. Reattach with the same YAML, controller workspace, run ID and deadline;
-an ambiguous submission must be reconciled before replacement work is considered.
-
-The [bounded live CPU evidence](validation/forge-minilm-modal-completion.md) covers the existing
-sample's dataset preparation, two optimizer steps, inference and fresh-worker
-verification. It does not validate production capacity, GPU placement, model
-quality or live checkpoint recovery.
+Use a step's `compute` request to choose its resources. Pass a separate Modal
+profile with `forge run pipeline.yaml --profile modal.yaml --allow-modal`. Forge
+runs the remaining steps locally and uploads the files the Modal steps need.
+The profile names a version 2 Volume for Forge's files. If your inputs already
+live on a Modal Volume, download them to the machine running Forge before starting
+the run. See [Run a step on a Modal GPU](how-to/run-a-step-on-modal.md).
 
 ## Installed-package validation
 
@@ -257,7 +240,7 @@ Modal. The second installed the training and Modal extras, with 78 distributions
 neither inherited system site packages or repository import paths. Dependency
 compatibility checks passed for both.
 
-The four acceptance cases passed in 30.79 guarded seconds, peaking at
+The historical acceptance cases passed in 30.79 guarded seconds, peaking at
 1,236,287,488 bytes of process-tree RSS under 120-second, 2-GiB memory and 1-GiB
 disk-growth bounds. They exercised the exact complete files linked above:
 
@@ -268,7 +251,7 @@ disk-growth bounds. They exercised the exact complete files linked above:
   A native safetensors comparison confirmed learned tensors changed. Reattachment
   created no new training work directories; corrupt model output failed without
   automatic replay. Initial model pins remained unchanged.
-- Modal document selection in the base-only environment, without importing
+- Historical serial Modal document selection in the base-only environment, without importing
   application code, data, ML libraries or the SDK. Missing launch authority was
   rejected before creating controller state; no provider call was made.
 
@@ -282,14 +265,14 @@ dependency combination or platform. Native imports make the learning check heavi
 than ordinary dataset-only tests.
 
 The broader Forge/legacy-pipeline selection passed 1,065 tests with five skips:
-three new installed-environment cases passed separately above, while two existing
+the installed-environment cases passed separately above, while two existing
 opt-in native tests were not enabled in that broad run. Strict scoped mypy passed
 the three new Python files, with optional third-party runtimes retained as checker
 boundaries; Ruff and Python 3.11 grammar checks passed. Independent static review
 found no actionable issues. Generated test workspaces were removed afterward;
 their artifact references are not retained as usable outputs.
 
-To repeat the installed-package cases, point the tests at separately prepared
+To run the current installed-package cases, point the tests at separately prepared
 external environments and the exact model directory:
 
 ```bash

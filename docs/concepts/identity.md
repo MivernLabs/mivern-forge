@@ -32,11 +32,9 @@ Changing `replay_safe` on a callable step or a step with a compute request chang
 
 A `run_id` names one logical run inside a workspace.
 
-- If you omit `run_id` (or pass an empty string) on a local run, Forge derives `run-` plus the first 24 hex characters of `plan_key`. A suffix follows if [the running Python session can hold older code](#edits-in-a-running-python-session) than your files.
+- If you omit `run_id` or pass an empty string, Forge derives `run-` plus the first 24 hex characters of `plan_key`. It adds a suffix if [the running Python session can hold older code](#edits-in-a-running-python-session) than your files.
 - Explicit run IDs must start with an ASCII letter or digit and may continue with letters, digits, dots, underscores, or hyphens.
 - If you pass an existing `run_id` with a pipeline whose `plan_key` changed, Forge refuses to mix plans and raises `ValueError("Run ID already belongs to a different semantic plan; use a new run ID")`.
-
-For built-in Modal profiles, the default logical run ID is `run-` plus the first 24 hex characters of the digest of the pipeline declaration (with its `deadline` removed) combined with the worker base path. The declaration includes any step `limits`, so setting or changing them gives a new default run ID on Modal. A directly constructed `ModalExecutor` without an explicit `run_id` hashes its full exported document and base path instead.
 
 ## Task keys
 
