@@ -262,7 +262,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L372)). A mismatch is an
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L385)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -517,7 +517,7 @@ attempt, and a last line that says whether the step has a saved result. Tests co
 provider, and on Modal itself it is `unverified`. See the
 [worker entry point](../../src/mivern_forge/compute/modal.py#L274),
 [log capture](../../src/mivern_forge/compute/local.py#L274), and
-[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L422).
+[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L435).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -567,7 +567,7 @@ receipts and outputs of three steps in a [run on Modal](../validation/forge-moda
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py, lines 79 to 98](../../src/mivern_forge/compute/remote_worker.py#L79-L98)).
+([remote_worker.py, lines 80 to 99](../../src/mivern_forge/compute/remote_worker.py#L80-L99)).
 The wrapper follows the steps of
 [G9](guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 

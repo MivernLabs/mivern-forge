@@ -6,7 +6,7 @@ Forge uploads inputs from the machine that runs Forge. It cannot use data alread
 on a Modal Volume as a pipeline input. Download those files to this machine and
 use their local paths in the pipeline.
 
-A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). So has [training that was killed and resumed](../validation/forge-modal-qwen-run.md) on a T4. Retries, cancels and preemptions are tested against a stubbed Modal server only.
+A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). So has [training that was killed and resumed](../validation/forge-modal-qwen-run.md) on a T4. That run used `forge retry` once. Automatic retries, cancels and preemptions are tested against a stubbed Modal server only.
 
 ## Prerequisites
 
@@ -177,7 +177,7 @@ What Forge does during the run:
 
 ## Watch a step while it runs
 
-Modal shows what a step prints in the log of its app, as soon as the step prints it. Copy the app ID from the `sent to modal` line of `forge run` or from `forge show`, and follow the log:
+Forge copies the output of a step to the log of its Modal app every half second. Copy the app ID from the `sent to modal` line of `forge run` or from `forge show`, and follow the log:
 
 ```bash
 modal app logs <app-id> --follow
@@ -191,7 +191,7 @@ Fitting 4 values on GPU-6f1c2d3e (bf16)
 forge: Step model has a saved result
 ```
 
-An image can print lines of its own before the first line of Forge. Everybody with access to your Modal workspace can read this log, so do not print secrets in a step. The same output is in `log.txt` on the Volume when the step has ended.
+An image can print lines of its own before the first line of Forge. Everybody with access to your Modal workspace can read this log. It holds stdout, stderr and the traceback of an exception, and an exception can contain a signed URL or a token that your code never printed. The copy is a best effort, so the last lines can be missing when Modal stops the worker. `forge show` says how the step ended. The same output is in `log.txt` on the Volume when the step has ended.
 
 ## Follow, interrupt, and resume a run
 
