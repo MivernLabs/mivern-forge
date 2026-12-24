@@ -52,7 +52,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Preparation (`Preparation`) | Ordered dataset transform chained inside a `DatasetBinding` before describing and validating. |
 | Producer | Operation and task identity recorded on an artifact manifest as responsible for creating it. |
 | Provenance | Recorded origin or dataset validation evidence carried by an artifact manifest. |
-| Reattach | Reconnecting to an existing run or owned hosted execution. Locally, Forge reuses owned outputs that verify, and can use the shared cache or replay a step when verification fails and policy allows. |
+| Reattach | Reconnecting to an existing run or to its job at a provider. Locally, Forge reuses owned outputs that verify, and can use the shared cache or replay a step when verification fails and policy allows. |
 | Receipt | A compute worker's record of a successful attempt and its output artifacts. |
 | Recipe | Training hyperparameters and objective settings passed inside a `TrainingRequest`. |
 | Replay | Running a fresh attempt for a step whose earlier owned attempt did not produce verified outputs. Automatic retries and `--resume` permit replay only when `replay_safe` is true; `forge retry` and `Pipeline.retry` approve one more attempt of a named step even when `replay_safe` is false. |

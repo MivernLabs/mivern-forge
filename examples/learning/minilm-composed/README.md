@@ -83,8 +83,7 @@ A new run ID trains again; training remains non-replayable with `cache: never`.
 Changed plan identities require a new run ID. Corrupt artifacts fail verification.
 Because evaluation explicitly declares replay safety, local reattachment can rebuild
 a corrupt report from verified inputs. A corrupt model cannot trigger retraining:
-training's non-replay policy rejects that recovery. Remote verification only checks
-bodies and never repairs them by running operations.
+training's non-replay policy rejects that recovery.
 
 ## Validation
 

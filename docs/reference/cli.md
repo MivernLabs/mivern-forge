@@ -101,7 +101,7 @@ forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--checkpoint
 | `--yes` | Boolean flag | Off | Repeat the step without a prompt if an earlier attempt finished and Forge cannot use its files, or if Forge cannot find its job at the provider. Required when stdin is not a terminal. |
 | `--checkpoint PATH` | Option | Newest good one | Folder of the checkpoint to resume from, relative to the file location of the step, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. The log of the step prints it. |
 | `--profile FILE` | Option | Saved path | [Profile](#run-steps-at-a-provider) of the provider. Omit to use the file that the run started with. |
-| `--allow-modal` | Boolean flag | Off | Authorizes steps on Modal, which cost money. Required when the run has a profile. |
+| `--allow-modal` | Boolean flag | Off | Authorizes steps on Modal, which cost money. Required when the run has a profile, and refused when it has none. |
 | `-h`, `--help` | Boolean flag | Off | Print command help to stdout and exit `0`. |
 
 `forge retry` approves one more attempt of `STEP` in local run `RUN` and continues the run. It works for steps with or without a compute request, including steps with `replay_safe: false`. You judge whether repeating the step is safe.
@@ -110,7 +110,6 @@ Forge loads the pipeline file recorded in the saved run unless you pass `--pipel
 
 Forge refuses `forge retry` in these cases:
 
-- The pipeline uses a non-local executor such as Modal.
 - The compiled plan changed since the run started.
 - `RUN` does not exist in the workspace, or `STEP` is not in `RUN`.
 - `STEP` already has a verified result in `RUN`.
@@ -129,7 +128,7 @@ Forge does not copy checkpoints between file locations. If you change the Volume
 
 If an earlier attempt of `STEP` finished but some of its output files are missing, Forge prompts `Run the step again? [y/N]` on stderr when stdin is a terminal. Answering `y` or `yes` rechecks the workspace state and repeats the step if the files are still unusable. Answering anything else stops with `forge: Nothing was started`. When stdin is not a terminal, pass `--yes` to confirm.
 
-`forge retry` writes the same sorted JSON line to stdout and uses the same exit codes as `forge run`. It works for local runs only.
+`forge retry` writes the same sorted JSON line to stdout and uses the same exit codes as `forge run`. It works for runs in the local workspace, including runs with Modal steps.
 
 ## `forge plan`
 
