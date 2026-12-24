@@ -18,6 +18,7 @@ Import these classes from `mivern_forge`.
 - `ArtifactLimits`
 - `Evaluation`, `Metric`, `Score`
 - `RunComparison`, `StepComparison`, `ScoreComparison`
+- `ReleaseBundle`
 - `Compute`
 - `Workspace`
 - `complete_checkpoint`
@@ -33,6 +34,9 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | `runs(limit=50, before=None, pipeline=None, status=None)` | A tuple of `RunSummary` records in reverse registration order. Pass the last run ID from a page as `before`. The optional filters match the pipeline name and displayed status. |
 | `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, [what the run was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run) as `details`, and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
 | `compare(run_a, run_b, *, step=None, profile=None, allow_modal=False)` | A `RunComparison` of verified saved evaluations. Pass the profile path and set `allow_modal=True` together to read from Modal. |
+| `release(run_id, *, card, model=None, dataset=None, evaluation=None, include=(), card_only=False, profile=None, allow_modal=False)` | A checked `ReleaseBundle` from a successful run. Supply exactly one of `model` and `dataset` as a step name. |
+| `open_release(release_id)` | A saved `ReleaseBundle` with its record, card and artifact verified. Accepts a full ID or an unambiguous prefix. |
+| `releases(*, on_damage=None)` | Saved release bundles in reverse creation order. Checks the records and cards. Raises on damage unless `on_damage` handles each error. |
 | `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. `store` is the full path of the artifact store that holds the files, or `None` for the workspace's own `artifacts/` folder. It is also `None` for a result from state version 1, which did not save the store. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 
@@ -72,6 +76,25 @@ Pass the step's saved events in sequence order to include the runner's cache
 decision. Use the `after` cursor on `Workspace.logs` for additional pages.
 `explain_step(workspace, run_id, step, *, against=None)` loads the events and
 selects the same comparison run as [the CLI](cli.md#inspect-saved-runs).
+
+#### Release a saved result
+
+```python
+from mivern_forge import Workspace
+
+workspace = Workspace(".forge")
+release = workspace.release(
+    "training", model="fit", evaluation="evaluate", card="card.md"
+)
+print(release.id)
+```
+
+`card` accepts a path. Pass `include` as a sequence of repository-relative glob
+patterns or set `card_only=True` for an empty payload selection. Supply both
+`profile` and `allow_modal=True` when Forge needs to download a remote artifact.
+`ReleaseBundle.id` is the full digest. The bundle's `body` contains the source,
+selection, evaluation and licence findings. See [Release bundles](cli.md#release-bundles)
+for the input rules.
 
 ### Evaluation results
 

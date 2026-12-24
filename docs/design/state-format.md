@@ -262,7 +262,7 @@ In the workspace, the wrapper writes each record under a temporary name, flushes
 
 A step without a compute request keeps today's layout, `attempts/<attempt id>/<output>/`, and
 writes no receipt. Its manifests are the proof that Forge checks, as today
-([storage.py, lines 163 to 203](../../src/mivern_forge/pipeline/storage.py#L163-L203)).
+([storage.py, lines 163 to 196](../../src/mivern_forge/pipeline/storage.py#L163-L196)).
 
 `log.txt` is saved on a best effort. It never counts as proof, and a missing log fails nothing.
 
@@ -413,6 +413,26 @@ The request and the receipt name a checkpoint in the same way. It has two fields
 A retry can run in another location than the attempt that saved the checkpoint, so a path alone is
 not enough. Forge copies no checkpoint to another location
 ([G12](guarantees.md#g12-a-checkpoint-counts-only-with-a-verified-completion-manifest)).
+
+## Release bundles
+
+The workspace stores release bundles in `releases/<id>/`. Each bundle has
+a `release.json` record and the generated `README.md`. The payload stays in
+the verified artifact store. Forge stores remote downloads under the
+artifact store's `copies/<artifact_id>/` directory.
+
+The record has a `body` with API version `mivern.release/v1`. It contains the
+accepted result's identity, the file selection and digests, the input card
+digest and generator version, lineage, optional evaluation and findings.
+The release ID covers the canonical JSON body only. The generated
+`README.md` embeds that ID and has its own checksum. The creation time and
+card checksum sit alongside the body digest. The local record keeps the
+original payload paths so Forge can locate the files. Command output
+redacts recognized secrets, including those in file names.
+
+Forge verifies both digests when it reads the bundle. Opening a release
+also verifies the artifact against the accepted result and the file
+descriptors. Release creation uses the existing SQLite state schema.
 
 ## Read interface
 

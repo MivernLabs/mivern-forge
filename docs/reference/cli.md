@@ -15,6 +15,8 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge logs` | List saved events for a run in sequence order. |
 | `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
 | `forge compare` | Compare scores from evaluation artifacts in two saved runs. |
+| `forge release` | Build a checked local release bundle for a model or dataset. |
+| `forge releases` | List saved release bundles. |
 | `forge cancel` | Cancel a local run and wait until it has ended. |
 | `forge retry` | Approve one more attempt of a step and resume its local run. |
 
@@ -90,6 +92,45 @@ The inspection commands use existing local SQLite state. A missing workspace,
 run ID, or step for `explain` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
 SQLite journal, the first read needs write access to the workspace to recover it. See
 [Inspect a run](../how-to/inspect-a-run.md) for how Forge displays an interrupted run.
+
+## Release bundles
+
+```bash
+forge release RUN (--model STEP | --dataset STEP) --card FILE [--evaluation STEP]
+forge releases [--json]
+```
+
+Choose a step from a successful run. Choose a model output with `--model`, or
+a directory, file, table or DataFrame output with `--dataset`. An evaluation
+must have exactly one model input and it must match the released model.
+
+Pass a Markdown card with optional YAML front matter. Forge adds the Hub
+datasets from the accepted result's lineage. If there is one Hub base model,
+Forge adds it to the card. If several Hub models appear in the lineage, set
+`base_model` to the repository name used as the base. Forge refuses a
+`base_model` that contradicts the saved lineage. When you supply an evaluation,
+the card shows each score with its coverage and reason.
+Forge keeps the user's card text and front matter, including any user-supplied
+`datasets` or `model-index` entries. A dataset release lists its sources in the
+card's provenance section.
+
+| Option | Effect |
+| --- | --- |
+| `--workspace DIR` | Use a saved workspace other than `.forge`. |
+| `--include GLOB` | Keep matching artifact files. Quote the pattern to pass it to Forge. Repeat for more patterns. Each pattern must match an eligible file. |
+| `--card-only` | Create a bundle with an empty payload selection. |
+| `--profile FILE --allow-modal` | Download and verify remote outputs when Forge has no verified local copy. |
+
+Forge replaces the root `README.md` and leaves out `.gitattributes` and
+`.gitignore`. The bundle records the selected files and their digests. Forge
+reads Hub card metadata at pinned revisions to check source licences. If the
+Hub refuses a read or cannot be reached, the release fails and names the
+source. Licence findings appear in the bundle.
+
+`forge releases` verifies the saved record and card of each bundle before
+listing it. It names each damaged bundle on stderr and exits with code 1.
+Pass `--json` for the release records and digests. Forge redacts recognized
+secrets from command output.
 
 ## `forge cancel`
 
