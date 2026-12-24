@@ -23,7 +23,7 @@ class BaseOnly(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] in {
             'mivern_embed', 'pandas', 'pyarrow', 'torch', 'transformers',
-            'sentence_transformers', 'datasets', 'modal',
+            'sentence_transformers', 'datasets', 'modal', 'huggingface_hub', 'httpx2',
         }:
             raise AssertionError('Optional or application import: ' + fullname)
 

@@ -185,7 +185,7 @@ class _PythonSpec(_StrictSpec):
 
 
 class _AdapterSpec(_StrictSpec):
-    type: Literal["pandas", "parquet", "sentence_transformers"] | None = None
+    type: Literal["hub", "pandas", "parquet", "sentence_transformers"] | None = None
     python: str | None = Field(default=None, min_length=1)
     config: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -321,6 +321,7 @@ def _load_adapters(
     specs: Mapping[str, _AdapterSpec], references: _PythonReferences
 ) -> dict[str, object]:
     builtin_references = {
+        "hub": "mivern_forge.adapters.hub:HubAdapter",
         "pandas": "mivern_forge.adapters.datasets:PandasAdapter",
         "parquet": "mivern_forge.adapters.datasets.parquet:ParquetAdapter",
         "sentence_transformers": "mivern_forge.adapters.training:SentenceTransformersAdapter",

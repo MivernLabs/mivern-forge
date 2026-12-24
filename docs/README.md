@@ -11,6 +11,7 @@ Each guide solves one task and runs from the files in `examples/how-to/`.
 To train with your own code, publish the model files from a step and score them in
 another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) does.
 
+- [Fetch files from Hugging Face Hub](how-to/fetch-from-the-hub.md)
 - [Publish files from a step](how-to/publish-step-files.md)
 - [Pass files between steps](how-to/pass-files-between-steps.md)
 - [Run independent steps in parallel](how-to/run-parallel-steps.md)

@@ -20,7 +20,7 @@ Each adapter entry must specify exactly one of `type` or `python`.
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `type` | `str \| null` | `null` | Built-in adapter name (`"pandas"`, `"parquet"`, or `"sentence_transformers"`). Mutually exclusive with `python`. |
+| `type` | `str \| null` | `null` | Built-in adapter name (`"hub"`, `"pandas"`, `"parquet"`, or `"sentence_transformers"`). Mutually exclusive with `python`. |
 | `python` | `str \| null` | `null` | Nonempty Python factory reference. Mutually exclusive with `type`. |
 | `config` | `dict[str, JsonValue]` | `{}` | Keyword arguments passed to the adapter constructor or factory. Built-in adapters accept the constructor arguments listed in [Python API reference](python-api.md). Invalid kwargs raise `ValueError`. |
 
@@ -167,6 +167,7 @@ Each role object under `requirement.roles.<name>`:
 
 ### Adapter-specific step inputs
 
+- Hub adapter operations `fetch_model` and `fetch_dataset` require `repo_id` and a full 40-character commit hash in `revision`. The optional `include` and `exclude` fields are lists of repository-relative globs. The adapter takes no configuration. See [Fetch files from Hugging Face Hub](../how-to/fetch-from-the-hub.md).
 - Training adapter `train` takes a single input named `request` with required `dataset` (a `step://...` reference, an explicit `{artifact: ...}` reference, or a dataset binding) and optional `recipe` (`dict[str, JsonValue]`, default `{}`). No other inputs may accompany `request`. See `SentenceTransformersTrainConfig` in [Python API reference](python-api.md) for recipe fields. `fine_tune` instead takes its own named inputs (`dataset`, `query_column`, `document_column`, `epochs`, `batch_size`, `max_steps`).
 - Parquet adapter `read_shards` takes `files`, a nonempty list of objects each containing required `path` (`str`), `sha256` (lowercase 64-hex string), and `size_bytes` (`int >= 0`). Files must be distinct canonical files within adapter limits.
 

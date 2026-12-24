@@ -584,6 +584,37 @@ Pydantic raises `ValidationError` for unknown or invalid types, blank keys or sp
 | `scan` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates logical role columns (all available names when `columns=None`). `batch_size` must be `1` through `65,536`. |
 | `to_pandas` | `(*, max_rows: int = 100000, max_bytes: int = 64 * 1024**2) -> pd.DataFrame` | Materializes a DataFrame within nonnegative row and byte limits. Raises `ValueError` for invalid or exceeded allowances. |
 
+## Hub adapter
+
+Import `HubAdapter` from `mivern_forge.adapters.hub` and install the `hub` extra.
+The constructor takes no arguments. Use either bound method as a step operation.
+
+```python
+HubAdapter.fetch_model(
+    repo_id: str,
+    revision: str,
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+) -> ModelExport
+HubAdapter.fetch_dataset(
+    repo_id: str,
+    revision: str,
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+) -> DirectoryExport
+```
+
+Pass a repository name or `namespace/name` and the full 40-character commit hash.
+The optional lists use case-sensitive globs over repository-relative paths.
+`include=None` selects every file, `include=[]` selects none, and `exclude`
+removes matching paths from the selection. A trailing slash matches the
+contents of a directory.
+
+The adapter defaults to `cache="reuse"` and `replay_safe=True`. It uses the
+Hub client's cache, checks the copy of each file against the selected commit and
+returns the verified directory for Forge to publish. See [Fetch files from
+Hugging Face Hub](../how-to/fetch-from-the-hub.md).
+
 ## Training adapters and exports
 
 Import `SentenceTransformersAdapter`, `SentenceTransformersTrainConfig`, and `TrainingRequest` from `mivern_forge.adapters.training`. Import `ModelExport` from `mivern_forge.adapters.base`.
@@ -716,6 +747,8 @@ Raises `ValueError("This adapter operation must run inside a Forge task")` if ca
 | Member | Type / Signature | Meaning |
 | --- | --- | --- |
 | `workdir` | `Path` | Private working directory for the current attempt (`<workspace>/work/<attempt-id>/`). |
+| `limits` | `ArtifactLimits` | The limits of the running step for a file, directory or model output. |
+| `remote` | `bool` | Whether the current step runs on a remote worker. |
 | `log` | `(message: str) -> None` | Records a task log message (stored in local SQLite for a step in the Forge process, or in `log.txt` for a compute worker). |
 | `check_cancelled` | `() -> None` | Raises `PipelineCancelled` when a cancellation is recorded for the run. |
 

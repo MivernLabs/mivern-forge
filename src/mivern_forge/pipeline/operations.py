@@ -4,7 +4,7 @@ import hashlib
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -23,6 +23,7 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.checkpoint_publication import CheckpointPublisher
+from mivern_forge.pipeline.files import ArtifactLimits
 
 if TYPE_CHECKING:
     from mivern_forge.pipeline.identity_code import CodeTrace
@@ -49,6 +50,8 @@ class TaskContext:
     log: Callable[[str], None]
     check_cancelled: Callable[[], None]
     checkpoints: CheckpointPublisher | None = None
+    limits: ArtifactLimits = field(default_factory=ArtifactLimits)
+    remote: bool = False
 
 
 @dataclass(frozen=True)

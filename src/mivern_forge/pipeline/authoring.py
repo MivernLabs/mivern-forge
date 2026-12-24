@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_type_hints
@@ -127,7 +127,7 @@ class _Arguments(Record):
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-def _typed_argument(value: object, annotation: object) -> object:
+def _typed_argument(value: object, annotation: Any) -> object:
     if annotation is DatasetInput and not isinstance(value, DatasetInput):
         return _dataset_input(value)
     if isinstance(value, DatasetInput) and value_kind(annotation) == "dataframe":
@@ -153,7 +153,7 @@ def _dataset_input(value: object) -> DatasetInput:
     return DatasetInput.from_dataframe(value)
 
 
-def _json_argument(value: object, annotation: object) -> JsonValue:
+def _json_argument(value: object, annotation: Any) -> JsonValue:
     typed = _typed_argument(value, annotation)
     if annotation not in (inspect.Signature.empty, Any, object):
         serializer: TypeAdapter[object] = TypeAdapter(annotation)
@@ -292,6 +292,8 @@ def _call_operation(
                 kwargs[port] = TypeAdapter(annotation).validate_json(canonical_bytes(loaded))
             else:
                 kwargs[port] = _typed_argument(loaded, annotation)
+        if limits is not None:
+            context = replace(context, limits=limits)
         with task_context(context, binding):
             returned = function(**kwargs)
         annotation = hints.get("return", object)

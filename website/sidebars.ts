@@ -34,6 +34,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'How-to guides',
       items: [
+        'docs/how-to/fetch-from-the-hub',
         'docs/how-to/publish-step-files',
         'docs/how-to/pass-files-between-steps',
         'docs/how-to/run-parallel-steps',

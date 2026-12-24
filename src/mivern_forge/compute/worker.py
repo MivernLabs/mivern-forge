@@ -259,6 +259,7 @@ def run_step(task: StepTask) -> StepReport:
         log=lambda message: print(message, flush=True),
         # The wrapper stops the whole process group, so the step has nothing to check.
         check_cancelled=lambda: None,
+        remote=task.sent is not None,
     )
     drafts = operation.execute(context, bound.value)
     _check_contracts(task, _verify_inputs(task), contracts)

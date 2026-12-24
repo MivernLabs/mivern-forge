@@ -116,12 +116,16 @@ def _answer(root: Path, call: str) -> Control:
     return control
 
 
+# The start of the name of a file that is still being written. An output can have other dot files.
+_UNFINISHED = ".unfinished-"
+
+
 def _visible(root: Path, control: Control) -> dict[str, Path]:
     """Return the files that have shown up, by their path in the file location."""
     volume = root / "volume"
     found = {}
     for file in sorted(volume.rglob("*")):
-        if file.name.startswith(".") or not file.is_file():
+        if file.name.startswith(_UNFINISHED) or not file.is_file():
             continue
         path = file.relative_to(volume).as_posix()
         delays = [delay for end, delay in control.delays.items() if path.endswith(end)]
@@ -143,8 +147,8 @@ def _upload(root: Path, control: Control, files: Mapping[str, Content], overwrit
             content = content[: len(content) // 2]
         target = volume / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        # A hidden name first, so that no reader sees half a file.
-        temporary = target.parent / f".{uuid.uuid4().hex}"
+        # Another name first, so that no reader sees half a file.
+        temporary = target.parent / f"{_UNFINISHED}{uuid.uuid4().hex}"
         temporary.write_bytes(content)
         if overwrite:
             temporary.replace(target)
@@ -410,7 +414,7 @@ class _WorkerFiles:
         return {
             file.relative_to(volume).as_posix(): file.stat().st_size
             for file in (volume / path).rglob("*")
-            if file.is_file() and not file.name.startswith(".")
+            if file.is_file() and not file.name.startswith(_UNFINISHED)
         }
 
 

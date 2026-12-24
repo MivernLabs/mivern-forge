@@ -21,7 +21,7 @@ forge --help
 ```
 
 The base installation depends directly on only Pydantic and PyYAML. Add the
-`pandas`, `sentence-transformers` or `modal` extra when you need it, for example
+`hub`, `pandas`, `sentence-transformers` or `modal` extra when you need it, for example
 `'.[pandas]'`. The [installation guide](docs/getting-started/installation.md) covers
 the extras and supported platforms, and the
 [getting started docs](docs/getting-started/introduction.md) walk through a first
@@ -107,6 +107,8 @@ when installed adapters already provide the behavior you need.
 
 ## Datasets, training and execution
 
+- `HubAdapter` fetches pinned model and dataset files as verified
+  artifacts. See [Fetch files from Hugging Face Hub](docs/how-to/fetch-from-the-hub.md).
 - **Datasets:** `PandasAdapter` provides tabular operations; sharded Parquet access
   supports bounded batches. `DatasetBinding` declares fields, splits and optional
   preparation at a consumer boundary. Applications retain control of labels,
