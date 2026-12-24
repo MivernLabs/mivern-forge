@@ -524,6 +524,15 @@ def test_trainer_deletes_a_checkpoint_during_its_upload(remote_training: Trainin
     assert "did not save" not in training.logs()
 
 
+def test_killed_wrapper_leaves_no_copy_of_a_checkpoint(project: Project, forge: Forge) -> None:
+    training = Training(project, forge, remote=False)
+    # The folder that a save in progress has next to the folder of the trainer.
+    training.run(["save ../.saving-a", "SIGKILL"], code=1)
+    (work,) = (project.workspace / "work").iterdir()
+    assert (work / "checkpoints").is_dir()
+    assert not list(work.glob(".saving-*"))
+
+
 def test_success_does_not_wait_for_an_upload(remote_training: Training) -> None:
     training, provider = remote_training, remote_training.project.provider
     provider.change(hold_upload="/checkpoints/")
@@ -886,6 +895,18 @@ def test_trainer_deletes_a_checkpoint_before_its_copy(
     assert saves_of.saved() == saved
     # What kept the files is gone, so they take no more space.
     assert {path.name for path in saves_of.store.parent.iterdir()} == {"trainer", "store"}
+
+
+def test_save_without_a_place_for_the_links(
+    saves_of: Saves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(**_: object) -> None:
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(checkpoints, "TemporaryDirectory", refuse)
+    saves_of.complete("a")
+    saves_of.run()
+    assert saves_of.saved() == ["a"]
 
 
 def test_saved_checkpoint_has_the_identity_of_its_attempt(saves_of: Saves) -> None:

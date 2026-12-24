@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import fcntl
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ from mivern_forge.compute.acceptance import (
     read_outcome,
     retry_class,
 )
+from mivern_forge.compute.checkpoints import HOLDING_PREFIX
 from mivern_forge.compute.inventory import GPU, GPUAllocator
 from mivern_forge.compute.local import LocalJob, LocalLaunch, free_port, local_job
 from mivern_forge.compute.records import (
@@ -110,11 +112,17 @@ def _task_json(launch: StepLaunch, store: Path, workdir: Path) -> str:
     ).model_dump_json()
 
 
+def _print(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
 class LogReader:
     """Copy what the step prints to the output of this process."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, write: Callable[[str], None] = _print) -> None:
         self._path = path
+        self._write = write
         self._stream: BinaryIO | None = None
         self._broken = False
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -129,8 +137,7 @@ class LogReader:
                 return  # The log is a best effort, and it does not exist before the start.
         try:
             while content := self._stream.read(1024 * 1024):
-                sys.stdout.write(self._decoder.decode(content))
-                sys.stdout.flush()
+                self._write(self._decoder.decode(content))
         except (OSError, ValueError):
             self._broken = True  # The reader of the output is gone. The log file has it all.
 
@@ -252,6 +259,8 @@ class LocalCompute:
                     _follow(job, log, check_cancelled)
             finally:
                 log.close()
+                for held in folder.glob(f"{HOLDING_PREFIX}*"):  # A killed wrapper leaves one.
+                    shutil.rmtree(held, ignore_errors=True)
 
 
 def _follow(job: LocalJob, log: LogReader, check_cancelled: Callable[[], None]) -> None:
