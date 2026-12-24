@@ -1,9 +1,8 @@
-"""Bounded checkpoint publication through real local and mounted artifact stores."""
+"""Bounded checkpoint publication through the local artifact store."""
 
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,7 +12,6 @@ from typing import BinaryIO
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from mivern_forge.execution.modal_worker import GuardedVolumeIO
 from mivern_forge.execution.tasks import OperationTaskAdapter
 from mivern_forge.pipeline import checkpoint_publication as checkpoint_module
 from mivern_forge.pipeline import storage as storage_module
@@ -39,7 +37,6 @@ from mivern_forge.pipeline.operations import (
 from mivern_forge.pipeline.planning import PipelineSpec, StepSpec
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.storage import FileArtifactStore, PublicationLimits
-from mivern_forge.storage.modal_volume import ModalVolumeArtifactStore
 
 CONTRACT = "fixture.checkpoint/v1"
 PRODUCER = Producer(
@@ -86,37 +83,6 @@ def publisher(
         limits=limits if limits is not None else CheckpointLimits(),
         check_cancelled=check_cancelled,
     )
-
-
-class MountedFake:
-    """Each mount sees only committed backing files after a reload."""
-
-    def __init__(self, mount: Path, durable: Path) -> None:
-        self.mount = mount
-        self.durable = durable
-        mount.mkdir()
-        durable.mkdir(exist_ok=True)
-        self.commits: list[tuple[str, ...]] = []
-        self.fail_at: int | None = None
-        self.persist_before_failure = False
-
-    def commit(self) -> None:
-        files = sorted(
-            path.relative_to(self.mount) for path in self.mount.rglob("*") if path.is_file()
-        )
-        self.commits.append(tuple(path.as_posix() for path in files))
-        failing = len(self.commits) == self.fail_at
-        if not failing or self.persist_before_failure:
-            for relative in files:
-                destination = self.durable / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(self.mount / relative, destination)
-        if failing:
-            raise OSError("uncertain mounted commit")
-
-    def reload(self) -> None:
-        shutil.rmtree(self.mount)
-        shutil.copytree(self.durable, self.mount)
 
 
 def test_local_publisher_retains_immutable_generations_and_unique_attempts(
@@ -287,72 +253,6 @@ def test_cancellation_after_commit_retains_snapshot_without_returning_acceptance
         owner.publish(draft, source)
 
 
-def test_mounted_checkpoint_survives_writer_mount_loss(
-    tmp_path: Path, contracts: ContractRegistry
-) -> None:
-    durable = tmp_path / "durable"
-    writer = MountedFake(tmp_path / "writer", durable)
-    guard = GuardedVolumeIO(writer, after_reload=lambda: None)
-    store = ModalVolumeArtifactStore(writer.mount / "artifacts", contracts, guard, volume_version=1)
-    source = tmp_path / "source"
-    draft = payload(source)
-    publication = publisher(store).publish(draft, source)
-    assert len(writer.commits) == 2
-    assert all(not name.endswith("artifact.json") for name in writer.commits[0])
-    assert any(name.endswith("artifact.json") for name in writer.commits[1])
-    shutil.rmtree(writer.mount)
-    shutil.rmtree(source)
-
-    reader = MountedFake(tmp_path / "reader", durable)
-    other = ModalVolumeArtifactStore(
-        reader.mount / "artifacts", contracts, reader, volume_version=1
-    )
-    root, _ = other.read(publication.ref)
-    assert (root / "state.bin").read_bytes() == b"opaque-state"
-
-
-@pytest.mark.parametrize("failed_commit", [3, 4])
-@pytest.mark.parametrize("persist_before_failure", [False, True])
-def test_uncertain_later_generation_preserves_prior_and_stops_all_commits(
-    tmp_path: Path,
-    contracts: ContractRegistry,
-    failed_commit: int,
-    persist_before_failure: bool,
-) -> None:
-    durable = tmp_path / "durable"
-    volume = MountedFake(tmp_path / "writer", durable)
-    guard = GuardedVolumeIO(volume, after_reload=lambda: None)
-    store = ModalVolumeArtifactStore(volume.mount / "artifacts", contracts, guard, volume_version=1)
-    source = tmp_path / "source"
-    draft = payload(source, b"first")
-    owner = publisher(store, limits=CheckpointLimits(max_payload_bytes=100))
-    accepted = owner.publish(draft, source)
-    prior = {
-        path.relative_to(durable): path.read_bytes()
-        for path in durable.rglob("*")
-        if path.is_file()
-    }
-    payload(source, b"next")
-    volume.fail_at = failed_commit
-    volume.persist_before_failure = persist_before_failure
-    with pytest.raises(OSError, match="uncertain mounted commit"):
-        owner.publish(draft, source)
-    assert guard.uncertain
-    assert owner.remaining_payload_bytes == 91
-    with pytest.raises(ValueError, match="publisher failed"):
-        owner.publish(draft, source)
-    with pytest.raises(RuntimeError, match="uncertain"):
-        guard.commit()
-    assert len(volume.commits) == failed_commit
-    assert all((durable / path).read_bytes() == data for path, data in prior.items())
-
-    reader = MountedFake(tmp_path / "reader", durable)
-    other = ModalVolumeArtifactStore(
-        reader.mount / "artifacts", contracts, reader, volume_version=1
-    )
-    assert (other.read(accepted.ref)[0] / "state.bin").read_bytes() == b"first"
-
-
 @pytest.mark.parametrize("failure", ["files", "bytes", "symlink", "fifo"])
 def test_storage_bounds_reject_before_creating_destination(
     tmp_path: Path, contracts: ContractRegistry, failure: str
@@ -465,6 +365,36 @@ def test_manifest_encoding_is_canonical_and_bounded(
             limits=limits.model_copy(update={"max_manifest_bytes": 10}),
         )
     assert not (store.root / "attempts/oversized/checkpoint/artifact.json").exists()
+
+
+def test_store_on_other_storage_reloads_before_reads_and_commits_the_manifest_last(
+    tmp_path: Path, contracts: ContractRegistry
+) -> None:
+    calls: list[str] = []
+
+    class MountedStore(FileArtifactStore):
+        def validate_control_workspace(self, workspace: Path) -> None:
+            calls.append("validate")
+
+        def _reload(self) -> None:
+            calls.append("reload")
+
+        def _sync(self, directory: Path) -> None:
+            pass
+
+        def _commit(self, directory: Path) -> None:
+            saved = (directory / "artifact.json").exists()
+            calls.append("commit manifest" if saved else "commit payload")
+
+    store = MountedStore(tmp_path / "mount", contracts)
+    LocalRunner(tmp_path / "workspace", OperationRegistry(contracts), store)
+    source = tmp_path / "source"
+    publication = publisher(store).publish(payload(source), source)
+    assert calls[:4] == ["validate", "commit payload", "commit manifest", "reload"]
+
+    calls.clear()
+    store.read(publication.ref)
+    assert calls == ["reload"]
 
 
 class Params(Record):

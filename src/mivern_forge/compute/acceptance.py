@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeVar
+from typing import Literal, TypeVar
 
 from mivern_forge.compute.images import image_digest
 from mivern_forge.compute.records import (
@@ -22,11 +22,9 @@ from mivern_forge.compute.records import (
     decode_record,
     read_record,
 )
+from mivern_forge.compute.remote import FileLocation, ProviderUnavailable
 from mivern_forge.pipeline.artifacts import Producer, digest
 from mivern_forge.pipeline.operations import Port
-
-if TYPE_CHECKING:
-    from mivern_forge.compute.remote import FileLocation
 
 ReadableRecord = TypeVar("ReadableRecord", Receipt, Outcome)
 
@@ -64,9 +62,6 @@ def _read(
 ) -> RecordRead[ReadableRecord]:
     if isinstance(files, Path):
         return read_record(files / path, model)
-    # The serial Modal worker loads this module and has no use for the remote interfaces.
-    from mivern_forge.compute.remote import ProviderUnavailable
-
     try:
         content = files.read(path)
     except ProviderUnavailable:

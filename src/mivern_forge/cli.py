@@ -15,8 +15,6 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
-from mivern_forge.adapters.execution.local import LocalExecutor
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
@@ -387,10 +385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument(
             "--allow-modal",
             action="store_true",
-            help=(
-                "Authorize hosted planning/execution for this exact built-in Modal profile and "
-                "deadline, or a run with --profile"
-            ),
+            help="Authorize steps on Modal with --profile, which cost money",
         )
         command.add_argument(
             "--profile",
@@ -474,28 +469,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         ).absolute()
         with contextlib.redirect_stdout(sys.stderr):
             pipeline = _load(pipeline_path, profile_path)
-            if arguments.command != "retry" and arguments.allow_modal and profile is None:
-                if not isinstance(pipeline.executor, ConfiguredModalExecutor):
-                    raise ValueError("--allow-modal requires a built-in Modal profile")
-                pipeline.executor.authorize_launch(
-                    pipeline, run_id=arguments.run_id if arguments.command == "run" else None
-                )
+            if arguments.allow_modal and profile_path is None:
+                raise ValueError("--allow-modal requires --profile FILE")
             if arguments.command == "plan":
-                if isinstance(pipeline.executor, LocalExecutor) and arguments.workspace is not None:
+                if arguments.workspace is not None:
                     plan, runner = pipeline._compile_local_plan(workspace, profile=profile)
                     preview = preview_reuse(plan, runner)
                 else:
                     plan = pipeline.plan(workspace=workspace, profile=profile)
                     preview = None
-                if isinstance(pipeline.executor, LocalExecutor):
-                    _show_code_notes(plan)
-                    _show_compute(plan)
-                run_id = plan.default_run_id
-                if isinstance(pipeline.executor, ConfiguredModalExecutor):
-                    if pipeline.executor.planned_run_id is None:
-                        raise RuntimeError("Modal planning returned no owned logical run identity")
-                    run_id = pipeline.executor.planned_run_id
-                result = {"plan_key": plan.key, "run_id": run_id, **plan.snapshot}
+                _show_code_notes(plan)
+                _show_compute(plan)
+                result = {"plan_key": plan.key, "run_id": plan.default_run_id, **plan.snapshot}
                 if preview is not None:
                     result["reuse_preview"] = {
                         name: step.model_dump(mode="json") for name, step in preview.items()
@@ -513,9 +498,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         profile=profile,
                     )
                 result = run_result.as_dict()
-                if run_result.status == "cancelled" and isinstance(
-                    pipeline.executor, LocalExecutor
-                ):
+                if run_result.status == "cancelled":
                     exit_code = 3
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return exit_code

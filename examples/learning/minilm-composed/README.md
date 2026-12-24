@@ -86,62 +86,17 @@ a corrupt report from verified inputs. A corrupt model cannot trigger retraining
 training's non-replay policy rejects that recovery. Remote verification only checks
 bodies and never repairs them by running operations.
 
-## Prepare Modal placement
-
-The [Modal template](pipeline.modal.yaml.example) keeps exactly this graph and
-changes placement and the scorer's image-owned reference. It deliberately cannot
-launch unchanged. Previous validation records do not authorize a new paid run.
-The [MiniLM smoke record](../../../docs/validation/forge-minilm-modal-completion.md)
-describes one completed historical exercise.
-
-The [Dockerfile](modal/Dockerfile) reuses the public-buildable local CPU runtime
-from the [smoke example](../minilm-smoke/README.md#modal-placement). Build that
-runtime first as `mivern-forge-minilm-runtime:local`. The composed image checks the
-hashed dependency lock, reinstalls current Forge source without dependency
-resolution and adds the scorer. Its positive context allowlist excludes data,
-weights, credentials and workspaces. From the Forge package root:
-
-```bash
-docker build --network none --pull=false --platform linux/amd64 \
-  -f examples/learning/minilm-composed/modal/Dockerfile \
-  -t mivern-forge-minilm-composed:prepared .
-```
-
-To use a separately reviewed parent, pass
-`--build-arg FORGE_RUNTIME_IMAGE=your-registry/runtime@sha256:...`. No private
-historical image is required by the default recipe.
-
-Before launch, record a private immutable registry digest, verify the exact
-existing Volume v1, choose fresh resource/artifact/receipt prefixes, supply a
-future absolute deadline and obtain a bounded allocation. The [staging
-inventory](staging.json) names exactly fourteen files and **91,580,736 bytes**:
-the three tiny CSVs and eleven initialization files. No local artifact workspace,
-benchmark embeddings or SQLite state is uploaded. Keep registry credentials in
-an existing named Secret, never YAML or the image.
-
-The proposed placement is two CPUs and 4 GiB memory, with 300-second function,
-120-second startup and 600-second setup/RPC limits per phase. Those are resource
-bounds, not a dollar cap. The planned acceptance uses at most three applications:
-plan, execution including scoring, and a fresh body-verification worker. That last
-phase verifies saved artifacts; it does not rerun scoring or measure model quality.
-Reattachment without launch permission must return identical references and no
-new applications. Cleanup requires exact STOPPED/zero-task evidence first.
-
-Modal owns the mounted Volume and its commit/reload lifecycle. The laptop receives
-remote references and bounded reports; it cannot open those Volume paths as local
-files. Accepted references become historical if their task payloads are cleaned up.
-
 ## Validation
 
 The [live Modal result](../../../docs/validation/forge-composed-minilm-modal-validation.md)
-completed planning, this entire graph and fresh-worker artifact verification on
-2026-10-31. Reattachment started no new apps; all three apps stopped and the task
-payloads and temporary registry Secret were cleaned up. References are historical
+covered planning, this entire graph and fresh-worker artifact verification with
+the retired serial Modal executor. Reattachment started no new apps. All three
+apps stopped, and the exercise removed the task payloads and temporary registry Secret. References are historical
 after that cleanup. The tiny benchmark's 1.0 hit rate/MRR is integration evidence,
 not a model-quality or improvement claim.
 
 See the [validation record](../../../docs/validation/forge-composed-minilm-validation.md)
-for executed checks and current remote status. Ordinary tests use the actual YAML,
+for the local checks. Ordinary tests use the actual YAML,
 Pandas, dataset-role validation, merge, artifact publication and lineage with an
 injected training/inference boundary. They do not establish native optimization.
 The historical opt-in real test required the exact existing MiniLM initialization.

@@ -1,4 +1,4 @@
-"""Registry image references shared by the compute and serial Modal profiles."""
+"""Registry image references of compute requests and profiles."""
 
 import re
 from typing import Annotated

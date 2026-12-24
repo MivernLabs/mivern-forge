@@ -231,8 +231,9 @@ class Forge:
 
     def retry(self, *options: str, step: str = "fit", code: int = 0) -> str:
         workspace = str(self._project.workspace)
-        command = ("retry", "one", step, "--workspace", workspace, "--allow-modal")
-        return self(*command, *options, code=code)
+        source = Workspace(self._project.workspace).run("one").source or {}
+        authority = ("--allow-modal",) if source.get("profile") or "--profile" in options else ()
+        return self("retry", "one", step, "--workspace", workspace, *authority, *options, code=code)
 
     def cancel(self, run_id: str = "one") -> str:
         return self("cancel", run_id, "--workspace", str(self._project.workspace))

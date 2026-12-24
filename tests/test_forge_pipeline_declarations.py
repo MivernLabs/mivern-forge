@@ -238,21 +238,6 @@ def test_stored_document_is_defensive_and_modified_live_graph_is_rejected(tmp_pa
         export_pipeline(pipeline)
 
 
-def test_document_only_remote_pipeline_does_not_load_factories(tmp_path: Path) -> None:
-    document: dict[str, JsonValue] = {
-        "apiVersion": "mivern.forge/v1",
-        "kind": "Pipeline",
-        "name": "remote",
-        "executor": {"type": "modal", "python": "absent_provider:factory"},
-        "steps": {"remote": {"operation": {"python": "absent_code:operation"}}},
-    }
-    pipeline = Pipeline("remote", [], base_dir=tmp_path, document=document)
-    result = export_pipeline(pipeline)
-    assert result == document
-    result["steps"] = {}
-    assert pipeline.document == document
-
-
 def test_ordinary_json_training_named_keys_are_not_reinterpreted(
     tmp_path: Path, module: ModuleType
 ) -> None:
@@ -450,21 +435,6 @@ def test_changed_local_executor_is_not_silently_discarded(
         loaded.to_document()
 
 
-def test_explicit_worker_executor_override_preserves_original_declaration(
-    tmp_path: Path, module: ModuleType
-) -> None:
-    document = Pipeline(
-        "executor",
-        [Step("add", _function(module, "add"), inputs={"value": 2})],
-        base_dir=tmp_path,
-        executor=LocalExecutor(2),
-    ).to_document()
-    loaded = load_pipeline_document(
-        document, base_dir=tmp_path, execution_override=LocalExecutor(1)
-    )
-    assert loaded.to_document() == loaded.document
-
-
 def test_literal_reserved_mapping_is_rejected_instead_of_becoming_a_binding(
     tmp_path: Path, module: ModuleType
 ) -> None:
@@ -483,6 +453,16 @@ class Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Block())
 from mivern_forge import Pipeline, Step
 from mivern_forge.pipeline.declarations import export_pipeline
+from mivern_forge.adapters import execution
+from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
+assert issubclass(LocalExecutor, ExecutionAdapter)
+for name in ('ConfiguredModalExecutor', 'ModalExecutor', 'ModalPipelineClient'):
+    try:
+        getattr(execution, name)
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError('Removed execution export: ' + name)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

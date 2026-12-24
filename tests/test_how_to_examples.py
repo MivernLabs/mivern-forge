@@ -494,47 +494,6 @@ def test_replay_after_sigint(example: Callable[[str], Path]) -> None:
     assert json_output(folder, "interrupt-runs", replayed.stdout, "double") == 12
 
 
-def test_modal_local_parity(example: Callable[[str], Path]) -> None:
-    folder = example("how-to/run-on-modal")
-    local = ("local.yaml", "--workspace", "local-runs")
-    planned = run(folder, *FORGE, "plan", *local)
-    assert list(json.loads(planned.stdout)["steps"]) == ["sum"]
-    assert not (folder / "local-runs").exists()
-    result = run(folder, *FORGE, "run", *local)
-    assert json_output(folder, "local-runs", result.stdout, "sum") == 10
-
-
-@pytest.mark.parametrize("command", ["plan", "run"])
-def test_modal_requires_launch_authority(example: Callable[[str], Path], command: str) -> None:
-    folder = example("how-to/run-on-modal")
-    denied = run(
-        folder, *FORGE, command, "modal.yaml", "--workspace", "modal-runs", expected_exit=1
-    )
-    assert denied.stderr == (
-        "forge: Modal planning and execution launch remote workers. Pass --allow-modal "
-        "to authorize this exact YAML profile and absolute deadline.\n"
-    )
-    assert denied.stdout == ""
-    assert not (folder / "modal-runs").exists()
-
-
-def test_modal_refuses_resume(example: Callable[[str], Path]) -> None:
-    folder = example("how-to/run-on-modal")
-    resume = run(
-        folder,
-        *FORGE,
-        "run",
-        "modal.yaml",
-        "--workspace",
-        "modal-runs",
-        "--resume",
-        expected_exit=1,
-    )
-    assert resume.stderr == "forge: Modal resume cannot restore discarded worker SQLite state\n"
-    assert resume.stdout == ""
-    assert not (folder / "modal-runs").exists()
-
-
 def test_run_a_step_on_modal_plan_and_guard(
     example: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

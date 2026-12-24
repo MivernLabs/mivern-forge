@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from mivern_forge.cli import main
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline.state import StateStore
 
@@ -277,7 +278,6 @@ def test_explicit_registry_factory_preserves_registered_operation(tmp_path: Path
     "updates,match",
     [
         ({"unexpected": True}, "Extra inputs"),
-        ({"executor": {"type": "modal"}}, "profile and deadline"),
         ({"executor": {"type": "local", "concurrency": True}}, "integer"),
         ({"adapters": {"p": {"type": "pandas", "unknown": True}}}, "Extra inputs"),
         ({"adapters": {"p": {"python": ""}}}, "at least 1 character"),
@@ -354,6 +354,45 @@ def test_invalid_schema_and_references(
     _write_operations(tmp_path)
     with pytest.raises(ValueError, match=match):
         load_pipeline(_write_pipeline(tmp_path, **updates))
+
+
+@pytest.mark.parametrize(
+    "options", [{}, {"profile": 0, "deadline": None}, {"python": 0, "config": []}]
+)
+def test_serial_modal_yaml_reports_migration_before_import(
+    tmp_path: Path, options: dict[str, object], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "operations.py").write_text("raise AssertionError('Unexpected import')\n")
+    path = _write_pipeline(tmp_path, executor={"type": "modal", **options})
+    message = (
+        "The serial Modal executor was removed. To run steps on Modal, add compute to "
+        "those steps and run forge with --profile FILE --allow-modal"
+    )
+    with pytest.raises(ValueError) as error:
+        load_pipeline(path)
+    assert str(error.value) == message
+
+    workspace = tmp_path / "workspace"
+    for command in ("plan", "run"):
+        assert main([command, str(path), "--workspace", str(workspace), "--allow-modal"]) == 1
+        output = capsys.readouterr()
+        assert output.out == ""
+        assert output.err == f"forge: {message}\n"
+        assert not workspace.exists()
+
+
+@pytest.mark.parametrize("command", ["plan", "run"])
+def test_allow_modal_requires_profile(
+    tmp_path: Path, command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_operations(tmp_path)
+    path = _write_pipeline(tmp_path)
+    workspace = tmp_path / "workspace"
+    assert main([command, str(path), "--workspace", str(workspace), "--allow-modal"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "forge: --allow-modal requires --profile FILE\n"
+    assert not workspace.exists()
 
 
 def test_duplicate_yaml_keys_are_rejected_before_import(tmp_path: Path) -> None:

@@ -212,15 +212,6 @@ def test_corrupt_outputs_follow_declared_replay_policy_without_retraining(
     assert calls["trainer"] is trainer
 
 
-def test_modal_document_defers_all_body_reads_and_preserves_graph() -> None:
-    local = yaml.safe_load((SAMPLE / "pipeline.yaml").read_text())
-    remote = yaml.safe_load((SAMPLE / "pipeline.modal.yaml.example").read_text())
-    remote["executor"]["deadline"] = "2030-01-01T00:00:00Z"
-    assert load_pipeline_document(remote, base_dir=SAMPLE).steps == ()
-    remote["steps"]["evaluation"]["operation"] = local["steps"]["evaluation"]["operation"]
-    assert remote["steps"] == local["steps"] and remote["adapters"] == local["adapters"]
-
-
 @pytest.mark.skipif(
     os.environ.get("MIVERN_FORGE_TEST_COMPOSED_MINILM") != "1",
     reason="Explicit CPU integration opt-in and pinned local initialization required",
