@@ -666,3 +666,12 @@ def test_wrap_library_python_and_yaml(example: Callable[[str], Path]) -> None:
     empty = run(folder, *FORGE, "run", "wrap.yaml", "--workspace", "empty-runs", expected_exit=1)
     assert empty.stderr == "forge: mean requires at least one value\n"
     assert empty.stdout == ""
+
+
+def test_compare_evaluations_of_two_runs(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/compare-evaluations")
+    run(folder, sys.executable, "compare.py", "baseline", "6")
+    run(folder, sys.executable, "compare.py", "candidate", "5")
+    compared = run(folder, *FORGE, "compare", "baseline", "candidate", "--step", "evaluate")
+    guide = EXAMPLES.parent / "docs" / "how-to" / "compare-two-runs.md"
+    assert f"```text\n{compared.stdout}```" in guide.read_text(encoding="utf-8")

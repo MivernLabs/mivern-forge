@@ -20,6 +20,7 @@ from mivern_forge.adapters.base import Adapter, CallBinding, task_context
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
+from mivern_forge.evaluation import Evaluation
 from mivern_forge.pipeline import values
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
@@ -29,6 +30,7 @@ from mivern_forge.pipeline.artifacts import (
     canonical_bytes,
     digest,
 )
+from mivern_forge.pipeline.evaluation import INPUT_CHECKS, dump_evaluation
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_code import CodeTrace, python_function, trace_code
@@ -302,14 +304,15 @@ def _call_operation(
             if result_kind == "json"
             else _typed_argument(returned, annotation)
         )
-        draft = dump_value(
-            returned, result_kind, context.workdir / "result", context.workdir, limits
-        )
+        destination = context.workdir / "result"
+        if result_kind == "evaluation":
+            assert isinstance(returned, Evaluation)
+            draft = dump_evaluation(returned, destination, context)
+        else:
+            draft = dump_value(returned, result_kind, destination, context.workdir, limits)
         if evidence:
             draft = draft.model_copy(
-                update={
-                    "provenance": {**draft.provenance, "mivern.forge.input_checks/v1": evidence}
-                }
+                update={"provenance": {**draft.provenance, INPUT_CHECKS: evidence}}
             )
         return {"result": draft}
 

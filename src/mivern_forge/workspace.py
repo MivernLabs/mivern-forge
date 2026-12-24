@@ -1,4 +1,4 @@
-"""Read saved local runs without loading pipelines or opening artifact stores."""
+"""Inspect and compare saved runs without loading pipelines."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from typing import TypeVar
 
 from pydantic import JsonValue, TypeAdapter
 
+from mivern_forge.comparison import RunComparison, compare_runs
+from mivern_forge.compute.profile import load_profile
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
@@ -280,6 +282,22 @@ def _steps(
     return steps
 
 
+def _run_record(
+    db: sqlite3.Connection, projection: str, active: str | None, folder: Path, run_id: str
+) -> RunRecord:
+    row = db.execute(f"SELECT * FROM ({projection}) WHERE run_id=?", (active, run_id)).fetchone()
+    if row is None:
+        raise ValueError(f"Unknown pipeline run: {run_id}")
+    summary = _run_summary(row)
+    return RunRecord(
+        **summary.model_dump(),
+        plan=_JSON_OBJECT.validate_json(row["plan_json"]),
+        source=_SOURCE.validate_json(row["source_json"]) if row["source_json"] else None,
+        details=_JSON_OBJECT.validate_json(row["details_json"]) if row["details_json"] else None,
+        steps=_steps(db, run_id, folder, interrupted=summary.status == "interrupted"),
+    )
+
+
 class Workspace:
     """Read the saved runs of an existing local workspace, in state version 1 or 2."""
 
@@ -378,26 +396,40 @@ class Workspace:
     def run(self, run_id: str) -> RunRecord:
         """Read one run with its saved plan, details, steps and attempts."""
 
-        def query(db: sqlite3.Connection, projection: str, active: str | None) -> RunRecord:
-            row = db.execute(
-                f"SELECT * FROM ({projection}) WHERE run_id=?", (active, run_id)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"Unknown pipeline run: {run_id}")
-            summary = _run_summary(row)
-            return RunRecord(
-                **summary.model_dump(),
-                plan=_JSON_OBJECT.validate_json(row["plan_json"]),
-                source=_SOURCE.validate_json(row["source_json"]) if row["source_json"] else None,
-                details=(
-                    _JSON_OBJECT.validate_json(row["details_json"]) if row["details_json"] else None
-                ),
-                steps=_steps(
-                    db, run_id, self._state.workspace, interrupted=summary.status == "interrupted"
-                ),
+        return self._read_runs(
+            lambda db, projection, active: _run_record(
+                db, projection, active, self._state.workspace, run_id
+            )
+        )
+
+    def compare(
+        self,
+        run_a: str,
+        run_b: str,
+        *,
+        step: str | None = None,
+        profile: str | Path | None = None,
+        allow_modal: bool = False,
+    ) -> RunComparison:
+        """Compare saved evaluations and verify their files."""
+        if (profile is not None) != allow_modal:
+            raise ValueError(
+                "Reading an evaluation on Modal needs both a profile and allow_modal. "
+                "On the command line, add --profile FILE --allow-modal"
+            )
+        loaded = load_profile(profile) if profile is not None else None
+        folder = self._state.workspace
+
+        def query(
+            db: sqlite3.Connection, projection: str, active: str | None
+        ) -> tuple[RunRecord, RunRecord]:
+            return (
+                _run_record(db, projection, active, folder, run_a),
+                _run_record(db, projection, active, folder, run_b),
             )
 
-        return self._read_runs(query)
+        a, b = self._read_runs(query)
+        return compare_runs(folder, a, b, step=step, profile=loaded)
 
     def reusable(self, result_key: str) -> ResultRecord | None:
         """Read the result that a new run would try to reuse, before it verifies the files."""

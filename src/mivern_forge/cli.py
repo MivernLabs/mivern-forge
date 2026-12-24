@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
+from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
@@ -208,10 +209,46 @@ def _show_code_notes(plan: CompiledPlan) -> None:
             print(f"forge: Warning for step {step.name}. {warning}", file=sys.stderr)
 
 
+def _show_comparison(comparison: RunComparison) -> None:
+    print(f"A = {comparison.run_a}, B = {comparison.run_b}")
+    for step in comparison.steps:
+        print(step.step)
+        if step.code_changed:
+            print(f"  Step code differs (A {step.code_sha256_a}, B {step.code_sha256_b})")
+        for score in step.scores:
+            value_a = "missing" if score.a is None else str(score.a.value)
+            value_b = "missing" if score.b is None else str(score.b.value)
+            if score.a is not None and score.a.value is None:
+                value_a = "unmeasured"
+            if score.b is not None and score.b.value is None:
+                value_b = "unmeasured"
+            print(f"  {score.metric} [{score.scope}]  A {value_a}  B {value_b}")
+            if score.better == "tie":
+                print("    Tie")
+            elif score.better is not None:
+                change = "" if score.difference is None else f" by {abs(score.difference):.6g}"
+                print(f"    Run {score.better.upper()} is better{change}")
+            else:
+                for reason in score.reasons:
+                    print(f"    {reason}")
+
+
 def _inspect(arguments: argparse.Namespace) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
-    if arguments.command == "runs":
+    if arguments.command == "compare":
+        comparison = workspace.compare(
+            arguments.run_a,
+            arguments.run_b,
+            step=arguments.step,
+            profile=arguments.profile,
+            allow_modal=arguments.allow_modal,
+        )
+        if not arguments.json:
+            _show_comparison(comparison)
+            return
+        result = comparison.model_dump(mode="json")
+    elif arguments.command == "runs":
         runs = workspace.runs(
             limit=arguments.limit,
             before=arguments.before,
@@ -413,6 +450,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "explain":
             command.add_argument("step")
             command.add_argument("--against", metavar="RUN")
+    command = commands.add_parser("compare", help="Compare evaluations from two saved runs")
+    command.add_argument("run_a")
+    command.add_argument("run_b")
+    command.add_argument("--workspace", default=".forge")
+    command.add_argument("--step", help="Compare only this evaluation step")
+    command.add_argument("--json", action="store_true")
+    command.add_argument("--profile", metavar="FILE", help="YAML profile of the evaluation storage")
+    command.add_argument(
+        "--allow-modal", action="store_true", help="Authorize reading evaluations on Modal"
+    )
     command = commands.add_parser(
         "retry", help="Approve one more attempt of a step, and resume its local run"
     )
@@ -447,7 +494,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.command == "cancel":
         return _cancel(arguments.workspace, arguments.run)
-    if arguments.command in {"runs", "show", "status", "logs", "explain"}:
+    if arguments.command in {"runs", "show", "status", "logs", "explain", "compare"}:
         try:
             _inspect(arguments)
             sys.stdout.flush()
