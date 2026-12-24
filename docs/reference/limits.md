@@ -70,6 +70,30 @@ Publication needs free disk space for a second copy of the output. Forge also re
 | `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory with at most 64 files, 128 entries, and 256 MiB total. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Symlinks, configurations requiring external weights, remote model IDs, and any non-`None` `revision` are rejected. |
 | `SentenceTransformersAdapter` Hub export | Does not upload to Hugging Face Hub (`push_to_hub=False`). |
 
+## Release bundle limits
+
+A release allows up to 10,000 entries per folder. Forge counts files and
+direct subfolders, including the generated `README.md` at the root. Use
+`--include` to select fewer files or `--card-only` to release the card alone.
+
+Forge checks licence identifiers from user cards and pinned Hub cards.
+Repositories that a step downloads outside `HubAdapter` are outside this
+check's view. A licence finding records a missing declaration, an unknown
+source licence, a base model mismatch or a restricted source licence.
+Forge compares identifiers, names and links.
+
+The scan finds secrets with known prefixes for Hugging Face, AWS, GitHub,
+GitLab, OpenAI, Anthropic, Google, Slack and Stripe. It also finds private key
+blocks. It cannot find passwords, keys for other services, AWS secret access
+keys or personal data. It misses secrets that are encoded, such as Base64 or
+UTF-16, split across values, inside images or inside unrecognized compressed
+content such as compressed HDF5 datasets. Forge does not support Arrow streams
+from before version 0.15 or pickle protocol 0.
+
+Scanning most files needs less than 100 MB of memory. Parquet and Arrow can
+need more, depending on how the files were written. A measured scan of a
+300 MB Parquet file of images used about 700 MB.
+
 ## Compute requests
 
 - Compute requests run on the local machine unless you pass a Modal profile. The local limits below apply without a profile.

@@ -114,6 +114,9 @@ class Hub:
     broken: list[str] = field(default_factory=list)
     # With this set, the first listing of one repository waits for that of the other.
     overlap: dict[str, Event] = field(default_factory=dict)
+    pinned_cards: dict[str, dict[str, object]] = field(default_factory=dict)
+    refuse_card: str | None = None
+    card_revision: str = _COMMIT
 
     @property
     def downloads(self) -> list[str]:
@@ -159,8 +162,24 @@ def hub() -> Iterator[Hub]:
             state.requests.append((self.command, path))
             if "Authorization" in self.headers:
                 state.authenticated_requests.append(path)
-            for repo_type, repo in (("model", "test/tiny-model"), ("dataset", "test/tiny-data")):
+            for repo_type, repo in (
+                ("model", "test/tiny-model"),
+                ("model", "test/alternate-model"),
+                ("dataset", "test/tiny-data"),
+            ):
                 api = f"/api/{repo_type}s/{repo}"
+                if path in {api, f"{api}/revision/{_COMMIT}"}:
+                    if state.refuse_card == repo:
+                        self.send_error(HTTPStatus.FORBIDDEN)
+                        return
+                    metadata = (
+                        state.pinned_cards.get(repo)
+                        if path.endswith(_COMMIT)
+                        else {"license": "mit"}
+                    )
+                    body = {"id": repo, "sha": state.card_revision, "cardData": metadata}
+                    self.send_body(json.dumps(body).encode(), "application/json")
+                    return
                 if path == f"{api}/tree/{_COMMIT}":
                     if state.overlap:
                         state.overlap[repo_type].set()
@@ -810,3 +829,241 @@ def test_live_pinned_tiny_model(tmp_path: Path) -> None:
     output = _run(tmp_path, _environment(tmp_path, "https://huggingface.co"), "live")
     payload = _payload(tmp_path, output, "model")
     assert {file.name for file in payload.iterdir()} == {"config.json", "pytorch_model.bin"}
+
+
+_RELEASE_TRAINER = """
+from shutil import copytree
+
+from mivern_forge import DirectoryExport
+from mivern_forge.adapters.base import ModelExport, current_task_context
+
+def train(base: ModelExport, dataset: DirectoryExport) -> ModelExport:
+    assert (dataset.path / "data/train.csv").is_file()
+    path = current_task_context().workdir / "model"
+    copytree(base.path, path)
+    return ModelExport(path)
+
+def combine(base: ModelExport, alternate: ModelExport) -> ModelExport:
+    assert (alternate.path / "config.json").is_file()
+    path = current_task_context().workdir / "model"
+    copytree(base.path, path)
+    return ModelExport(path)
+"""
+
+
+def _release(
+    folder: Path, env: dict[str, str], *, expected: int = 0
+) -> subprocess.CompletedProcess[str]:
+    return _call(
+        folder,
+        env,
+        "-m",
+        "mivern_forge",
+        "release",
+        "second",
+        "--model",
+        "train",
+        "--card",
+        "card.md",
+        "--workspace",
+        "runs",
+        expected=expected,
+    )
+
+
+def test_release_reads_pinned_cards_through_reused_lineage(tmp_path: Path, hub: Hub) -> None:
+    env = _environment(tmp_path, hub.endpoint)
+    (tmp_path / "train.py").write_text(_RELEASE_TRAINER)
+    card = tmp_path / "card.md"
+    card.write_text("---\nlicense: apache-2.0\n---\n# Release\n")
+    _pipeline(
+        tmp_path,
+        base=_fetch_step("model"),
+        data=_fetch_step("dataset"),
+        train={
+            "operation": {"python": "./train.py:train"},
+            "inputs": {"base": "step://base/result", "dataset": "step://data/result"},
+            "replay_safe": True,
+            "cache": "reuse",
+        },
+    )
+    _run(tmp_path, env, "first")
+    _run(tmp_path, env, "second")
+    workspace = Workspace(tmp_path / "runs")
+    reused = workspace.run("second").steps["train"].result
+    assert reused is not None and reused.origin_id is not None
+    hub.pinned_cards["test/tiny-model"] = {
+        "license": "other",
+        "license_name": "research",
+        "license_link": "https://example.com/terms",
+    }
+    hub.requests.clear()
+    _release(tmp_path, env)
+    [release] = workspace.releases()
+    assert hub.requests == [
+        ("GET", f"/api/datasets/test/tiny-data/revision/{_COMMIT}"),
+        ("GET", f"/api/models/test/tiny-model/revision/{_COMMIT}"),
+    ]
+    assert not hub.authenticated_requests
+    assert {finding.rule for finding in release.body.findings} == {
+        "licence-unknown",
+        "licence-differs",
+        "licence-restricted",
+    }
+    readme = (tmp_path / "runs" / "releases" / release.id / "README.md").read_text()
+    assert f"Base model `test/tiny-model` at `{_COMMIT}`" in readme
+    assert f"Dataset `test/tiny-data` at `{_COMMIT}`" in readme
+    front = yaml.safe_load(readme.split("---")[1])
+    assert front["base_model"] == "test/tiny-model"
+    assert front["datasets"] == ["test/tiny-data"]
+
+    card.write_text("---\nlicense: apache-2.0\nbase_model: test/wrong\n---\n")
+    assert "contradicts the run" in _release(tmp_path, env, expected=1).stderr
+    card.write_text("---\nlicense: apache-2.0\n---\n")
+    hub.refuse_card = "test/tiny-data"
+    error = _release(tmp_path, env, expected=1).stderr
+    assert f"Cannot read the card for dataset test/tiny-data at {_COMMIT}" in error
+    assert workspace.releases() == (release,)
+
+
+def test_release_requires_card_base_model_when_two_hub_models_are_upstream(
+    tmp_path: Path, hub: Hub
+) -> None:
+    env = _environment(tmp_path, hub.endpoint)
+    (tmp_path / "train.py").write_text(_RELEASE_TRAINER)
+    card = tmp_path / "card.md"
+    card.write_text("---\nlicense: apache-2.0\n---\n")
+    _pipeline(
+        tmp_path,
+        base=_fetch_step("model"),
+        alt=_fetch_step("model", repo_id="test/alternate-model"),
+        train={
+            "operation": {"python": "./train.py:combine"},
+            "inputs": {"base": "step://base/result", "alternate": "step://alt/result"},
+        },
+    )
+    _run(tmp_path, env, "second")
+    hub.pinned_cards.update(
+        {
+            "test/tiny-model": {"license": "apache-2.0"},
+            "test/alternate-model": {"license": "cc-by-nc-4.0"},
+        }
+    )
+    assert "several Hub models" in _release(tmp_path, env, expected=1).stderr
+    card.write_text("---\nlicense: apache-2.0\nbase_model: test/tiny-model\n---\n")
+    _release(tmp_path, env)
+    [release] = Workspace(tmp_path / "runs").releases()
+    assert [item.rule for item in release.body.findings] == ["licence-restricted"]
+    assert "test/alternate-model" in release.body.findings[0].message
+
+
+def test_dataset_release_checks_all_licences_of_a_hub_source(tmp_path: Path, hub: Hub) -> None:
+    env = _environment(tmp_path, hub.endpoint)
+    _pipeline(tmp_path, data=_fetch_step("dataset"))
+    _run(tmp_path, env, "first")
+    hub.pinned_cards["test/tiny-data"] = {"license": ["apache-2.0", "cc-by-nd-4.0"]}
+    (tmp_path / "card.md").write_text("---\nlicense: apache-2.0\n---\n")
+    _call(
+        tmp_path,
+        env,
+        "-m",
+        "mivern_forge",
+        "release",
+        "first",
+        "--dataset",
+        "data",
+        "--card",
+        "card.md",
+        "--workspace",
+        "runs",
+    )
+    [release] = Workspace(tmp_path / "runs").releases()
+    assert [item.rule for item in release.body.findings] == ["licence-restricted"]
+    assert "cc-by-nd-4.0" in release.body.findings[0].message
+    text = (tmp_path / "runs" / "releases" / release.id / "README.md").read_text()
+    assert f"Source dataset `test/tiny-data` at `{_COMMIT}`" in text
+
+
+def test_direct_hub_model_and_licence_finding_identity(tmp_path: Path, hub: Hub) -> None:
+    env = _environment(tmp_path, hub.endpoint)
+    _pipeline(tmp_path, train=_fetch_step("model"))
+    _run(tmp_path, env, "second")
+    (tmp_path / "card.md").write_text("---\nlicense: APACHE-2.0\n---\n")
+    hub.pinned_cards["test/tiny-model"] = {"license": "apache-2.0"}
+    _release(tmp_path, env)
+    workspace = Workspace(tmp_path / "runs")
+    [equal] = workspace.releases()
+    path = tmp_path / "runs" / "releases" / equal.id / "README.md"
+    assert "Base model `test/tiny-model`" in path.read_text()
+    assert 'base_model: "test/tiny-model"' in path.read_text()
+    assert equal.body.findings == ()
+
+    hub.card_revision = "f" * 40
+    assert "returned another revision" in _release(tmp_path, env, expected=1).stderr
+    hub.card_revision = _COMMIT
+    hub.pinned_cards["test/tiny-model"] = {"license": {"unrecognized": "shape"}}
+    _release(tmp_path, env)
+    [bad] = [item for item in workspace.releases() if item.id != equal.id]
+    assert [item.rule for item in bad.body.findings] == ["licence-unknown"]
+
+    hub.pinned_cards["test/tiny-model"] = {"license": "CC-BY-NC-4.0"}
+    _release(tmp_path, env)
+    [restricted] = [item for item in workspace.releases() if item.id not in {equal.id, bad.id}]
+    assert {item.rule for item in restricted.body.findings} == {
+        "licence-restricted",
+        "licence-differs",
+    }
+    assert any("CC-BY-NC-4.0" in item.message for item in restricted.body.findings)
+
+
+def test_model_release_preserves_front_matter_text_and_user_datasets(
+    tmp_path: Path, hub: Hub
+) -> None:
+    env = _environment(tmp_path, hub.endpoint)
+    (tmp_path / "train.py").write_text(_RELEASE_TRAINER)
+    _pipeline(
+        tmp_path,
+        base=_fetch_step("model"),
+        data=_fetch_step("dataset"),
+        train={
+            "operation": {"python": "./train.py:train"},
+            "inputs": {"base": "step://base/result", "dataset": "step://data/result"},
+        },
+    )
+    _run(tmp_path, env, "second")
+    hub.pinned_cards.update(
+        {
+            "test/tiny-model": {"license": "apache-2.0"},
+            "test/tiny-data": {"license": "unknown"},
+        }
+    )
+    prefix = (
+        b"\r\n---\r\n# Keep this comment\r\n"
+        b"license: other\r\nlicense_name: Custom\r\n"
+        b"language: [en, no]\r\nversion: 1.10\r\nclock: 12:30:45\r\ndate: 2025-01-01\r\n"
+        b"notes: |\r\n  before\r\n  ---\r\n  after\r\n"
+        b"base_model: [test/tiny-model] # Already right\r\n"
+    )
+    (tmp_path / "card.md").write_bytes(
+        prefix + b"datasets: [test/personal] # Mine\r\n---\r\n# Card\r\n"
+    )
+    _release(tmp_path, env)
+    [bundle] = Workspace(tmp_path / "runs").releases()
+    readme = (tmp_path / "runs" / "releases" / bundle.id / "README.md").read_bytes()
+    assert readme.startswith(prefix)
+    assert b'datasets: ["test/personal", "test/tiny-data"] # Mine\r\n' in readme
+    assert {finding.rule for finding in bundle.body.findings} == {
+        "licence-missing",
+        "licence-unknown",
+        "licence-differs",
+    }
+    finding = next(item for item in bundle.body.findings if item.rule == "licence-unknown")
+    assert "test/tiny-data" in finding.message
+    hub.pinned_cards["test/tiny-data"] = {
+        "license": "unknown",
+        "license_link": "https://example.org/changed",
+    }
+    _release(tmp_path, env)
+    [changed] = [item for item in Workspace(tmp_path / "runs").releases() if item.id != bundle.id]
+    newer = next(item for item in changed.body.findings if item.rule == "licence-unknown")
+    assert newer.id != finding.id

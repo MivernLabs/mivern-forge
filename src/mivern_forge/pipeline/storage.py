@@ -185,14 +185,7 @@ class FileArtifactStore:
         """Verify the digests only. This also works for a contract that is not registered."""
         self._reload()
         try:
-            directory = self._directory(ref.path)
-            manifest_path = directory / "artifact.json"
-            checksum, _ = file_digest(manifest_path)
-            if checksum != ref.manifest_sha256:
-                raise ValueError("Artifact manifest digest mismatch")
-            manifest = ArtifactManifest.model_validate_json(manifest_path.read_bytes())
-            if (manifest.kind, manifest.contract) != (ref.kind, ref.contract):
-                raise ValueError("Artifact reference/manifest contract mismatch")
+            directory, manifest = self._read_manifest(ref)
             payload_root = directory / "payload"
             if payload_root.is_symlink():
                 raise ValueError("Artifact payload directory is a symlink")
@@ -203,6 +196,26 @@ class FileArtifactStore:
             return payload_root, manifest
         except (OSError, ValueError) as error:
             raise ValueError(f"Unverified artifact at {ref.path}: {error}") from error
+
+    def read_manifest(self, ref: ArtifactRef) -> ArtifactManifest:
+        """Verify the manifest identity without opening the files that it describes."""
+        self._reload()
+        try:
+            _, manifest = self._read_manifest(ref)
+            return manifest
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Unverified artifact at {ref.path}: {error}") from error
+
+    def _read_manifest(self, ref: ArtifactRef) -> tuple[Path, ArtifactManifest]:
+        directory = self._directory(ref.path)
+        manifest_path = directory / "artifact.json"
+        content = manifest_path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != ref.manifest_sha256:
+            raise ValueError("Artifact manifest digest mismatch")
+        manifest = ArtifactManifest.model_validate_json(content)
+        if (manifest.kind, manifest.contract) != (ref.kind, ref.contract):
+            raise ValueError("Artifact reference/manifest contract mismatch")
+        return directory, manifest
 
     def recover(self, attempt_id: str, output: str) -> ArtifactRef:
         """Inspect only the attempt/output recorded by its owner, never scan for hits."""

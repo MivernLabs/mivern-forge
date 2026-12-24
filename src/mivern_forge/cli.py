@@ -32,6 +32,8 @@ from mivern_forge.pipeline.runner import (
 )
 from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
+from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
+from mivern_forge.release_card import HubSource
 from mivern_forge.workspace import RunRecord, Workspace
 
 
@@ -233,9 +235,79 @@ def _show_comparison(comparison: RunComparison) -> None:
                     print(f"    {reason}")
 
 
+def _show_release(bundle: ReleaseBundle, card: Path) -> None:
+    def show(line: str) -> None:
+        print(show_release_value(line))
+
+    body = bundle.body
+    show(
+        f"Release {bundle.id[:12]}  {body.type}  from run {body.source.run_id}, step {body.source.step}"
+    )
+    show(
+        f"Files       {len(body.payload)} payload files, {sum(file.size_bytes for file in body.payload):,} bytes"
+    )
+    show(f"Card        {card}")
+    show(f"Licence     {body.licence.label}")
+    for item in body.left_out:
+        show(f"Left out    {item.path} ({item.reason})")
+    for source in body.sources:
+        if isinstance(source, HubSource):
+            show(f"Source      {source.label}  licence {source.declaration.label}")
+    if body.evaluation is not None:
+        for score in body.evaluation.scores:
+            value = "unmeasured" if score.value is None else str(score.value)
+            show(
+                f"Score       {score.metric.name} [{score.scope}] {value} ({score.evaluated} of {score.expected})"
+            )
+    if body.findings:
+        show("Findings that block a publish:")
+        for finding in body.findings:
+            show(f"  {finding.id[:12]}  {finding.rule}  {finding.message}")
+
+
+def _list_releases(arguments: argparse.Namespace) -> int:
+    damaged = False
+
+    def report(error: ValueError) -> None:
+        nonlocal damaged
+        damaged = True
+        print(show_release_value(f"forge: {error}"), file=sys.stderr)
+
+    bundles = Workspace(arguments.workspace).releases(on_damage=report)
+    if arguments.json:
+        rows = [show_release_value(bundle.model_dump(mode="json")) for bundle in bundles]
+        print(json.dumps(rows, sort_keys=True, allow_nan=False))
+    else:
+        print("RELEASE ID\tTYPE\tRUN ID\tSTEP\tFINDINGS")
+        for bundle in bundles:
+            body = bundle.body
+            line = (
+                f"{bundle.id[:12]}\t{body.type}\t{body.source.run_id}\t"
+                f"{body.source.step}\t{len(body.findings)}"
+            )
+            print(show_release_value(line))
+    return int(damaged)
+
+
 def _inspect(arguments: argparse.Namespace) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
+    if arguments.command == "release":
+        bundle = workspace.release(
+            arguments.run,
+            model=arguments.model,
+            dataset=arguments.dataset,
+            evaluation=arguments.evaluation,
+            card=arguments.card,
+            include=arguments.include or (),
+            card_only=arguments.card_only,
+            profile=arguments.profile,
+            allow_modal=arguments.allow_modal,
+        )
+        _show_release(
+            bundle, Path(arguments.workspace).resolve() / RELEASES / bundle.id / CARD_PATH
+        )
+        return
     if arguments.command == "compare":
         comparison = workspace.compare(
             arguments.run_a,
@@ -450,6 +522,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "explain":
             command.add_argument("step")
             command.add_argument("--against", metavar="RUN")
+    command = commands.add_parser("release", help="Build a local release bundle from a saved run")
+    command.add_argument("run")
+    command.add_argument("--workspace", default=".forge")
+    kind = command.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--model", metavar="STEP", help="Step with the model to release")
+    kind.add_argument("--dataset", metavar="STEP", help="Step with the dataset to release")
+    command.add_argument("--evaluation", metavar="STEP", help="Step with scores for the model")
+    command.add_argument(
+        "--card", required=True, metavar="FILE", help="Markdown card for the release"
+    )
+    selection = command.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--include", metavar="GLOB", action="append", help="Select a payload path"
+    )
+    selection.add_argument(
+        "--card-only", action="store_true", help="Build a bundle with just the card"
+    )
+    command.add_argument(
+        "--profile", metavar="FILE", help="YAML profile of the remote artifact store"
+    )
+    command.add_argument(
+        "--allow-modal", action="store_true", help="Authorize reading artifacts on Modal"
+    )
+    command = commands.add_parser("releases", help="List saved release bundles")
+    command.add_argument("--workspace", default=".forge")
+    command.add_argument("--json", action="store_true")
     command = commands.add_parser("compare", help="Compare evaluations from two saved runs")
     command.add_argument("run_a")
     command.add_argument("run_b")
@@ -494,17 +592,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.command == "cancel":
         return _cancel(arguments.workspace, arguments.run)
-    if arguments.command in {"runs", "show", "status", "logs", "explain", "compare"}:
+    if arguments.command in {
+        "runs",
+        "show",
+        "status",
+        "logs",
+        "explain",
+        "compare",
+        "release",
+        "releases",
+    }:
+        status = 0
         try:
-            _inspect(arguments)
+            if arguments.command == "releases":
+                status = _list_releases(arguments)
+            else:
+                _inspect(arguments)
             sys.stdout.flush()
         except BrokenPipeError:
             # A reader such as head has what it needs. Python flushes stdout again at exit.
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-            print(f"forge: {error}", file=sys.stderr)
+            message = f"forge: {error}"
+            if arguments.command in {"release", "releases"}:
+                print(show_release_value(message), file=sys.stderr)
+            else:
+                print(message, file=sys.stderr)
             return 1
-        return 0
+        return status
     exit_code = 0
     workspace = ".forge" if arguments.workspace is None else arguments.workspace
     profile_path: Path | None = None

@@ -6,9 +6,9 @@ import json
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import JsonValue, TypeAdapter
 
@@ -25,6 +25,9 @@ from mivern_forge.pipeline.state import (
     reusable_rows,
     state_version,
 )
+
+if TYPE_CHECKING:
+    from mivern_forge.release import ReleaseBundle
 
 _T = TypeVar("_T")
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
@@ -299,7 +302,7 @@ def _run_record(
 
 
 class Workspace:
-    """Read the saved runs of an existing local workspace, in state version 1 or 2."""
+    """Work with saved runs and releases in an existing local workspace."""
 
     def __init__(self, path: str | Path) -> None:
         self._state = StateStore(path)
@@ -430,6 +433,59 @@ class Workspace:
 
         a, b = self._read_runs(query)
         return compare_runs(folder, a, b, step=step, profile=loaded)
+
+    def release(
+        self,
+        run_id: str,
+        *,
+        card: str | Path,
+        model: str | None = None,
+        dataset: str | None = None,
+        evaluation: str | None = None,
+        include: Sequence[str] = (),
+        card_only: bool = False,
+        profile: str | Path | None = None,
+        allow_modal: bool = False,
+    ) -> ReleaseBundle:
+        """Build and save a checked local bundle from a successful run."""
+        from mivern_forge.release import build_release
+
+        if (profile is not None) != allow_modal:
+            raise ValueError(
+                "Reading a release artifact on Modal needs both a profile and allow_modal. "
+                "On the command line, add --profile FILE --allow-modal"
+            )
+        loaded = load_profile(profile) if profile is not None else None
+        return build_release(
+            self,
+            self._state,
+            run_id,
+            model=model,
+            dataset=dataset,
+            evaluation=evaluation,
+            card=Path(card),
+            include=include,
+            card_only=card_only,
+            profile=loaded,
+        )
+
+    def open_release(self, release_id: str) -> ReleaseBundle:
+        """Open a saved release and verify its record, card and artifact."""
+        from mivern_forge.release import read_bundle, verify_bundle_payload
+
+        bundle, _ = read_bundle(self._state.workspace, release_id)
+        verify_bundle_payload(self, self._state, bundle)
+        return bundle
+
+    def releases(
+        self,
+        *,
+        on_damage: Callable[[ValueError], None] | None = None,
+    ) -> tuple[ReleaseBundle, ...]:
+        """List verified releases. Raise on damage unless a handler is supplied."""
+        from mivern_forge.release import list_bundles
+
+        return list_bundles(self._state.workspace, on_damage=on_damage)
 
     def reusable(self, result_key: str) -> ResultRecord | None:
         """Read the result that a new run would try to reuse, before it verifies the files."""
