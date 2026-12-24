@@ -534,8 +534,8 @@ def load_pipeline_document(
         executor = raw.get("executor")
         if isinstance(executor, Mapping) and executor.get("type") == "modal":
             raise ValueError(
-                "The serial Modal executor was removed. To run steps on Modal, add compute to "
-                "those steps and run forge with --profile FILE --allow-modal"
+                "The serial Modal executor was removed. Remove the executor block, add compute to "
+                "the steps that run on Modal, and run forge with --profile FILE --allow-modal"
             )
     spec = _PipelineSpec.model_validate(raw)
     base_dir = Path(base_dir).resolve()

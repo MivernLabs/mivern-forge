@@ -24,10 +24,9 @@ Forge has these limits today:
 
 - Local execution supports macOS and Linux only. Forge does not support native Windows.
 - The CLI has no `--version` command, and Python has no public `Pipeline.cancel()` method.
-- Default local `Pipeline.run()` does not expose checkpoint saving or automatic checkpoint recovery. `SentenceTransformersAdapter` disables training checkpoints.
+- Steps with a `compute` request can [save checkpoints](../how-to/save-checkpoints.md) and resume from them. `SentenceTransformersAdapter` disables training checkpoints.
 - `SentenceTransformersAdapter` trains from an existing local model directory only. It does not download models or upload to Hugging Face Hub.
 - With a Modal profile, Forge sends each step with `compute` to Modal and keeps run state in the local workspace. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md).
-- Remote execution returns artifact references whose payloads you cannot read locally through `.path` or `.value`.
 - YAML uses the `local` executor. Python also accepts custom execution adapters.
 
 See [Limits](../reference/limits.md) for size bounds and platform constraints.

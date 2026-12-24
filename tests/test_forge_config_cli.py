@@ -365,8 +365,8 @@ def test_serial_modal_yaml_reports_migration_before_import(
     (tmp_path / "operations.py").write_text("raise AssertionError('Unexpected import')\n")
     path = _write_pipeline(tmp_path, executor={"type": "modal", **options})
     message = (
-        "The serial Modal executor was removed. To run steps on Modal, add compute to "
-        "those steps and run forge with --profile FILE --allow-modal"
+        "The serial Modal executor was removed. Remove the executor block, add compute to "
+        "the steps that run on Modal, and run forge with --profile FILE --allow-modal"
     )
     with pytest.raises(ValueError) as error:
         load_pipeline(path)
