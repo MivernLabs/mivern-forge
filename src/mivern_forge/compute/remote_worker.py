@@ -70,6 +70,7 @@ _INTERRUPTED_SAVE_TIMEOUT = 10
 # waits for the last ones.
 _LOG_POLL_SECONDS = 0.5
 _LOG_END_SECONDS = 5.0
+_STDOUT = 1
 
 
 class AttemptFailed(RuntimeError):
@@ -105,8 +106,9 @@ class _LiveLog:
     """
 
     def __init__(self, path: Path, heading: str) -> None:
-        self._log = LogReader(path)
+        self._log = LogReader(path, self._write)
         self._heading = heading
+        self._in_line = False
         self.ending: str | None = None
         self._ended = Event()
         self._thread = Thread(target=self._run, name="forge-live-log", daemon=True)
@@ -121,12 +123,21 @@ class _LiveLog:
 
     def _run(self) -> None:
         with suppress(OSError, ValueError):
-            print(f"forge: {self._heading}", flush=True)
+            self._write(f"forge: {self._heading}\n")
             while not self._ended.wait(_LOG_POLL_SECONDS):
                 self._log.forward()
             self._log.close()
             if self.ending is not None:
-                print(f"forge: {self.ending}", flush=True)
+                start = "\n" if self._in_line else ""
+                self._write(f"{start}forge: {self.ending}\n")
+
+    def _write(self, text: str) -> None:
+        # Python aborts at its exit if a thread still waits inside sys.stdout.
+        content = text.encode(errors="replace")
+        while content:
+            content = content[os.write(_STDOUT, content) :]
+        if text:
+            self._in_line = not text.endswith("\n")
 
 
 class _Start:
@@ -195,6 +206,7 @@ class _Start:
             f"attempt {attempt.execution_key}"
         )
         with _LiveLog(self.store / attempt.directory / "log.txt", heading) as log:
+            log.ending = f"This worker cannot confirm that step {attempt.step} saved a result"
             try:
                 self._run()
                 log.ending = f"{step} has a saved result"
@@ -227,7 +239,8 @@ class _Start:
             self.saver.finish(lambda: end - time.monotonic())
             raise
         if receipt is None:
-            problem = AttemptFailed(f"{ending.outcome}. {ending.message}")
+            outcome = failed_outcome(self.launch, self._fields(), ending)
+            problem = AttemptFailed(f"{outcome.outcome_class}. {outcome.message}")
             try:
                 try:
                     self.saver.finish(self._last_save_time())

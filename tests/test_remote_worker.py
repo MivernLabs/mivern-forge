@@ -8,7 +8,6 @@ import os
 import signal
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
@@ -20,7 +19,6 @@ import pytest
 import yaml
 from remote_fakes import APP_KIND, CALL_KIND, FakeProvider
 
-from mivern_forge.compute import remote_worker
 from mivern_forge.compute.acceptance import ReceiptAcceptance, accept_receipt, read_outcome
 from mivern_forge.compute.records import (
     AttemptIdentity,
@@ -708,7 +706,9 @@ def test_worker_that_cannot_confirm_its_receipt_reports_no_success(project: Proj
     launch = project.launch(project.step("numbers"))
     call = project.submit(launch)
     assert not project.provider.wait(call).succeeded
-    assert "Cannot confirm that" in project.provider.output(call)
+    output = project.provider.output(call)
+    assert "Cannot confirm that" in output
+    assert "forge: This worker cannot confirm that step numbers saved a result\n" in output
     assert project.receipts(launch) == [] and project.outcomes(launch) == []
 
 
@@ -797,9 +797,12 @@ def test_input_that_differs_from_its_digest(project: Project, problem: str) -> N
     reader = {"changed-by-step": "change_input", "extra-file": "mark_file"}.get(problem, "mark")
     step = project.reader(reader, source)
     launch = project.launch(step, {"values": ref})
-    assert not project.provider.wait(project.submit(launch)).succeeded
+    call = project.submit(launch)
+    assert not project.provider.wait(call).succeeded
     (outcome,) = project.outcomes(launch)
     assert project.receipts(launch) == []
+    ending = f"ended without a result. {outcome.outcome_class}. {outcome.message}"
+    assert ending in project.provider.output(call)
     if problem in ("missing", "unreadable"):
         # Neither proves that the file is damaged, so this must not discard the saved result.
         assert outcome.outcome_class == "infrastructure-failure" and "values" in outcome.message
@@ -871,28 +874,38 @@ def test_provider_log_says_why_a_step_failed(project: Project) -> None:
     assert "forge: Step fail ended without a result. code-failure. " in output
 
 
-def test_log_that_nobody_reads_does_not_hold_up_the_step(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    release = threading.Event()
+_LIVE_LOG = """
+import sys
+from pathlib import Path
 
-    class Stuck:
-        def write(self, text: str) -> int:
-            release.wait(30)
-            return len(text)
+from mivern_forge.compute import remote_worker
 
-        def flush(self) -> None: ...
+remote_worker._LOG_END_SECONDS = float(sys.argv[2])
+with remote_worker._LiveLog(Path(sys.argv[1]), "heading") as log:
+    log.ending = "ending"
+print("the worker goes on", file=sys.stderr)
+"""
 
-    monkeypatch.setattr(remote_worker, "_LOG_END_SECONDS", 0.1)
-    monkeypatch.setattr(sys, "stdout", Stuck())
-    log = remote_worker._LiveLog(tmp_path / "log.txt", "heading")
-    try:
-        with log:
-            pass
-        assert log._thread.is_alive()
-    finally:
-        release.set()
-        log._thread.join()  # Python can crash if its output is replaced during a print.
+
+def test_log_that_nobody_reads_does_not_hold_up_the_worker(tmp_path: Path) -> None:
+    log = tmp_path / "log.txt"
+    log.write_bytes(b"x" * 1024 * 1024)
+    command = [sys.executable, "-c", _LIVE_LOG, str(log), "0.1"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
+        try:
+            assert worker.wait(30) == 0
+        finally:
+            worker.kill()
+        assert worker.stderr is not None
+        assert worker.stderr.read() == b"the worker goes on\n"
+
+
+def test_last_line_of_the_log_starts_on_a_new_line(tmp_path: Path) -> None:
+    log = tmp_path / "log.txt"
+    log.write_text("one\n50%")
+    command = [sys.executable, "-c", _LIVE_LOG, str(log), "30"]
+    output = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    assert output == "forge: heading\none\n50%\nforge: ending\n"
 
 
 def test_outputs_that_cannot_be_saved(project: Project) -> None:
