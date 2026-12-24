@@ -262,7 +262,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L323)). A mismatch is an
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L372)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -511,10 +511,13 @@ treats both SDK forms of a duplicate path as `FileExistsError`.
 
 The container imports the Forge package sent with the job. The step process inherits the image
 environment with `MODAL_*` variables removed. The wrapper captures step output in `log.txt` and
-uploads it before the final record. See the
+uploads it before the final record. While the step runs, the wrapper also copies `log.txt` to its
+own output, which Modal shows as the log of the app. It adds a first line with the run, step and
+attempt, and a last line that says whether the step has a saved result. Tests cover this on a fake
+provider, and on Modal itself it is `unverified`. See the
 [worker entry point](../../src/mivern_forge/compute/modal.py#L274),
 [log capture](../../src/mivern_forge/compute/local.py#L274), and
-[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L373).
+[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L422).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -564,7 +567,7 @@ receipts and outputs of three steps in a [run on Modal](../validation/forge-moda
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py, lines 74 to 93](../../src/mivern_forge/compute/remote_worker.py#L74-L93)).
+([remote_worker.py, lines 79 to 98](../../src/mivern_forge/compute/remote_worker.py#L79-L98)).
 The wrapper follows the steps of
 [G9](guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 
@@ -603,8 +606,8 @@ Forge refuses to build a job that holds a path in the workspace, or the value of
 
 This section is Done for local steps and on a fake backend
 ([test_checkpoints.py](../../tests/test_checkpoints.py)). The Modal adapter's upload order and resume are
-Done with a stubbed Modal server. Checkpoints on Modal itself are `unverified`. G12 states the
-promise, and [checkpoints.py](../../src/mivern_forge/compute/checkpoints.py) has the code for both wrappers.
+Done with a stubbed Modal server and in one [run on
+Modal](../validation/forge-modal-qwen-run.md). G12 states the promise, and [checkpoints.py](../../src/mivern_forge/compute/checkpoints.py) has the code for both wrappers.
 
 The step gets an empty folder on local disk in `FORGE_CHECKPOINT_DIR`. The trainer gives each save a
 new folder there and writes `checkpoint.json` last
@@ -616,14 +619,14 @@ new folder there and writes `checkpoint.json` last
   ([modal_upload.py](../../src/mivern_forge/compute/modal_upload.py)). The Modal SDK cannot stop an
   upload, and all uploads of a process share 100 connections. In a separate process, a checkpoint
   cannot hold up the outputs or the receipt, and the wrapper can end it. An upload that takes more
-  than an hour counts as failed. The process uses the credentials of the container, which is
-  `unverified` on Modal. If they do not work there, the log says that no checkpoint was saved, and
-  the step goes on.
+  than an hour counts as failed. The process uses the credentials of the container. If they do
+  not work, the log says that no checkpoint was saved, and the step goes on.
 - If several checkpoints are complete when an upload ends, the wrapper saves only the newest. If
   that one can never be saved, for example because its manifest is wrong, it saves the next newest.
-- A problem with a checkpoint never fails the step. The wrapper writes it to `log.txt`. The trainer
-  may delete or change a checkpoint during its upload. The wrapper then saves no record for it and
-  goes on with the next one.
+- A problem with a checkpoint never fails the step. The wrapper writes it to `log.txt`.
+- The wrapper holds hard links to the files of a checkpoint during its save. If the trainer deletes
+  the folder then, the save still ends with every file, and the files take disk space until it does.
+  A checkpoint that was deleted before the save, or changed during it, gets no record.
 - The wrapper tries an upload up to three times. After an upload without an answer, it lists the
   files that are there and sends only the others. It then waits 30 seconds before it starts again.
   If a newer checkpoint is complete after a failed try, the wrapper saves that one instead. A newer

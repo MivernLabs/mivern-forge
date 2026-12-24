@@ -45,7 +45,9 @@ G8 is Done for local runs ([test_step_retry.py](../../tests/test_step_retry.py))
 G12 is Done for local steps with a compute request ([test_checkpoints.py](../../tests/test_checkpoints.py)).
 
 For a remote step, everything Done is tested offline. One [run on Modal](../validation/forge-modal-gpu-run.md)
-also confirmed the path without failures. It saved no checkpoint.
+also confirmed the path without failures. Another
+[run on Modal](../validation/forge-modal-qwen-run.md) saved checkpoints and resumed from one after
+the step process was killed.
 
 - The worker's side of G4, G9, G11, G13 and G14 is Done on a fake backend
   ([test_remote_worker.py](../../tests/test_remote_worker.py)).
@@ -104,7 +106,7 @@ This section is Done. It records the behavior that the guarantees change or keep
   [Modal submission](../../src/mivern_forge/compute/modal.py#L392-L402).
 - A provider restart uses the first start marker to enforce the original time
   limit. The worker refuses to repeat a step that was not marked replay-safe.
-  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L211-L238).
+  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L258-L285).
 - A later `forge run --resume` can follow a job using the local workspace. The
   worker writes its terminal evidence to the Volume. Forge checks that evidence
   before accepting a result. [Modal run guide](../how-to/run-a-step-on-modal.md#follow-interrupt-and-resume-a-run).
@@ -532,7 +534,7 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
 | --- | --- |
 | Promise | A checkpoint is usable only when its completion manifest exists and every file it lists verifies. |
 | Decision | Q9, default 6 and the restart rule in issue #9. |
-| Mechanism | The rules below. They are Done for local steps and for remote ones on a fake backend ([checkpoints.py](../../src/mivern_forge/compute/checkpoints.py)). Saves and resumes on Modal are `unverified`. |
+| Mechanism | The rules below. They are Done for local steps and for remote ones on a fake backend ([checkpoints.py](../../src/mivern_forge/compute/checkpoints.py)). One [run on Modal](../validation/forge-modal-qwen-run.md) saved checkpoints of 5.9 GB and resumed from one. |
 | Covers | A rank that dies during a save. An upload cut off by preemption. A damaged newest checkpoint while an older one is good. |
 | Does not cover | A checkpoint that verifies but that the trainer cannot load. The step then fails as a code failure. |
 | Test | `test_g12_checkpoint_needs_completion_manifest`. The phase 3a cases are Done ([test_checkpoints.py](../../tests/test_checkpoints.py)). A Modal dry run checks the upload order and a resume ([test_modal_compute.py](../../tests/test_modal_compute.py)). Phase 3a, fake backend with a fake two-process trainer. A crash before the manifest must leave no usable checkpoint. Files from two saves must never form one checkpoint. A restart and a `forge retry` must use the newest checkpoint that verifies, fall back past a damaged one, and start from the beginning when none verifies. After two failed attempts, of which only the first left a good checkpoint, the third must use that one. A `resume_checkpoint` that fails its check must stop the step. Phase 3a, local adapter, repeats the restart cases. Phase 3b, SkyPilot dry run, repeats the cases on that file location. |

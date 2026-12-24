@@ -62,7 +62,7 @@ How Forge handles checkpoints for this step:
 - A step needs a compute request (`compute` in YAML or `Compute(...)` in Python) to get `FORGE_CHECKPOINT_DIR`. Setting `max_duration` alone is enough.
 - Forge passes an empty local folder in `FORGE_CHECKPOINT_DIR`. Your code must write each checkpoint to a new folder inside it and call `complete_checkpoint(folder)`.
 - Forge checks for completed checkpoints every 0.5 seconds and saves them in the background while your code continues.
-- Your trainer can delete its own old folders. If your trainer deletes a folder during its save, Forge does not save that checkpoint.
+- Your trainer can delete its own old folders. Forge keeps the files of a checkpoint until its save ends, even if your trainer deletes the folder.
 - A checkpoint counts only after `complete_checkpoint` finishes and every byte verifies. If the newest checkpoint fails its byte check, Forge logs a line, skips it, and uses the one before it.
 - On a later attempt, Forge passes the read-only folder of the chosen checkpoint in `FORGE_RESUME_DIR`. Forge leaves `FORGE_RESUME_DIR` unset when no good checkpoint exists.
 
@@ -103,7 +103,7 @@ Under `model  succeeded`, `forge show` prints the checkpoint path that the attem
 
 After a time limit or a code failure, start the next attempt with `forge retry` (or `forge run --resume` when `replay_safe: true`). An automatic second attempt after a machine failure (`replay_safe: true`) resumes from the checkpoint too.
 
-The same step code works on Modal with a [profile](run-a-step-on-modal.md). Forge then saves checkpoints to the Volume. Tests cover Modal checkpoints only against a stubbed Modal server, not on Modal itself.
+The same step code works on Modal with a [profile](run-a-step-on-modal.md). Forge then saves checkpoints to the Volume. In one [run on Modal](../validation/forge-modal-qwen-run.md), a killed training resumed from a checkpoint of 5.9 GB. Each checkpoint that a worker sends counts as outgoing network traffic there. See [what limits cost](run-a-step-on-modal.md#what-limits-cost-and-what-does-not).
 
 ## Step 3. Pick one checkpoint
 

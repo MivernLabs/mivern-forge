@@ -315,7 +315,7 @@ The CLI `path` field is relative to the store that holds the output.
 
 - **stdout** receives help text, inspection output, or the sorted JSON line that `forge plan`, `forge run`, or `forge retry` prints. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
 - **stderr** receives redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
-- Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) for in-process steps. A compute worker writes `log.txt` in its attempt directory.
+- Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) for in-process steps. A compute worker writes `log.txt` in its attempt directory. On Modal, the output of a step also appears in the log of its app while the step runs.
 
 ## Exit codes
 

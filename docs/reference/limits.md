@@ -125,6 +125,7 @@ requests, time limits and how to read outputs.
 - Your trainer loads its own checkpoint from `FORGE_RESUME_DIR`. Forge checks the bytes of the files and knows nothing about their content.
 - Forge deletes no checkpoint. Checkpoints use disk or Volume storage until you remove them.
 - A local checkpoint takes its size twice while your trainer keeps its own copy.
+- A checkpoint that your trainer deletes during its save takes disk space until the save ends.
 - If your trainer completes several checkpoints during one upload, Forge saves only the newest of them.
 - After a failure, Forge saves the newest checkpoint for at most 10 minutes. At a provider, it also stops 15 seconds after the time limit of the step. After a preemption, it stops after 10 seconds. If that is too short for your files, the next start uses an older checkpoint.
 - At Modal, an upload of a checkpoint that takes more than an hour fails. Forge then starts it again.
