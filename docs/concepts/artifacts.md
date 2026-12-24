@@ -89,7 +89,10 @@ On a local `PipelineResult`, `result[step].path` verifies the manifest and paylo
 
 ## Remote artifacts
 
-Hosted executors such as Modal store payloads in remote storage and return `RemoteArtifactValue` objects to the caller. You can inspect `result[step].ref` locally, while accessing `.path` or `.value` raises `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. Read remote payloads inside a hosted step or transfer them explicitly outside those result accessors.
+A step that runs on Modal writes its artifacts to the profile's Volume.
+`result[step].ref` provides the artifact reference. Reading `.path` or `.value`
+downloads and verifies the files in the local artifact store first. See
+[Read the outputs](../how-to/run-a-step-on-modal.md#read-the-output-on-this-machine).
 
 ## Related pages
 

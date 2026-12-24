@@ -4,9 +4,9 @@ Build dataset and machine-learning workflows from Python functions, reusable
 adapters, or YAML. Forge connects dependent tasks, stores their outputs as verified
 artifacts, and records execution so you can inspect results and reuse completed work.
 
-Use it for a small local data pipeline or place a complete workflow on Modal with
-executor-owned storage. Your application supplies its data rules, model behavior
-and evaluation criteria; Forge handles the execution graph and artifact lifecycle.
+Run a pipeline locally or place individual CPU or GPU steps on Modal. Your
+application supplies its data rules, model behavior and evaluation criteria.
+Forge runs the graph and manages its artifacts.
 
 ## Install
 
@@ -114,10 +114,9 @@ when installed adapters already provide the behavior you need.
 - **Training:** `SentenceTransformersAdapter` consumes a dataset binding and a
   `TrainingRequest`. Model initialization is explicitly pinned and staged. Other
   trainers can be ordinary functions or application-owned adapters.
-- **Execution:** local execution is the default. Modal placement hosts a complete
-  serial graph on a fixed CPU allocation with its mounted Volume v1 artifact store.
-  GPU and mixed per-step placement are not currently supported. Modal configuration
-  alone grants no launch authority; the CLI requires `--allow-modal`.
+- **Execution:** Forge runs pipelines locally by default. To place steps with
+  `compute` on Modal, run with `--profile FILE --allow-modal`. See
+  [Run a step on a Modal GPU](docs/how-to/run-a-step-on-modal.md).
 
 See the [documentation index](docs/README.md), the
 [complete standalone examples](examples/standalone/), and the
@@ -137,11 +136,11 @@ a trainer's optimizer state: native checkpoint decoding and explicit recovery be
 to the training integration. An interrupted claimed invocation without terminal
 evidence remains unresolved and is not automatically dispatched again.
 
-Local control state uses POSIX files, locks and SQLite on Linux or macOS. Modal
-control state stays container-local; artifact storage belongs to its executor and
-is accessed on the mounted worker. A remote artifact reference does not make its
-files available locally. Cancellation is cooperative, and a request to stop is not
-proof that execution has stopped.
+Forge keeps control state in the local workspace on Linux or macOS using POSIX
+files, locks and SQLite. Modal steps keep their output files on a version 2 Volume.
+When Python code reads a remote output through `.path` or `.value`, Forge downloads
+and verifies the files. A cancellation request records the intent to stop. Forge
+checks that the job has ended before it reports the final status.
 
 Bounded local and live Modal exercises are recorded under
 [validation](docs/validation/). They establish the behaviors tested, not production

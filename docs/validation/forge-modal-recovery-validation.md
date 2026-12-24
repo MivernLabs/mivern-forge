@@ -7,7 +7,7 @@ also completed; its separate record covers owner approval, observed behavior and
 The [connected MiniLM validation](forge-composed-minilm-modal-validation.md)
 established the successful dataset-to-training-to-evaluation path and recorded
 reattachment to completed work. This exercise covers worker loss and explicit
-recovery. It uses a [tiny integer fixture](../../examples/execution/modal-recovery/README.md)
+recovery. It uses a [tiny integer fixture](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/examples/execution/modal-recovery/README.md)
 and existing public controller APIs. It changes no framework interface and does
 not train or download a model, acquire a dataset, or touch Harmonics/Resonance work.
 

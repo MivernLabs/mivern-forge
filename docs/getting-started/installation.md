@@ -52,7 +52,7 @@ Replace `EXTRA` with one or more comma-separated extra names:
 | --- | --- |
 | `pandas` | `PandasAdapter`, `ParquetAdapter`, DataFrame and sharded table artifacts |
 | `sentence-transformers` | Everything in `pandas`, plus `SentenceTransformersAdapter` for local training |
-| `modal` | Hosted Modal execution with a reviewed image and existing Volume v1 |
+| `modal` | Per-step Modal execution with an existing version 2 Volume |
 
 The `sentence-transformers` extra installs only Python packages and does not download model weights. You prepare local model files separately in [Train and evaluate a model](tutorial-train-and-evaluate.md).
 

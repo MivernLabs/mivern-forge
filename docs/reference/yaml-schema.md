@@ -12,7 +12,7 @@ Forge pipelines use the `mivern.forge/v1` YAML authoring schema. Forge loads UTF
 | `adapters` | `dict[str, Adapter]` | `{}` | Map from adapter aliases matching `[A-Za-z][A-Za-z0-9_.-]*` to adapter declarations. |
 | `registry` | `str \| null` | `null` | Optional Python reference to a zero-argument factory returning an `OperationRegistry`. |
 | `steps` | `dict[str, Step]` | Required | Nonempty map from step names matching `[A-Za-z][A-Za-z0-9_.-]*` to step declarations. |
-| `executor` | `Executor` | `{type: "local", concurrency: 1}` | Execution configuration (`local` or `modal`). |
+| `executor` | `Executor` | `{type: "local", concurrency: 1}` | Local executor configuration. |
 
 ## `adapters.<name>` fields
 
@@ -174,66 +174,10 @@ Each role object under `requirement.roles.<name>`:
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `type` | `str` | `"local"` | `"local"` or `"modal"`. |
-| `concurrency` | `int` | `1` | Local only. Exact integer `1` through `64`. Modal rejects even `concurrency: 1`. |
-| `python` | `str \| null` | `null` | Modal factory form only. Nonempty Python reference returning `ModalExecutor`. Mutually exclusive with `profile` and `deadline`. Not admitted by CLI `--allow-modal`. |
-| `config` | `dict[str, JsonValue]` | `{}` | Modal factory form only. Keyword arguments passed to `executor.python`. |
-| `profile` | `ModalProfile \| null` | `null` | Built-in Modal profile object. Required with `deadline` when using built-in Modal. Omit `python` and `config`. |
-| `deadline` | `datetime \| str \| null` | `null` | Built-in Modal profile only. Timezone-aware absolute timestamp (YAML datetime or ISO string). New work requires a future timestamp and launch authority. |
+| `type` | `str` | `"local"` | `"local"`. |
+| `concurrency` | `int` | `1` | Exact integer `1` through `64`. |
 
-### `executor.profile` fields
-
-Canonical JSON of the entire `profile` object must be at most 32 KiB.
-
-| Field | Type | Default | Allowed values and rules |
-| --- | --- | --- | --- |
-| `image` | `str` | Required | Nonwhitespace image reference ending in `@sha256:` and 64 lowercase hex digits, length `<= 512`. |
-| `registry_secret` | `str \| null` | `null` | Optional Modal Secret name, 1 through 64 characters in `[A-Za-z0-9_.-]`. Names matching the excluded Modal App ID pattern fail. |
-| `volume` | `object` | Required | See `profile.volume` below. |
-| `paths` | `object` | Required | See `profile.paths` below. |
-| `resources` | `object` | Required | See `profile.resources` below. |
-| `checkpoints` | `object \| null` | `null` | Optional hosted checkpoint publisher bounds for custom task code. See `profile.checkpoints` below. |
-| `python_references` | `list[str]` | `[]` | At most 256 unique strings naming explicit installed public modules or absolute image `.py` targets outside the mount. Built-in adapter references are recognized automatically. |
-| `code_dependencies` | `list[str]` | `[]` | At most 256 unique strings naming absolute ordinary image files outside the mount (max 1 MiB each). |
-
-#### `profile.volume`
-
-| Field | Type | Default | Allowed values and rules |
-| --- | --- | --- | --- |
-| `name` | `str` | Required | Matches `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`. |
-| `environment` | `str` | Required | Matches `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`. |
-| `id` | `str` | Required | Matches `vo-[A-Za-z0-9_-]+`. |
-| `mount_path` | `str` | Required | Canonical absolute POSIX path. Cannot be `/`, `/root`, or `/tmp`. |
-| `version` | `int` | `1` | Must be exact integer `1`. |
-
-#### `profile.paths`
-
-| Field | Type | Default | Allowed values and rules |
-| --- | --- | --- | --- |
-| `resources` | `str` | Required | Canonical absolute POSIX path strictly below `volume.mount_path`, disjoint from `artifacts` and `receipts`. |
-| `artifacts` | `str` | Required | Canonical absolute POSIX path strictly below `volume.mount_path`, disjoint from `resources` and `receipts`. |
-| `receipts` | `str` | Required | Canonical absolute POSIX path strictly below `volume.mount_path`, disjoint from `resources` and `artifacts`. |
-| `base_dir` | `str` | Required | Canonical absolute POSIX path within `resources` (including `resources` itself). |
-
-#### `profile.resources`
-
-| Field | Type | Default | Allowed values and rules |
-| --- | --- | --- | --- |
-| `cpu` | `int \| float` | Required | Positive finite number. Built-in profiles are CPU-only. |
-| `memory_mb` | `int` | Required | Positive integer. |
-| `timeout_seconds` | `int` | Required | Positive integer. |
-| `startup_timeout_seconds` | `int` | Required | Positive integer. |
-| `rpc_timeout_seconds` | `int \| float` | Required | Positive finite number. |
-| `max_control_bytes` | `int` | `1048576` | Must be exact integer `1048576` (1 MiB). |
-| `max_log_entries` | `int` | `1000` | Integer from `1` through `1000`. |
-
-#### `profile.checkpoints`
-
-When set, allocates a hosted checkpoint publisher for custom task code. `SentenceTransformersAdapter` does not publish or restore checkpoints.
-
-| Field | Type | Default | Allowed values and rules |
-| --- | --- | --- | --- |
-| `max_generations` | `int` | `16` | Positive integer. |
-| `max_payload_bytes` | `int` | `8589934592` (8 GiB) | Positive integer. |
-| `max_files` | `int` | `4096` | Positive integer. |
-| `max_manifest_bytes` | `int` | `4194304` (4 MiB) | Positive integer. |
+Forge rejects `executor: {type: modal}` when loading the pipeline because the
+serial Modal executor was removed. Remove that executor block, add `compute`
+to the steps you want to run on Modal, and run with `--profile FILE --allow-modal`.
+See the [Modal step guide](../how-to/run-a-step-on-modal.md) to set up the profile.

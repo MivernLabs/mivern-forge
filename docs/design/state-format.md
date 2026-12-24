@@ -11,10 +11,12 @@ State version 2, its migration, the rules for writers and the read interface are
 request, and `test_compute_steps.py` covers them. `forge retry` is Done for local runs, and
 `test_step_retry.py` covers it. The wrapper for a remote worker writes the same files, and
 `test_remote_worker.py` covers it on a fake backend. The rows of remote attempts are Done on the
-same backend, and `test_remote_steps.py` covers them. Checkpoints are Done for local steps and on
-the same backend, and `test_checkpoints.py` covers them.
+same backend, and `test_remote_steps.py` covers them. Modal uses these rows in
+the local workspace, as shown in the [live GPU run](../validation/forge-modal-gpu-run.md).
+Checkpoints are Done for local steps and on the fake backend, and
+`test_checkpoints.py` covers them.
 
-The two rules behind the page are Planned by Q6 in
+The two rules behind the page are Done under Q6 in
 [issue #9](https://github.com/MivernLabs/mivern-forge/issues/9). State is the workspace's SQLite
 file, written by Forge only. Existing workspaces migrate once and stay readable. What is not
 built yet is Proposed.
@@ -260,7 +262,7 @@ In the workspace, the wrapper writes each record under a temporary name, flushes
 
 A step without a compute request keeps today's layout, `attempts/<attempt id>/<output>/`, and
 writes no receipt. Its manifests are the proof that Forge checks, as today
-([storage.py, lines 162 to 202](../../src/mivern_forge/pipeline/storage.py#L162-L202)).
+([storage.py, lines 163 to 203](../../src/mivern_forge/pipeline/storage.py#L163-L203)).
 
 `log.txt` is saved on a best effort. It never counts as proof, and a missing log fails nothing.
 
@@ -480,9 +482,9 @@ it runs. That ends with version 2, which an older Forge cannot open.
 
 ## Migration from version 1 to version 2
 
-That the workspace migrates by itself is Planned by Q6 in issue #9. The first command of a newer
-Forge that takes the workspace lock does it, and prints one line that names the copy. Reading never
-does. `test_workspace_migration` in the guarantees covers this section.
+Automatic migration is Done under Q6 in issue #9. The first command of a newer Forge that takes
+the workspace lock migrates the database and prints one line naming the copy. Read-only commands
+leave migration to a writer. [Migration tests](../../tests/test_forge_state.py).
 
 1. Forge takes the workspace lock, and then SQLite's write lock until step 3 ends. An older Forge
    can write a cancel request without the workspace lock, and this keeps it out between the copy and
@@ -509,8 +511,9 @@ run from after the migration.
 | An event | Same row. |
 
 Everything points at location 1, whose identity stays empty (see [`locations`](#locations)). Artifact files, manifests, result keys and
-plan keys do not change. Today's Modal invocations keep their own journal files outside SQLite, and
-the migration leaves those alone.
+plan keys do not change. Per-step Modal attempts use version 2 and write
+their job IDs and file locations into this same workspace.
+[Modal run evidence](../validation/forge-modal-gpu-run.md).
 
 ### Later versions
 

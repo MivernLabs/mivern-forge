@@ -204,7 +204,7 @@ A registered operation with `compute` works only in YAML with a top-level `regis
 
 ## Limits
 
-Compute requests run on the local machine by default and require NVIDIA GPUs for `gpus`. Apple GPUs and AMD GPUs are not supported. A pipeline with `executor.type: modal` cannot have a step with `compute`. To run the steps with a request on Modal instead, pass a [profile](../reference/cli.md#run-steps-at-a-provider) as shown in [Run a step on a Modal GPU](run-a-step-on-modal.md). See [Limits](../reference/limits.md#compute-requests) for GPU caps, multi-workspace isolation, concurrency slots, and process cleanup rules.
+Compute requests run on the local machine by default and require NVIDIA GPUs for `gpus`. Apple GPUs and AMD GPUs are not supported. To run the steps with a request on Modal instead, pass a [profile](../reference/cli.md#run-steps-at-a-provider) as shown in [Run a step on a Modal GPU](run-a-step-on-modal.md). See [Limits](../reference/limits.md#compute-requests) for GPU caps, multi-workspace isolation, concurrency slots, and process cleanup rules.
 
 ## Related pages
 

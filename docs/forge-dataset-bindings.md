@@ -223,10 +223,10 @@ claim that arbitrary source data or a full Harmonics build fits the allocation.
 Training stages an HF dataset in its private task directory; streaming table access
 does not eliminate trainer disk/RAM requirements.
 
-Local execution owns local readers and stores. Modal execution owns its mounted
-Volume, readers, commit/reload and guarded publication together. The laptop receives
-verified remote references; accessing their `.path` or `.value` locally is rejected.
-See [authored Modal pipelines](forge-pipelines.md#modal-and-the-public-pipeline-interface).
+Forge uploads local step inputs to Modal when a compute profile places the
+consumer there. It downloads and verifies a remote artifact when local Python
+code reads its `.path` or `.value`, or when a local step needs it. See
+[Run a step on a Modal GPU](how-to/run-a-step-on-modal.md).
 
 ## Validation and limits
 
@@ -239,6 +239,5 @@ and network blocked. Strict scoped typing passed 64 source/test files.
 
 Repository-wide collection exceeded the 512 MiB process guard and remains
 incomplete. These checks do not establish model quality, large-dataset capacity,
-numerical checkpoint equivalence or live Modal behavior. Remote execution still
-requires a trusted built-in profile or application factory, admitted packaged code, mounted resources
-and an explicitly authorized allocation.
+or numerical checkpoint equivalence. Separate [validation records](README.md#validation-records)
+cover live Modal exercises.

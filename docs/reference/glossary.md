@@ -19,7 +19,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Contract | Versioned artifact format name matching `[a-z][a-z0-9_.-]*/v[1-9][0-9]*` (such as `mivern.forge.json/v1`). |
 | Dataset binding (`DatasetBinding`) | Consumer-side declaration linking a dataset artifact to optional preparations, semantic role mappings, and validation requirements. |
 | Dataset description (`DatasetDescription`) | Metadata summary of a dataset's column types (physical columns before mapping, or projected role names on a validated `DatasetBinding`), row count, shard count, and `split_names` (which built-in `describe()` leaves empty). |
-| Deadline | Timezone-aware absolute cutoff required by a built-in Modal profile for hosted phase execution. |
+| Deadline | The cutoff for a remote attempt, based on the queue time and the step duration. |
 | Declaring base (`base_dir`) | Directory that anchors adapter resource binding and YAML file references. Relative paths opened directly by ordinary Python code follow the process working directory. |
 | Dependency | Upstream artifact reference (`inputs`) or ordering prerequisite (`needs`) that must finish before a step is ready. |
 | Environment digest (`environment_sha256`) | For a callable step, SHA-256 digest over the Python implementation, version and `-O` level, the operating system, the machine type, and every installed package with its version and origin. |
@@ -28,18 +28,18 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | File or directory export (`FileExport`, `DirectoryExport`) | One closed file or directory that a step publishes and a downstream step receives as a path. |
 | Group | Mapped or default `group` column of nonblank strings or integers checked by `disjoint_groups` so no group appears in more than one split. |
 | Invalid | Displayed state of a finished run or step whose saved files changed or went missing. |
-| Invocation | One hosted phase request (plan, execute, or verify) tracked with an owned job binding and receipt. |
+| Invocation | One submitted operation task that an `InvocationController` tracks with its job binding and receipt. |
 | Kind | Nonempty artifact category label paired with a versioned contract on a port or manifest. |
-| Launch authority | Explicit caller permission (such as `--allow-modal`) bound to an exact declaration, Modal profile, logical run ID, and future deadline. |
+| Launch authority | Caller permission to run or retry steps on Modal. The CLI uses `--allow-modal`. |
 | Licence | Licence terms and evidence that an artifact manifest can record. |
 | Lineage | Ordered immutable identities of the input artifacts that produced a published output. |
 | Manifest (`artifact.json`) | Completion record written after payload validation, listing contract, kind, producer, payload SHA-256 digests, byte counts, and lineage. |
 | `manifest_sha256` | Expected SHA-256 digest of an artifact manifest. Equal to `artifact_id`. |
-| Modal profile | Built-in YAML configuration specifying a pinned container image digest, Volume v1, mounted paths, CPU resources, and optional checkpoint bounds. |
+| Modal profile | Separate YAML file that selects Modal and names the version 2 Volume for steps with compute requests. |
 | Model export (`ModelExport`) | Closed, verified inference artifact directory produced by a training step. |
 | Operation | Executable unit invoked by a step (a Python callable, bound adapter method, or registered operation). |
 | Owned result | Verified outputs already recorded for the current run's saved task or attempt. |
-| Ownership | Recorded binding between a local controller workspace and a hosted Modal job. Unknown ownership blocks automatic retry. |
+| Ownership | The local workspace records the job IDs for each remote step attempt. An unresolved submission blocks automatic replacement. |
 | Parameters | User-supplied settings validated and bound during planning. |
 | Payload | Output files stored inside an artifact's `payload/` directory and inventoried in its manifest. |
 | Pending | State of a queued run or task that has not started executing. |
@@ -53,7 +53,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Producer | Operation and task identity recorded on an artifact manifest as responsible for creating it. |
 | Provenance | Recorded origin or dataset validation evidence carried by an artifact manifest. |
 | Reattach | Reconnecting to an existing run or owned hosted execution. Locally, Forge reuses owned outputs that verify, and can use the shared cache or replay a step when verification fails and policy allows. |
-| Receipt | Accepted terminal evidence for a hosted Modal phase. |
+| Receipt | A compute worker's record of a successful attempt and its output artifacts. |
 | Recipe | Training hyperparameters and objective settings passed inside a `TrainingRequest`. |
 | Replay | Running a fresh attempt for a step whose earlier owned attempt did not produce verified outputs. Automatic retries and `--resume` permit replay only when `replay_safe` is true; `forge retry` and `Pipeline.retry` approve one more attempt of a named step even when `replay_safe` is false. |
 | Resolver (`Resolve`) | Callable inside `DatasetBinding.fields` that inspects `DatasetDescription` and returns a role-to-column mapping. |
@@ -73,4 +73,4 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Task key (`task_key`) | Semantic identity of a task computed from its bound operation, semantic parameters, and actual immutable input artifact identities. |
 | Training request (`TrainingRequest`) | Pair of a dataset binding or reference and a training `recipe` passed to `TrainingAdapter.train`. |
 | Workdir | Attempt-private directory (`<workspace>/work/<attempt-id>/`, available via `current_task_context().workdir`) where a step executes and stages outputs before the store copies, validates, and commits them under `artifacts/`. |
-| Workspace | Directory (default `.forge`) holding local SQLite run state, lock file, work directories, and artifacts, or local Modal controller state. |
+| Workspace | Directory (default `.forge`) holding local SQLite run state, lock file, work directories and local artifacts. It also records attempts that run on Modal. |

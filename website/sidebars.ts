@@ -44,7 +44,6 @@ const sidebars: SidebarsConfig = {
         'docs/how-to/resume-a-run',
         'docs/how-to/inspect-a-run',
         'docs/how-to/wrap-a-library',
-        'docs/how-to/run-on-modal',
       ],
     },
     {
@@ -78,9 +77,6 @@ const sidebars: SidebarsConfig = {
         'docs/forge-dataset-bindings',
         'docs/forge-learning',
         'docs/forge-custom-learning',
-        'docs/forge-modal-configuration',
-        'docs/forge-modal',
-        'docs/forge-provider-pipelines',
         'docs/forge-invocations',
         'docs/forge-operation-tasks',
       ],
@@ -92,7 +88,6 @@ const sidebars: SidebarsConfig = {
         'examples/standalone/README',
         'examples/learning/minilm-smoke/README',
         'examples/learning/minilm-composed/README',
-        'examples/execution/modal-recovery/README',
       ],
     },
     {

@@ -4,10 +4,6 @@ Forge's `execution` package supplies a provider-neutral invocation lifecycle and
 an actual queued local provider. It preserves the existing pipeline runner as the
 owner of operation execution, artifact publication, cache selection and reuse.
 The [typed local operation task bridge](forge-operation-tasks.md) builds on it.
-The optional [Modal adapter](forge-modal.md) is implemented and validated offline;
-its public transport denies access without explicit application admission. See
-[whole-pipeline hosting](forge-provider-pipelines.md) for the mounted integration. Live validation and broader remote
-resource/storage admission require separate scope.
 
 ## Local dataset example
 
@@ -99,10 +95,6 @@ instances must inspect retained intent/claims/receipts; the in-memory latch is n
 a durable cross-process guarantee. Metadata/log bounds are not filesystem quotas.
 Historical invocations are bounded by record size and count. There is no shared
 controller backend, cross-machine fencing, billing service or funded scheduler.
-
-This slice changes no legacy Modal deadline, image policy or scientific protocol.
-Its local fixtures and offline installation checks do not establish remote recovery,
-production capacity or training correctness.
 
 <a id="invocation-slice-validation"></a>
 

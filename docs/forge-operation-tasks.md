@@ -97,7 +97,3 @@ new invocation identities with domain/ML/provider imports and networking blocked
 Embed's compatibility identity remained the same class after installation.
 Runtime checks used Python 3.12.13; Python 3.11 received grammar validation only.
 These are bounded local checks, not full-repository CI or remote recovery evidence.
-
-The subsequent [optional Modal adapter](forge-modal.md) delivers the same typed
-envelope against an explicitly mounted Volume workspace. Its public live transport
-is disabled; offline SDK and worker fixtures are distinct from production execution.

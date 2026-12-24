@@ -16,7 +16,7 @@ You can use Forge to build workflows with these features:
 - Bind tabular datasets to semantic roles with `DatasetBinding`, ordered `Preparation` transforms, `Resolve` field selectors, and row validation.
 - Read CSV and Parquet data with `PandasAdapter` and sharded Parquet tables with `ParquetAdapter`.
 - Fine-tune local embedding models with `SentenceTransformersAdapter` and `TrainingRequest`, then export verified model directories with `ModelExport`.
-- Run pipelines locally in serial or bounded parallel mode (`LocalExecutor`), run on Modal with a built-in CPU profile (`--allow-modal`), or pass a custom `ExecutionAdapter` in Python.
+- Run pipelines locally in serial or bounded parallel mode (`LocalExecutor`), run selected CPU or GPU steps on Modal (`--profile FILE --allow-modal`), or pass a custom `ExecutionAdapter` in Python.
 
 ## Current limits
 
@@ -26,9 +26,9 @@ Forge has these limits today:
 - The CLI has no `--version` command, and Python has no public `Pipeline.cancel()` method.
 - Default local `Pipeline.run()` does not expose checkpoint saving or automatic checkpoint recovery. `SentenceTransformersAdapter` disables training checkpoints.
 - `SentenceTransformersAdapter` trains from an existing local model directory only. It does not download models or upload to Hugging Face Hub.
-- Built-in Modal execution runs one serial CPU graph on one worker, rejects GPU or per-step placement, and rejects `--resume`.
+- With a Modal profile, Forge sends each step with `compute` to Modal and keeps run state in the local workspace. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md).
 - Remote execution returns artifact references whose payloads you cannot read locally through `.path` or `.value`.
-- YAML supports only the built-in `local` and `modal` executors.
+- YAML uses the `local` executor. Python also accepts custom execution adapters.
 
 See [Limits](../reference/limits.md) for size bounds and platform constraints.
 

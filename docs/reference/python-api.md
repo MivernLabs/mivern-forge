@@ -110,7 +110,7 @@ Pipeline.plan(
 | `workspace` | `str \| Path` | `".forge"` | Local artifact and control root, or executor workspace. |
 | `profile` | `ModalProfile \| None` | `None` | Checks the steps with a compute request against this [profile](#compute-profiles) instead of this machine. Asks no provider. |
 
-Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Uses the constructor `executor` when present, otherwise compiles locally. For Modal executors, `CompiledPlan.steps` is an empty tuple `()`, and the compiled step descriptions are in `snapshot["steps"]`. Local planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
+Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Uses the constructor `executor` when present, otherwise compiles locally. Planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
 
 The [CLI reuse preview](cli.md#local-reuse-preview) is additional CLI output.
 `Pipeline.plan()` returns the compiled plan.
@@ -136,7 +136,7 @@ Pipeline.run(
 | `resume` | `bool` | `False` | Explicitly permits resuming a `failed`, `cancelled`, or `cancelling` local run. |
 | `profile` | `ModalProfile \| None` | `None` | Runs the steps with a compute request at the provider of this [profile](#compute-profiles), which costs money. Requires the local executor. |
 
-Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Raises `ValueError` for invalid local run IDs, plan mismatches, missing resume state, disallowed replays, or `resume=True` on Modal. Operation failures propagate their original exception.
+Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or disallowed replays. Operation failures propagate their original exception.
 
 #### `Pipeline.retry`
 
@@ -262,21 +262,19 @@ Frozen record identifying a run, its semantic plan, its status, and its verified
 | `__getitem__` | `(step: Step \| str) -> StepResult` | Looks up a step result via `result[step]` or `result["name"]`. Raises `KeyError` if absent. |
 | `as_dict` | `() -> dict[str, JsonValue]` | Serializes `run_id`, `plan_key`, `status`, and output `ArtifactRef` mappings without decoding payloads. Applies the 1 MiB canonical JSON cap to the whole result and raises `ValueError` if exceeded. |
 
-#### `StepResult`, `ArtifactValue`, and `RemoteArtifactValue`
+#### `StepResult` and `ArtifactValue`
 
-`PipelineResult[step]` returns a frozen `StepResult` mapping port names to `ArtifactValue` (local) or `RemoteArtifactValue` (hosted).
+`PipelineResult[step]` returns a frozen `StepResult` with an `ArtifactValue` for each output port.
 
 | Type | Member | Type | Behavior and errors |
 | --- | --- | --- | --- |
-| `StepResult` | `outputs` | `Mapping[str, ArtifactValue \| RemoteArtifactValue]` | Output values keyed by port name. Unknown keys raise `KeyError`. |
+| `StepResult` | `outputs` | `Mapping[str, ArtifactValue]` | Output values keyed by port name. Unknown keys raise `KeyError`. |
 | `StepResult` | `path` | `Path` | Single output payload directory. Raises `ValueError("Select a named result for a multi-output operation")` unless exactly one output exists. |
 | `StepResult` | `value` | `object` | Single decoded output value. Same single-output `ValueError` rule. |
 | `StepResult` | `ref` | `ArtifactRef` | Single immutable artifact reference. Same single-output `ValueError` rule. |
 | `ArtifactValue` | `ref` | `ArtifactRef` | Immutable reference (`artifact_id`, `manifest_sha256`, `kind`, `contract`, `path`). |
 | `ArtifactValue` | `path` | `Path` | Verifies manifest and payload bytes and returns the `payload/` directory. Downloads an output of a step that ran at a provider of a [profile](#compute-profiles) first. Raises `ValueError` if missing or corrupt. |
 | `ArtifactValue` | `value` | `object` | Verifies and decodes via the matching codec (JSON value, `pandas.DataFrame`, `DatasetInput`, `ModelExport`, `FileExport`, or `DirectoryExport`). Raises `ValueError("Use path/ref for an application-owned artifact contract")` for application-owned contracts and `ValueError` on corrupt or missing payloads. |
-| `RemoteArtifactValue` | `ref` | `ArtifactRef` | Immutable remote reference available locally. |
-| `RemoteArtifactValue` | `path`, `value` | `Path`, `object` | Always raise `ValueError("Remote artifacts require executor-side access or an explicit transfer")`. |
 
 ### `DatasetBinding`
 
@@ -718,7 +716,7 @@ Raises `ValueError("This adapter operation must run inside a Forge task")` if ca
 | Member | Type / Signature | Meaning |
 | --- | --- | --- |
 | `workdir` | `Path` | Private working directory for the current attempt (`<workspace>/work/<attempt-id>/`). |
-| `log` | `(message: str) -> None` | Records a task log message (stored in local SQLite, or published as a bounded log record on hosted workers). |
+| `log` | `(message: str) -> None` | Records a task log message (stored in local SQLite for a step in the Forge process, or in `log.txt` for a compute worker). |
 | `check_cancelled` | `() -> None` | Raises `PipelineCancelled` when a cancellation is recorded for the run. |
 
 Callables that produce a `ModelExport`, `DirectoryExport` or `TableExport` create a child directory under `current_task_context().workdir` and return the annotated export:
@@ -749,11 +747,11 @@ Import `Adapter` from `mivern_forge.adapters.base`. Subclass `Adapter` (`ABC`) t
 | `configuration` | `() -> dict[str, JsonValue]` | Abstract method. Returns JSON configuration that affects the adapter's behavior. |
 | `bind` | `(method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding` | Resolves external inputs before execution with semantic fields excluding placement. Defaults to `CallBinding(dict(arguments), dict(arguments))`. |
 | `requirements` | `(method: str, arguments: Mapping[str, JsonValue]) -> dict[str, DatasetRequirement]` | Declares dataset requirements for a configured call without reading data. Defaults to `{}`. |
-| `declaration` | `() -> dict[str, JsonValue]` | Provides an explicit factory and config for transporting a custom integration. A custom adapter needs it on Modal and on a step with a compute request, because another process builds the adapter. Return `{"python": "module:Class", "config": {...}}`. The default raises `ValueError`. |
+| `declaration` | `() -> dict[str, JsonValue]` | Provides an explicit factory and config for transporting a custom integration. A custom adapter needs it for steps with a compute request because another process builds the adapter. Return `{"python": "module:Class", "config": {...}}`. The default raises `ValueError`. |
 
 ## Execution adapters (`mivern_forge.adapters.execution`)
 
-Import `ExecutionAdapter`, `LocalExecutor`, `ModalExecutor`, and `ConfiguredModalExecutor` from `mivern_forge.adapters.execution`.
+Import `ExecutionAdapter` and `LocalExecutor` from `mivern_forge.adapters.execution`.
 
 ### `ExecutionAdapter`
 
@@ -779,28 +777,3 @@ LocalExecutor(concurrency: int = 1) -> LocalExecutor
 | `concurrency` | `int` | `1` | Maximum concurrent ready steps. Must be an exact integer from `1` through `64`. |
 
 Returns a `LocalExecutor` instance. Raises `ValueError("Local concurrency must be an integer between 1 and 64")` for invalid values. Inherits `ExecutionAdapter.plan` and implements `ExecutionAdapter.run` with the local workspace runner.
-
-### `ModalExecutor`
-
-```python
-ModalExecutor(
-    client: ModalPipelineClient,
-    *,
-    base_dir: str,
-    run_id: str | None = None,
-) -> ModalExecutor
-```
-
-Requires the `modal` extra. Runs an exported pipeline document on a mounted Modal worker through separate plan, execute, and verify phases. Rejects `resume=True` with `ValueError` and returns `RemoteArtifactValue` outputs. See [Modal configuration](../forge-modal-configuration.md) for hosted setup and admission rules.
-
-### `ConfiguredModalExecutor`
-
-```python
-ConfiguredModalExecutor(
-    profile: ModalProfile,
-    *,
-    deadline: datetime,
-) -> ConfiguredModalExecutor
-```
-
-Requires the `modal` extra. Built-in Modal profile executor used by YAML `executor.profile` declarations. Call `authorize_launch(pipeline, run_id=...)` before planning or running a fresh hosted phase, and inspect `planned_run_id` after planning. See [Modal configuration](../forge-modal-configuration.md) for full profile fields and reattach rules.

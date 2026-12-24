@@ -76,7 +76,7 @@ Intended launch bounds:
 
 ## Image and source preparation
 
-The [Dockerfile](../../examples/learning/minilm-smoke/modal/Dockerfile) starts from a
+The [Dockerfile](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/examples/learning/minilm-smoke/modal/Dockerfile) starts from a
 digest-pinned Python 3.12 Linux amd64 image. Its sibling Dockerfile-specific ignore
 file positively selects only Forge package source, the hashed dependency lock and
 the inference helper. It excludes credentials, experiments, initialization and
@@ -126,7 +126,7 @@ This is executable image evidence. It does not validate Modal image hydration,
 real Volume consistency, provider receipts, quiescence, billing or model quality.
 The two subsequent live planning attempts exposed the failures above; they do
 not establish working remote training. Both used the
-[Modal YAML/CLI path](../forge-modal-configuration.md).
+[Modal YAML/CLI path](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/docs/forge-modal-configuration.md).
 
 ## Live outcome and cleanup
 
