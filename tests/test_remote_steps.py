@@ -220,7 +220,7 @@ class Forge:
         self._capsys.readouterr()
         found = main(list(arguments))
         out, err = self._capsys.readouterr()
-        assert found == code, (out, err)
+        assert found == code, f"exit code {found}\n{out}\n{err}"
         return out + err
 
     def run(self, run_id: str = "one", *options: str, code: int = 0, **command: Any) -> str:

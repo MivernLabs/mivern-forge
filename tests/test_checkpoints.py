@@ -463,7 +463,9 @@ def train_rank(folder: Path) -> None:
             if rank == 0:
                 complete_checkpoint(save)
     (folder / f"rank-{rank}").write_text(f"{start} {model.module.weight.item()}")
-    dist.destroy_process_group()
+    dist.barrier()
+    # Now and then PyTorch aborts a process that shuts down normally, and torchrun reports that.
+    os._exit(0)
 
 
 if __name__ == "__main__":
@@ -1085,6 +1087,8 @@ def test_bad_newest_checkpoint_hides_no_good_one(saves_of: Saves) -> None:
 
 def test_corrected_manifest_can_still_be_saved(saves_of: Saves) -> None:
     saves_of.manifest("a", "{")
+    # Some kernels give two files written within a few milliseconds the same time.
+    os.utime(saves_of.trainer / "a/checkpoint.json", ns=(0, 0))
     saver = saves_of.saver()
     saver.start()
     until(lambda: bool(saves_of.notes))
