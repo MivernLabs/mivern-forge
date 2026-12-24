@@ -19,7 +19,7 @@ A second run scored the model as it came from the Hub, and `forge compare` compa
 
 | Question | Answer |
 | --- | --- |
-| Can a worker fetch a model from the Hub? | Yes. The step took 18 seconds, with the upload to the Volume. |
+| Can a worker fetch a model from the Hub? | Yes. The step took 17 seconds, with the upload to the Volume. |
 | Does a killed training keep its checkpoints? | Yes. The trainer ended itself with `SIGKILL` after step 25. The checkpoints of steps 10 and 20, 5.9 GB each, were on the Volume before the job ended. |
 | Does a retry resume? | Yes. `forge retry` went on after step 20 and ended at step 60. The receipt names the checkpoint. |
 | Did the model learn? | Yes. It answered 16 of 16 questions. The original model answered 0 of 16. |
@@ -32,13 +32,14 @@ arrived at the next step. It says nothing about the quality of the method.
 ## What the run showed about checkpoints
 
 The second attempt completed a checkpoint every 10 steps and kept two on its disk. The trainer
-deleted steps 30 and 40 before their uploads ended, so Forge did not save them. Forge now keeps
-the files of a checkpoint until its save ends.
+deleted steps 30 and 40 while Forge was saving them. Their files reached the Volume, but Forge could
+not check them and did not record them as checkpoints. Forge now keeps hard links to the files from
+the start of a save until its end. This change has tests, and it has not run on Modal.
 
 ## Cost
 
-Modal's billing report shows $1.29 before allowances and credits, and the billing summary shows
-$0.00 to pay.
+Modal's billing report shows $1.29 for the five apps before allowances and credits, and the billing
+summary shows $0.00 to pay.
 
 | Resource | Cost before allowances |
 | --- | --- |
@@ -46,11 +47,11 @@ $0.00 to pay.
 | T4 | $0.06 |
 | CPU and memory | $0.04 |
 
-The traffic matches the five checkpoints and two models that the workers sent to the Volume,
-29.6 GiB in all. Modal's page about
+The workers sent five checkpoints and two models to the Volume, 29.5 GiB in all. At $0.04 for each
+GiB, the billed traffic is 29.6 GiB. Modal's page about
 [network egress](https://modal.com/docs/guide/network-egress-billing) says that writes to a Volume
-do not count. The billing report did count the uploads through the SDK, which Forge uses because a
-worker mounts the Volume read-only.
+do not count. In this run, the billing report did count the uploads through the SDK. Forge uses the
+SDK because a worker mounts the Volume read-only.
 
 ## Limits
 
