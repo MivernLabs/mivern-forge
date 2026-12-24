@@ -191,7 +191,11 @@ Fitting 4 values on GPU-6f1c2d3e (bf16)
 forge: Step model has a saved result
 ```
 
-An image can print lines of its own before the first line of Forge. Everybody with access to your Modal workspace can read this log. It holds stdout, stderr and the traceback of an exception, and an exception can contain a signed URL or a token that your code never printed. The copy is a best effort, so the last lines can be missing when Modal stops the worker. `forge show` says how the step ended. The same output is in `log.txt` on the Volume when the step has ended.
+An image can print lines of its own before the first line of Forge.
+
+Everybody with access to your Modal workspace can read this log. It holds stdout, stderr and the traceback of an exception. An exception can contain a signed URL or a token that your code never printed.
+
+The copy is a best effort, so the last lines can be missing when Modal stops the worker. `forge show` says how the step ended. Forge also uploads `log.txt` to the Volume when the step has ended, unless Modal kills the worker first. That file has the output of the step and the notes of Forge about checkpoints, without the first and last `forge:` lines.
 
 ## Follow, interrupt, and resume a run
 
@@ -273,7 +277,7 @@ What limits cost:
 What does not limit cost:
 
 - Modal bills the import of a new image, even when it then refuses the job. In the test run, one refused import of a 10 GB image cost $0.0015.
-- Each file that a worker sends to the Volume counts as outgoing network traffic. That covers checkpoints and step outputs. Modal includes a [monthly allowance](https://modal.com/docs/guide/network-egress-billing) in each plan and bills $0.04 for each GiB above it. In a [test run](../validation/forge-modal-qwen-run.md), five checkpoints of 5.9 GB and two models came to $1.18 before the allowance, and the GPU to $0.06. Save large checkpoints less often, or leave out the optimizer state if you do not need to resume.
+- Each file that a worker sends to the Volume counts as outgoing network traffic. That covers checkpoints and step outputs. Modal includes a [monthly allowance](https://modal.com/docs/guide/network-egress-billing) in each plan and bills $0.04 for each GiB above it. In a [test run](../validation/forge-modal-qwen-run.md), five checkpoints of 5.9 GB and two models came to $1.18 before the allowance, and the GPU to $0.06. Save large checkpoints less often. You can leave out the optimizer state if your trainer can go on from the weights alone.
 - Neither `max_duration` nor `max_queue_time` is a dollar cap or account spending limit.
 - Ctrl-C or a closed laptop leaves the Modal job running and billing until it ends, reaches its stop time, or you run `forge cancel`.
 - Modal resets its function `timeout` on each container restart and can run a few seconds past the timeout. If the worker wrapper hangs after a restart while Forge is not running, that start can bill for up to `max_duration` plus 30 seconds from that restart, plus Modal's overshoot.
