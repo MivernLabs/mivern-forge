@@ -5,10 +5,11 @@ from __future__ import annotations
 import os
 import shutil
 import stat
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from typing import NamedTuple, Protocol
 
@@ -282,13 +283,15 @@ class CheckpointSaver:
         if self._sent.get(checkpoint_id, found) != found:
             raise ValueError("An earlier save has the same name. Use a new folder for each save")
         if checkpoint_id not in self._records:
-            folder = self._folder / checkpoint_id
-            manifest = _read_manifest(folder)
+            manifest = _read_manifest(self._folder / checkpoint_id)
             self._sent[checkpoint_id] = found
-            self._upload(path, {f"files/{f.path}": folder / f.path for f in manifest.files})
-            for file in manifest.files:
-                if file_digest(folder / file.path, self._check) != (file.sha256, file.size_bytes):
-                    raise ValueError(f"{file.path} is not the file that its {MANIFEST} describes")
+            with self._held(checkpoint_id, manifest.files) as held:
+                self._upload(path, {f"files/{f.path}": held / f.path for f in manifest.files})
+                for file in manifest.files:
+                    if file_digest(held / file.path, self._check) != (file.sha256, file.size_bytes):
+                        raise ValueError(
+                            f"{file.path} is not the file that its {MANIFEST} describes"
+                        )
             saved = SavedCheckpoint(
                 **self._attempt.model_dump(),
                 checkpoint_id=checkpoint_id,
@@ -299,6 +302,28 @@ class CheckpointSaver:
             self._records[checkpoint_id] = encode_record(saved)
         self._upload(path, {MANIFEST: self._records[checkpoint_id]})
         return path
+
+    @contextmanager
+    def _held(self, checkpoint_id: str, files: Sequence[CheckpointFile]) -> Iterator[Path]:
+        """Return a folder that keeps the files if the trainer deletes them during the save.
+
+        A trainer that keeps only its newest checkpoints can delete one before a slow upload ends.
+        """
+        folder = self._folder / checkpoint_id
+        with TemporaryDirectory(
+            dir=self._folder.parent, prefix=".saving-", ignore_cleanup_errors=True
+        ) as name:
+            held = Path(name)
+            try:
+                for file in files:
+                    target = held / file.path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(folder / file.path, target)
+            except FileNotFoundError:
+                raise
+            except OSError:  # Not every file system has hard links.
+                held = folder
+            yield held
 
     def _upload(self, base: str, files: Mapping[str, Content]) -> None:
         """Upload files below ``base``. An upload without an answer can have saved some of them."""

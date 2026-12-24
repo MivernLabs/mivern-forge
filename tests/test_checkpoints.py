@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -518,8 +520,8 @@ def test_trainer_deletes_a_checkpoint_during_its_upload(remote_training: Trainin
         provider.change(hold_upload=None)
         _, err = process.communicate(timeout=60)
     assert process.returncode == 0, err
-    assert training.saved() == ["b"]
-    assert "Forge did not save checkpoint a." in training.logs()
+    assert training.saved() == ["a", "b"]
+    assert "did not save" not in training.logs()
 
 
 def test_success_does_not_wait_for_an_upload(remote_training: Training) -> None:
@@ -853,6 +855,37 @@ def test_manifest_that_does_not_fit_its_files(
     assert note.startswith("Forge did not save checkpoint bad.") and problem in note
     # A store on this machine keeps nothing of a checkpoint without a record.
     assert not [path for path in saves_of.store.rglob("*") if path.is_file()]
+
+
+@pytest.mark.parametrize(
+    ("links", "deletes", "saved"), [(True, True, ["a"]), (False, True, []), (False, False, ["a"])]
+)
+def test_trainer_deletes_a_checkpoint_before_its_copy(
+    saves_of: Saves, monkeypatch: pytest.MonkeyPatch, links: bool, deletes: bool, saved: list[str]
+) -> None:
+    folder, store, link = saves_of.complete("a"), StoreFiles(saves_of.store), os.link
+
+    class Late:
+        def upload(self, files: Mapping[str, Content], check: Callable[[], None]) -> None:
+            if deletes:
+                shutil.rmtree(folder, ignore_errors=True)
+            store.upload(files, check)
+
+        def list(self, path: str) -> dict[str, int]:
+            return store.list(path)
+
+    def refuse(source: Path, target: Path) -> None:
+        if source.is_relative_to(saves_of.trainer):
+            raise OSError(errno.ENOTSUP, "This file system has no hard links")
+        link(source, target)
+
+    if not links:
+        monkeypatch.setattr(os, "link", refuse)
+    saves_of.target = Late()
+    saves_of.run()
+    assert saves_of.saved() == saved
+    # What kept the files is gone, so they take no more space.
+    assert {path.name for path in saves_of.store.parent.iterdir()} == {"trainer", "store"}
 
 
 def test_saved_checkpoint_has_the_identity_of_its_attempt(saves_of: Saves) -> None:
