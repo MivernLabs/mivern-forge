@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-24",
+  "forge_commit": "da49e53dc210",
+  "modal_sdk": "1.7.0",
+  "volume_version": 2,
+  "image": "huggingface/trl@sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90",
+  "model": {
+    "repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
+  },
+  "attempts": [
+    {"step": "base", "outcome": "succeeded", "device": "cpu", "started_at": "2026-12-24T21:59:57.844922Z", "finished_at": "2026-12-24T22:00:15.270719Z", "cost_before_allowances_usd": 0.0396},
+    {"step": "train", "outcome": "code-failure", "device": "t4", "started_at": "2026-12-24T22:00:32.806987Z", "finished_at": "2026-12-24T22:02:39.408286Z", "saved_checkpoints": [10, 20], "cost_before_allowances_usd": 0.4779},
+    {"step": "train", "outcome": "succeeded", "device": "t4", "started_at": "2026-12-24T22:04:46.838947Z", "finished_at": "2026-12-24T22:07:45.081457Z", "resumed_from": 20, "checkpoints_deleted_during_their_save": [30, 40], "cost_before_allowances_usd": 0.75},
+    {"step": "evaluate", "outcome": "succeeded", "device": "t4", "started_at": "2026-12-24T22:08:04.742968Z", "finished_at": "2026-12-24T22:08:44.775958Z", "exact_match": 1.0, "cost_before_allowances_usd": 0.0099},
+    {"step": "evaluate", "outcome": "succeeded", "device": "t4", "started_at": "2026-12-24T22:09:13.335866Z", "finished_at": "2026-12-24T22:09:54.437927Z", "exact_match": 0.0, "cost_before_allowances_usd": 0.0098}
+  ],
+  "checkpoint_bytes": 5928698476,
+  "peak_gpu_memory_mib": 8094,
+  "cost_before_allowances_usd": {"network_egress": 1.1836, "t4": 0.0619, "cpu": 0.021, "memory": 0.0207},
+  "billed_usd": 0.0
+}

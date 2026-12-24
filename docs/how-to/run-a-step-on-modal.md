@@ -6,7 +6,7 @@ Forge uploads inputs from the machine that runs Forge. It cannot use data alread
 on a Modal Volume as a pipeline input. Download those files to this machine and
 use their local paths in the pipeline.
 
-A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). Retries, cancels and preemptions are tested against a stubbed Modal server only.
+A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). So has [training that was killed and resumed](../validation/forge-modal-qwen-run.md) on a T4. Retries, cancels and preemptions are tested against a stubbed Modal server only.
 
 ## Prerequisites
 
@@ -175,6 +175,24 @@ What Forge does during the run:
 6. Forge accepts `model` from the receipt and file list without downloading it yet, then asks Modal to stop the app.
 7. Forge downloads `model` into `modal-runs/artifacts/copies/<artifact_id>/` and verifies its digests. It runs `summary` locally and prints one sorted JSON line to stdout with `"status": "succeeded"` and the output references.
 
+## Watch a step while it runs
+
+Modal shows what a step prints in the log of its app, as soon as the step prints it. Copy the app ID from the `sent to modal` line of `forge run` or from `forge show`, and follow the log:
+
+```bash
+modal app logs <app-id> --follow
+```
+
+Forge adds its own lines, which start with `forge:`. The first one names the run, the step and the attempt:
+
+```text
+forge: Mivern Forge 0.1.0, run first, step model, attempt 57892799d2f74a1c941f6213011a87d2
+Fitting 4 values on GPU-6f1c2d3e (bf16)
+forge: Step model has a saved result
+```
+
+An image can print lines of its own before the first line of Forge. Everybody with access to your Modal workspace can read this log, so do not print secrets in a step. The same output is in `log.txt` on the Volume when the step has ended.
+
 ## Follow, interrupt, and resume a run
 
 A step on Modal does not need Forge while it runs. Pressing Ctrl-C stops the local Forge process with exit code `130`, but it leaves the Modal job running. Closing your laptop or losing your connection has the same effect. The job keeps costing money until it finishes, reaches its time limit, or you cancel it.
@@ -255,6 +273,7 @@ What limits cost:
 What does not limit cost:
 
 - Modal bills the import of a new image, even when it then refuses the job. In the test run, one refused import of a 10 GB image cost $0.0015.
+- Each file that a worker sends to the Volume counts as outgoing network traffic. That covers checkpoints and step outputs. Modal includes a [monthly allowance](https://modal.com/docs/guide/network-egress-billing) in each plan and bills $0.04 for each GiB above it. In a [test run](../validation/forge-modal-qwen-run.md), five checkpoints of 5.9 GB and two models came to $1.18 before the allowance, and the GPU to $0.06. Save large checkpoints less often, or leave out the optimizer state if you do not need to resume.
 - Neither `max_duration` nor `max_queue_time` is a dollar cap or account spending limit.
 - Ctrl-C or a closed laptop leaves the Modal job running and billing until it ends, reaches its stop time, or you run `forge cancel`.
 - Modal resets its function `timeout` on each container restart and can run a few seconds past the timeout. If the worker wrapper hangs after a restart while Forge is not running, that start can bill for up to `max_duration` plus 30 seconds from that restart, plus Modal's overshoot.
