@@ -262,7 +262,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L385)). A mismatch is an
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L378)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -516,8 +516,8 @@ own output, which Modal shows as the log of the app. It adds a first line with t
 attempt, and a last line that says whether the step has a saved result. Tests cover this on a fake
 provider, and on Modal itself it is `unverified`. See the
 [worker entry point](../../src/mivern_forge/compute/modal.py#L274),
-[log capture](../../src/mivern_forge/compute/local.py#L274), and
-[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L435).
+[log capture](../../src/mivern_forge/compute/local.py#L277), and
+[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L428).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter

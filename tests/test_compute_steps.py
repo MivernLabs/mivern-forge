@@ -387,6 +387,24 @@ def test_next_forge_ends_a_step_whose_wrapper_died_too(project: Project) -> None
     assert project.reservations() == {}
 
 
+def test_impatient_ctrl_c_leaves_the_files_of_a_running_save(project: Project) -> None:
+    """Forge can exit before the wrapper does, which then still reads what it kept for the save."""
+    _waiting(project, replay_safe=True)
+    with project.start(*project.command("one")) as forge:
+        project.ready()
+        (wrapper,) = _children(forge.pid)
+        os.kill(wrapper, signal.SIGSTOP)
+        try:
+            held = next((project.workspace / "work").iterdir()) / ".saving-a"
+            held.mkdir()
+            while forge.poll() is None:
+                forge.send_signal(signal.SIGINT)
+                time.sleep(0.5)
+            assert held.exists()
+        finally:
+            os.kill(wrapper, signal.SIGKILL)
+
+
 def _children(pid: int) -> list[int]:
     listing = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid="], text=True)
     return [int(line.split()[0]) for line in listing.splitlines() if line.split()[1] == str(pid)]

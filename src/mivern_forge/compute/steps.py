@@ -5,7 +5,6 @@ from __future__ import annotations
 import codecs
 import fcntl
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -27,7 +26,6 @@ from mivern_forge.compute.acceptance import (
     read_outcome,
     retry_class,
 )
-from mivern_forge.compute.checkpoints import HOLDING_PREFIX
 from mivern_forge.compute.inventory import GPU, GPUAllocator
 from mivern_forge.compute.local import LocalJob, LocalLaunch, free_port, local_job
 from mivern_forge.compute.records import (
@@ -259,8 +257,6 @@ class LocalCompute:
                     _follow(job, log, check_cancelled)
             finally:
                 log.close()
-                for held in folder.glob(f"{HOLDING_PREFIX}*"):  # A killed wrapper leaves one.
-                    shutil.rmtree(held, ignore_errors=True)
 
 
 def _follow(job: LocalJob, log: LogReader, check_cancelled: Callable[[], None]) -> None:

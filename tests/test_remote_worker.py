@@ -479,6 +479,8 @@ def test_g9_provider_restart_follows_replay_rule(
     assert not alive(child) and project.provider.containers(call) == 2
     # An interrupt leaves time for an outcome, and a kill does not.
     first = [] if stop == signal.SIGKILL else ["infrastructure-failure"]
+    reason = "ended without a result. infrastructure-failure. The provider stopped the worker"
+    assert (reason in project.provider.output(call)) == bool(first)
     if replay_safe:
         assert status.succeeded and project.classes(launch) == first
         marker = project.provider.marker(launch.attempt.execution_key)
@@ -891,7 +893,10 @@ def test_log_that_nobody_reads_does_not_hold_up_the_worker(tmp_path: Path) -> No
     log = tmp_path / "log.txt"
     log.write_bytes(b"x" * 1024 * 1024)
     command = [sys.executable, "-c", _LIVE_LOG, str(log), "0.1"]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
+    # Only an output with a buffer can make Python abort at its exit.
+    env = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
+    pipe = subprocess.PIPE
+    with subprocess.Popen(command, env=env, stdout=pipe, stderr=pipe) as worker:
         try:
             assert worker.wait(30) == 0
         finally:

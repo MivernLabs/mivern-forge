@@ -35,7 +35,7 @@ CHECKPOINT_DIR_ENV = "FORGE_CHECKPOINT_DIR"
 RESUME_DIR_ENV = "FORGE_RESUME_DIR"
 MANIFEST = "checkpoint.json"
 # A folder with this prefix, next to the folder of the trainer, keeps the files of a running save.
-HOLDING_PREFIX = ".saving-"
+_HOLDING_PREFIX = ".saving-"
 # How often the wrapper looks for a new checkpoint.
 _POLL_SECONDS = 0.5
 # The seconds before each try to save the files of a checkpoint.
@@ -314,7 +314,7 @@ class CheckpointSaver:
         folder = self._folder / checkpoint_id
         try:
             holding = TemporaryDirectory(
-                dir=self._folder.parent, prefix=HOLDING_PREFIX, ignore_cleanup_errors=True
+                dir=self._folder.parent, prefix=_HOLDING_PREFIX, ignore_cleanup_errors=True
             )
         except OSError:
             holding = None  # The save can still work without the protection.
@@ -363,6 +363,12 @@ class CheckpointSaver:
     def _check(self) -> None:
         if self._stopped.is_set() or self._paused:
             raise _SaverStopped
+
+
+def remove_held_files(checkpoint_dir: Path) -> None:
+    """Remove what a killed wrapper kept for a save. No wrapper may use it any more."""
+    for held in checkpoint_dir.parent.glob(f"{_HOLDING_PREFIX}*"):
+        shutil.rmtree(held, ignore_errors=True)
 
 
 def _read_manifest(folder: Path) -> CheckpointManifest:

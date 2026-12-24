@@ -197,23 +197,21 @@ class _Start:
             self.launch.checkpoint_dir, files, self.attempt, clock=clock, note=self.note
         )
         self.resumed_from: CheckpointRef | None = None
+        # The last line of the log. This text stays if the upload of a receipt has no answer.
+        self.ending = f"This worker cannot confirm that step {task.attempt.step} saved a result"
 
     def run(self) -> None:
         attempt = self.attempt
-        step = f"Step {attempt.step}"
         heading = (
             f"Mivern Forge {self.task.forge_version}, run {attempt.run_id}, step {attempt.step}, "
             f"attempt {attempt.execution_key}"
         )
         with _LiveLog(self.store / attempt.directory / "log.txt", heading) as log:
-            log.ending = f"This worker cannot confirm that step {attempt.step} saved a result"
             try:
                 self._run()
-                log.ending = f"{step} has a saved result"
-            except AttemptFailed as error:
-                log.ending = f"{step} ended without a result. {error}"
-                raise
+                self.ending = f"Step {attempt.step} has a saved result"
             finally:
+                log.ending = self.ending
                 self.saver.stop()
 
     def _run(self) -> None:
@@ -239,16 +237,11 @@ class _Start:
             self.saver.finish(lambda: end - time.monotonic())
             raise
         if receipt is None:
-            outcome = failed_outcome(self.launch, self._fields(), ending)
-            problem = AttemptFailed(f"{outcome.outcome_class}. {outcome.message}")
             try:
-                try:
-                    self.saver.finish(self._last_save_time())
-                finally:  # The provider can stop the worker during the wait.
-                    self._save_outcome(ending)
-            except Exception as error:
-                raise problem from error
-            raise problem
+                self.saver.finish(self._last_save_time())
+            finally:  # The provider can stop the worker during the wait.
+                self._save_outcome(ending)
+            raise AttemptFailed(self.ending)
         # A failure from here on leaves no outcome, because the receipt can exist already.
         self._save_record("receipt.json", encode_record(receipt))
 
@@ -492,7 +485,14 @@ class _Start:
     def _save_outcome(self, ending: StepEnding) -> None:
         self._save_log()
         outcome = failed_outcome(self.launch, self._fields(), ending)
-        self._save_record("outcome.json", encode_record(outcome))
+        self.ending = (
+            f"Step {outcome.step} ended without a result. {outcome.outcome_class}. "
+            f"{outcome.message}"
+        )
+        try:
+            self._save_record("outcome.json", encode_record(outcome))
+        except Exception as error:
+            raise AttemptFailed(self.ending) from error
 
     def _save_record(self, name: str, content: bytes) -> None:
         """Upload a record and read it back. An upload that got no answer can have worked."""
