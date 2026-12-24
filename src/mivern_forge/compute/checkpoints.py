@@ -34,6 +34,8 @@ from mivern_forge.pipeline.artifacts import file_digest
 CHECKPOINT_DIR_ENV = "FORGE_CHECKPOINT_DIR"
 RESUME_DIR_ENV = "FORGE_RESUME_DIR"
 MANIFEST = "checkpoint.json"
+# A folder with this prefix, next to the folder of the trainer, keeps the files of a running save.
+HOLDING_PREFIX = ".saving-"
 # How often the wrapper looks for a new checkpoint.
 _POLL_SECONDS = 0.5
 # The seconds before each try to save the files of a checkpoint.
@@ -310,9 +312,16 @@ class CheckpointSaver:
         A trainer that keeps only its newest checkpoints can delete one before a slow upload ends.
         """
         folder = self._folder / checkpoint_id
-        with TemporaryDirectory(
-            dir=self._folder.parent, prefix=".saving-", ignore_cleanup_errors=True
-        ) as name:
+        try:
+            holding = TemporaryDirectory(
+                dir=self._folder.parent, prefix=HOLDING_PREFIX, ignore_cleanup_errors=True
+            )
+        except OSError:
+            holding = None  # The save can still work without the protection.
+        if holding is None:
+            yield folder
+            return
+        with holding as name:
             held = Path(name)
             try:
                 for file in files:
