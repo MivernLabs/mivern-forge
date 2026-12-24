@@ -13,6 +13,7 @@ from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 
 import mivern_forge
 from mivern_forge.compute.acceptance import accept_receipt
@@ -54,7 +55,7 @@ from mivern_forge.compute.remote import (
     StartMarkers,
     WorkerFiles,
 )
-from mivern_forge.compute.steps import generations
+from mivern_forge.compute.steps import LogReader, generations
 from mivern_forge.pipeline.artifacts import file_digest
 
 Clock = Callable[[], datetime]
@@ -65,6 +66,10 @@ _LAST_SAVE_SHARE = 0.5
 # How long the wrapper saves the newest checkpoint after the provider told it to stop. Modal gives
 # 30 seconds in all.
 _INTERRUPTED_SAVE_TIMEOUT = 10
+# How often the wrapper copies new lines of the step to the provider's own log, and how long it
+# waits for the last ones.
+_LOG_POLL_SECONDS = 0.5
+_LOG_END_SECONDS = 5.0
 
 
 class AttemptFailed(RuntimeError):
@@ -91,6 +96,37 @@ def run_attempt(
         # Forge compares paths of loaded modules, which are resolved, with paths below this folder.
         scratch = Path(folder).resolve()
         _Start(task, files, markers, provider_job_id, clock, environment, scratch).run()
+
+
+class _LiveLog:
+    """Copy the log of a start to the output of this process, which a provider shows as its log.
+
+    ``ending`` is the last line. An output that nobody reads cannot hold up the step.
+    """
+
+    def __init__(self, path: Path, heading: str) -> None:
+        self._log = LogReader(path)
+        self._heading = heading
+        self.ending: str | None = None
+        self._ended = Event()
+        self._thread = Thread(target=self._run, name="forge-live-log", daemon=True)
+
+    def __enter__(self) -> _LiveLog:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._ended.set()
+        self._thread.join(_LOG_END_SECONDS)
+
+    def _run(self) -> None:
+        with suppress(OSError, ValueError):
+            print(f"forge: {self._heading}", flush=True)
+            while not self._ended.wait(_LOG_POLL_SECONDS):
+                self._log.forward()
+            self._log.close()
+            if self.ending is not None:
+                print(f"forge: {self.ending}", flush=True)
 
 
 class _Start:
@@ -152,10 +188,21 @@ class _Start:
         self.resumed_from: CheckpointRef | None = None
 
     def run(self) -> None:
-        try:
-            self._run()
-        finally:
-            self.saver.stop()
+        attempt = self.attempt
+        step = f"Step {attempt.step}"
+        heading = (
+            f"Mivern Forge {self.task.forge_version}, run {attempt.run_id}, step {attempt.step}, "
+            f"attempt {attempt.execution_key}"
+        )
+        with _LiveLog(self.store / attempt.directory / "log.txt", heading) as log:
+            try:
+                self._run()
+                log.ending = f"{step} has a saved result"
+            except AttemptFailed as error:
+                log.ending = f"{step} ended without a result. {error}"
+                raise
+            finally:
+                self.saver.stop()
 
     def _run(self) -> None:
         receipt = None
@@ -270,6 +317,8 @@ class _Start:
             return StepEnding("timed-out", message)
         except CheckpointUnusable as error:
             return StepEnding("code-failure", str(error))
+        if self.resumed_from is not None:
+            self.note(f"The step resumes from {self.resumed_from.path}")
         self.workdir.mkdir()
         self.launch.checkpoint_dir.mkdir()
         self._write_task()

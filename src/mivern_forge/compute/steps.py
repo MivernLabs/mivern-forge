@@ -110,7 +110,7 @@ def _task_json(launch: StepLaunch, store: Path, workdir: Path) -> str:
     ).model_dump_json()
 
 
-class _LogReader:
+class LogReader:
     """Copy what the step prints to the output of this process."""
 
     def __init__(self, path: Path) -> None:
@@ -235,7 +235,7 @@ class LocalCompute:
                 main_port=port,
                 report=report,
             )
-            log = _LogReader(store / launch.attempt.directory / "log.txt")
+            log = LogReader(store / launch.attempt.directory / "log.txt")
             try:
                 with local_job(store, local, gpus=gpus) as job:
                     saved_at = datetime.now(UTC).isoformat()
@@ -254,7 +254,7 @@ class LocalCompute:
                 log.close()
 
 
-def _follow(job: LocalJob, log: _LogReader, check_cancelled: Callable[[], None]) -> None:
+def _follow(job: LocalJob, log: LogReader, check_cancelled: Callable[[], None]) -> None:
     while True:
         try:
             job.wait(_POLL_SECONDS)

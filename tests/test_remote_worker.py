@@ -8,6 +8,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
@@ -19,6 +20,7 @@ import pytest
 import yaml
 from remote_fakes import APP_KIND, CALL_KIND, FakeProvider
 
+from mivern_forge.compute import remote_worker
 from mivern_forge.compute.acceptance import ReceiptAcceptance, accept_receipt, read_outcome
 from mivern_forge.compute.records import (
     AttemptIdentity,
@@ -136,9 +138,11 @@ def wait(folder: str) -> int:
     mark = Path(folder, f"{os.getpid()}.new")
     mark.write_text(str(child.pid))
     mark.rename(mark.with_suffix(".ran"))
+    print("the step waits")
     while not Path(folder, "go").exists():
         time.sleep(0.02)
     child.kill()
+    print("the step goes on \u00e9")
     return 1
 """
 
@@ -840,6 +844,55 @@ def test_step_that_fails(project: Project) -> None:
     assert outcome.message == "The loss is not a number"
     log = f"attempts/{launch.attempt.execution_key}/gen-{outcome.generation}/log.txt"
     assert b"Traceback" in (project.files.read(log) or b"")
+
+
+def test_provider_log_shows_the_step_while_it_runs(project: Project) -> None:
+    launch = project.launch(project.waiting())
+    call = project.submit(launch)
+    until(lambda: "the step waits" in project.provider.output(call))
+    project.go()
+    assert project.provider.wait(call).succeeded
+    lines = [line for line in project.provider.output(call).splitlines() if "step" in line.lower()]
+    key = launch.attempt.execution_key
+    assert lines == [
+        f"forge: Mivern Forge {version('mivern-forge')}, run one, step wait, attempt {key}",
+        "step file loads",
+        "the step waits",
+        "the step goes on \u00e9",
+        "forge: Step wait has a saved result",
+    ]
+
+
+def test_provider_log_says_why_a_step_failed(project: Project) -> None:
+    call = project.submit(project.launch(project.step("fail")))
+    assert not project.provider.wait(call).succeeded
+    output = project.provider.output(call)
+    assert "ValueError: The loss is not a number" in output
+    assert "forge: Step fail ended without a result. code-failure. " in output
+
+
+def test_log_that_nobody_reads_does_not_hold_up_the_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    release = threading.Event()
+
+    class Stuck:
+        def write(self, text: str) -> int:
+            release.wait(30)
+            return len(text)
+
+        def flush(self) -> None: ...
+
+    monkeypatch.setattr(remote_worker, "_LOG_END_SECONDS", 0.1)
+    monkeypatch.setattr(sys, "stdout", Stuck())
+    log = remote_worker._LiveLog(tmp_path / "log.txt", "heading")
+    try:
+        with log:
+            pass
+        assert log._thread.is_alive()
+    finally:
+        release.set()
+        log._thread.join()  # Python can crash if its output is replaced during a print.
 
 
 def test_outputs_that_cannot_be_saved(project: Project) -> None:
