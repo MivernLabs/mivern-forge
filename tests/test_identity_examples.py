@@ -17,7 +17,6 @@ STEPS = {
         "evaluate_model",
         "validate_model",
     ),
-    "execution/modal-recovery/functions.py": ("emit", "wait", "finish"),
     "getting-started/quickstart_steps.py": ("add", "double"),
     "getting-started/tutorial.py": ("strip_questions", "evaluate"),
     "how-to/bind-a-dataset/dataset_steps.py": ("clean_text", "count_by_split"),
@@ -29,7 +28,6 @@ STEPS = {
     ),
     "how-to/publish-step-files/publish.py": ("export_model",),
     "how-to/resume-a-run/recovery.py": ("prepare", "double"),
-    "how-to/run-on-modal/summarize.py": ("total",),
     "how-to/run-parallel-steps/branches.py": (
         "prepare",
         "count_words",
@@ -41,7 +39,6 @@ STEPS = {
     "learning/custom-fit/scoring.py": ("evaluate",),
     "learning/custom-fit/training.py": ("train", "validate_model"),
     "learning/minilm-composed/evaluate.py": ("evaluate",),
-    "learning/minilm-smoke/modal/inference.py": ("verify_embeddings",),
     "standalone/core.py": ("add", "double"),
     "standalone/learning.py": ("verify_embeddings",),
 }
@@ -57,7 +54,6 @@ OFFLINE = (
     ("how-to/pass-files-between-steps/pass_files.py",),
     ("how-to/publish-step-files/publish.py",),
     ("how-to/resume-a-run/retry.yaml",),
-    ("how-to/run-on-modal/local.yaml",),
     ("how-to/run-parallel-steps/branches.py",),
     ("how-to/wrap-a-library/wrap.py",),
     ("learning/custom-fit/fit.py",),

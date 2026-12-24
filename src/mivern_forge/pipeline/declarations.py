@@ -355,10 +355,6 @@ class _Exporter:
         if self.registry_reference is not None:
             result["registry"] = self.registry_reference
         executor = self.pipeline.executor
-        from mivern_forge.adapters.execution.configured_modal import ConfiguredModalExecutor
-
-        if isinstance(executor, ConfiguredModalExecutor):
-            result["executor"] = executor.declaration()
         if (
             executor is not None
             and type(executor).__module__ == "mivern_forge.adapters.execution.local"
@@ -462,9 +458,7 @@ def step_source(
     )
 
 
-def _normalized(
-    data: dict[str, JsonValue], base: Path, *, include_executor: bool = True
-) -> dict[str, JsonValue]:
+def _normalized(data: dict[str, JsonValue], base: Path) -> dict[str, JsonValue]:
     # Schema-only normalization never loads references or constructs adapters.
     from mivern_forge.config import (
         _CallSpec,
@@ -584,9 +578,8 @@ def _normalized(
         "name": spec.name,
         "registry": reference(spec.registry) if spec.registry else None,
         "steps": steps,
+        "executor": spec.executor.model_dump(mode="json"),
     }
-    if include_executor:
-        normalized["executor"] = spec.executor.model_dump(mode="json")
     return normalized
 
 
@@ -594,15 +587,12 @@ def export_pipeline(pipeline: Pipeline) -> dict[str, JsonValue]:
     """Export declarative graph inputs without planning, reading datasets or serializing live code.
 
     Stored documents are preserved only while their live graph still matches.
-    An explicitly document-only remote pipeline has no local graph to compare.
     Custom adapters supply a pure ``declaration()`` with an explicit factory and
     constructor config; arbitrary instance attributes are never inferred.
     """
     if not isinstance(pipeline, Pipeline):
         raise ValueError("export_pipeline requires a Pipeline")
     original = _object(pipeline.document) if pipeline.document is not None else None
-    if original is not None and not pipeline.steps:
-        return copy.deepcopy(original)
     reference = original.get("registry") if original is not None else None
     if reference is not None and not isinstance(reference, str):
         raise ValueError("A registry declaration requires an explicit Python factory reference")
@@ -610,10 +600,7 @@ def export_pipeline(pipeline: Pipeline) -> dict[str, JsonValue]:
     if not pipeline.steps:
         raise ValueError("An exported pipeline requires at least one step")
     if original is not None:
-        include_executor = not pipeline._execution_overridden
-        if _normalized(
-            exported, pipeline.base_dir, include_executor=include_executor
-        ) != _normalized(original, pipeline.base_dir, include_executor=include_executor):
+        if _normalized(exported, pipeline.base_dir) != _normalized(original, pipeline.base_dir):
             raise ValueError(
                 "Pipeline graph changed after loading its document; rebuild or reload the declaration"
             )

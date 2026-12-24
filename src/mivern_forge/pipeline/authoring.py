@@ -348,25 +348,10 @@ class ArtifactValue:
 
 
 @dataclass(frozen=True)
-class RemoteArtifactValue:
-    """Remote verification yields a reference, never a laptop view of a mounted path."""
-
-    ref: ArtifactRef
-
-    @property
-    def path(self) -> Path:
-        raise ValueError("Remote artifacts require executor-side access or an explicit transfer")
-
-    @property
-    def value(self) -> object:
-        raise ValueError("Remote artifacts require executor-side access or an explicit transfer")
-
-
-@dataclass(frozen=True)
 class StepResult:
-    outputs: Mapping[str, ArtifactValue | RemoteArtifactValue]
+    outputs: Mapping[str, ArtifactValue]
 
-    def _only(self) -> ArtifactValue | RemoteArtifactValue:
+    def _only(self) -> ArtifactValue:
         if len(self.outputs) != 1:
             raise ValueError("Select a named result for a multi-output operation")
         return next(iter(self.outputs.values()))
@@ -444,7 +429,6 @@ class Pipeline:
         self.executor = executor
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
-        self._execution_overridden = False
         self._code_dependencies: tuple[Path, ...] = ()
 
     def to_document(self) -> dict[str, JsonValue]:

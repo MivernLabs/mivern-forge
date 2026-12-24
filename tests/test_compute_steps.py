@@ -18,7 +18,6 @@ from pydantic import JsonValue
 
 from mivern_forge import Compute, FileExport, Pipeline, Step, Workspace
 from mivern_forge.adapters.base import Adapter, current_task_context
-from mivern_forge.adapters.execution.base import single_worker_document
 from mivern_forge.cli import main
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.recovery import Recovery, live_group
@@ -1190,9 +1189,7 @@ def test_cancel_after_forge_died(project: Project) -> None:
     assert project.reservations() == {}
 
 
-def test_modal_refuses_a_step_with_compute() -> None:
-    with pytest.raises(ValueError, match="Step total asks for its own compute"):
-        single_worker_document(_sum_pipeline())
+def test_pipeline_document_keeps_step_compute() -> None:
     steps = _sum_pipeline().to_document()["steps"]
     assert isinstance(steps, dict) and isinstance(steps["total"], dict)
     assert steps["total"]["compute"] == {"gpus": 0}

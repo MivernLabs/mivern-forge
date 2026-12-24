@@ -101,30 +101,6 @@ def test_smoke_sample_is_small_independent_and_explicit() -> None:
     assert "mivern_embed" not in (SAMPLE / "pipeline.yaml").read_text()
 
 
-def test_modal_template_preserves_the_same_graph_and_requires_launch_configuration() -> None:
-    local = yaml.safe_load((SAMPLE / "pipeline.yaml").read_text())
-    remote = yaml.safe_load((SAMPLE / "pipeline.modal.yaml.example").read_text())
-    assert {key: value for key, value in local.items() if key not in {"executor", "steps"}} == {
-        key: value for key, value in remote.items() if key not in {"executor", "steps"}
-    }
-    assert {name: remote["steps"][name] for name in local["steps"]} == local["steps"]
-    assert set(remote["steps"]) == set(local["steps"]) | {"inference"}
-    assert remote["executor"]["type"] == "modal"
-    assert remote["executor"]["deadline"] == "REPLACE_WITH_FUTURE_UTC_DEADLINE"
-    assert remote["executor"]["profile"]["paths"] == {
-        "resources": "/workspace/resources",
-        "artifacts": "/workspace/minilm-smoke-artifacts",
-        "receipts": "/workspace/minilm-smoke-receipts",
-        "base_dir": "/workspace/resources/minilm-smoke",
-    }
-    with pytest.raises(ValueError):
-        load_pipeline_document(remote, base_dir=SAMPLE)
-    remote["executor"]["deadline"] = "2030-10-29T12:00:00Z"
-    configured = load_pipeline_document(remote, base_dir=SAMPLE)
-    assert configured.name == "minilm-smoke"
-    assert configured.steps == ()  # No laptop model/data reads for Modal compilation.
-
-
 def test_smoke_yaml_plans_real_resource_bindings(tmp_path: Path) -> None:
     pipeline = _fixture_pipeline(tmp_path / "sample")
     first = pipeline.plan(tmp_path / "planning")

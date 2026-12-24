@@ -45,7 +45,7 @@ class CheckpointPublisher(Protocol):
 class AttemptCheckpointPublisher:
     """Reserve capacity before publication and permanently stop after any failure.
 
-    Publication uses the runner's exact store, including any mounted persistence guard.
+    Publication uses the runner's artifact store.
     Checkpoint acceptance and native payload construction belong to the application.
     Overlapping calls are rejected before preflight; only the active call owns state.
     """

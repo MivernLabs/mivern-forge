@@ -234,3 +234,26 @@ def test_shared_verifier_rejects_wrong_output_set_and_task_producer(tmp_path: Pa
             {"unexpected": completion.outputs["dataset"]},
             values,
         )
+
+
+def test_shared_verifier_accepts_matching_artifacts_independent_of_storage_path(
+    tmp_path: Path,
+) -> None:
+    scenario = Scenario()
+    store = LocalRunner(tmp_path / "workspace", scenario.registry).store
+    operation = scenario.registry.require("test.source@1")
+    port = operation.outputs["dataset"]
+    operation = replace(operation, outputs={"left": port, "right": port})
+    task_key = "a" * 64
+    producer = operation.producer(task_key)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "data.json").write_text('"authored fixture"')
+    draft = ArtifactDraft(
+        kind=port.kind, contract=port.contract, files={"data.json": "application/json"}
+    )
+    left = store.publish(draft, source, producer, (), "attempt", "left")
+    right = store.publish(draft, source, producer, (), "attempt", "right")
+
+    refs = {"left": right, "right": left}
+    assert verify_task_outputs(store, operation, task_key, {}, refs) == refs

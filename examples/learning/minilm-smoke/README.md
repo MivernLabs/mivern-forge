@@ -69,68 +69,12 @@ Training is non-replayable with `cache: never`: a different run ID starts a new
 training task. Changed code, configuration or data requires a new run ID. This is
 not automatic restoration of optimizer state from a checkpoint.
 
-## Modal placement
-
-[pipeline.modal.yaml.example](pipeline.modal.yaml.example) retains the training graph
-and adds an image-owned inference check after publication, with separate CPU placement.
-Copy it to `pipeline.modal.yaml` and replace its
-deliberate placeholders with reviewed values:
-
-1. An existing Volume v1 name and exact ID, with this sample's `data/train.csv`
-   and verified `model/` staged under `/resources/minilm-smoke` on that Volume.
-   Do not upload its local `.forge` workspace or mount SQLite on the Volume.
-2. A digest-pinned Linux amd64 image containing the matching Forge source,
-   CPU dependencies and `/opt/forge-smoke/inference.py`. The
-   [Dockerfile](modal/Dockerfile) and separate hashed CPU dependency lock build it
-   without Embed or the developing model. For private images, set
-   `executor.profile.registry_secret` to an existing Modal Secret name; never put
-   registry credentials in YAML. Record the published registry manifest digest.
-3. A future absolute UTC deadline and an explicitly agreed compute/storage
-   allocation. The template uses two CPUs, 4 GiB RAM, 300-second execution and
-   120-second startup limits **per phase**. The separate 600-second setup/RPC
-   allowance accommodates cold image pulls and publication; it does not extend
-   the absolute deadline or function runtime. Planning, execution and verification
-   can each start a separate application. These limits are not a billing cap.
-
-Build the Linux amd64 runtime from the Forge package root:
-
-```bash
-docker build --platform linux/amd64 \
-  -f examples/learning/minilm-smoke/modal/Dockerfile \
-  -t mivern-forge-minilm-runtime:local .
-```
-
-This first build downloads the pinned public Python base and hashed CPU packages;
-it does not download a model or dataset. Allow adequate disk space for the ML
-runtime. The build context contains only package source, metadata, the dependency
-lock and the inference helper. The local tag also supplies the parent runtime for
-the composed and recovery examples. Publish the reviewed result to your own
-registry and use its immutable digest in the Modal declaration.
-
-Resources, artifacts and receipts use sample-specific paths. The worker reads the
-model directly from the mounted resource tree; the laptop never treats a Modal
-Volume path as locally readable. After staging and allocation review, launch is:
-
-```bash
-forge run \
-  examples/learning/minilm-smoke/pipeline.modal.yaml \
-  --workspace examples/learning/minilm-smoke/.forge-modal \
-  --run-id minilm-modal-001 --allow-modal
-```
-
-The template cannot run unchanged and grants no launch permission. `--allow-modal`
-is required for hosted work. Keep the exact YAML, deadline, run ID and controller
-workspace for reattachment. A polling timeout is not proof that work stopped.
-Remote results are references, not locally accessible model directories. See
-[Modal configuration](../../../docs/forge-modal-configuration.md) for lifecycle,
-ownership and recovery limits.
-
 ## Validation
 
 The ordinary tests run the real YAML, CSV/Arrow conversion, role binding,
 publication, lineage checks, reattachment and corrupt-artifact refusal, with the
 ML boundary injected. Those tests do not establish that MiniLM optimization works.
-The scoped preparation, sample, trainer and Modal-configuration regression run
+The historical preparation, sample, trainer and serial Modal regression run
 passed 90 tests, with two opt-in ML tests skipped. Strict scoped typing and Ruff
 checks passed for the three new Python files.
 
@@ -142,7 +86,7 @@ record that monorepo validation; they are not an additional command needed to ru
 this example.
 
 The Linux CPU image also passed training, publication, inference and reattachment
-with networking disabled. On 2026-10-30 the real Modal YAML/CLI path passed remote
+with networking disabled. The retired serial Modal executor passed remote
 planning, two CPU optimizer steps, model publication, finite normalized
 384-dimensional inference and fresh-worker artifact verification. Reattachment
 without launch permission returned identical references and started no new apps.
@@ -152,9 +96,9 @@ that cleanup. See the
 [completion record](../../../docs/validation/forge-minilm-modal-completion.md) for exact
 identities, fixes, allocation and qualifications, and the
 [initial record](../../../docs/validation/forge-minilm-modal-validation.md) for earlier
-failures. The image-owned helper uses the existing YAML Python-function interface.
+failures.
 
-On 2026-10-29 the real pinned MiniLM test passed locally with network connections
+The pinned MiniLM test passed locally with network connections
 blocked: two optimizer steps, inference reload, changed learned weights, verified
 lineage, unchanged initialization and same-run reattachment. The guarded command
 took 8.35 seconds, peaked at 1,099,022,336 bytes of process-tree RSS (1.02 GiB),

@@ -180,48 +180,6 @@ def test_base_wheel_runs_python_and_yaml_without_optional_dependencies(tmp_path:
     )
 
 
-def test_installed_modal_selection_keeps_the_graph_remote_and_requires_authority(
-    tmp_path: Path,
-) -> None:
-    python = _python("MIVERN_FORGE_BASE_PYTHON")
-    document = yaml.safe_load((FIXTURES / "learning.yaml").read_text())
-    document["executor"] = yaml.safe_load((SAMPLE / "pipeline.modal.yaml.example").read_text())[
-        "executor"
-    ]
-    document["executor"]["deadline"] = "2030-10-29T12:00:00Z"
-    document["executor"]["profile"]["python_references"] = [
-        "/opt/application/learning.py:verify_embeddings"
-    ]
-    document["steps"]["inference"]["operation"] = {
-        "python": "/opt/application/learning.py:verify_embeddings"
-    }
-    (tmp_path / "remote.yaml").write_text(yaml.safe_dump(document))
-    # No model, CSV, application code or optional SDK is present on this client.
-    _run(
-        python,
-        tmp_path,
-        "code",
-        "import sys\n"
-        "from pathlib import Path\n"
-        "from mivern_forge.config import load_pipeline\n"
-        "from mivern_forge.execution._modal_sdk import ModalLiveExecutionDisabled\n"
-        "pipeline = load_pipeline('remote.yaml')\n"
-        "assert pipeline.steps == ()\n"
-        "document = pipeline.to_document()\n"
-        "assert set(document['steps']) == {'pairs', 'training', 'inference'}\n"
-        "assert document['steps']['training']['inputs']['request']['dataset']['fields'] "
-        "== {'query': 'question', 'positive': 'paraphrase'}\n"
-        "try:\n"
-        "    pipeline.run('remote-controller', run_id='first')\n"
-        "except ModalLiveExecutionDisabled:\n"
-        "    pass\n"
-        "else:\n"
-        "    raise AssertionError('Fresh remote launch was admitted without authority')\n"
-        "assert not Path('remote-controller').exists()\n"
-        "assert not {'modal', 'pandas', 'torch', 'sentence_transformers'} & sys.modules.keys()\n",
-    )
-
-
 def test_learning_wheel_runs_real_minilm_through_both_interfaces(tmp_path: Path) -> None:
     python = _python("MIVERN_FORGE_LEARNING_PYTHON")
     configured = os.environ.get("MIVERN_FORGE_MINILM_MODEL")

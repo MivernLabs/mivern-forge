@@ -140,6 +140,7 @@ class FileArtifactStore:
         self.root = Path(root).resolve()
         self.contracts = contracts
 
+    # A store on other storage than a local disk overrides these four, such as a mounted Volume.
     def _reload(self) -> None:
         pass
 
