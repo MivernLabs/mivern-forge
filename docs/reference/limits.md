@@ -51,7 +51,7 @@ steps:
 
 Both fields accept any positive integer, and Forge has no upper cap. A lower value makes the limit stricter. Forge rejects `limits` during planning on steps with other output types and on registered operations.
 
-Forge checks limits once, after the step returns and before it writes to the store. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](../concepts/identity.md#plan-keys), which has two effects:
+Forge checks limits after the step returns and before it writes to the store. `HubAdapter` also checks the selected file sizes and count before it downloads. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](../concepts/identity.md#plan-keys), which has two effects:
 
 - You can raise a limit and continue the failed run under the same run ID with `--resume` when the step permits replay, or with `forge retry` or `Pipeline.retry`.
 - Lowering a limit does not reject an artifact that an earlier run already published. Forge verifies and reuses it.
@@ -62,6 +62,7 @@ Publication needs free disk space for a second copy of the output. Forge also re
 
 | Adapter | Limit |
 | --- | --- |
+| `HubAdapter` | A nonempty selection within the step's artifact limits. Forge reads the files and their sizes from the Hub before it downloads them. Publication checks the actual output. |
 | `PandasAdapter` | `max_source_bytes` defaults to 1 MiB per ordinary source file and allows `1` through `67,108,864` bytes (64 MiB). |
 | `ParquetAdapter` | Defaults and upper caps are 8 GiB of declared source bytes and 4,095 shards. The published table adds `table.json` and must still stay within sharded table publication caps. |
 | `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory with at most 64 files, 128 entries, and 256 MiB total. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Symlinks, configurations requiring external weights, remote model IDs, and any non-`None` `revision` are rejected. |

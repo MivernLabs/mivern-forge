@@ -1,10 +1,11 @@
 # Adapters and executors
 
-Forge keeps data I/O, model training, and graph execution in separate adapter categories so each boundary owns its own validation and runtime dependencies.
+Forge groups adapters by the work they do and the runtime dependencies they need.
 
-## Three adapter kinds
+## Adapter kinds
 
 - **Dataset adapters** (`PandasAdapter`, `ParquetAdapter`) own source fingerprinting, reading, data representation, and dataset transforms. They load lazily and require the `pandas` extra.
+- **Hub adapter** (`HubAdapter`) fetches pinned model and dataset files as verified artifacts. It uses the `hub` extra. See [Fetch files from Hugging Face Hub](../how-to/fetch-from-the-hub.md).
 - **Training adapters** (`SentenceTransformersAdapter`) own training recipe validation, local model verification, training execution, and `ModelExport` creation. `SentenceTransformersAdapter` loads lazily and requires the `sentence-transformers` extra.
 - **Execution adapters** (`ExecutionAdapter` and `LocalExecutor`) own where and how a compiled pipeline runs, plus how results are verified and returned.
 

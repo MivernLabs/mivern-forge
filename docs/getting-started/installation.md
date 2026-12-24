@@ -50,6 +50,7 @@ Replace `EXTRA` with one or more comma-separated extra names:
 
 | Extra | What it enables |
 | --- | --- |
+| `hub` | `HubAdapter` for pinned model and dataset files |
 | `pandas` | `PandasAdapter`, `ParquetAdapter`, DataFrame and sharded table artifacts |
 | `sentence-transformers` | Everything in `pandas`, plus `SentenceTransformersAdapter` for local training |
 | `modal` | Per-step Modal execution with an existing version 2 Volume |

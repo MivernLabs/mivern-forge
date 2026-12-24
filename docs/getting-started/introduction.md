@@ -15,6 +15,7 @@ You can use Forge to build workflows with these features:
 - Reattach to completed runs and resume failed or cancelled local runs when steps allow replay.
 - Bind tabular datasets to semantic roles with `DatasetBinding`, ordered `Preparation` transforms, `Resolve` field selectors, and row validation.
 - Read CSV and Parquet data with `PandasAdapter` and sharded Parquet tables with `ParquetAdapter`.
+- [Fetch pinned model and dataset files](../how-to/fetch-from-the-hub.md) with `HubAdapter`.
 - Fine-tune local embedding models with `SentenceTransformersAdapter` and `TrainingRequest`, then export verified model directories with `ModelExport`.
 - Run pipelines locally in serial or bounded parallel mode (`LocalExecutor`), run selected CPU or GPU steps on Modal (`--profile FILE --allow-modal`), or pass a custom `ExecutionAdapter` in Python.
 

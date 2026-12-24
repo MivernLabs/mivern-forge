@@ -179,8 +179,10 @@ class _Exporter:
         if identity in self.aliases:
             return self.aliases[identity]
         implementation = (type(owner).__module__, type(owner).__name__)
-        if implementation == ("mivern_forge.adapters.datasets.pandas", "PandasAdapter"):
-            declaration: dict[str, JsonValue] = {
+        if implementation == ("mivern_forge.adapters.hub", "HubAdapter"):
+            declaration: dict[str, JsonValue] = {"type": "hub"}
+        elif implementation == ("mivern_forge.adapters.datasets.pandas", "PandasAdapter"):
+            declaration = {
                 "type": "pandas",
                 "config": _attributes(owner, ("max_source_bytes",)),
             }

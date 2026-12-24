@@ -15,6 +15,7 @@ The base package supports Python and YAML pipeline authoring, planning, local ex
 
 | Extra | Packages installed | What it enables |
 | --- | --- | --- |
+| `hub` | `huggingface_hub >=2.1,<3`, `httpx2 >=2,<3` | `HubAdapter` for [fetching pinned model and dataset files](../how-to/fetch-from-the-hub.md). |
 | `pandas` | `Pandas >=3,<4`, `PyArrow >=24,<25` | `PandasAdapter` (`read_csv`, `read_parquet`, `concat`), DataFrame artifact codec, `ParquetAdapter` (`read_shards`, `SourceShard`), and sharded Parquet table codec (`TableExport`, `DatasetInput`). |
 | `sentence-transformers` | Everything in `pandas`, plus `Sentence Transformers >=5.6,<6`, `Datasets >=5,<6`, `Accelerate >=1.14,<2` | `SentenceTransformersAdapter` (`train`, `fine_tune`), `TrainingRequest` execution with `SentenceTransformersTrainConfig`, and local model export verification. |
 | `modal` | `Modal SDK 1.7.0` | Per-step Modal execution with an existing version 2 Volume. |

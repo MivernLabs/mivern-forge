@@ -12,19 +12,20 @@ on Python 3.11 with [uv](https://docs.astral.sh/uv/).
 ```bash
 uv venv --python 3.11 .venv
 uv pip install --exclude-newer '7 days' --python .venv/bin/python \
-  -e '.[modal,sentence-transformers]' pytest ruff mypy types-PyYAML pandas-stubs \
+  -e '.[hub,modal,sentence-transformers]' pytest ruff mypy types-PyYAML pandas-stubs \
   types-protobuf
 source .venv/bin/activate
-python -m pytest -q tests
+MODAL_CONFIG_PATH=/dev/null python -m pytest -q tests
 ruff check src tests examples
 ruff format --check src tests examples
 mypy --strict tests
 ```
 
-The install uses package releases that are at least seven days old. The
-`pandas` extra provides Pandas, PyArrow and NumPy for dataset adapters, table
-artifacts and the offline MiniLM examples. The `modal` extra provides the SDK
-for the per-step Modal adapter tests. Those tests use native SDK payloads,
+The install uses package releases that are at least seven days old. The `hub`
+extra provides the client for tests that fetch pinned files from a loopback
+Hub server. The `pandas` extra provides Pandas, PyArrow and NumPy for dataset
+adapters, table artifacts and the offline MiniLM examples. The `modal` extra
+provides the SDK for the per-step Modal adapter tests. Those tests use native SDK payloads,
 local fixtures and fake transports. The stub packages let strict mypy check the
 Pandas and Modal test code.
 
@@ -33,9 +34,11 @@ need it even though they replace training with a fake. The adapter refuses
 to plan when one of its learning packages is not installed. The
 real learning runtime runs only in the opt-in checks.
 
-Leave the model and distribution opt-in variables unset for an ordinary test
-run. To check the copied README pipeline and local documentation links with
-only the base dependencies, install Forge without extras and run
+Leave the model, Hub and distribution opt-in variables unset for an ordinary
+test run. Set `MIVERN_FORGE_LIVE_HUB=1` to enable the public Hub test. It fetches
+two files at a fixed commit and caps the selection at 10 MB. To check the
+copied README pipeline and local documentation links with only the base
+dependencies, install Forge without extras and run
 `python -m pytest -q tests/test_package_layout.py`. Embed-specific integration
 tests live in the Embed repository.
 

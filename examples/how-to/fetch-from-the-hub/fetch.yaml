@@ -1,0 +1,13 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: fetch-from-the-hub
+adapters:
+  hub: {type: hub}
+steps:
+  model:
+    operation: hub.fetch_model
+    inputs:
+      repo_id: hf-internal-testing/tiny-random-bert
+      revision: f171d7baecaf37b5da5a3616d8833b9969753535
+      include: [config.json, pytorch_model.bin]
+    limits: {max_bytes: 10000000, max_files: 2}
