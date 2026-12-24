@@ -106,7 +106,7 @@ This section is Done. It records the behavior that the guarantees change or keep
   [Modal submission](../../src/mivern_forge/compute/modal.py#L392-L402).
 - A provider restart uses the first start marker to enforce the original time
   limit. The worker refuses to repeat a step that was not marked replay-safe.
-  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L271-L298).
+  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L264-L291).
 - A later `forge run --resume` can follow a job using the local workspace. The
   worker writes its terminal evidence to the Volume. Forge checks that evidence
   before accepting a result. [Modal run guide](../how-to/run-a-step-on-modal.md#follow-interrupt-and-resume-a-run).

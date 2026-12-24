@@ -32,6 +32,7 @@ from mivern_forge.compute.checkpoints import (
     StoreFiles,
     find_checkpoint,
     log_note,
+    remove_held_files,
     resume_folder,
 )
 from mivern_forge.compute.images import image_digest
@@ -251,6 +252,8 @@ def local_job(root: Path, launch: LocalLaunch, *, gpus: tuple[GPU, ...] = ()) ->
                 process.kill()
                 process.wait()
             finally:
+                if process.returncode is not None:  # A second Ctrl-C can end the wait too early.
+                    remove_held_files(launch.checkpoint_dir)
                 if group is not None:
                     _confirm_end(directory, group, launch.attempt.execution_key)
 
