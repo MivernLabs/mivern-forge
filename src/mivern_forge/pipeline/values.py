@@ -18,12 +18,14 @@ from mivern_forge.datasets.table import (
     open_table,
     validate_table,
 )
+from mivern_forge.evaluation import Evaluation
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactManifest,
     ContractRegistry,
     canonical_bytes,
 )
+from mivern_forge.pipeline.evaluation import EVALUATION_PORT, read_evaluation, validate_evaluation
 from mivern_forge.pipeline.files import (
     DIRECTORY_CONTRACT,
     FILE_CONTRACT,
@@ -39,7 +41,7 @@ from mivern_forge.pipeline.files import (
 )
 from mivern_forge.pipeline.operations import Port
 
-ValueKind = Literal["json", "dataframe", "model", "table", "file", "directory"]
+ValueKind = Literal["json", "dataframe", "model", "table", "file", "directory", "evaluation"]
 LIMITED_KINDS: frozenset[ValueKind] = frozenset({"model", "file", "directory"})
 MAX_VALUE_BYTES = 1024 * 1024
 JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
@@ -50,10 +52,13 @@ PORTS: dict[ValueKind, Port] = {
     "table": Port(kind="dataset", contract=TABLE_CONTRACT),
     "file": Port(kind="file", contract=FILE_CONTRACT),
     "directory": Port(kind="directory", contract=DIRECTORY_CONTRACT),
+    "evaluation": EVALUATION_PORT,
 }
 
 
 def value_kind(annotation: object) -> ValueKind:
+    if annotation is Evaluation:
+        return "evaluation"
     if annotation in (DatasetInput, TableExport):
         return "table"
     if annotation is ModelExport:
@@ -71,12 +76,14 @@ def value_kind(annotation: object) -> ValueKind:
 
 
 def output_kind(annotation: object) -> ValueKind:
-    """Select a return codec, refusing file exports that JSON would store as a bare path."""
+    """Select a return codec, refusing nested values that require their own artifact."""
     pending = list(get_args(annotation))
     while pending:
         item = pending.pop()
         if item in (FileExport, DirectoryExport):
             raise ValueError("FileExport or DirectoryExport must be the whole return annotation")
+        if item is Evaluation:
+            raise ValueError("Evaluation must be the whole return annotation")
         pending.extend(get_args(item))
     return value_kind(annotation)
 
@@ -143,6 +150,8 @@ def dump_value(
 
 
 def load_value(root: Path, kind: ValueKind) -> object:
+    if kind == "evaluation":
+        return read_evaluation(root).evaluation
     if kind == "table":
         return open_table(root)
     if kind == "dataframe":
@@ -192,6 +201,7 @@ def register_value_contracts(registry: ContractRegistry) -> None:
         ("table", validate_table),
         ("file", validate_file),
         ("directory", validate_directory),
+        ("evaluation", validate_evaluation),
     )
     for kind, validator in validators:
         registry.ensure(PORTS[kind].contract, validator)

@@ -15,6 +15,8 @@ This page lists the current size bounds, platform constraints, and execution lim
 | Component | Limit |
 | --- | --- |
 | Callable JSON artifact | Canonical serialized JSON is capped at 1 MiB. Arbitrary Python objects are not pickled. |
+| Evaluation artifact | One `evaluation.json` file of at most 1 MiB, including the benchmark identity. |
+| Table as a benchmark | A Parquet file holds the versions of pandas and PyArrow that wrote it. After an upgrade, equal rows can give another content digest, and `forge compare` does not rank the runs. Use a file or a directory for a benchmark that has to last. |
 | Set inputs and default values | Python gives the items of a set of strings another order in each process, and the order is part of the result key. A step with such an input or default value therefore reuses no result of an earlier process. Pass a sorted list instead. With a compute request, a set that is a default value also stops the step before its code runs. Pass it through `inputs`. |
 | Pipeline result (`PipelineResult.as_dict()`) | Canonical serialized JSON of the whole result (also used by `forge run`) is capped at 1 MiB. |
 | DataFrame artifact | Stored as one `data.parquet` file. Does not apply the sharded table limits. |

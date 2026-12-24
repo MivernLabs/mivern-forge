@@ -16,6 +16,8 @@ Import these classes from `mivern_forge`.
 - `FileExport`
 - `DirectoryExport`
 - `ArtifactLimits`
+- `Evaluation`, `Metric`, `Score`
+- `RunComparison`, `StepComparison`, `ScoreComparison`
 - `Compute`
 - `Workspace`
 - `complete_checkpoint`
@@ -30,6 +32,7 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | --- | --- |
 | `runs(limit=50, before=None, pipeline=None, status=None)` | A tuple of `RunSummary` records in reverse registration order. Pass the last run ID from a page as `before`. The optional filters match the pipeline name and displayed status. |
 | `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, [what the run was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run) as `details`, and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
+| `compare(run_a, run_b, *, step=None, profile=None, allow_modal=False)` | A `RunComparison` of verified saved evaluations. Pass the profile path and set `allow_modal=True` together to read from Modal. |
 | `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. `store` is the full path of the artifact store that holds the files, or `None` for the workspace's own `artifacts/` folder. It is also `None` for a result from state version 1, which did not save the store. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 
@@ -44,8 +47,8 @@ lock to roll back an unfinished SQLite transaction when a crash leaves a hot
 journal. This recovery needs write access.
 
 The catalog reads saved metadata. Artifact stores verify files when the runner
-opens a saved output or tries to reuse a result. The local CLI reuse preview also
-verifies files before it predicts a cache hit.
+opens or reuses a result and when `compare` reads evaluation scores. The local
+CLI reuse preview also verifies files before it predicts a cache hit.
 
 #### Compare saved steps
 
@@ -69,6 +72,25 @@ Pass the step's saved events in sequence order to include the runner's cache
 decision. Use the `after` cursor on `Workspace.logs` for additional pages.
 `explain_step(workspace, run_id, step, *, against=None)` loads the events and
 selects the same comparison run as [the CLI](cli.md#inspect-saved-runs).
+
+### Evaluation results
+
+| Type | Fields |
+| --- | --- |
+| `Metric` | `name`, `version`, `higher_is_better`. Change the version when the metric definition changes. |
+| `Score` | `metric`, `value`, and by keyword `evaluated`, `expected`, `scope="all"`, `reason=None`. Values must be finite or `None`. Give a reason for a partial or unmeasured score. |
+| `Evaluation` | `benchmark` names a step artifact input. `settings` holds the protocol as a JSON object. The type of a number counts, so `1` and `1.0` are different settings. `scores` takes a list or tuple of scores with unique metric and scope pairs and one definition per metric name. |
+| `RunComparison` | `run_a`, `run_b`, `steps`. |
+| `StepComparison` | `step`, `code_sha256_a`, `code_sha256_b`, `code_changed`, `scores`. |
+| `ScoreComparison` | `metric`, `scope`, `a`, `b`, `difference`, `better`, `reasons`. `a` and `b` are scores or `None` for missing scores. `better` is `"a"`, `"b"`, `"tie"` or `None`. The difference is `B - A`, or `None` if Forge cannot rank the scores or the difference is too large for a float. |
+
+`Evaluation` is the whole return annotation of an evaluation step. A later
+step can accept the output with an `Evaluation` parameter annotation.
+Forge trusts the reported counts and settings. Comparisons require matching
+benchmark content and [dataset fields](#datasetbinding), protocol settings,
+metric definitions and complete coverage. Forge does not compare the other inputs
+of the step, so put everything that the scores depend on in the one benchmark artifact.
+See [Compare two runs](../how-to/compare-two-runs.md).
 
 ### `Pipeline`
 

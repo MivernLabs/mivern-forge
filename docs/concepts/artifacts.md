@@ -68,12 +68,22 @@ Forge does not pickle arbitrary Python objects. Callable steps use explicit code
 | Codec | Stored payload | Python `.value` result |
 | --- | --- | --- |
 | JSON (`mivern.forge.json/v1`) | `value.json` (canonical JSON, max 1 MiB) | Decoded JSON value |
+| Evaluation (`mivern.forge.evaluation/v1`) | `evaluation.json` (canonical JSON, max 1 MiB) | `Evaluation` |
 | DataFrame (requires `pandas` extra) | `data.parquet` | `pandas.DataFrame` |
 | Sharded table (requires `pandas` extra) | `table.json` and 1 to 4,095 Parquet shards | `DatasetInput` |
 | File (`mivern.forge.file/v1`) | One file under its own name (max 512 MiB by default) | `FileExport` |
 | Directory (`mivern.forge.directory/v1`) | Closed directory tree (max 4,096 files and 512 MiB by default) | `DirectoryExport` |
 | Model export | Closed ordinary directory (max 4,096 files and 512 MiB by default) | `ModelExport` |
 | Application-owned contract | Custom payload tree | Raises `ValueError` (use `.path` or `.ref`) |
+
+### Evaluations
+
+Forge takes the benchmark identity from the named artifact input of the
+evaluation step and checks that it appears in the evaluation artifact's
+lineage. Forge also saves a digest of the benchmark's content for comparisons.
+For a single file, that is the digest of its bytes, so its name does not count.
+For a directory or another artifact, the digest covers the path and the bytes of
+each file. The contract of the artifact is part of the digest. Times, producer details and attempt IDs do not enter it.
 
 ### Files and directories
 

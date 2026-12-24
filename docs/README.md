@@ -21,6 +21,7 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 - [Bind a dataset to a consumer](how-to/bind-a-dataset.md)
 - [Resume a failed or interrupted local run](how-to/resume-a-run.md)
 - [Inspect a run and its artifacts](how-to/inspect-a-run.md)
+- [Compare two runs](how-to/compare-two-runs.md)
 - [Wrap a library in an adapter](how-to/wrap-a-library.md)
 
 ## Design specifications

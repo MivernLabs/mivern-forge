@@ -2,7 +2,9 @@
 
 from typing import TYPE_CHECKING
 
+from mivern_forge.comparison import RunComparison, ScoreComparison, StepComparison
 from mivern_forge.compute.records import Compute
+from mivern_forge.evaluation import Evaluation, Metric, Score
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
@@ -18,13 +20,19 @@ __all__ = [
     "DatasetBinding",
     "DatasetMetadata",
     "DirectoryExport",
+    "Evaluation",
     "FileExport",
+    "Metric",
     "Pipeline",
     "PipelineResult",
     "Preparation",
     "ReplayRefused",
     "Resolve",
+    "RunComparison",
+    "Score",
+    "ScoreComparison",
     "Step",
+    "StepComparison",
     "UnsettledStep",
     "Workspace",
     "complete_checkpoint",

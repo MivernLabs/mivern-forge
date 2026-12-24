@@ -14,6 +14,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Both c
 | `forge status` | Show a saved run's status and the status of each step. |
 | `forge logs` | List saved events for a run in sequence order. |
 | `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
+| `forge compare` | Compare scores from evaluation artifacts in two saved runs. |
 | `forge cancel` | Cancel a local run and wait until it has ended. |
 | `forge retry` | Approve one more attempt of a step and resume its local run. |
 
@@ -25,6 +26,7 @@ forge show RUN
 forge status RUN
 forge logs RUN [--step STEP] [--after SEQUENCE] [--limit LIMIT]
 forge explain RUN STEP [--against RUN]
+forge compare RUN_A RUN_B [--step NAME] [--profile FILE --allow-modal]
 ```
 
 All inspection commands accept `--workspace WORKSPACE` and `--json`. The workspace
@@ -33,6 +35,23 @@ The default output is a text table or list. With `--json`, Forge prints one
 JSON line with sorted keys. `runs` and `logs` return arrays. `show` returns the
 full run record, including its saved plan and [what it was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run). `status` returns the run ID, run
 status and a map from step names to statuses.
+
+`compare` matches evaluation steps by name and scores by metric name and scope.
+Use `--step NAME` to select one evaluation step in both runs. Forge verifies
+the saved artifacts without loading the pipelines or changing the workspace.
+It prints both values of each score. If it can rank them, it prints which run is
+better and by how much. Otherwise it lists every reason. A change in the evaluation
+step's code appears as a note. Forge trusts the protocol settings and counts
+that the step reports.
+
+An evaluation that ran on Modal needs `--profile FILE --allow-modal`, unless this
+machine already has a verified copy. The profile must name the saved Volume and
+environment of both evaluations, so two evaluations on different Volumes cannot be
+compared without local copies. Forge verifies a temporary copy.
+`compare --json` prints a [comparison record](python-api.md#evaluation-results).
+The command exits `0` after a comparison, including when the scores cannot be
+ranked. A missing run, missing evaluation or invalid artifact exits `1`.
+See [Compare two runs](../how-to/compare-two-runs.md) for an example.
 
 By default, `explain` compares the step with the newest earlier run of the same
 pipeline that contains the step. Use `--against RUN` to pick another run that has

@@ -456,6 +456,11 @@ print(record.steps["train"].result.outputs)
 - They do not ask providers. A remote step shows its last observed status and the time of it.
 - In version 1, `run_details` can be missing. The pipeline's name is then `None`.
 
+`forge compare` and `Workspace.compare` read both runs in one snapshot and
+verify the evaluation files with the artifact store. An evaluation on a provider
+without a verified copy on this machine needs an explicit profile and
+authorization. Forge then downloads it to a temporary folder.
+
 ### Status that is worked out when reading
 
 Two statuses are never saved. The reader works them out, and the `status` filter uses them.
