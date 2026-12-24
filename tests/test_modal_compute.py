@@ -885,6 +885,9 @@ class Server:
         from modal_proto import api_pb2 as a
 
         assert self._job is not None
+        if self.lose_answer:
+            # A receipt settles the step without a lookup, so it has to come after the lookup.
+            self._worker.change(hold_upload="receipt.json")
         self._worker.submit(self._job, lambda kind, value: None)
         self._transport.containers = 1
         if self.lose_answer:
@@ -916,6 +919,7 @@ class Server:
         marker = self._worker.marker(self._transport.key)
         if marker is not None:
             marker = marker.model_copy(update={"provider_job_id": CALL})
+            self._worker.change(hold_upload=None)
         value = None if marker is None else serialize(marker.model_dump_json())
         return a.DictGetResponse(found=value is not None, value=value)
 

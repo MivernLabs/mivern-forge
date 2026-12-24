@@ -579,7 +579,8 @@ def test_g11_restart_shares_the_stop_time(project: Project, left: int) -> None:
     assert project.ran() == (2 if left else 1)
     marker = project.provider.marker(launch.attempt.execution_key)
     assert marker is not None
-    assert (outcome.finished_at - marker.started_at).total_seconds() < 62
+    # A stop time of its own would give the second start another 60 seconds.
+    assert (outcome.finished_at - marker.started_at).total_seconds() < 90
     assert not any(map(alive, project.children()))
 
 
