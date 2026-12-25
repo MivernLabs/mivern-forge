@@ -12,8 +12,8 @@
   integrations as extras in `pyproject.toml` and import them lazily.
 - Use `mivern_forge.Pipeline` and `Step` for callable authoring. Keep
   `mivern.forge/v1` declarations and registry wiring behind the YAML loader and
-  compiler. Explicit Python references in YAML are trusted imports. Keep dataset,
-  training and graph execution adapters distinct.
+  compiler. Explicit Python references in YAML are trusted imports. Keep dataset and
+  training adapters distinct. Compute profiles decide where a step runs.
 - Use `forge plan <pipeline.yaml>` and `forge run <pipeline.yaml>` for native
   pipelines. Hosted Modal planning and execution require `--allow-modal` and
   task authorization for that exact workload.
