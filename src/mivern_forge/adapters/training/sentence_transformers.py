@@ -382,6 +382,11 @@ def _checkpoint_dir() -> Path:
     return Path(folder)
 
 
+def _is_last(checkpoint: Path) -> bool:
+    state = json.loads((checkpoint / "trainer_state.json").read_text(encoding="utf-8"))
+    return bool(state["global_step"] >= state["max_steps"])
+
+
 def _complete_checkpoints(folder: Path, log: Callable[[str], None]) -> TrainerCallback:
     from transformers import TrainerCallback
 
@@ -456,8 +461,7 @@ class SentenceTransformersAdapter(TrainingAdapter):
         return "mivern.sentence_embeddings/v1"
 
     def configuration(self) -> dict[str, JsonValue]:
-        # The limits only accept or refuse a directory. A higher limit must not change the result
-        # key, because a retry would then lose the checkpoints of the step.
+        # The limits only accept or refuse a directory. They change nothing in the training.
         return {"revision": self.revision, "device": self.device}
 
     def check_request(self, request: TrainingRequest, compute: Compute | None) -> None:
@@ -573,7 +577,8 @@ class SentenceTransformersAdapter(TrainingAdapter):
         training_data = dataset(Dataset)
         context.check_cancelled()
         context.log(f"{description} on {self.device}")
-        output, resume = context.workdir / "trainer", None
+        output = context.workdir / "trainer"
+        resume: str | None = None
         callbacks: list[TrainerCallback] = []
         if save_steps is None:
             arguments["save_strategy"] = "no"
@@ -585,6 +590,10 @@ class SentenceTransformersAdapter(TrainingAdapter):
             # a complete one is always there. Forge keeps its own copy of each one that it saved.
             arguments["save_total_limit"] = 2
             callbacks.append(_complete_checkpoints(output, context.log))
+        # The trainer would take one more step after its last checkpoint.
+        finished = False
+        if resume is not None and _is_last(Path(resume)):
+            folder, finished = Path(resume), True
         model = SentenceTransformer(
             str(folder), device=self.device, local_files_only=True, trust_remote_code=False
         )
@@ -603,9 +612,12 @@ class SentenceTransformersAdapter(TrainingAdapter):
             else losses.MultipleNegativesRankingLoss(model),
             callbacks=callbacks,
         )
-        # A checkpoint has the optimizer, the learning rate schedule and the random state. The
-        # trainer takes the order of the rows from the seed and the epoch.
-        trainer.train(resume_from_checkpoint=resume or False)
+        if finished:
+            context.log("Training was complete at the last checkpoint")
+        else:
+            # A checkpoint has the optimizer, the learning rate schedule and the random state. The
+            # trainer takes the order of the rows from the seed and the epoch.
+            trainer.train(resume_from_checkpoint=resume or False)
         context.check_cancelled()
         export = context.workdir / "model-export"
         model.save_pretrained(str(export), safe_serialization=True)

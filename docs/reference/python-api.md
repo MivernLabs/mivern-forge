@@ -765,10 +765,10 @@ Returns a `SentenceTransformersAdapter` instance with `model_capability == "mive
 
 A model comes from one of two places:
 
-- `TrainingRequest(model=...)` takes the output of an earlier step, such as a pinned [fetch from the Hub](../how-to/fetch-from-the-hub.md). The model is an ordinary artifact input of the step. Forge verifies it, records it in the lineage, and sends it to a provider with the step. The [`limits`](yaml-schema.md#stepsnamelimits) of the step that made the model apply to its size.
-- `model` in the adapter names a directory on this machine. Forge pins its files while it plans, and checks them against `max_model_bytes` and `max_model_files`. Forge does not send this directory to a provider.
+- `TrainingRequest(model=...)` takes the output of an earlier step, such as a pinned [fetch from the Hub](../how-to/fetch-from-the-hub.md). The model is an ordinary artifact input of the step. Forge verifies it, records it in the lineage, and sends it to a provider with the step. An `ArtifactRef` does not name the step that made the model, so the card of a release then cannot name the base model. The [`limits`](yaml-schema.md#stepsnamelimits) of the step that made the model apply to its size.
+- `model` in the adapter names a directory on this machine. Forge pins its files while it plans, and checks them against `max_model_bytes` and `max_model_files`. Forge does not send this directory to a provider, and `forge plan` says so in a note.
 
-In both cases, the adapter refuses a model whose metadata can make the loader run code or read other files. See [Adapter limits](limits.md#adapter-limits). The limits are not part of the step's identity, so a higher limit does not lose the checkpoints of a failed attempt.
+In both cases, the adapter refuses a model whose metadata can make the loader run code or read other files. See [Adapter limits](limits.md#adapter-limits). A higher limit does not change the identity of the step.
 
 #### `SentenceTransformersAdapter.train`
 
@@ -782,7 +782,7 @@ SentenceTransformersAdapter.train(request: TrainingRequest) -> ModelExport
 
 Returns `ModelExport`. Counts and validates rows, loads the model, trains it, and writes a verified inference export. Never uploads to the Hub. Raises `ValueError` for unresolved data, too few rows, missing or invalid roles, or changed bindings. While Forge plans the step, it raises `ValueError` when both or neither of the request and the adapter have a model, and when the recipe has `save_steps` but the step has no compute request. Also raises Pydantic `ValidationError` for bad recipe fields; `ImportError` if required training libraries are missing; and propagates learner exceptions.
 
-With `save_steps`, the trainer saves a checkpoint after each such number of steps and after the last step. Forge copies each checkpoint to its store. A later attempt of the same step continues from the newest good one, with the same optimizer state, learning rate schedule, order of rows, and random state. On a CPU, the result then equals that of a run that did not stop. `max_steps` counts from the first step of the first attempt. Set `replay_safe` to `True` to let Forge start that attempt without asking. See [Save and resume checkpoints](../how-to/save-checkpoints.md).
+With `save_steps`, the trainer saves a checkpoint after each such number of steps and after the last step. Forge copies the newest checkpoint to its store, and can skip one if the next is complete before the copy starts. A later attempt of the same step continues from the newest good one, with the same optimizer state, learning rate schedule, order of rows, and random state. On a CPU, the result then equals that of a run that did not stop. `max_steps` counts from the first step of the first attempt. Set `replay_safe` to `True` to let Forge start that attempt without asking. See [Save and resume checkpoints](../how-to/save-checkpoints.md).
 
 This step trains the output of a step named `base` and saves a checkpoint every 20 steps:
 

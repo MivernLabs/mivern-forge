@@ -268,7 +268,9 @@ def _call_operation(
         elif declaring_base[0] != base_dir:
             raise ValueError("A compiled callable cannot change its declaring directory")
         binding = resolve_call(raw, base_dir)
-        return BoundParameters(_Arguments.model_validate(raw.model_dump()), semantic(binding))
+        return BoundParameters(
+            _Arguments.model_validate(raw.model_dump()), semantic(binding), binding.placement
+        )
 
     def execute(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
         if trace().code_sha256 != planned.code_sha256:
