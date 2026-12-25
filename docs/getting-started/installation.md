@@ -11,7 +11,7 @@ Forge supports macOS and Linux for local runs. Forge does not support native Win
 Set up `uv` and clone the repository first:
 
 1. Install `uv` by following the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
-2. Clone the Forge repository and change into it. The repository is private, so cloning requires access:
+2. Clone the Forge repository and change into it:
 
 ```bash
 git clone https://github.com/MivernLabs/mivern-forge.git
