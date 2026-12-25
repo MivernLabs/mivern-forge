@@ -820,6 +820,12 @@ def test_cli_reports_unexpected_error_with_version_and_issue_link(tmp_path: Path
         ("raise IndexError('bad index')\n", "IndexError: bad index", "operations.py:1 in <module>"),
         ("raise ValueError('bad config')\n", "bad config", "operations.py:1 in <module>"),
         ("def source(:\n", "SyntaxError: invalid syntax", "operations.py:1"),
+        (
+            "import missing_helper\n",
+            "Cannot resolve Python reference ./operations.py:source: "
+            "No module named 'missing_helper'",
+            "operations.py:1 in <module>",
+        ),
     ],
 )
 def test_cli_reports_user_module_errors(
@@ -832,6 +838,31 @@ def test_cli_reports_user_module_errors(
     assert result.stderr.startswith(f"forge: {message}\n  {frame}\n")
     assert "    " + source in result.stderr
     assert "Traceback" not in result.stderr and "This is Forge" not in result.stderr
+
+
+def test_third_interrupt_keeps_the_resume_command_and_the_forced_exit(tmp_path: Path) -> None:
+    path = _write_pipeline(tmp_path)
+    (tmp_path / "operations.py").write_text("def source() -> int:\n    return 1\n")
+    (tmp_path / "driver.py").write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from mivern_forge import cli\n"
+        "from mivern_forge.pipeline.authoring import Pipeline\n"
+        "def run(self, *args, **kwargs):\n"
+        "    found = self._diagnostics\n"
+        "    found.interruption = cli.LocalRunInterruption(Path('.forge'), 'bad', ())\n"
+        "    found.force_exit = True\n"
+        "    raise KeyboardInterrupt\n"
+        "def interrupted(*args):\n"
+        "    raise KeyboardInterrupt\n"
+        "Pipeline.run = run\n"
+        "cli._show_step_errors = interrupted\n"
+        "raise SystemExit(cli.main(sys.argv[1:], force_exit=lambda code: os._exit(7)))\n",
+        encoding="utf-8",
+    )
+    result = _forge(tmp_path, "run", path.name, driver="driver.py")
+    assert result.returncode == 7, result.stderr
+    assert "--run-id bad --resume" in result.stderr
 
 
 def test_unexpected_release_error_redacts_a_secret(tmp_path: Path) -> None:

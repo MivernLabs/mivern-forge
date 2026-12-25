@@ -25,7 +25,11 @@ from mivern_forge.config import _DocumentPipeline, load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
-from mivern_forge.pipeline.diagnostics import RunDiagnostics, exception_message
+from mivern_forge.pipeline.diagnostics import (
+    LocalRunInterruption,
+    RunDiagnostics,
+    exception_message,
+)
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
@@ -781,61 +785,16 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return exit_code
     except KeyboardInterrupt:
-        if pipeline_path is not None:
-            _show_step_errors(diagnostics, workspace, pipeline_path)
-        interruption = diagnostics.interruption
-        if interruption is not None:
-            resume_command = shlex.join(
-                [
-                    "forge",
-                    "run",
-                    str(pipeline_path),
-                    "--workspace",
-                    str(interruption.workspace),
-                    "--run-id",
-                    interruption.run_id,
-                    "--resume",
-                    *_profile_options(profile_path),
-                ]
-            )
-            print(f"forge: Run {interruption.run_id} interrupted. To resume:", file=sys.stderr)
-            print(resume_command, file=sys.stderr)
-            if interruption.remote_steps:
-                cancel_command = shlex.join(
-                    [
-                        "forge",
-                        "cancel",
-                        interruption.run_id,
-                        "--workspace",
-                        str(interruption.workspace),
-                    ]
-                )
-                print(
-                    f"forge: These steps go on without Forge and cost money: "
-                    f"{', '.join(interruption.remote_steps)}. The command above follows them "
-                    f"again. To stop them:\n{cancel_command}",
-                    file=sys.stderr,
-                )
-            if interruption.non_replay_safe_steps:
-                steps = ", ".join(interruption.non_replay_safe_steps)
-                print(
-                    f"forge: Resume will refuse to replay non-replay-safe steps without verified "
-                    f"outputs or checkpoints ({steps}). forge retry approves one more attempt of "
-                    "a step.",
-                    file=sys.stderr,
-                )
-            elif interruption.non_replay_safe_steps is None:
-                print(
-                    "forge: Could not check whether interrupted steps allow replay.",
-                    file=sys.stderr,
-                )
-        else:
-            print("forge: Interrupted", file=sys.stderr)
-        if force_exit is not None and diagnostics.force_exit:
-            # Python's shutdown can join the same worker the second Ctrl-C interrupted.
-            try:
-                sys.stderr.flush()
-            finally:
+        try:
+            # Another Ctrl-C can stop these reports. The resume command matters more.
+            with contextlib.suppress(KeyboardInterrupt):
+                if pipeline_path is not None:
+                    _show_step_errors(diagnostics, workspace, pipeline_path)
+            _show_interruption(diagnostics.interruption, pipeline_path, profile_path)
+            sys.stderr.flush()
+        finally:
+            if force_exit is not None and diagnostics.force_exit:
+                # Python's shutdown can join the same worker the second Ctrl-C interrupted.
                 force_exit(130)
         return 130
     except BaseException as error:
@@ -889,7 +848,11 @@ def _user_frames(error: BaseException, base_dir: Path, inventory: SourceInventor
 def _user_error(error: Exception, base_dir: Path, message: str) -> tuple[str, ...]:
     base_dir = base_dir.resolve()
     inventory = SourceInventory(base_dir)
-    lines = list(_user_frames(error, base_dir, inventory))
+    lines: list[str] = []
+    cause: BaseException | None = error
+    while cause is not None:
+        lines.extend(_user_frames(cause, base_dir, inventory))
+        cause = cause.__cause__
     if isinstance(error, SyntaxError) and error.filename:
         path = _user_path(error.filename, base_dir, inventory)
         if path is not None:
@@ -937,6 +900,58 @@ def _show_step_errors(diagnostics: RunDiagnostics, workspace: str, pipeline: Pat
             show_command = shlex.join(["forge", "show", info.run_id, *options])
             print(f"  → {show_command}", file=sys.stderr)
         _debug_error(item)
+
+
+def _show_interruption(
+    interruption: LocalRunInterruption | None, pipeline: Path | None, profile: Path | None
+) -> None:
+    if interruption is None:
+        print("forge: Interrupted", file=sys.stderr)
+        return
+    resume_command = shlex.join(
+        [
+            "forge",
+            "run",
+            str(pipeline),
+            "--workspace",
+            str(interruption.workspace),
+            "--run-id",
+            interruption.run_id,
+            "--resume",
+            *_profile_options(profile),
+        ]
+    )
+    print(f"forge: Run {interruption.run_id} interrupted. To resume:", file=sys.stderr)
+    print(resume_command, file=sys.stderr)
+    if interruption.remote_steps:
+        cancel_command = shlex.join(
+            [
+                "forge",
+                "cancel",
+                interruption.run_id,
+                "--workspace",
+                str(interruption.workspace),
+            ]
+        )
+        print(
+            f"forge: These steps go on without Forge and cost money: "
+            f"{', '.join(interruption.remote_steps)}. The command above follows them "
+            f"again. To stop them:\n{cancel_command}",
+            file=sys.stderr,
+        )
+    if interruption.non_replay_safe_steps:
+        steps = ", ".join(interruption.non_replay_safe_steps)
+        print(
+            f"forge: Resume will refuse to replay non-replay-safe steps without verified "
+            f"outputs or checkpoints ({steps}). forge retry approves one more attempt of "
+            "a step.",
+            file=sys.stderr,
+        )
+    elif interruption.non_replay_safe_steps is None:
+        print(
+            "forge: Could not check whether interrupted steps allow replay.",
+            file=sys.stderr,
+        )
 
 
 def _waiting_for_steps(steps: tuple[str, ...]) -> None:

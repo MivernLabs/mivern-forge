@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread
@@ -530,13 +530,11 @@ def test_logs_show_a_step_error_after_another_step_was_cancelled(
         assert stopping.wait(10)
         raise RuntimeError("the step failed")
 
-    shutdown = ThreadPoolExecutor.shutdown
-
-    def stop(self: ThreadPoolExecutor, *args: Any, **options: Any) -> None:
+    def stop(future: Future[Any]) -> bool:
         stopping.set()
-        shutdown(self, *args, **options)
+        return False
 
-    monkeypatch.setattr(ThreadPoolExecutor, "shutdown", stop)
+    monkeypatch.setattr(Future, "cancel", stop)
     runner = _runner(tmp_path, Numbers(act), concurrency=2)
     assert run_numbers(runner, numbers(a=number(1), b=number(2)), "run") == "cancelled"
     events = {

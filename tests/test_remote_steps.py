@@ -24,6 +24,7 @@ from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, RemoteJob, SaveId
 from mivern_forge.compute.targets import RemoteTarget
 from mivern_forge.config import load_pipeline
+from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.workspace import AttemptRecord, ResultRecord
 
@@ -1019,6 +1020,29 @@ def test_g10_failed_step_cancels_the_jobs_of_an_earlier_process(
     (attempt,) = project.attempts()
     assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
     assert project.jobs() == 2
+
+
+def test_g10_ctrl_c_shows_a_failure_of_an_earlier_process(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(
+        concurrency=2,
+        fit=waiting(project),
+        bad=remote("fail_late", inputs={"folder": str(project.shared)}),
+    )
+    with project.start(*project.command("one")) as process:
+        project.until_ran(2)
+        process.kill()
+        process.communicate()
+    (project.shared / "stop").touch()
+
+    def interrupt(error: Exception) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "_cancel_reason", interrupt)
+    shown = forge.run("one", "--resume", code=130)
+    assert "Step bad failed." in shown and "The loss is not a number" in shown
+    assert "These steps go on without Forge and cost money: fit" in shown
 
 
 def test_g10_resume_goes_on_after_an_old_cancel_request(project: Project, forge: Forge) -> None:
