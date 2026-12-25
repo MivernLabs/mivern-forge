@@ -21,6 +21,7 @@ from pydantic import JsonValue, ValidationError
 
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
 from mivern_forge.cli_entry import main as main
+from mivern_forge.cli_logs import inspect_logs, log_command, saved_log_commands
 from mivern_forge.cli_output import (
     describe_location,
     release_text,
@@ -33,6 +34,7 @@ from mivern_forge.cli_output import (
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
 from mivern_forge.comparison import RunComparison
+from mivern_forge.compute.modal import CALL_KIND
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
@@ -530,29 +532,6 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
                 )
             return
         result = [summary.model_dump(mode="json") for summary in runs]
-    elif arguments.command == "logs":
-        if arguments.step is not None:
-            valid_steps = workspace.run(arguments.run).steps
-            if arguments.step not in valid_steps:
-                valid = ", ".join(valid_steps) or "none"
-                raise UnknownStep(
-                    f"Unknown pipeline step: {arguments.step} in run {arguments.run}. "
-                    f"Valid steps: {valid}",
-                    arguments.step,
-                    valid_steps,
-                )
-        events = workspace.logs(
-            arguments.run, step=arguments.step, after=arguments.after, limit=arguments.limit
-        )
-        if not arguments.json:
-            for event in events:
-                detail = clean_text(event.detail) if output.interactive else event.detail
-                print(
-                    f"{event.sequence}\t{event.created_at}\t{event.step or '-'}\t"
-                    f"{event.event}\t{detail}"
-                )
-            return
-        result = [event.model_dump(mode="json") for event in events]
     elif arguments.command == "explain":
         explanation = explain_step(
             workspace, arguments.run, arguments.step, against=arguments.against
@@ -570,6 +549,9 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
                 else:
                     pruned = pruned_checkpoints(workspace._state, run.run_id)
                     _show_run_details(run, output, pruned=pruned)
+                    for command in saved_log_commands(run, arguments.workspace):
+                        hint = output.mark(clean_text(command), CYAN)
+                        output.write(output.paint(hint.text, CYAN))
                 return
             result = run.model_dump(mode="json")
         else:
@@ -729,6 +711,8 @@ def _dispatch(
                 status = _list_releases(arguments, output, errors)
             elif arguments.command == "prune":
                 status = run_prune(arguments, output)
+            elif arguments.command == "logs":
+                status = inspect_logs(arguments, output, errors)
             else:
                 _inspect(arguments, output)
             sys.stdout.flush()
@@ -757,6 +741,8 @@ def _dispatch(
     run_result: PipelineResult | None = None
     try:
         profile_path = _profile_path(arguments)
+        progress.workspace = workspace
+        progress.profile = arguments.profile or (str(profile_path) if profile_path else None)
         profile: ModalProfile | None = None if profile_path is None else load_profile(profile_path)
         pipeline_path = Path(
             arguments.pipeline or _saved_pipeline(workspace, arguments.run)
@@ -985,9 +971,23 @@ def _show_step_errors(
                 if pending:
                     steps = "1 step" if len(pending) == 1 else f"{len(pending)} steps"
                     errors.write(clean_text(f"  {steps} did not start: {', '.join(pending)}"))
-            show_command = shlex.join(["forge", "show", info.run_id, *options])
-            _error_command(errors, show_command)
             step = run.steps.get(info.step) if run is not None else None
+            attempt = step.attempts[-1] if step and step.attempts else None
+            if attempt and (
+                attempt.log_path
+                or any(entry["kind"] == CALL_KIND for entry in attempt.provider_ids or ())
+            ):
+                _error_command(
+                    errors,
+                    log_command(
+                        info.run_id,
+                        info.step,
+                        workspace,
+                        profile=(str(profile) if profile else "FILE") if attempt.location else None,
+                    ),
+                )
+            else:
+                _error_command(errors, shlex.join(["forge", "show", info.run_id, *options]))
             if (
                 run is not None
                 and run.status == "failed"

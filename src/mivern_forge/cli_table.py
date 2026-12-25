@@ -228,18 +228,25 @@ COMMANDS = {
     ),
     "logs": Command(
         "Look",
-        "Show the saved events of a run",
-        ("forge logs first --step train",),
+        "Show the events of a run, or what a step printed",
+        ("forge logs first --follow", "forge logs first --step train --output --follow"),
         (RUN,),
         (
             WORKSPACE,
             JSON,
-            Argument("--step", "List only events for this step", "STEP", value="step"),
+            Argument("--step", "Select one step", "STEP", value="step"),
             Argument(
-                "--after", "Start after this sequence number", "SEQUENCE", type=int, default=0
+                "--output",
+                "Show what the newest attempt printed. Needs --step",
+                action="store_true",
             ),
-            Argument("--limit", "Maximum events to list", "LIMIT", type=int, default=100),
+            Argument(
+                "--follow", "Keep watching until the run or attempt ends", action="store_true"
+            ),
+            Argument("--after", "Start after this event sequence number", "SEQUENCE", type=int),
+            Argument("--limit", "Maximum events to list. Default: 100", "LIMIT", type=int),
         ),
+        (READ_PROFILE, REMOTE_READ),
     ),
     "explain": Command(
         "Look",

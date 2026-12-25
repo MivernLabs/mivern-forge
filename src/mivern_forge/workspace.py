@@ -26,7 +26,8 @@ from mivern_forge.pipeline.state import (
     reusable_rows,
     state_version,
 )
-from mivern_forge.suggestions import UnknownRun
+from mivern_forge.pipeline.state_schema import _made_by
+from mivern_forge.suggestions import UnknownRun, UnknownStep
 
 if TYPE_CHECKING:
     from mivern_forge.pruning import PrunePreview
@@ -339,6 +340,46 @@ def _run_record(
     )
 
 
+def _validate_log_page(after: int, limit: int) -> None:
+    if type(after) is not int or not 0 <= after <= _SQLITE_MAX_INT:
+        raise ValueError("Log cursor must be a nonnegative SQLite integer")
+    if type(limit) is not int or not 1 <= limit <= _SQLITE_MAX_INT:
+        raise ValueError("Log limit must be a positive SQLite integer")
+
+
+def _log_events(
+    db: sqlite3.Connection, run_id: str, step: str | None, after: int, limit: int
+) -> tuple[LogRecord, ...]:
+    rows = db.execute(
+        "SELECT * FROM events WHERE run_id=? AND sequence>? "
+        "AND (? IS NULL OR step=?) ORDER BY sequence LIMIT ?",
+        (run_id, after, step, step, limit),
+    )
+    return tuple(LogRecord.model_validate(dict(row)) for row in rows)
+
+
+def _log_run(
+    db: sqlite3.Connection, projection: str, active: str | None, run_id: str
+) -> RunSummary:
+    row = db.execute(f"SELECT * FROM ({projection}) WHERE run_id=?", (active, run_id)).fetchone()
+    if row is None:
+        raise UnknownRun(run_id)
+    return _run_summary(row)
+
+
+def _check_log_step(db: sqlite3.Connection, run_id: str, step: str) -> None:
+    steps = tuple(
+        row[0]
+        for row in db.execute("SELECT name FROM tasks WHERE run_id=? ORDER BY name", (run_id,))
+    )
+    if step not in steps:
+        raise UnknownStep(
+            f"Unknown pipeline step: {step} in run {run_id}. Valid steps: {', '.join(steps) or 'none'}",
+            step,
+            steps,
+        )
+
+
 class Workspace:
     """Work with saved runs and releases in an existing local workspace."""
 
@@ -609,23 +650,101 @@ class Workspace:
 
         return self._read(query)
 
+    def _step_output(
+        self, run_id: str, step: str, *, attempt_id: str | None = None
+    ) -> tuple[RunSummary, AttemptRecord | None, dict[str, JsonValue] | None]:
+        """Resolve the producer once, then poll that attempt even if the step retries."""
+
+        def query(
+            db: sqlite3.Connection, projection: str, active: str | None
+        ) -> tuple[RunSummary, AttemptRecord | None, dict[str, JsonValue] | None, str | None]:
+            run = _log_run(db, projection, active, run_id)
+            version = state_version(db)
+            selected = attempt_id
+            if selected is None:
+                task = db.execute(
+                    "SELECT * FROM tasks WHERE run_id=? AND name=?", (run_id, step)
+                ).fetchone()
+                if task is None:
+                    _check_log_step(db, run_id, step)
+                    raise AssertionError("Step disappeared in a read snapshot")
+                selected = task["attempt_id"]
+                if version == 1 and task["outputs_json"]:
+                    selected = _made_by(task["outputs_json"])
+                elif version != 1 and task["result_id"] is not None:
+                    producer = db.execute(
+                        "SELECT attempt_id FROM results WHERE result_id=("
+                        "SELECT COALESCE(origin_id, result_id) FROM results WHERE result_id=?)",
+                        (task["result_id"],),
+                    ).fetchone()
+                    selected = producer[0] if producer else None
+                elif selected is None:
+                    last = db.execute(
+                        "SELECT attempt_id FROM attempts WHERE run_id=? AND step=? "
+                        "ORDER BY rowid DESC LIMIT 1",
+                        (run_id, step),
+                    ).fetchone()
+                    selected = last[0] if last else None
+
+            row = db.execute("SELECT * FROM attempts WHERE attempt_id=?", (selected,)).fetchone()
+            if row is None:
+                return run, None, None, None
+            attempt = _attempt(row)
+            if attempt.run_id != run_id:
+                run = _log_run(db, projection, active, attempt.run_id)
+            if version == 1:
+                return run, attempt.model_copy(update={"adapter": IN_PROCESS}), None, None
+
+            location = db.execute(
+                "SELECT kind, identity_json FROM locations WHERE location_id=?",
+                (attempt.location_id,),
+            ).fetchone()
+            remote = _remote_location(*location)
+            local = location["identity_json"] if remote is None else None
+            attempt = attempt.model_copy(update={"location": remote})
+            receipt = None
+            if remote is not None:
+                saved = db.execute(
+                    "SELECT receipt_json FROM results WHERE attempt_id=? AND receipt_json IS NOT NULL "
+                    "ORDER BY result_id DESC LIMIT 1",
+                    (attempt.attempt_id,),
+                ).fetchone()
+                if saved is not None:
+                    receipt = _JSON_OBJECT.validate_json(saved[0])
+            return run, attempt, receipt, local
+
+        run, attempt, receipt, local = self._read_runs(query)
+        if attempt is not None and local is not None:
+            # File reads must not extend the SQLite snapshot.
+            path = _log_path(self._state.workspace, attempt, {attempt.location_id: local})
+            attempt = attempt.model_copy(update={"log_path": path})
+        return run, attempt, receipt
+
+    def _follow_events(
+        self, run_id: str, step: str | None, after: int
+    ) -> tuple[RunSummary, tuple[LogRecord, ...]]:
+        """Read the events after a sequence number together with the state of the run."""
+        _validate_log_page(after, _SQLITE_MAX_INT)
+
+        def query(
+            db: sqlite3.Connection, projection: str, active: str | None
+        ) -> tuple[RunSummary, tuple[LogRecord, ...]]:
+            run = _log_run(db, projection, active, run_id)
+            if step is not None:
+                _check_log_step(db, run_id, step)
+            return run, _log_events(db, run_id, step, after, _SQLITE_MAX_INT)
+
+        return self._read_runs(query)
+
     def logs(
         self, run_id: str, step: str | None = None, after: int = 0, limit: int = 100
     ) -> tuple[LogRecord, ...]:
         """Read events in sequence order, starting after the supplied sequence number."""
-        if type(after) is not int or not 0 <= after <= _SQLITE_MAX_INT:
-            raise ValueError("Log cursor must be a nonnegative SQLite integer")
-        if type(limit) is not int or not 1 <= limit <= _SQLITE_MAX_INT:
-            raise ValueError("Log limit must be a positive SQLite integer")
+        _validate_log_page(after, limit)
 
         def query(db: sqlite3.Connection) -> tuple[LogRecord, ...]:
             if db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone() is None:
                 raise UnknownRun(run_id)
-            rows = db.execute(
-                "SELECT * FROM events WHERE run_id=? AND sequence>? "
-                "AND (? IS NULL OR step=?) ORDER BY sequence LIMIT ?",
-                (run_id, after, step, step, limit),
-            )
-            return tuple(LogRecord.model_validate(dict(row)) for row in rows)
+            return _log_events(db, run_id, step, after, limit)
 
         return self._read(query)

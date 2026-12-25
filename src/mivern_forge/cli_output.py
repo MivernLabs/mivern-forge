@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import JsonValue
 
+from mivern_forge.cli_logs import saved_log_commands
 from mivern_forge.comparison import RunComparison, ScoreComparison
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.publishing import PublishRecord
@@ -175,6 +176,9 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
                 style=YELLOW,
             )
     terminal.write()
+    for command in saved_log_commands(run, workspace):
+        hint = terminal.mark(clean_text(command), CYAN)
+        terminal.write(terminal.paint(hint.text, hint.style))
     options = [] if workspace == ".forge" else ["--workspace", workspace]
     command = shlex.join(["forge", "show", run.run_id, "--all", *options])
     hint = terminal.mark(clean_text(command), CYAN)

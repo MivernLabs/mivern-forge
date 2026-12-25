@@ -238,11 +238,11 @@ def test_modal_log_command_folds_at_a_terminal(
         )
     )
     lines = [line.strip() for line in stream.getvalue().splitlines()[1:]]
-    command = f"modal app logs {app} -f"
+    command = "forge logs test --step step --output --follow"
     if folded:
-        assert lines == [command + " " + chr(92), f"--function-call {call}"]
+        assert lines == [command + " " + chr(92), "--profile FILE --allow-modal"]
     else:
-        assert lines == [f"{command} --function-call {call}"]
+        assert lines == [f"{command} --profile FILE --allow-modal"]
 
 
 @pytest.mark.parametrize("state", ["failed", "unresolved"])

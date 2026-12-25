@@ -13,7 +13,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`.
 | `forge runs` | List saved local runs, most recently registered first. |
 | `forge show` | Show a run's pipeline, step states and attempts. Add `--all` for full details. |
 | `forge status` | Show a saved run's status and the status of each step. |
-| `forge logs` | List saved events for a run in sequence order. |
+| `forge logs` | Show saved events or the output of one step. |
 | `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
 | `forge compare` | Compare scores from evaluation artifacts in two saved runs. |
 | `forge release` | Build a checked local release bundle for a model or dataset. |
@@ -68,7 +68,8 @@ commands still use their pipe format.
 forge runs [--before RUN] [--pipeline NAME] [--status STATUS] [--limit LIMIT]
 forge show RUN [--all]
 forge status RUN
-forge logs RUN [--step STEP] [--after SEQUENCE] [--limit LIMIT]
+forge logs RUN [--step STEP] [--after SEQUENCE] [--limit LIMIT] [--follow]
+forge logs RUN --step STEP --output [--follow] [--profile FILE --allow-modal]
 forge explain RUN STEP [--against RUN]
 forge compare RUN_A RUN_B [--step NAME] [--profile FILE --allow-modal]
 ```
@@ -132,9 +133,34 @@ package changes means the recorded values match.
 | `runs --before RUN` | Start after the specified run ID in reverse registration order. Pass the last run ID on the previous page. |
 | `runs --pipeline NAME`, `runs --status STATUS` | Return only runs with the given pipeline name or displayed status. Valid statuses are `cancelled`, `cancelling`, `failed`, `interrupted`, `invalid`, `pending`, `running`, and `succeeded`. An unknown status exits `2`. |
 | `runs --limit LIMIT` | Return up to this many runs. Defaults to 50. |
-| `logs --step STEP` | Include only events for the named step. If the run has no step by that name, Forge lists its step names on stderr and exits `1`. |
+| `logs --step STEP` | Select one step. If the run has no step by that name, Forge lists its step names on stderr and exits `1`. |
 | `logs --after SEQUENCE` | Include events with sequence numbers greater than this number. Defaults to 0. |
-| `logs --limit LIMIT` | Return up to this many matching events. Defaults to 100. |
+| `logs --limit LIMIT` | Return up to this many saved matching events. Defaults to 100. |
+| `logs --follow` | Show every matching event and wait for new ones until the run ends. With `--output`, wait until the selected attempt ends. |
+| `logs --output` | Show what the newest attempt printed. Requires `--step`. |
+| `logs --profile FILE --allow-modal` | Read output on Modal. The profile must match the saved Volume and environment. |
+
+`--json` cannot be used with `--output` or `--follow`. `--after` and `--limit`
+apply only to events, and `--follow` takes no `--limit`. Incompatible options exit
+with code 2.
+
+For local compute steps, `--output` reads the attempt's `log.txt`. A pipe
+receives the saved bytes. For a live Modal view, it receives the UTF-8 text
+that Modal supplies. At a terminal, Forge strips control sequences and
+keeps line breaks, tabs and carriage returns. An in-process step prints to the
+run's terminal, so no output file is available. If a step reused a result or
+followed a saved job, Forge names the run that supplied the output. If the
+producer is unknown or the file is missing, Forge explains the problem and exits
+with code 1.
+
+For a running Modal step, Forge polls the saved function call's log. For an
+ended step, Forge reads `log.txt` on the Volume. If the attempt ends while you
+watch the call, Forge prints the path of the complete log. Reading starts no
+job. Live viewing on Modal is unverified.
+
+Following exits with code 0 when the run or attempt ends, regardless of its
+result. Forge also stops following when it detects that the controller is gone.
+Ctrl-C stops the view with code 130. The job keeps running.
 
 The inspection commands use existing local SQLite state. A missing workspace,
 run ID, or step for `explain` or `logs --step` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
@@ -537,7 +563,10 @@ If Forge cannot tell whether a job exists, the step becomes `unresolved` and For
 
 `forge run` and `forge retry` write progress lines to stderr as steps start, finish, are reused, or are skipped. The final progress line gives the run outcome and the number of completed and reused steps. In a pipe, Forge keeps each line whole and shows times in UTC, which end in `Z`.
 
-When Forge sends a job to Modal or follows an earlier job, it prints a `modal app logs` command once Modal has confirmed the job. If the start fails, the command shows the log of the app alone. Queued and running lines report what Modal observed.
+Forge prints a `forge logs --output --follow` command once Modal has confirmed a
+job. The output of a local step appears in the terminal of the run. If a Modal start fails
+before Forge saves a call, Forge prints a `modal app logs` command for the app.
+Queued and running lines report what Modal observed.
 
 After a failure, Forge reports the step error and points to the saved run. If another attempt can help, it prints a `forge retry` command. Approve another attempt with `forge retry` to replay a non-replay-safe step, even if the step saved a checkpoint.
 
