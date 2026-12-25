@@ -93,8 +93,9 @@ current installation instructions. JSON receipts retain their historical bytes.
   [completed live exercise](validation/forge-modal-recovery-live-validation.md).
 - [Modal Volume and restart probe](validation/forge-modal-volume-probe.md).
 - [First GPU run with a compute profile](validation/forge-modal-gpu-run.md),
-  [training, stopping and resuming a small Qwen model](validation/forge-modal-qwen-run.md), and
-  [training Qwen and publishing it to the Hub](validation/forge-qwen-publish-run.md).
+  [training, stopping and resuming a small Qwen model](validation/forge-modal-qwen-run.md),
+  [training Qwen and publishing it to the Hub](validation/forge-qwen-publish-run.md), and
+  [training an embedding model on a GPU](validation/forge-embedding-gpu-run.md).
 
 Tiny authored data and bounded live tests do not establish production capacity or
 scientific model quality. The examples declare their own resource, storage and

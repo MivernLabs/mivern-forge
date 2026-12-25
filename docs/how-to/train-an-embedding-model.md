@@ -353,10 +353,12 @@ image: gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118
 max_queue_time: 15m
 ```
 
-Nobody ran `train-gpu.yaml` at Modal or on a GPU. Only `forge plan` has checked it offline. The
-container image in `modal.yaml` is 22 GB. It holds `datasets` 4.8.5, below the `datasets>=5`
-requirement of the `sentence-transformers` extra. Before you run real training on Modal, choose
-an image that matches the versions you need.
+The container image in `modal.yaml` is 22 GB. In the
+[recorded run](../validation/forge-embedding-gpu-run.md), Modal needed 6 minutes 19 seconds to
+prepare it for the first step, and 1 second for the next one.
+The image holds `datasets` 4.8.5, below the `datasets>=5` requirement of the
+`sentence-transformers` extra. The example trains with that version. For your own training, choose
+an image that has the versions you need.
 
 To check the GPU pipeline and profile offline, run `forge plan` with `--profile`. Offline
 planning needs no Modal login, needs no `--allow-modal`, makes no network calls, and costs
@@ -387,6 +389,9 @@ before passing `--allow-modal`:
 ```bash
 forge run train-gpu.yaml --profile modal.yaml --run-id gpu-first --allow-modal
 ```
+
+The recorded run took 9 minutes 16 seconds and reached the same `mean_reciprocal_rank` as the CPU run,
+0.9375. It cost $0.04 before allowances.
 
 ## Release and publish
 
@@ -455,7 +460,8 @@ delete that list.
 ## Limits
 
 - Sixteen held-out questions show that the workflow works. They say nothing about model quality.
-- Nobody ran `train-gpu.yaml` at Modal or on a GPU. Only `forge plan` has checked it offline.
+- `train-gpu.yaml` ran once at Modal, on one T4 GPU. Nothing interrupted that run, so nobody has
+  seen this adapter resume on a GPU.
 - The image in `modal.yaml` is 22 GB. It holds `datasets` 4.8.5, below the `>=5` version in the
   `sentence-transformers` extra.
 - A local model folder works only on this machine. Forge does not upload it to Modal.
