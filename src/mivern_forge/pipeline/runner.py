@@ -1817,7 +1817,6 @@ class LocalRunner:
             self._check_requests(run_id, check_cancelled)
 
         with controller_lock(self.workspace, run_id=run_id):
-            self.state.event_run = run_id
             self.state.initialize()
             if resume:
                 self.state.status(run_id)
@@ -1827,6 +1826,8 @@ class LocalRunner:
                 # A receipt that the recovery finds completes the step, and the run goes on.
                 self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
+            # What an earlier process left is no news of this run. The events are in its log.
+            self.state.event_run = run_id
             if requested and run_id in self.state.pending_cancels():
                 # The run ends as cancelled before it goes on.
                 self._cancel_jobs(run_id, log, PipelineCancelled(CANCEL_REQUESTED))
@@ -1975,7 +1976,12 @@ class LocalRunner:
                     # The request stays open until the processes of every step have ended.
                     self._refuse_live(run_id)
                 # A cancel request decides the outcome. The error stays in the events.
-                final = self.state.finish_run(run_id, error=str(error), unchecked=unchecked)
+                final = self.state.finish_run(
+                    run_id,
+                    error=str(error),
+                    unchecked=unchecked,
+                    refused=error.step if isinstance(error, ApprovalNeeded) else None,
+                )
                 if final != "cancelled":
                     raise
             else:

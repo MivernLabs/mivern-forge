@@ -182,12 +182,16 @@ class JobFollower:
         try:
             self._target.provider.submit(job, self._keep_id)
         except ProviderUnavailable as error:
-            self._notify(f"The provider did not confirm the start of the job. {error}")
+            self._notify(
+                f"The provider did not confirm the start of the job ({self.names}). {error}"
+            )
         except Exception as error:
             if not self._ids:
                 raise
             # The provider has at least an app, so the job can exist.
-            self._notify(f"The provider did not confirm the start of the job. {error}")
+            self._notify(
+                f"The provider did not confirm the start of the job ({self.names}). {error}"
+            )
 
     def cancel(self, reason: CancelReason) -> None:
         """Ask the provider to stop the job. The next look sends the request."""

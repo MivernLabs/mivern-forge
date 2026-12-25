@@ -405,6 +405,8 @@ def _add_event(
         "succeeded",
         "failed",
         "cancelled",
+        "unknown",
+        "unresolved",
     }:
         row = db.execute(
             "SELECT adapter, created_at, request_json, provider_ids_json FROM attempts "
@@ -742,8 +744,11 @@ class StateStore:
         cancelled: bool = False,
         error: str | None = None,
         unchecked: Collection[int] = (),
+        refused: str | None = None,
     ) -> str:
         """Set and return the final status. ``unchecked`` names results that Forge could not check.
+
+        ``refused`` names the step that waits for an approval. It then gets no ``not-started`` event.
 
         An invalid result means that its step is not complete, even if the run already used it. The
         run keeps its status while a process or a job of a step can still be alive.
@@ -777,12 +782,11 @@ class StateStore:
             )
             if status != "succeeded":
                 for (step,) in db.execute(
-                    "SELECT name FROM tasks WHERE run_id=? AND status='pending' ORDER BY name",
-                    (run_id,),
+                    "SELECT name FROM tasks WHERE run_id=? AND status='pending' "
+                    "AND name IS NOT ? ORDER BY name",
+                    (run_id, refused),
                 ):
-                    _add_event(
-                        db, run_id, step, "not-started", "The run stopped before the step started"
-                    )
+                    _add_event(db, run_id, step, "not-started", "Forge did not start the step")
             _add_event(db, run_id, None, status, error or "")
             return status
 

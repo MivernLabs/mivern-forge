@@ -10,9 +10,10 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from io import StringIO
 from pathlib import Path
+from threading import Thread
 
 import pytest
 from terminal_program import forge
@@ -242,6 +243,77 @@ def test_modal_log_command_folds_at_a_terminal(
         assert lines == [command + " " + chr(92), f"--function-call {call}"]
     else:
         assert lines == [f"{command} --function-call {call}"]
+
+
+@pytest.mark.parametrize("state", ["failed", "unresolved"])
+@pytest.mark.parametrize("call", [False, True])
+def test_a_job_that_did_not_start_shows_the_log_of_its_app(state: str, call: bool) -> None:
+    stream = StringIO()
+    ids = {"modal-app": "ap-1"} | ({"modal-call": "fc-1"} if call else {})
+    RunProgress(Terminal(stream, color=False)).event(
+        RunEvent(
+            "test",
+            "step",
+            state,
+            "",
+            "2000-01-02T03:04:05+00:00",
+            adapter="modal",
+            provider_ids=ids,
+        )
+    )
+    # With a call, the line above this one already showed the command.
+    assert ("modal app logs" in stream.getvalue()) != call
+
+
+def _full_pipe() -> tuple[int, int]:
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    with suppress(BlockingIOError):
+        while True:
+            os.write(write_fd, b"@")
+    os.set_blocking(write_fd, True)
+    return read_fd, write_fd
+
+
+def test_close_does_not_wait_for_a_step_that_a_full_pipe_holds_up() -> None:
+    read_fd, write_fd = _full_pipe()
+    with os.fdopen(write_fd, "w", encoding="utf-8") as stream:
+        progress = RunProgress(Terminal(stream, color=False))
+        worker = Thread(target=progress.message, args=("from a step",), daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 10
+        while not progress._lock.locked():
+            assert time.monotonic() < deadline, "the step never wrote"
+            time.sleep(0.001)
+        closing_thread = Thread(target=progress.close, daemon=True)
+        closing_thread.start()
+        closing_thread.join(10)
+        closed = not closing_thread.is_alive()
+        os.close(read_fd)  # The write of the worker now fails, and both threads end.
+        worker.join(10)
+    assert closed and not worker.is_alive()
+
+
+def test_a_run_without_a_start_has_no_counts() -> None:
+    stream = StringIO()
+    progress = RunProgress(Terminal(stream, color=False))
+    progress.event(RunEvent("test", None, "failed", "", "2000-01-02T03:04:05+00:00"))
+    progress.close()
+    progress.message("too late")
+    assert stream.getvalue().endswith("Run test failed\n") and stream.getvalue().count("\n") == 1
+
+
+def test_times_are_local_only_at_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
+    time.tzset()
+    try:
+        terminal = Terminal(StringIO(), color=False)
+        assert terminal.clock("2000-01-02T03:04:05+00:00") == "03:04:05Z"
+        terminal.interactive = True
+        assert terminal.clock("2000-01-02T03:04:05+00:00") == "08:34:05"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_python_run_and_retry_keep_step_output_only(project: tuple[Path, Path]) -> None:

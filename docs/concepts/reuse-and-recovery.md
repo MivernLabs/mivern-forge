@@ -75,7 +75,7 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 Step <step>: No verified output. This step does not permit replay without explicit approval
 ```
 
-Notice that this error message mentions a checkpoint even though default local `Pipeline.run()` does not provide a checkpoint publisher and `SentenceTransformersAdapter` disables checkpoint saving. On the CLI, Forge prints a second line naming the `forge retry` command for that step.
+On the CLI, Forge prints a second line naming the `forge retry` command for that step.
 
 To continue the same run when repeating the step is safe, run `forge retry RUN STEP` (or call `Pipeline.retry` in Python). That approves one more attempt of that step, keeps the results the run already holds, runs that step and the steps it needs first, and then continues with the remaining steps. Another step that needs approval stops the run afterward with its own message and needs its own `forge retry`. This also holds for a failed step whose input changed because you retried an earlier step. You can also start over with a new `run_id` in the same workspace. (Setting `replay_safe=True` on a callable step changes the `plan_key`, which requires a new `run_id`.) Under a new `run_id`, Forge reuses successful `cache="reuse"` steps from the failed run and runs `cache="never"` steps again.
 

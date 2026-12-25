@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -1020,6 +1021,7 @@ def test_cli_reports_queued_and_reattaches_to_running_modal_job(
         )
         queued = forge.run(code=130)
     assert "fit  started   on Modal" in queued
+    assert queued.index("A new image can take minutes") < queued.index("fit  sent      on Modal\n")
     assert "fit  queued    on Modal" in queued
     assert "fit  running" not in queued
     command = f"modal app logs {APP} -f --function-call {CALL}"
@@ -1047,8 +1049,9 @@ def test_cli_reports_queued_and_reattaches_to_running_modal_job(
     assert resumed.count(command) == 1
     assert "fit  following" in resumed
     assert resumed.count("fit  running   on Modal") == 1
-    assert "fit  done" in resumed
-    assert "Run one succeeded" in resumed
+    # Forge cannot say how long the job ran while it was away.
+    assert "fit  done\n" in resumed and "reused" not in resumed
+    assert re.search(r"Run one succeeded.*, 1 step done\n", resumed)
     assert resumed.index("fit  running") < resumed.index("fit  done")
     assert transport.events.count("FunctionMap") == 1
 

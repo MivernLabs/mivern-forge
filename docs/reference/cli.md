@@ -421,7 +421,7 @@ If Forge cannot tell whether a job exists, the step becomes `unresolved` and For
 
 `forge run` and `forge retry` write progress lines to stderr as steps start, finish, are reused, or are skipped. The final progress line gives the run outcome and the number of completed and reused steps. In a pipe, Forge keeps each line whole and shows times in UTC, which end in `Z`.
 
-When Forge sends a job to Modal or follows an earlier job, it prints a `modal app logs` command once it has an app ID. Queued and running lines report what Modal observed.
+When Forge sends a job to Modal or follows an earlier job, it prints a `modal app logs` command once Modal has confirmed the job. If the start fails, the command shows the log of the app alone. Queued and running lines report what Modal observed.
 
 After a failure, Forge reports the step error and points to the saved run. If another attempt can help, it prints a `forge retry` command. Approve another attempt with `forge retry` to replay a non-replay-safe step, even if the step saved a checkpoint.
 

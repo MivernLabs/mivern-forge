@@ -371,13 +371,13 @@ def test_catalog_cli(tmp_path: Path) -> None:
         page = _forge(tmp_path, "runs", *options, "--json")
         assert [row["run_id"] for row in json.loads(page.stdout)] == expected
     logs = _forge(
-        tmp_path, "logs", "first", "--step", "source", "--after", "1", "--limit", "1", "--json"
+        tmp_path, "logs", "first", "--step", "source", "--after", "2", "--limit", "1", "--json"
     )
     unknown = _forge(tmp_path, "logs", "first", "--step", "other", "--json", exit_code=1)
     assert unknown.stdout == "" and "Valid steps: source" in unknown.stderr
     (event,) = json.loads(logs.stdout)
     assert event["detail"] == "produced a value"
-    assert event["sequence"] == 2
+    assert event["sequence"] == 3
 
 
 @pytest.mark.parametrize(

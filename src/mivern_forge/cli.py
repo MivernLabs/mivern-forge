@@ -1037,9 +1037,9 @@ def _dispatch(
         return exit_code
     except KeyboardInterrupt:
         try:
-            progress.close()
             # Another Ctrl-C can stop these reports. The resume command matters more.
             with contextlib.suppress(KeyboardInterrupt, OSError):
+                progress.close()
                 if pipeline_path is not None:
                     _show_step_errors(diagnostics, workspace, pipeline_path, profile_path, errors)
             with contextlib.suppress(OSError):
@@ -1202,8 +1202,7 @@ def _show_step_errors(
 
 def _error_command(errors: Terminal, command: str) -> None:
     command = clean_text(command)
-    hint = errors.mark(command, CYAN).text if errors.interactive else f"→ {command}"
-    errors.write("  " + errors.paint(hint, CYAN))
+    errors.write("  " + errors.paint(errors.mark(command, CYAN).text, CYAN))
 
 
 def _show_interruption(
@@ -1247,8 +1246,8 @@ def _show_interruption(
         steps = clean_text(", ".join(interruption.non_replay_safe_steps))
         print(
             f"forge: These steps are not replay-safe, so --resume does not repeat them: {steps}. "
-            "forge retry approves one more attempt of a step, which goes on from its last "
-            "checkpoint.",
+            "forge retry approves one more attempt of a step. It goes on from the last checkpoint, "
+            "if the step saved one that Forge can use.",
             file=sys.stderr,
         )
     elif interruption.non_replay_safe_steps is None:

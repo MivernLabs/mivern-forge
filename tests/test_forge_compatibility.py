@@ -82,11 +82,18 @@ def test_standalone_forge_executes_and_reuses_without_embed_or_ml(tmp_path: Path
     first, second = results
     assert first.status["status"] == second.status["status"] == "succeeded"
     assert first.status["run_id"] == second.status["run_id"]
-    assert [event.event for event in first.events] == ["started", "succeeded", "succeeded"]
-    assert [event.event for event in second.events] == [
+    assert [event.event for event in first.events] == [
+        "run-started",
         "started",
         "succeeded",
         "succeeded",
+    ]
+    assert [event.event for event in second.events] == [
+        "run-started",
+        "started",
+        "succeeded",
+        "succeeded",
+        "run-started",
         "reused",
         "succeeded",
     ]
