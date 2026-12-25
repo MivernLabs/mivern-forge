@@ -70,7 +70,7 @@ Pass a fetched model to a downstream step with `step://model/result`. Annotate t
 
 ```python
 import json
-from mivern_forge.adapters.base import ModelExport
+from mivern_forge import ModelExport
 
 
 def read_model_type(model: ModelExport) -> str:

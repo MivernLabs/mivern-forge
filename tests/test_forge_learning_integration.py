@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mivern_forge.execution.tasks import OperationTaskAdapter
+from mivern_forge import ReplayRefused
 from mivern_forge.pipeline.artifacts import ArtifactDraft, Producer, canonical_bytes
 from mivern_forge.pipeline.learning import (
     TRAINING_PROVENANCE_KEY,
@@ -81,16 +81,13 @@ def test_existing_external_model_evaluates_without_recipe_or_training_history(
 ) -> None:
     monkeypatch.syspath_prepend(str(EXAMPLES))
     import learning_pipeline as example
-    from dataset_invocation import deliver_task, job_id
 
     registry = example.make_registry()
     runner = LocalRunner(tmp_path / "pipeline", registry)
     benchmark = example.prepare_dataset(
         runner,
-        registry,
         example.RESOURCES / "benchmark.yaml",
         label="benchmark",
-        workspace=tmp_path,
     )
     source = tmp_path / "external-source"
     source.mkdir()
@@ -114,22 +111,15 @@ def test_existing_external_model_evaluates_without_recipe_or_training_history(
         "external",
         "model",
     )
-    evaluation = OperationTaskAdapter(
-        operation_name="example.fixture.evaluate@1",
-        parameters_model=EvaluationParameters,
-        registry=registry,
-        runner=runner,
-    )
-    request = evaluation.prepare(
+    outputs = example.run_operation(
+        runner,
+        "example.fixture.evaluate@1",
         EvaluationParameters(protocol=str(example.RESOURCES / "protocol.yaml")),
-        job_id=job_id(tmp_path, "external-evaluation"),
-        invocation_id="2" * 32,
-        run_id="external-evaluation",
         base_dir=example.RESOURCES,
+        run_id="external-evaluation",
         inputs={"model": external, "benchmark": benchmark},
     )
-    result = deliver_task(evaluation, request, tmp_path / "evaluation")
-    root, _ = runner.store.read(result.outputs["report"])
+    root, _ = runner.store.read(outputs["report"])
     report = EvaluationReport.model_validate_json(example.read_fixture(root / "report.json"))
     assert report.model == external.identity()
     assert report.values[0].value == 0.0
@@ -147,7 +137,7 @@ def test_reattached_report_cannot_hide_corrupt_model_payload(
     models = list((tmp_path / "pipeline/artifacts").rglob("model.json"))
     assert len(models) == 1
     models[0].write_bytes(b"corrupt model")
-    with pytest.raises(ValueError, match="digest/size"):
+    with pytest.raises(ReplayRefused, match="No verified output"):
         example.run_example(tmp_path)
 
 

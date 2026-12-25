@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 import dataset_pipeline
-from dataset_invocation import deliver_task, job_id
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from mivern_forge.execution.tasks import OperationTaskAdapter
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactManifest,
@@ -36,7 +35,9 @@ from mivern_forge.pipeline.operations import (
     code_identity,
     environment_identity,
 )
-from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.planning import PipelineSpec, StepSpec
+from mivern_forge.pipeline.runner import LocalRunner, PipelineCancelled
+from mivern_forge.pipeline.verification import StepCompletion
 from mivern_forge.resources.learning import (
     BoundResource,
     EvaluationProtocol,
@@ -185,81 +186,75 @@ def make_registry() -> OperationRegistry:
     return registry
 
 
-def prepare_dataset(
+def run_operation(
     runner: LocalRunner,
-    registry: OperationRegistry,
-    resource: Path,
+    operation: str,
+    parameters: BaseModel,
     *,
-    label: str,
-    workspace: Path,
-) -> ArtifactRef:
-    adapter = OperationTaskAdapter(
-        operation_name="example.dataset.prepare@1",
-        parameters_model=dataset_pipeline.PrepareParameters,
-        registry=registry,
-        runner=runner,
+    base_dir: Path,
+    run_id: str,
+    inputs: Mapping[str, ArtifactRef] | None = None,
+) -> dict[str, ArtifactRef]:
+    # Keep the plan name and step name used by existing example workspaces.
+    spec = PipelineSpec(
+        apiVersion="mivern.pipeline/v1",
+        kind="Pipeline",
+        name="operation-task",
+        steps={
+            "operation": StepSpec(
+                operation=operation,
+                params=parameters.model_dump(mode="python"),
+                inputs={} if inputs is None else dict(inputs),
+                cache=runner.registry.require(operation).default_cache,
+            )
+        },
     )
-    request = adapter.prepare(
+    completed: list[StepCompletion] = []
+    status = runner.run_spec(
+        spec, base_dir=base_dir, run_id=run_id, on_step_completed=completed.append
+    )
+    if status["status"] == "cancelled":
+        raise PipelineCancelled(f"Cancelled {run_id}")
+    return completed[0].outputs
+
+
+def prepare_dataset(runner: LocalRunner, resource: Path, *, label: str) -> ArtifactRef:
+    outputs = run_operation(
+        runner,
+        "example.dataset.prepare@1",
         dataset_pipeline.PrepareParameters(resource=str(resource.resolve())),
-        job_id=job_id(workspace, label),
-        invocation_id="1" * 32,
-        run_id=label,
         base_dir=resource.parent,
-        inputs={},
+        run_id=label,
     )
-    return deliver_task(adapter, request, workspace / label).outputs["dataset"]
+    return outputs["dataset"]
 
 
 def run_example(workspace: Path) -> EvaluationReport:
-    workspace = workspace.resolve()
-    registry = make_registry()
-    runner = LocalRunner(workspace / "pipeline", registry)
+    runner = LocalRunner(workspace.resolve() / "pipeline", make_registry())
     dataset = prepare_dataset(
         runner,
-        registry,
         Path(dataset_pipeline.__file__).parent / "datasets/numbers.yaml",
         label="training-data",
-        workspace=workspace,
     )
-    benchmark = prepare_dataset(
+    benchmark = prepare_dataset(runner, RESOURCES / "benchmark.yaml", label="benchmark-data")
+    model = run_operation(
         runner,
-        registry,
-        RESOURCES / "benchmark.yaml",
-        label="benchmark-data",
-        workspace=workspace,
-    )
-    training = OperationTaskAdapter(
-        operation_name="example.fixture.train@1",
-        parameters_model=TrainingParameters,
-        registry=registry,
-        runner=runner,
-    )
-    request = training.prepare(
+        "example.fixture.train@1",
         TrainingParameters(
             model=str(RESOURCES / "model.yaml"), recipe=str(RESOURCES / "recipe.yaml")
         ),
-        job_id=job_id(workspace, "training"),
-        invocation_id="1" * 32,
+        base_dir=RESOURCES,
         run_id="fixture-construction",
-        base_dir=RESOURCES,
         inputs={"dataset": dataset},
-    )
-    model = deliver_task(training, request, workspace / "training").outputs["model"]
-    evaluation = OperationTaskAdapter(
-        operation_name="example.fixture.evaluate@1",
-        parameters_model=EvaluationParameters,
-        registry=registry,
-        runner=runner,
-    )
-    evaluate_request = evaluation.prepare(
+    )["model"]
+    report = run_operation(
+        runner,
+        "example.fixture.evaluate@1",
         EvaluationParameters(protocol=str(RESOURCES / "protocol.yaml")),
-        job_id=job_id(workspace, "evaluation"),
-        invocation_id="1" * 32,
-        run_id="fixture-evaluation",
         base_dir=RESOURCES,
+        run_id="fixture-evaluation",
         inputs={"model": model, "benchmark": benchmark},
-    )
-    report = deliver_task(evaluation, evaluate_request, workspace / "evaluation").outputs["report"]
+    )["report"]
     report_root, _ = runner.store.read(report)
     return EvaluationReport.model_validate_json(read_fixture(report_root / "report.json"))
 

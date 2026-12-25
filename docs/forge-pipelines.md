@@ -21,7 +21,6 @@ import pandas as pd
 
 from mivern_forge import Pipeline, Step
 from mivern_forge.adapters.datasets import PandasAdapter
-from mivern_forge.adapters.execution import LocalExecutor
 
 
 def merge(left: pd.DataFrame, right: pd.DataFrame) -> pd.DataFrame:
@@ -35,7 +34,7 @@ merged = Step("merged", merge, inputs={"left": left.output, "right": right.outpu
 pipeline = Pipeline("merged-data", [left, right, merged])
 
 if __name__ == "__main__":
-    result = pipeline.run(workspace="./runs", executor=LocalExecutor(concurrency=2))
+    result = pipeline.run(workspace="./runs", concurrency=2)
     print(result[merged].value)
     print(result[merged].path)
 ```
@@ -150,19 +149,15 @@ outputs have passed verification. Input references and explicit `needs` can form
 DAG; declaration order need not be topological. Missing predecessors and cycles fail
 before state is created.
 
-`LocalExecutor(concurrency=N)` runs at most N eligible tasks on threads, where N is
-1–64. The default is one. This supports overlapping I/O and native library work;
+Set `concurrency` on `Pipeline`, `Pipeline.run` or `Pipeline.retry` to limit how
+many eligible tasks run on threads. Use an exact integer from 1 through 64. The default is one. This supports overlapping I/O and native library work;
 it does not promise Python CPU speedup. Avoid oversubscribing trainers' own threads
 or running several large models together on a laptop. Failure prevents new tasks,
 requests cooperative cancellation of active peers, and joins active workers before
 reporting terminal state. Noncooperative functions must finish before return.
 
-`DatasetAdapter`, `TrainingAdapter` and `ExecutionAdapter` have distinct roles.
-Dataset integrations expose their representation and reusable operations; training
-integrations expose a model capability and training behavior; execution adapters
-run the graph. Shared adapter binding metadata does not impose one universal dataset,
-training and provider method signature. Graph execution is separate from the existing
-`InvocationProvider` submission/status/reconciliation ownership protocol.
+Dataset adapters define how Forge reads and transforms data. Training adapters
+define a model capability and implement training. The runner schedules the graph.
 
 Concrete integrations live in separate modules within each adapter family:
 
@@ -174,9 +169,6 @@ adapters/
     parquet.py                     # ParquetAdapter with exact source pins
   training/
     sentence_transformers.py       # SentenceTransformersAdapter
-  execution/
-    base.py                        # ExecutionAdapter
-    local.py                       # LocalExecutor
 ```
 
 Each new integration gets its own implementation module and nearby helpers, rather
@@ -185,8 +177,7 @@ expose the public imports used above; they contain no adapter implementation.
 
 ## Place steps on Modal
 
-Add `compute` to each step that needs a Modal CPU or GPU. Keep the pipeline's
-local executor and pass a separate compute profile. Forge plans on this machine
+Add `compute` to each step that needs a Modal CPU or GPU. Pass a separate compute profile when you plan or run the pipeline. Forge plans on this machine
 and submits one job per selected step. The other steps run on this machine.
 
 ```bash

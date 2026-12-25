@@ -14,7 +14,6 @@ from pydantic import BaseModel, JsonValue
 from mivern_forge import DatasetBinding, DatasetMetadata, Pipeline, Preparation, Resolve, Step
 from mivern_forge.adapters.datasets import PandasAdapter
 from mivern_forge.adapters.datasets.parquet import ParquetAdapter, SourceShard
-from mivern_forge.adapters.execution import LocalExecutor
 from mivern_forge.adapters.training import SentenceTransformersAdapter, TrainingRequest
 from mivern_forge.config import load_pipeline_document
 from mivern_forge.datasets import DatasetRequirement, RoleRequirement
@@ -95,7 +94,7 @@ def test_python_and_file_declarations_have_identical_plan_and_outputs(
 ) -> None:
     first = Step("first", _function(module, "add"), inputs={"value": 2}, replay_safe=True)
     second = Step("second", _function(module, "add"), inputs={"value": first.output}, needs=[first])
-    pipeline = Pipeline("equivalent", [second, first], base_dir=tmp_path, executor=LocalExecutor(2))
+    pipeline = Pipeline("equivalent", [second, first], base_dir=tmp_path, concurrency=2)
     exported = export_pipeline(pipeline)
     assert exported["executor"] == {"type": "local", "concurrency": 2}
     assert exported["steps"] == {
@@ -423,14 +422,14 @@ def test_changed_callable_defaults_cannot_export_different_remote_behavior(
         pipeline.to_document()
 
 
-def test_changed_local_executor_is_not_silently_discarded(
+def test_changed_local_concurrency_is_not_silently_discarded(
     tmp_path: Path, module: ModuleType
 ) -> None:
     document = Pipeline(
         "executor", [Step("add", _function(module, "add"), inputs={"value": 2})], base_dir=tmp_path
     ).to_document()
     loaded = load_pipeline_document(document, base_dir=tmp_path)
-    loaded.executor = LocalExecutor(2)
+    loaded.concurrency = 2
     with pytest.raises(ValueError, match="graph changed"):
         loaded.to_document()
 
@@ -453,16 +452,18 @@ class Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Block())
 from mivern_forge import Pipeline, Step
 from mivern_forge.pipeline.declarations import export_pipeline
-from mivern_forge.adapters import execution
-from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
-assert issubclass(LocalExecutor, ExecutionAdapter)
-for name in ('ConfiguredModalExecutor', 'ModalExecutor', 'ModalPipelineClient'):
-    try:
-        getattr(execution, name)
-    except AttributeError:
-        pass
-    else:
-        raise AssertionError('Removed execution export: ' + name)
+from importlib.util import find_spec
+from mivern_forge import Adapter, ModelExport, current_task_context, load_profile
+from mivern_forge.adapters.base import Adapter as InternalAdapter
+from mivern_forge.adapters.base import ModelExport as InternalModelExport
+from mivern_forge.adapters.base import current_task_context as internal_current_task_context
+from mivern_forge.compute.profile import load_profile as internal_load_profile
+assert Adapter is InternalAdapter
+assert ModelExport is InternalModelExport
+assert current_task_context is internal_current_task_context
+assert load_profile is internal_load_profile
+assert find_spec('mivern_forge.adapters.execution') is None
+assert find_spec('mivern_forge.execution') is None
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

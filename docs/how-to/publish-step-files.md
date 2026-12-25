@@ -18,8 +18,7 @@ Open [`examples/how-to/publish-step-files/publish.py`](../../examples/how-to/pub
 import argparse
 from pathlib import Path
 
-from mivern_forge import Pipeline, Step
-from mivern_forge.adapters.base import ModelExport, current_task_context
+from mivern_forge import ModelExport, Pipeline, Step, current_task_context
 
 
 def export_model(*, empty: bool = False) -> ModelExport:
@@ -52,7 +51,7 @@ if __name__ == "__main__":
 Follow these rules in your step function:
 
 1. Import `Pipeline` and `Step` from `mivern_forge`.
-2. Import `ModelExport` and `current_task_context` from `mivern_forge.adapters.base`.
+2. Import `ModelExport` and `current_task_context` from `mivern_forge`.
 3. Annotate the step function's return type as `ModelExport`.
 4. Call `current_task_context()` inside the step to access `workdir`, `log`, and `check_cancelled`.
 5. Create a child directory inside `context.workdir`.

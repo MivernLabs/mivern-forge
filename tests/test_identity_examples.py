@@ -10,7 +10,6 @@ from pathlib import Path
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 STEPS = {
     "dataset_pipeline.py": ("prepare_dataset", "validate_dataset", "bind_dataset"),
-    "dataset_invocation.py": ("summarize_dataset",),
     "number_pipeline.py": ("write_number",),
     "learning_pipeline.py": (
         "construct_model",
@@ -44,7 +43,6 @@ STEPS = {
 }
 OFFLINE = (
     ("dataset_pipeline.py", "work-dataset"),
-    ("dataset_invocation.py", "work-invocation"),
     ("number_pipeline.py", "work-number"),
     ("learning_pipeline.py", "work-learning"),
     ("getting-started/quickstart.py",),

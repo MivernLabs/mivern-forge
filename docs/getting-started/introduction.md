@@ -17,7 +17,7 @@ You can use Forge to build workflows with these features:
 - Read CSV and Parquet data with `PandasAdapter` and sharded Parquet tables with `ParquetAdapter`.
 - [Fetch pinned model and dataset files](../how-to/fetch-from-the-hub.md) with `HubAdapter`.
 - Fine-tune embedding models from a local directory or an earlier step with `SentenceTransformersAdapter` and `TrainingRequest`, then export verified model directories with `ModelExport`.
-- Run pipelines locally in serial or bounded parallel mode (`LocalExecutor`), run selected CPU or GPU steps on Modal (`--profile FILE --allow-modal`), or pass a custom `ExecutionAdapter` in Python.
+- Use `concurrency` to run independent local steps in parallel. Use `--profile FILE --allow-modal` to run selected CPU or GPU steps on Modal.
 
 ## Current limits
 
@@ -28,7 +28,7 @@ Forge has these limits today:
 - Steps with a `compute` request can [save checkpoints](../how-to/save-checkpoints.md) and resume from them. `SentenceTransformersAdapter.train` does so when its recipe has `save_steps`.
 - `SentenceTransformersAdapter` does not download models or upload to Hugging Face Hub. It takes its model from an earlier step, such as a `HubAdapter` fetch, or from a local directory.
 - With a Modal profile, Forge sends each step with `compute` to Modal and keeps run state in the local workspace. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md).
-- YAML uses the `local` executor. Python also accepts custom execution adapters.
+- YAML sets local concurrency in the `executor` block. Python sets it on `Pipeline`, `Pipeline.run` or `Pipeline.retry`.
 
 See [Limits](../reference/limits.md) for size bounds and platform constraints.
 

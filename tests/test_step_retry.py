@@ -20,8 +20,6 @@ from forge_state_fixture import numbers as numbers_spec
 from test_compute_steps import Project
 
 from mivern_forge import Compute, Pipeline, ReplayRefused, Step, UnsettledStep, Workspace
-from mivern_forge.adapters.execution import LocalExecutor
-from mivern_forge.adapters.execution.base import ExecutionAdapter
 from mivern_forge.cli import main
 from mivern_forge.compute.recovery import Recovery
 from mivern_forge.compute.steps import AttemptEnd, LocalCompute, recover_attempt
@@ -193,7 +191,7 @@ def test_two_blocked_steps_do_not_stop_each_other(tmp_path: Path) -> None:
     def blocked(name: str) -> Step:
         return Step(name, _ready_value, inputs={"folder": str(tmp_path), "name": name})
 
-    pipeline = Pipeline("x", [blocked("a"), blocked("b")], executor=LocalExecutor(2))
+    pipeline = Pipeline("x", [blocked("a"), blocked("b")], concurrency=2)
     runs = tmp_path / "runs"
     with pytest.raises(ValueError, match="is not ready"):
         pipeline.run(runs, run_id="one")
@@ -256,15 +254,8 @@ def test_python_pipeline_retries_a_step(tmp_path: Path, capsys: pytest.CaptureFi
     file.touch()
     assert main(["retry", "one", "fit", "--workspace", str(runs)]) == 1
     assert "call Pipeline.retry" in capsys.readouterr().err
-    result = pipeline.retry("fit", runs, run_id="one")
+    result = pipeline.retry("fit", runs, concurrency=2, run_id="one")
     assert result["fit"].value == 3 and result["numbers"].value == [1, 2]
-
-    class Other(ExecutionAdapter):
-        def run(self, *_: Any, **__: Any) -> Any:
-            raise AssertionError("This executor cannot retry")
-
-    with pytest.raises(ValueError, match="Only a local run can retry a step"):
-        pipeline.retry("fit", runs, executor=Other(), run_id="one")
 
 
 def test_infrastructure_failure_before_the_step_starts(

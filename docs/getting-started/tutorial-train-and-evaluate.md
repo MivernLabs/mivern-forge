@@ -67,8 +67,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mivern_forge import DatasetBinding, Pipeline, Preparation, Step
-from mivern_forge.adapters.base import ModelExport
+from mivern_forge import DatasetBinding, ModelExport, Pipeline, Preparation, Step
 from mivern_forge.adapters.datasets import PandasAdapter
 from mivern_forge.adapters.training import SentenceTransformersAdapter, TrainingRequest
 

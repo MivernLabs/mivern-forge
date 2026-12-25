@@ -1,10 +1,12 @@
 # Python API reference
 
-This page lists the package-root exports in `mivern_forge` and the public dataset, training, and execution classes imported by the examples.
+This page defines the public Python API. Everything else in the package is internal
+and can change in any version. Existing workspace files follow the
+[state and receipt format](../design/state-format.md).
 
 ## Package-root exports (`mivern_forge`)
 
-Import these classes from `mivern_forge`.
+Import these names from `mivern_forge`.
 
 - `Pipeline`
 - `Step`
@@ -14,7 +16,9 @@ Import these classes from `mivern_forge`.
 - `Preparation`
 - `Resolve`
 - `FileExport`
-- `DirectoryExport`
+- `DirectoryExport`, `ModelExport`
+- `Adapter`, `current_task_context`
+- `load_profile`
 - `ArtifactLimits`
 - `Evaluation`, `Metric`, `Score`
 - `RunComparison`, `StepComparison`, `ScoreComparison`
@@ -24,6 +28,7 @@ Import these classes from `mivern_forge`.
 - `Compute`
 - `Workspace`
 - `complete_checkpoint`
+- `ReplayRefused`, `UnsettledStep`
 
 ### `Workspace`
 
@@ -48,7 +53,7 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. `store` is the full path of the artifact store that holds the files, or `None` for the workspace's own `artifacts/` folder. It is also `None` for a result from state version 1, which did not save the store. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 
-The record models are frozen and importable from `mivern_forge.workspace`.
+Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord` and `LogRecord` from `mivern_forge.workspace`. These models are frozen.
 Fields that the workspace did not record are `None`. For example, a run
 registered by an older Forge has no pipeline name, source paths or details.
 The reader opens state versions 1 and 2 and never converts a workspace. Fields
@@ -168,8 +173,7 @@ contacts Modal too. Ctrl-C during the deletion raises `PruneInterrupted`, a
 | `KeptFiles` | One folder with the fields of `PruneItem` and a `reason`. If Forge did not look at the files, `path`, `files` and `size_bytes` are `None`, and the entry stands for all such folders of the attempt. |
 | `PruneReport` | `deleted`, a tuple of items, and `failed`, a tuple of records with an `item` and a `reason`. The property `size_bytes` adds up the deleted items. |
 
-`PruneItem` and `KeptFiles` are importable from `mivern_forge.pruning`, and
-`PruneInterrupted` from `mivern_forge.pruning_delete`.
+Import `PruneItem` and `KeptFiles` from `mivern_forge.pruning`. Import `PruneInterrupted` from `mivern_forge.pruning_delete`.
 
 ### Evaluation results
 
@@ -198,7 +202,7 @@ Pipeline(
     steps: Sequence[Step],
     *,
     base_dir: str | Path | None = None,
-    executor: ExecutionAdapter | None = None,
+    concurrency: int = 1,
     registry: OperationRegistry | None = None,
     document: Mapping[str, JsonValue] | None = None,
 ) -> Pipeline
@@ -209,11 +213,11 @@ Pipeline(
 | `name` | `str` | Required | Pipeline identifier. Must be nonempty when compiled. |
 | `steps` | `Sequence[Step]` | Required | Steps in the pipeline graph. Every step name must be unique. |
 | `base_dir` | `str \| Path \| None` | `None` | Base directory for resolving relative resource and declaration paths. Defaults to the current working directory at construction. |
-| `executor` | `ExecutionAdapter \| None` | `None` | Executor used for placement and execution. |
+| `concurrency` | `int` | `1` | Maximum ready steps to run concurrently. Use an exact integer from `1` through `64`. |
 | `registry` | `OperationRegistry \| None` | `None` | Optional registry for custom registered operations and artifact contracts. |
 | `document` | `Mapping[str, JsonValue] \| None` | `None` | Optional declaration deep-copied and retained for export and remote placement. |
 
-Returns a `Pipeline` instance. Construction stores the arguments without compiling. Compilation raises `ValueError` for invalid or duplicate step names, references outside the pipeline, cycles, unsupported ports, or conflicting operation identities, and raises Pydantic `ValidationError` for invalid schema parameters.
+Returns a `Pipeline` instance. Construction validates `concurrency` without compiling the pipeline. Compilation raises `ValueError` for invalid or duplicate step names, references outside the pipeline, cycles, unsupported ports, or conflicting operation identities, and raises Pydantic `ValidationError` for invalid schema parameters.
 
 #### `Pipeline.plan`
 
@@ -227,10 +231,10 @@ Pipeline.plan(
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `workspace` | `str \| Path` | `".forge"` | Local artifact and control root, or executor workspace. |
+| `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
 | `profile` | `ModalProfile \| None` | `None` | Checks the steps with a compute request against this [profile](#compute-profiles) instead of this machine. Asks no provider. |
 
-Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Uses the constructor `executor` when present, otherwise compiles locally. Planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
+Returns `CompiledPlan` with attributes `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str`, and `default_run_id: str`. Planning runs adapter binding and validation and may read local sources, model inventories, and referenced artifacts. Raises `ValueError`, Pydantic `ValidationError`, or `OSError` on compilation or file errors.
 
 The [CLI reuse preview](cli.md#local-reuse-preview) is additional CLI output.
 `Pipeline.plan()` returns the compiled plan.
@@ -241,7 +245,7 @@ The [CLI reuse preview](cli.md#local-reuse-preview) is additional CLI output.
 Pipeline.run(
     workspace: str | Path = ".forge",
     *,
-    executor: ExecutionAdapter | None = None,
+    concurrency: int | None = None,
     run_id: str | None = None,
     resume: bool = False,
     profile: ModalProfile | None = None,
@@ -251,10 +255,10 @@ Pipeline.run(
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
-| `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
+| `concurrency` | `int \| None` | `None` | Maximum ready steps to run concurrently for this call. Use an exact integer from `1` through `64`. `None` uses the pipeline setting. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `resume` | `bool` | `False` | Explicitly permits resuming a `failed`, `cancelled`, or `cancelling` local run. |
-| `profile` | `ModalProfile \| None` | `None` | Runs the steps with a compute request at the provider of this [profile](#compute-profiles), which costs money. Requires the local executor. |
+| `profile` | `ModalProfile \| None` | `None` | Runs the steps with a compute request at the provider of this [profile](#compute-profiles), which costs money. |
 
 Returns `PipelineResult`. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or disallowed replays. Operation failures propagate their original exception.
 
@@ -265,7 +269,7 @@ Pipeline.retry(
     step: Step | str,
     workspace: str | Path = ".forge",
     *,
-    executor: ExecutionAdapter | None = None,
+    concurrency: int | None = None,
     run_id: str | None = None,
     confirmed: bool = False,
     checkpoint: str | None = None,
@@ -277,7 +281,7 @@ Pipeline.retry(
 | --- | --- | --- | --- |
 | `step` | `Step \| str` | Required | Step object or step name in the pipeline to approve for one more attempt. |
 | `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
-| `executor` | `ExecutionAdapter \| None` | `None` | Per-call executor override. Must resolve to `LocalExecutor`. Without this or a constructor executor, Forge creates `LocalExecutor()`. |
+| `concurrency` | `int \| None` | `None` | Maximum ready steps to run concurrently for this call. Use an exact integer from `1` through `64`. `None` uses the pipeline setting. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `confirmed` | `bool` | `False` | Confirms repeating a step that finished without usable output files, or whose job Forge cannot find at the provider. When `False`, Forge raises `UnsettledStep` instead of repeating that step. |
 | `checkpoint` | `str \| None` | `None` | Folder of the [checkpoint](#checkpoints-of-a-step) to resume from, relative to the file location of the step. `None` takes the newest one that passes its check. |
@@ -285,14 +289,14 @@ Pipeline.retry(
 
 Returns `PipelineResult`. Approves one more attempt of `step` in an existing local run, including when `replay_safe` is `False`, and resumes the remaining steps. Results that the run already holds stay accepted. Forge runs `step` and the steps it needs first. Another step that needs approval stops the run afterward with `mivern_forge.ReplayRefused` (a `ValueError`) and needs its own `Pipeline.retry` call.
 
-Raises `mivern_forge.UnsettledStep` (a `ValueError`) when an earlier attempt of `step` finished without usable files and `confirmed` is `False`. Restore the files, or call `Pipeline.retry` again with `confirmed=True` so Forge repeats the work and ignores the earlier attempt. Raises `ValueError` for a non-local executor, a missing workspace or run, a changed plan, an unknown step, a step that already has a verified result, an earlier process that can still be alive, an unavailable artifact store, or a `checkpoint` that is not the path of a checkpoint folder or belongs to a step without a compute request. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Operation failures propagate their original exception.
+Raises `mivern_forge.UnsettledStep` (a `ValueError`) when an earlier attempt of `step` finished without usable files and `confirmed` is `False`. Restore the files, or call `Pipeline.retry` again with `confirmed=True` so Forge repeats the work and ignores the earlier attempt. Raises `ValueError` for a missing workspace or run, a changed plan, an unknown step, a step that already has a verified result, an earlier process that can still be alive, an unavailable artifact store, or a `checkpoint` that is not the path of a checkpoint folder or belongs to a step without a compute request. Cooperative local cancellation returns a `PipelineResult` with `status == "cancelled"`. Operation failures propagate their original exception.
 
 #### Compute profiles
 
-`load_profile(path)` in `mivern_forge.compute.profile` reads a [profile file](cli.md#run-steps-at-a-provider) and returns a `ModalProfile`. It raises `ValueError` for invalid YAML or an invalid field.
+`load_profile(path)` in `mivern_forge` reads a [profile file](cli.md#run-steps-at-a-provider) and returns a `ModalProfile`. It raises `ValueError` for invalid YAML or an invalid field.
 
 ```python
-from mivern_forge.compute.profile import load_profile
+from mivern_forge import load_profile
 
 result = pipeline.run("runs", profile=load_profile("modal.yaml"))
 ```
@@ -737,7 +741,7 @@ Hugging Face Hub](../how-to/fetch-from-the-hub.md).
 
 ## Training adapters and exports
 
-Import `SentenceTransformersAdapter`, `SentenceTransformersTrainConfig`, and `TrainingRequest` from `mivern_forge.adapters.training`. Import `ModelExport` from `mivern_forge.adapters.base`.
+Import `SentenceTransformersAdapter`, `SentenceTransformersTrainConfig`, and `TrainingRequest` from `mivern_forge.adapters.training`. Import `ModelExport` from `mivern_forge`.
 
 `SentenceTransformersAdapter` requires the `sentence-transformers` extra and defaults to `cache="never"` and `replay_safe=False`.
 
@@ -850,6 +854,8 @@ Returns a frozen `TrainingRequest`. Lowering raises `ValueError` if used outside
 
 ### `TrainingAdapter.check_request`
 
+Import `TrainingAdapter` from `mivern_forge.adapters`.
+
 ```python
 TrainingAdapter.check_request(request: TrainingRequest, compute: Compute | None) -> None
 ```
@@ -893,7 +899,7 @@ Unknown fields and invalid values raise Pydantic `ValidationError`.
 ModelExport(path: Path) -> ModelExport
 ```
 
-Import from `mivern_forge.adapters.base`.
+Import from `mivern_forge`.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -901,9 +907,9 @@ Import from `mivern_forge.adapters.base`.
 
 The model codec rejects empty, oversized, symlinked, or outside directories with `ValueError`. Raise its size limits with `Step(..., limits=ArtifactLimits(...))`.
 
-## Task context (`mivern_forge.adapters.base`)
+## Task context
 
-Import `current_task_context` from `mivern_forge.adapters.base` inside a step callable or adapter method to access the running task's scratch directory, logging, and cooperative cancellation check.
+Import `current_task_context` from `mivern_forge` inside a step callable or adapter method to access the running task's scratch directory, logging, and cooperative cancellation check.
 
 ```python
 current_task_context() -> TaskContext
@@ -922,7 +928,7 @@ Raises `ValueError("This adapter operation must run inside a Forge task")` if ca
 Callables that produce a `ModelExport`, `DirectoryExport` or `TableExport` create a child directory under `current_task_context().workdir` and return the annotated export:
 
 ```python
-from mivern_forge.adapters.base import ModelExport, current_task_context
+from mivern_forge import ModelExport, current_task_context
 
 
 def export_model() -> ModelExport:
@@ -937,7 +943,7 @@ def export_model() -> ModelExport:
 
 ## `Adapter`
 
-Import `Adapter` from `mivern_forge.adapters.base`. Subclass `Adapter` (`ABC`) to declare identity and binding metadata for a custom integration separately from its operations.
+Import `Adapter` from `mivern_forge`. Subclass `Adapter` (`ABC`) to declare identity and binding metadata for a custom integration separately from its operations.
 
 | Member | Type or signature | Default or behavior |
 | --- | --- | --- |
@@ -948,32 +954,3 @@ Import `Adapter` from `mivern_forge.adapters.base`. Subclass `Adapter` (`ABC`) t
 | `bind` | `(method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding` | Resolves external inputs before execution with semantic fields excluding placement. Defaults to `CallBinding(dict(arguments), dict(arguments))`. |
 | `requirements` | `(method: str, arguments: Mapping[str, JsonValue]) -> dict[str, DatasetRequirement]` | Declares dataset requirements for a configured call without reading data. Defaults to `{}`. |
 | `declaration` | `() -> dict[str, JsonValue]` | Provides an explicit factory and config for transporting a custom integration. A custom adapter needs it for steps with a compute request because another process builds the adapter. Return `{"python": "module:Class", "config": {...}}`. The default raises `ValueError`. |
-
-## Execution adapters (`mivern_forge.adapters.execution`)
-
-Import `ExecutionAdapter` and `LocalExecutor` from `mivern_forge.adapters.execution`.
-
-### `ExecutionAdapter`
-
-```python
-ExecutionAdapter()
-```
-
-Abstract base class for graph executors.
-
-| Method | Signature | Behavior and errors |
-| --- | --- | --- |
-| `plan` | `(pipeline: Pipeline, *, workspace: str \| Path) -> CompiledPlan` | Defaults to local compilation. Subclasses may override it for remote planning. |
-| `run` | `(pipeline: Pipeline, *, workspace: str \| Path, run_id: str \| None, resume: bool) -> PipelineResult` | Abstract method that executes the pipeline and returns a `PipelineResult`. Custom exceptions propagate. |
-
-### `LocalExecutor`
-
-```python
-LocalExecutor(concurrency: int = 1) -> LocalExecutor
-```
-
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `concurrency` | `int` | `1` | Maximum concurrent ready steps. Must be an exact integer from `1` through `64`. |
-
-Returns a `LocalExecutor` instance. Raises `ValueError("Local concurrency must be an integer between 1 and 64")` for invalid values. Inherits `ExecutionAdapter.plan` and implements `ExecutionAdapter.run` with the local workspace runner.

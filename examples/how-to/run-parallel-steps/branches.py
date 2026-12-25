@@ -1,7 +1,6 @@
 from pathlib import Path
 
 from mivern_forge import Pipeline, Step
-from mivern_forge.adapters.execution import LocalExecutor
 
 
 def prepare() -> str:
@@ -31,7 +30,7 @@ def main() -> None:
         "parallel-counts",
         [ready, words, letters, summary],
         base_dir=Path(__file__).parent,
-        executor=LocalExecutor(concurrency=2),
+        concurrency=2,
     )
     print(pipeline.run("branch-runs")[summary].value)
 

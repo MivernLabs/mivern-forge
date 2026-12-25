@@ -6,8 +6,7 @@ from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter
 
-from mivern_forge import DatasetBinding, Pipeline, Step
-from mivern_forge.adapters.base import ModelExport
+from mivern_forge import DatasetBinding, ModelExport, Pipeline, Step
 from mivern_forge.adapters.datasets import PandasAdapter
 from mivern_forge.adapters.training import SentenceTransformersAdapter, TrainingRequest
 

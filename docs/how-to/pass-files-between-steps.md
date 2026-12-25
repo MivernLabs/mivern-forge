@@ -16,8 +16,14 @@ import argparse
 import json
 from pathlib import Path
 
-from mivern_forge import ArtifactLimits, DirectoryExport, FileExport, Pipeline, Step
-from mivern_forge.adapters.base import current_task_context
+from mivern_forge import (
+    ArtifactLimits,
+    DirectoryExport,
+    FileExport,
+    Pipeline,
+    Step,
+    current_task_context,
+)
 
 
 def write_predictions(count: int) -> FileExport:

@@ -67,7 +67,9 @@ Both CPU pipelines pin `HuggingFaceTB/SmolLM2-135M` at commit
 checks download limits.
 
 `train` fine-tunes on the first 64 questions of the GSM8K train split for 8 steps and returns a
-[`ModelExport`](publish-step-files.md). `evaluate` scores the first 16 questions of the GSM8K test
+[`ModelExport`](publish-step-files.md). Import `ModelExport` and `current_task_context` from `mivern_forge` in new step files.
+
+`evaluate` scores the first 16 questions of the GSM8K test
 split, which `train` does not see. The metric is `mean_answer_loss`, the mean loss on the answer
 tokens. Lower is better.
 

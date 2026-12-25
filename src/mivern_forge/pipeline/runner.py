@@ -222,6 +222,12 @@ def _with_dependencies(plan: CompiledPlan, name: str) -> tuple[PlannedStep, ...]
     return tuple(step for step in plan.steps if step.name in needed)
 
 
+def validate_concurrency(concurrency: int) -> int:
+    if type(concurrency) is not int or not 1 <= concurrency <= 64:
+        raise ValueError("Local concurrency must be an integer between 1 and 64")
+    return concurrency
+
+
 class LocalRunner:
     def __init__(
         self,
@@ -235,12 +241,7 @@ class LocalRunner:
         diagnostics: RunDiagnostics | None = None,
     ) -> None:
         """Save what ``describe`` returns with each new run. It runs under the workspace lock."""
-        if (
-            isinstance(concurrency, bool)
-            or not isinstance(concurrency, int)
-            or not 1 <= concurrency <= 64
-        ):
-            raise ValueError("Pipeline concurrency must be an integer between 1 and 64")
+        concurrency = validate_concurrency(concurrency)
         self.workspace = Path(workspace).resolve()
         self.registry = registry
         self.store = store or FileArtifactStore(self.workspace / "artifacts", registry.contracts)

@@ -292,6 +292,17 @@ def test_run_spec_rejects_invalid_plan_before_state(tmp_path: Path, invalid: str
     assert not runner.workspace.exists()
 
 
+def test_run_spec_rejects_funded_operation_before_state(tmp_path: Path) -> None:
+    registry = make_runner(tmp_path).registry
+    paid = OperationRegistry(registry.contracts)
+    paid.register(replace(registry.require("example.number@1"), funded=True))
+    runner = LocalRunner(tmp_path / "workspace", paid)
+    spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
+    with pytest.raises(ValueError, match="Funded operations"):
+        runner.run_spec(spec, base_dir=tmp_path)
+    assert not runner.workspace.exists()
+
+
 def test_run_spec_shares_callbacks_cancellation_resume_and_reuse(tmp_path: Path) -> None:
     cancelled = False
     calls: list[str] = []

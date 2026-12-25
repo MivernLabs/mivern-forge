@@ -2,7 +2,7 @@ from statistics import fmean
 
 from pydantic import JsonValue
 
-from mivern_forge.adapters.base import Adapter
+from mivern_forge import Adapter
 
 
 class Averages(Adapter):

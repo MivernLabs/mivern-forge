@@ -22,7 +22,7 @@ The compiled snapshot omits:
 - The pipeline display `name`.
 - YAML comments and key order.
 - The `run_id` and local `workspace` path.
-- `LocalExecutor` `concurrency`.
+- Local `concurrency`.
 - Step `limits`. A limit accepts or refuses a finished output and never changes what the step computes.
 - Physical input file paths, unless an operation explicitly records a path in its bound semantic parameters.
 

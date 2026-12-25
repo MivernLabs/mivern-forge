@@ -81,8 +81,6 @@ const sidebars: SidebarsConfig = {
         'docs/forge-dataset-bindings',
         'docs/forge-learning',
         'docs/forge-custom-learning',
-        'docs/forge-invocations',
-        'docs/forge-operation-tasks',
       ],
     },
     {

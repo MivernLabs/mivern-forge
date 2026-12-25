@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_type_hints
+from typing import Any, Literal, get_type_hints
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
@@ -50,7 +50,7 @@ from mivern_forge.pipeline.planning import (
     StepSpec,
     compile_pipeline_spec,
 )
-from mivern_forge.pipeline.runner import LocalRunner, StepRetry
+from mivern_forge.pipeline.runner import LocalRunner, StepRetry, validate_concurrency
 from mivern_forge.pipeline.state import IDENTITY_VERSION, Location
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
@@ -64,9 +64,6 @@ from mivern_forge.pipeline.values import (
     value_kind,
 )
 from mivern_forge.pipeline.verification import StepCompletion
-
-if TYPE_CHECKING:
-    from mivern_forge.adapters.execution import ExecutionAdapter, LocalExecutor
 
 
 @dataclass(frozen=True)
@@ -419,14 +416,6 @@ def _say(message: str) -> None:
     print(f"forge: {message}", file=sys.stderr, flush=True)
 
 
-def _local_executor(executor: ExecutionAdapter | None) -> LocalExecutor:
-    from mivern_forge.adapters.execution import LocalExecutor
-
-    if executor is not None and not isinstance(executor, LocalExecutor):
-        raise ValueError("A compute profile requires the local pipeline executor")
-    return executor or LocalExecutor()
-
-
 class Pipeline:
     def __init__(
         self,
@@ -434,14 +423,14 @@ class Pipeline:
         steps: Sequence[Step],
         *,
         base_dir: str | Path | None = None,
-        executor: ExecutionAdapter | None = None,
+        concurrency: int = 1,
         registry: OperationRegistry | None = None,
         document: Mapping[str, JsonValue] | None = None,
     ) -> None:
         self.name = name
         self.steps = tuple(steps)
         self.base_dir = Path(base_dir or Path.cwd()).resolve()
-        self.executor = executor
+        self.concurrency = validate_concurrency(concurrency)
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
         self._code_dependencies: tuple[Path, ...] = ()
@@ -602,16 +591,7 @@ class Pipeline:
         self, workspace: str | Path = ".forge", *, profile: ModalProfile | None = None
     ) -> CompiledPlan:
         """Plan locally or check a Modal compute profile without starting any work."""
-        if profile is not None:
-            _local_executor(self.executor)
-            plan, _ = self._compile_local_plan(workspace, profile=profile)
-            return plan
-        if self.executor is not None:
-            return self.executor.plan(self, workspace=workspace)
-        return self._plan_local(workspace)
-
-    def _plan_local(self, workspace: str | Path = ".forge") -> CompiledPlan:
-        plan, _ = self._compile_local_plan(workspace)
+        plan, _ = self._compile_local_plan(workspace, profile=profile)
         return plan
 
     def _compile_local_plan(
@@ -628,7 +608,7 @@ class Pipeline:
         self,
         workspace: str | Path = ".forge",
         *,
-        executor: ExecutionAdapter | None = None,
+        concurrency: int | None = None,
         run_id: str | None = None,
         resume: bool = False,
         profile: ModalProfile | None = None,
@@ -638,23 +618,16 @@ class Pipeline:
         With a ``profile``, each step with a compute request runs at its provider, which costs
         money. A stopped Forge process leaves such a step running, and ``resume`` follows it again.
         """
-        selected = self._select_executor(executor)
-        if profile is not None:
-            return self._run_local(
-                workspace,
-                concurrency=_local_executor(selected).concurrency,
-                run_id=run_id,
-                resume=resume,
-                profile=profile,
-            )
-        return selected.run(self, workspace=workspace, run_id=run_id, resume=resume)
+        return self._run_local(
+            workspace, concurrency=concurrency, run_id=run_id, resume=resume, profile=profile
+        )
 
     def retry(
         self,
         step: Step | str,
         workspace: str | Path = ".forge",
         *,
-        executor: ExecutionAdapter | None = None,
+        concurrency: int | None = None,
         run_id: str | None = None,
         confirmed: bool = False,
         profile: ModalProfile | None = None,
@@ -668,37 +641,21 @@ class Pipeline:
         needs one here too. The step resumes from its newest good checkpoint, or from
         ``checkpoint``, the folder of one in the file location, and fails if that one is not good.
         """
-        from mivern_forge.adapters.execution import LocalExecutor
-
-        selected = self._select_executor(executor)
-        if not isinstance(selected, LocalExecutor):
-            raise ValueError("Only a local run can retry a step")
         name = step.name if isinstance(step, Step) else step
         return self._run_local(
             workspace,
-            concurrency=selected.concurrency,
+            concurrency=concurrency,
             run_id=run_id,
             resume=True,
             retry=StepRetry(name, confirmed, checkpoint),
             profile=profile,
         )
 
-    def _select_executor(self, executor: ExecutionAdapter | None) -> ExecutionAdapter:
-        from mivern_forge.adapters.execution import LocalExecutor
-
-        step = _LOADING_STEP.get()
-        if step is not None:
-            raise RuntimeError(
-                f"The file of step {step} runs a pipeline while a new process loads it. Put that "
-                'call under if __name__ == "__main__":'
-            )
-        return executor or self.executor or LocalExecutor()
-
     def _run_local(
         self,
         workspace: str | Path,
         *,
-        concurrency: int,
+        concurrency: int | None,
         run_id: str | None,
         resume: bool,
         retry: StepRetry | None = None,
@@ -706,6 +663,13 @@ class Pipeline:
     ) -> PipelineResult:
         from mivern_forge.pipeline.provenance import collect_provenance
 
+        step = _LOADING_STEP.get()
+        if step is not None:
+            raise RuntimeError(
+                f"The file of step {step} runs a pipeline while a new process loads it. Put that "
+                'call under if __name__ == "__main__":'
+            )
+        concurrency = validate_concurrency(self.concurrency if concurrency is None else concurrency)
         inventory = SourceInventory(self.base_dir)
         diagnostics = self._take_diagnostics()
         spec, registry = self._compile(inventory, profile=profile, diagnostics=diagnostics)

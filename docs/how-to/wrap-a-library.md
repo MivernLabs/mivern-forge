@@ -16,7 +16,7 @@ from statistics import fmean
 
 from pydantic import JsonValue
 
-from mivern_forge.adapters.base import Adapter
+from mivern_forge import Adapter
 
 
 class Averages(Adapter):
@@ -142,7 +142,7 @@ See [Limits](../reference/limits.md) for all codec, dataset, and execution bound
 
 ## Related pages
 
-- [Adapters and executors](../concepts/adapters-and-executors.md)
+- [Adapters and execution](../concepts/adapters-and-executors.md)
 - [Identity](../concepts/identity.md)
 - [YAML schema reference](../reference/yaml-schema.md)
 - [Python API reference](../reference/python-api.md)

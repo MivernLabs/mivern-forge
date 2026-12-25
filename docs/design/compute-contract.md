@@ -33,9 +33,6 @@ that one job. This contract only places the job, tells it its topology and colle
 
 This section is Done.
 
-- The execution adapter interface takes a whole pipeline. It has `plan` and `run` and no per-step
-  operations
-  ([adapters/execution/base.py, lines 14 to 23](../../src/mivern_forge/adapters/execution/base.py#L14-L23)).
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
   ([records.py](../../src/mivern_forge/compute/records.py)). Forge runs it through
   [local compute](#local-compute) or through Modal. A separate Modal profile enables offline planning
@@ -46,7 +43,7 @@ This section is Done.
   [Modal submission](../../src/mivern_forge/compute/modal.py#L380-L413).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](../../src/mivern_forge/pipeline/runner.py#L783-L803)
+  step to another. [Input placement](../../src/mivern_forge/pipeline/runner.py#L784-L804)
   [Volume resolution](../../src/mivern_forge/compute/modal.py#L100-L123).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](../../src/mivern_forge/compute/images.py#L15)).
@@ -94,7 +91,7 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L601) or
+through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L590) or
 [`compile_pipeline_spec`](../../src/mivern_forge/pipeline/planning.py#L221). The
 [profile loader](../../src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done

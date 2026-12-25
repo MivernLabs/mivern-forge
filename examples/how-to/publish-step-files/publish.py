@@ -1,8 +1,7 @@
 import argparse
 from pathlib import Path
 
-from mivern_forge import Pipeline, Step
-from mivern_forge.adapters.base import ModelExport, current_task_context
+from mivern_forge import ModelExport, Pipeline, Step, current_task_context
 
 
 def export_model(*, empty: bool = False) -> ModelExport:

@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
 
 import pytest
+
+import mivern_forge
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -148,3 +151,37 @@ def test_scanner_reports_broken_quotes(text: str) -> None:
     blocks, errors = _scan_page("page.md", text)
     assert blocks == []
     assert len(errors) == 1
+
+
+def test_python_reference_imports() -> None:
+    page = (DOCS / "reference/python-api.md").read_text(encoding="utf-8")
+    root_section = page.split("## Package-root exports", 1)[1].split("### ", 1)[0]
+    root_bullets = re.findall(r"^- (.+)$", root_section, re.MULTILINE)
+    root_names = set(re.findall(r"`(\w+)`", " ".join(root_bullets)))
+    assert root_names == set(mivern_forge.__all__)
+
+    imports = [
+        ("mivern_forge", sorted(root_names)),
+        *(
+            (match[2], re.findall(r"`(\w+)`", match[1]))
+            for match in re.finditer(
+                r"\bImport ((?:`\w+`(?:, (?:and )?| and )?)+) from `(mivern_forge(?:\.\w+)*)`",
+                page,
+            )
+        ),
+        *(
+            (match[1], re.findall(r"\w+", match[2]))
+            for match in re.finditer(
+                r"^from (mivern_forge(?:\.\w+)*) import (\([^)]*\)|[^\n]+)",
+                page,
+                re.MULTILINE,
+            )
+        ),
+    ]
+    missing = [
+        f"{module}.{name}"
+        for module, names in imports
+        for name in names
+        if not hasattr(import_module(module), name)
+    ]
+    assert not missing, f"Python reference lists missing imports: {missing}"

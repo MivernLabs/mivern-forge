@@ -12,7 +12,6 @@ from typing import BinaryIO
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from mivern_forge.execution.tasks import OperationTaskAdapter
 from mivern_forge.pipeline import checkpoint_publication as checkpoint_module
 from mivern_forge.pipeline import storage as storage_module
 from mivern_forge.pipeline.artifacts import (
@@ -473,7 +472,7 @@ def test_runner_uses_exact_store_and_retains_checkpoint_after_task_failure(tmp_p
     assert len(list(store.root.rglob("artifact.json"))) == 1
 
 
-def test_none_preserves_missing_checkpoint_capability_and_budget_binds_worker_key(
+def test_runner_without_limits_has_no_checkpoint_publisher(
     tmp_path: Path,
 ) -> None:
     contexts: list[TaskContext] = []
@@ -488,16 +487,3 @@ def test_none_preserves_missing_checkpoint_capability_and_budget_binds_worker_ke
     assert runner.run_spec(spec, base_dir=tmp_path)["status"] == "succeeded"
     assert runner.checkpoint_limits is None
     assert contexts[0].checkpoints is None
-
-    def worker_key(limits: CheckpointLimits | None) -> str:
-        selected = LocalRunner(tmp_path / "key-workspace", registry, checkpoint_limits=limits)
-        return OperationTaskAdapter(
-            operation_name=PRODUCER.operation,
-            parameters_model=Params,
-            registry=registry,
-            runner=selected,
-        ).worker_key
-
-    assert worker_key(None) != worker_key(CheckpointLimits())
-    assert worker_key(CheckpointLimits()) == worker_key(CheckpointLimits())
-    assert worker_key(CheckpointLimits()) != worker_key(CheckpointLimits(max_payload_bytes=100))

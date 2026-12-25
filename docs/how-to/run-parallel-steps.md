@@ -15,7 +15,6 @@ Open [`examples/how-to/run-parallel-steps/branches.py`](../../examples/how-to/ru
 from pathlib import Path
 
 from mivern_forge import Pipeline, Step
-from mivern_forge.adapters.execution import LocalExecutor
 
 
 def prepare() -> str:
@@ -45,7 +44,7 @@ def main() -> None:
         "parallel-counts",
         [ready, words, letters, summary],
         base_dir=Path(__file__).parent,
-        executor=LocalExecutor(concurrency=2),
+        concurrency=2,
     )
     print(pipeline.run("branch-runs")[summary].value)
 
@@ -58,7 +57,7 @@ Each part of `main()` sets up one boundary of the graph:
 
 1. `needs=[ready]` orders both `words` and `letters` after `ready` without passing data between them.
 2. `inputs={"words": words.output, "letters": letters.output}` passes each branch's single return port to `summary`. For a multi-output step, select a named port with `Step.outputs[port]`.
-3. `executor=LocalExecutor(concurrency=2)` schedules ready steps in a local thread pool so up to two ready steps run at once. `LocalExecutor(concurrency=1)` is the default and runs steps one at a time. `concurrency` accepts exact integers from `1` through `64`.
+3. `concurrency=2` lets up to two ready steps run at once in a local thread pool. The default is `1`. The range is `1` through `64` and accepts only exact integers.
 
 Run the Python script from `examples/how-to/run-parallel-steps`:
 
