@@ -22,6 +22,7 @@ from pydantic import JsonValue
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
 from mivern_forge.cli_output import (
     describe_location,
+    release_text,
     show_comparison,
     show_releases,
     show_run,
@@ -85,7 +86,7 @@ class _ForgeParser(argparse.ArgumentParser):
             dest="color",
             action="store_true",
             default=argparse.SUPPRESS,
-            help="Use color, including in a pipe",
+            help="Use color at a terminal, and for errors in a pipe",
         )
         self.add_argument(
             "--no-color",
@@ -569,9 +570,10 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
         )
         if not arguments.json:
             for event in events:
+                detail = clean_text(event.detail) if output.interactive else event.detail
                 print(
                     f"{event.sequence}\t{event.created_at}\t{event.step or '-'}\t"
-                    f"{event.event}\t{event.detail}"
+                    f"{event.event}\t{detail}"
                 )
             return
         result = [event.model_dump(mode="json") for event in events]
@@ -1058,6 +1060,13 @@ def _dispatch(
 def _error_line(errors: Terminal, line: str, *, release: bool = False) -> None:
     if release:
         line = str(show_release_value(line))
+    if errors.interactive:
+        clean = release_text if release else clean_text
+        # An indent keeps a line of saved text apart from the lines that Forge starts.
+        first, *rest = (clean(part) for part in line.split("\n"))
+        line = "\n".join(
+            [first, *(part if part[:1] in {"", " "} else f"  {part}" for part in rest)]
+        )
     if line.startswith("forge:"):
         line = errors.paint("forge:", RED) + line[len("forge:") :]
     errors.write(line)
@@ -1229,6 +1238,11 @@ def _unexpected_error(error: Exception, errors: Terminal, *, release: bool = Fal
 def main(
     argv: Sequence[str] | None = None, *, force_exit: Callable[[int], NoReturn] | None = None
 ) -> int:
+    # Python has no stream object for a descriptor that the caller closed (`2>&-`).
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     try:
         return _main(argv, force_exit)
     except KeyboardInterrupt:

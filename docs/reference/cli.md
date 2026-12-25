@@ -73,7 +73,8 @@ code details.
 Use `--step NAME` to select one evaluation step in both runs. Forge verifies
 the saved artifacts without loading the pipelines or changing the workspace.
 It prints both values of each score. If it can rank them, it prints which run is
-better and by how much. Otherwise it lists every reason. A change in the evaluation
+better and by how much. Otherwise it lists every reason. A terminal shows long
+scores with six digits. `--json` and pipes keep the full value. A change in the evaluation
 step's code appears as a note. Forge trusts the protocol settings and counts
 that the step reports.
 

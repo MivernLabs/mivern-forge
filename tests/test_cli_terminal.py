@@ -2,29 +2,28 @@
 
 from __future__ import annotations
 
-import errno
-import fcntl
+import io
 import json
 import os
-import pty
 import re
 import shlex
 import sqlite3
 import string
-import struct
 import subprocess
 import sys
-import termios
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 import pytest
+from terminal_program import Result
+from terminal_program import forge as _forge
 
 from mivern_forge import Workspace
+from mivern_forge.cli_output import release_text
 from mivern_forge.pipeline.state import StateStore
+from mivern_forge.terminal import Terminal
 
 _SOURCE = """
 from mivern_forge import Evaluation, FileExport, Metric, Score
@@ -59,88 +58,7 @@ _SAVED_ERROR = "before\r\x1b[2Jafter\x00\x7f"
 _SECRET = "hf" + "_" + string.ascii_letters[:34]
 _ANSI = re.compile(rb"\x1b\[[0-9;]*m")
 _OSC = "\x1b]0;screen title\x07"
-_EXPLANATION = "This is a saved error with several words that need two lines at this width."
-
-
-@dataclass(frozen=True)
-class Result:
-    code: int
-    out: bytes
-    err: bytes
-
-
-def _drain(master: int) -> bytes:
-    chunks = []
-    while True:
-        try:
-            chunk = os.read(master, 8192)
-        except OSError as error:
-            if error.errno == errno.EIO:  # Linux ends a PTY with EIO.
-                break
-            raise
-        if not chunk:
-            break
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _forge(
-    workspace: Path,
-    *arguments: str,
-    columns: int = 80,
-    tty: Literal["stdout", "stderr"] | None = None,
-    environment: dict[str, str] | None = None,
-) -> Result:
-    env = os.environ.copy()
-    for name in ("NO_COLOR", "FORCE_COLOR", "FORGE_DEBUG", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
-        env.pop(name, None)
-    env.update(
-        TERM="xterm",
-        TZ="EST5",
-        PYTHONIOENCODING="utf-8:backslashreplace",
-        MODAL_CONFIG_PATH=os.devnull,
-        HF_HUB_DISABLE_IMPLICIT_TOKEN="1",
-    )
-    env.update(environment or {})
-    env.pop("PYTHONPATH", None)
-    command = [sys.executable, "-m", "mivern_forge", *arguments, "--workspace", str(workspace)]
-    if tty is None:
-        result = subprocess.run(command, env=env, capture_output=True, timeout=30)
-        return Result(result.returncode, result.stdout, result.stderr)
-
-    master, slave = pty.openpty()
-    try:
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
-        settings = termios.tcgetattr(slave)
-        settings[1] &= ~termios.OPOST
-        termios.tcsetattr(slave, termios.TCSANOW, settings)
-        with subprocess.Popen(
-            command,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=slave if tty == "stdout" else subprocess.PIPE,
-            stderr=slave if tty == "stderr" else subprocess.PIPE,
-        ) as process:
-            os.close(slave)
-            slave = -1
-            with ThreadPoolExecutor(max_workers=1) as reader:
-                output = reader.submit(_drain, master)
-                try:
-                    stdout, stderr = process.communicate(timeout=30)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.communicate(timeout=5)
-                    raise
-                captured = output.result(timeout=5)
-            return Result(
-                process.returncode,
-                captured if tty == "stdout" else stdout,
-                captured if tty == "stderr" else stderr,
-            )
-    finally:
-        if slave >= 0:
-            os.close(slave)
-        os.close(master)
+_EXPLANATION = "Cannot read /Users/me/My  Runs/data.parquet, which is longer than this line"
 
 
 @pytest.fixture(scope="module")
@@ -312,16 +230,18 @@ def test_saved_errors_cannot_rewrite_a_line(saved: Path, tmp_path: Path) -> None
     assert all(ch >= 32 or ch == 10 for ch in _ANSI.sub(b"", result.out))
     assert b"\x7f" not in result.out
     assert b"process-group" not in result.out
-    folded = _forge(workspace, "show", _BASE_ID, "--no-color", tty="stdout", columns=50)
-    paragraph = folded.out.split(b"    before after ", 1)[1].split(b"\n\n", 1)[0]
-    first, *continuations = paragraph.splitlines()
-    assert len(first) <= 33 and continuations
-    assert all(line.startswith(b"    ") and len(line) <= 50 for line in continuations)
-    assert b" ".join(line.strip() for line in (first, *continuations)).decode() == _EXPLANATION
+    narrow = _forge(workspace, "show", _BASE_ID, "--no-color", tty="stdout", columns=50)
+    assert f"    before after {_EXPLANATION}\n".encode() in narrow.out
     assert _SAVED_ERROR.encode() in _forge(workspace, "show", _BASE_ID).out
 
 
-def test_show_names_a_provider_job_without_a_controller(saved: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("run_status", "attempt_status"),
+    [("running", "running"), ("running", "cancelling"), ("failed", "unresolved")],
+)
+def test_show_names_a_provider_job_without_a_controller(
+    saved: Path, tmp_path: Path, run_status: str, attempt_status: str
+) -> None:
     workspace = _copy_catalog(saved, tmp_path)
     call_id = "fc-" + "c" * 60
     location = {"id": "vo-fixture", "root": "/", "volume": "forge-fixture"}
@@ -330,16 +250,17 @@ def test_show_names_a_provider_job_without_a_controller(saved: Path, tmp_path: P
             "INSERT INTO locations(location_id, kind, identity_json) VALUES (99, ?, ?)",
             ("modal-volume", json.dumps(location)),
         )
-        db.execute("UPDATE runs SET status='running' WHERE run_id=?", (_BASE_ID,))
+        db.execute("UPDATE runs SET status=? WHERE run_id=?", (run_status, _BASE_ID))
         db.execute(
-            "UPDATE tasks SET status='running', result_id=NULL WHERE run_id=? AND name='a_score'",
-            (_BASE_ID,),
+            "UPDATE tasks SET status=?, result_id=NULL WHERE run_id=? AND name='a_score'",
+            (attempt_status, _BASE_ID),
         )
         db.execute(
-            "UPDATE attempts SET status='running', ended_at=NULL, adapter='modal', "
+            "UPDATE attempts SET status=?, ended_at=NULL, adapter='modal', "
             "location_id=99, request_json=?, provider_ids_json=?, observed_json=? "
             "WHERE run_id=? AND step='a_score'",
             (
+                attempt_status,
                 json.dumps({"gpus_per_node": 1, "device_type": "t4"}),
                 json.dumps([{"kind": "modal-call", "id": call_id}]),
                 json.dumps({"status": "running", "time": "2000-01-02T05:06:07+00:00"}),
@@ -350,7 +271,8 @@ def test_show_names_a_provider_job_without_a_controller(saved: Path, tmp_path: P
     assert result.code == 0, result
     assert result.out.count(b"Modal Volume forge-fixture") == 1
     assert b"Modal, 1 t4 GPU" in result.out
-    assert b"last seen 2000-01-02 00:06" in result.out
+    seen = "" if attempt_status == "running" else " running"
+    assert f"last seen{seen} 2000-01-02 00:06".encode() in result.out
     assert f"modal-call  {call_id}".encode() in result.out
     assert b"Provider jobs can go on and cost money" in result.out
 
@@ -430,6 +352,52 @@ def test_plain_symbols_when_output_is_not_utf8(saved: Path) -> None:
         assert result.code == 0 and expected in result.out
 
 
+def _piped_text(saved: Path, command: str) -> str:
+    """The text that Forge printed before it had a view for terminals."""
+    catalog = Workspace(saved)
+    name = catalog.run(_BASE_ID).pipeline
+    if command == "runs":
+        rows = "".join(
+            f"{run}\t{name}\tsucceeded\t2000-01-02T05:06:07+00:00\n"
+            for run in (_CANDIDATE_ID, _BASE_ID)
+        )
+        return "RUN ID\tPIPELINE\tSTATUS\tUPDATED\n" + rows
+    if command == "status":
+        return "first  succeeded\n  a_score  succeeded\n  z_rows  succeeded\n"
+    if command == "compare":
+        return (
+            "A = first, B = candidate\na_score\n"
+            "  accuracy [all]  A 0.75  B 1.0\n    Run B is better by 0.25\n"
+            "  extra [all]  A missing  B 1.0\n    Score missing in run A\n"
+        )
+    if command == "releases":
+        (bundle,) = catalog.releases()
+        return (
+            "RELEASE ID\tTYPE\tRUN ID\tSTEP\tFINDINGS\n"
+            f"{bundle.id[:12]}\tdataset\tfirst\tz_rows\t{len(bundle.body.findings)}\n"
+            f"  publish {_PUBLISH_ID[:12]}  stopped  dataset acme/benchmark, private. "
+            "Stopped while reading [secret]\n"
+        )
+    run = catalog.run(_BASE_ID)
+    assert run.source is not None and run.details is not None
+    lines = [
+        f"first  {name}  succeeded",
+        f"Plan key  {run.plan_key}",
+        "Updated   2000-01-02T05:06:07+00:00",
+        f"Pipeline  {run.source['pipeline']}",
+        f"Python    {run.details['python_version']}",
+        "Not recorded  git: not_a_git_repository",
+    ]
+    for step in (run.steps["a_score"], run.steps["z_rows"]):
+        assert step.result is not None
+        lines += [
+            f"  {step.name}  succeeded",
+            f"    result  {step.result.outputs['result'].path}",
+            f"    {step.attempts[0].attempt_id}  succeeded",
+        ]
+    return "\n".join(lines) + "\n"
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -443,19 +411,106 @@ def test_plain_symbols_when_output_is_not_utf8(saved: Path) -> None:
 def test_pipe_keeps_legacy_format_and_json(saved: Path, args: tuple[str, ...]) -> None:
     result = _forge(saved, *args)
     assert result.code == 0 and result.err == b""
-    assert b"\x1b" not in result.out
-    expected = {
-        "runs": b"RUN ID\tPIPELINE\tSTATUS\tUPDATED\n",
-        "status": b"first  succeeded\n  a_score  succeeded\n  z_rows  succeeded\n",
-        "show": "first  結果é  succeeded\nPlan key  ".encode(),
-        "compare": b"A = first, B = candidate\na_score\n  accuracy [all]  A 0.75  B 1.0\n",
-        "releases": b"RELEASE ID\tTYPE\tRUN ID\tSTEP\tFINDINGS\n",
-    }
-    assert result.out.startswith(expected[args[0]])
+    assert result.out.decode() == _piped_text(saved, args[0])
     assert _forge(saved, *args, "--color") == result
     json_pipe = _forge(saved, *args, "--json")
     assert json_pipe.code == 0 and json_pipe.err == b""
     assert _forge(saved, *args, "--json", "--color", tty="stdout") == json_pipe
+
+
+@pytest.mark.parametrize("closed", [">&-", "2>&-"])
+def test_run_works_with_a_closed_stream(saved: Path, tmp_path: Path, closed: str) -> None:
+    pipeline = str(saved.parent / "first.yaml")
+    command = [sys.executable, "-m", "mivern_forge", "run", pipeline, "--run-id", "quiet"]
+    environment = {**os.environ, "MODAL_CONFIG_PATH": os.devnull}
+    result = subprocess.run(
+        ["/bin/sh", "-c", f'exec "$@" {closed}', "sh", *command, "--workspace", str(tmp_path)],
+        env=environment,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result
+    assert Workspace(tmp_path).run("quiet").status == "succeeded"
+    assert (b'"status": "succeeded"' in result.stdout) == (closed == "2>&-")
+
+
+def test_show_says_that_the_code_had_uncommitted_changes(saved: Path, tmp_path: Path) -> None:
+    workspace = _copy_catalog(saved, tmp_path)
+    commit = "c" * 40
+    details = {"version": 1, "git": {"commit": commit, "branch": "main", "dirty": True}}
+    with closing(sqlite3.connect(workspace / "control.sqlite")) as db, db:
+        db.execute("UPDATE run_details SET details_json=?", (json.dumps(details),))
+    result = _forge(workspace, "show", _BASE_ID, "--no-color", tty="stdout", columns=50)
+    assert f"Git       main {commit}\n          with uncommitted changes\n".encode() in result.out
+
+
+@pytest.mark.parametrize(
+    ("run", "task", "attempt", "expected"),
+    [
+        # A result of another run took the place of the failed attempt.
+        ("succeeded", "succeeded", "failed", "✗ failed after 0.01s"),
+        # Forge stopped, and its local step stopped with it.
+        ("running", "running", "running", "! interrupted"),
+        # State version 1 saved no end time.
+        ("failed", "failed", "failed", "✗ failed"),
+    ],
+)
+def test_show_agrees_with_the_saved_attempt(
+    saved: Path, tmp_path: Path, run: str, task: str, attempt: str, expected: str
+) -> None:
+    workspace = _copy_catalog(saved, tmp_path)
+    with closing(sqlite3.connect(workspace / "control.sqlite")) as db, db:
+        db.execute("UPDATE runs SET status=? WHERE run_id=?", (run, _BASE_ID))
+        db.execute("UPDATE tasks SET status=? WHERE name='a_score'", (task,))
+        db.execute("UPDATE attempts SET status=? WHERE step='a_score'", (attempt,))
+        if run != "succeeded":
+            db.execute("UPDATE attempts SET ended_at=NULL WHERE step='a_score'")
+    result = _forge(workspace, "show", _BASE_ID, "--no-color", tty="stdout")
+    assert f"\n    {expected}\n" in result.out.decode()
+    assert b"cost money" not in result.out
+    (row,) = (line for line in result.out.decode().splitlines() if line.startswith("  a_score"))
+    assert "0.01s" not in row
+
+
+def test_saved_text_cannot_fake_a_line_of_a_log_or_an_error(tmp_path: Path) -> None:
+    (tmp_path / "steps.py").write_text(
+        "def fail() -> int:\n"
+        '    raise RuntimeError("bad\\r\\x1b[2J\\x1b[32mthing\\nforge: Published")\n'
+    )
+    pipeline = tmp_path / "bad.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: bad\n"
+        'steps:\n  boom:\n    operation: {python: "./steps.py:fail"}\n'
+    )
+    workspace = tmp_path / "runs"
+    failed = _forge(workspace, "run", str(pipeline), "--run-id", "bad", tty="stderr")
+    assert failed.code == 1
+    assert b"Step boom failed. bad thing\n  forge: Published\n" in failed.err
+    logs = _forge(workspace, "logs", "bad", tty="stdout")
+    assert b"bad thing forge: Published" in logs.out
+    assert b"\x1b" not in logs.out and b"\r" not in logs.out
+    assert b"\x1b[2J" in _forge(workspace, "logs", "bad").out
+
+
+@pytest.mark.parametrize("split", ["\x00", "\r\n", "\u200b", "\x1b[0m"])
+def test_releases_hide_a_split_secret(split: str) -> None:
+    broken = f"Stopped at {_SECRET[:12]}{split}{_SECRET[12:]}"
+    shown = release_text(broken)
+    assert shown == "Stopped at [secret]"
+    assert release_text("two\nlines") == "two lines"
+
+
+def test_a_tie_has_no_difference(saved: Path) -> None:
+    result = _forge(saved, "compare", _BASE_ID, _BASE_ID, "--no-color", tty="stdout")
+    assert result.code == 0, result
+    assert re.search(rb"accuracy  all    0\.75   0\.75   0           tie\n", result.out)
+
+
+def test_times_of_the_same_day_say_today() -> None:
+    terminal = Terminal(io.StringIO())
+    terminal.today = datetime(2000, 1, 2, 12).astimezone().date()
+    assert terminal.stamp(datetime(2000, 1, 2, 9, 5).astimezone().isoformat()) == "today 09:05"
+    assert terminal.stamp(datetime(2000, 1, 1, 9, 5).astimezone().isoformat()) == "2000-01-01 09:05"
 
 
 def test_parser_keeps_usage_plain(saved: Path) -> None:

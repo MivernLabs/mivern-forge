@@ -128,7 +128,7 @@ accuracy all b 0.25
 errors all b -1.0
 ```
 
-`difference` is `B - A`, so an improved lower-is-better metric has a negative `difference`. It is `None` when Forge cannot rank the scores, and when the difference is too large for a float. When both scores are equal, `better` is `"tie"` and the CLI prints `Tie`.
+`difference` is `B - A`, so an improved lower-is-better metric has a negative `difference`. It is `None` when Forge cannot rank the scores, and when the difference is too large for a float. When both scores are equal, `better` is `"tie"` and the CLI prints `tie` (`Tie` in a pipe).
 
 If an evaluation step ran on Modal and your workspace does not already hold a verified local copy, pass both `--profile FILE` and `--allow-modal` to `forge compare`. In Python, pass `profile=FILE` and `allow_modal=True` together. The profile must name the Volume and environment of every evaluation that Forge reads there, so Forge cannot compare evaluations on two Volumes without local copies. Forge verifies a temporary copy and does not modify your workspace.
 

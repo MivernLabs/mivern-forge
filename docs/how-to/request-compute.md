@@ -139,7 +139,9 @@ See [Python API reference](../reference/python-api.md#compute) and [YAML schema 
 
 Forge streams step output live to the terminal and saves it in `log.txt`. If the step fails, the error from `forge run` ends with `The step printed to <path of log.txt>`.
 
-Run `forge show RUN` to see the log path, failure reason and outcome class.
+Run `forge show RUN` to see the log path, the failure reason and an outcome class
+(`code-failure`, `timed-out`, `infrastructure-failure`, `cancelled`, `input-corrupt` or
+`receipt-invalid`).
 For a timed-out step, Forge lists its attempt under the step table. The block
 includes the attempt ID, a line such as `✗ failed after 2s, timed-out`, the
 reason `The local step reached max_duration` and the path to `log.txt`.

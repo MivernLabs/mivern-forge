@@ -19,10 +19,7 @@ YELLOW = "33"
 CYAN = "36"
 
 _STATES = {
-    "done": GREEN,
-    "reused": GREEN,
     "succeeded": GREEN,
-    "better": GREEN,
     "published": GREEN,
     "failed": RED,
     "invalid": RED,
@@ -30,10 +27,8 @@ _STATES = {
     "interrupted": YELLOW,
     "cancelled": YELLOW,
     "cancelling": YELLOW,
-    "retrying": YELLOW,
     "unresolved": YELLOW,
     "unknown": YELLOW,
-    "warning": YELLOW,
 }
 _SYMBOLS = {
     GREEN: ("✓", "ok"),
@@ -52,6 +47,12 @@ def clean_text(text: str) -> str:
     """Keep saved text on Forge's own line and remove terminal controls."""
     text = _ANSI.sub("", text).translate(str.maketrans("\n\r\t", "   "))
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cc")
+
+
+def visible_text(text: str) -> str:
+    """Join what is left without controls, line breaks and characters of no width."""
+    text = _ANSI.sub("", text)
+    return "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf"})
 
 
 def width(text: str) -> int:
@@ -117,6 +118,7 @@ class Terminal:
         return f"{date} {instant:%H:%M}"
 
     def paragraph(self, text: str, *, indent: str = "", style: str = "") -> None:
+        """Fold Forge's own words. Write saved text, which can hold a path, with `write`."""
         text = clean_text(text)
         if not self.interactive or width(indent + text) <= self.columns:
             self.write(indent + self.paint(text, style))
@@ -156,8 +158,8 @@ class Terminal:
             return sum(widths[i] for i in indices) + 2 * (len(indices) - 1) <= available
 
         while columns != required and not fits(columns):
-            priority = max(optional.get(i, 0) for i in columns)
-            columns = [i for i in columns if optional.get(i, 0) != priority]
+            priority = max(optional[i] for i in columns if i in optional)
+            columns = [i for i in columns if optional.get(i) != priority]
         stacked = self.columns < 60 or not fits(columns)
 
         def row_line(row: Sequence[Cell]) -> str:

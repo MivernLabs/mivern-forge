@@ -21,8 +21,12 @@ from mivern_forge.terminal import (
     Terminal,
     clean_text,
     duration,
+    visible_text,
 )
 from mivern_forge.workspace import AttemptRecord, RunRecord, RunSummary, StepRecord
+
+# The states of an attempt that has not ended.
+_OPEN = {"running", "cancelling", "unknown", "unresolved"}
 
 
 def show_runs(terminal: Terminal, runs: Sequence[RunSummary]) -> None:
@@ -49,7 +53,8 @@ def describe_location(location: dict[str, JsonValue]) -> str:
 
 def _store_label(location: dict[str, JsonValue]) -> str:
     if location.get("kind") == "modal-volume" and location.get("volume"):
-        return f"Modal Volume {location['volume']}"
+        environment = location.get("environment")
+        return f"Modal Volume {location['volume']}" + (f" in {environment}" if environment else "")
     return describe_location(location)
 
 
@@ -91,11 +96,11 @@ def _run_heading(terminal: Terminal, run: RunRecord) -> None:
 
 def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     _run_heading(terminal, run)
-    terminal.paragraph(f"Pipeline  {run.pipeline or '-'}")
+    terminal.write(clean_text(f"Pipeline  {run.pipeline or '-'}"))
     started = terminal.stamp(run.created_at)
     updated = terminal.stamp(run.updated_at)
     times = f"Started   {started}, last change {updated}" if started else f"Updated   {updated}"
-    terminal.paragraph(times, style=DIM)
+    terminal.write(terminal.paint(times, DIM))
     steps = run.steps_in_plan_order()
     locations = [attempt.location for step in steps for attempt in step.attempts]
     locations.extend(step.result.location for step in steps if step.result is not None)
@@ -107,24 +112,30 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     if details is not None and details.git is not None:
         git = details.git
         commit = git.commit or "no commit"
+        terminal.write(
+            terminal.paint(clean_text(f"Git       {git.branch or 'detached'} {commit}"), DIM)
+        )
         missing = len(details.snapshot.missing) if details.snapshot else 0
-        note = ""
+        notes = ["with uncommitted changes"] if git.dirty else []
         if missing:
             files = "1 file is" if missing == 1 else f"{missing} files are"
-            note = f", {files} not in the saved code"
-        terminal.paragraph(f"Git       {git.branch or 'detached'} {commit}{note}", style=DIM)
+            notes.append(f"{files} not in the saved code")
+        if notes:
+            terminal.paragraph(", ".join(notes), indent=" " * 10, style=DIM)
 
     terminal.write()
     rows = []
     for step in steps:
         last = step.attempts[-1] if step.attempts else None
-        elapsed = duration(last.created_at, last.ended_at) if last else ""
+        # A step can take the result of another run after its own attempt failed.
+        made = last if last and (step.status != "succeeded" or last.status == "succeeded") else None
+        elapsed = duration(made.created_at, made.ended_at) if made else ""
         rows.append(
             (
                 Cell(step.name),
                 terminal.state(step.status),
                 Cell(elapsed, DIM),
-                Cell(_where(step, last, shared)),
+                Cell(_where(step, made, shared)),
                 Cell(last.attempt_id if last else "", DIM),
                 Cell(str(len(step.attempts)) if last else ""),
             )
@@ -136,22 +147,22 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
         indent="  ",
     )
     for step in steps:
-        if not step.attempts or (len(step.attempts) == 1 and step.status == "succeeded"):
+        states = [attempt.status for attempt in step.attempts]
+        if not states or (step.status == "succeeded" and states == ["succeeded"]):
             continue
         terminal.write()
         count = len(step.attempts)
         terminal.paragraph(f"{step.name}, {count} attempt{'s' if count != 1 else ''}", style=BOLD)
         for attempt in step.attempts:
-            _show_attempt(terminal, attempt, shared)
+            _show_attempt(terminal, step, attempt, shared)
 
-    if run.status == "interrupted":
+    # A run in one of these states has a Forge process that follows its jobs.
+    if run.status not in {"running", "cancelling"}:
         detached = [
             step.name
             for step in steps
             if any(
-                attempt.location
-                and not attempt.ended_at
-                and attempt.status in {"running", "cancelling", "unknown", "unresolved"}
+                attempt.location and not attempt.ended_at and attempt.status in _OPEN
                 for attempt in step.attempts
             )
         ]
@@ -172,19 +183,31 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
 
 
 def _show_attempt(
-    terminal: Terminal, attempt: AttemptRecord, shared: dict[str, JsonValue] | None
+    terminal: Terminal,
+    step: StepRecord,
+    attempt: AttemptRecord,
+    shared: dict[str, JsonValue] | None,
 ) -> None:
     terminal.write("  " + terminal.paint(clean_text(attempt.attempt_id), DIM))
-    elapsed = duration(attempt.created_at, attempt.ended_at)
-    suffix = f" after {elapsed}" if elapsed else f" since {terminal.stamp(attempt.created_at)}"
+    status = attempt.status
+    if status in _OPEN and not attempt.location and step.status == "interrupted":
+        # A local attempt ends with the Forge process that ran it.
+        status = step.status
+    suffix = ""
+    if elapsed := duration(attempt.created_at, attempt.ended_at):
+        suffix = f" after {elapsed}"
+    elif status in _OPEN:
+        suffix = f" since {terminal.stamp(attempt.created_at)}"
     if attempt.outcome_class:
         suffix += f", {attempt.outcome_class}"
     if attempt.observed:
-        suffix += f", last seen {terminal.stamp(str(attempt.observed['time']))}"
-    state = terminal.state(attempt.status)
+        seen = str(attempt.observed["status"])
+        word = "" if seen == attempt.status else f" {seen}"
+        suffix += f", last seen{word} {terminal.stamp(str(attempt.observed['time']))}"
+    state = terminal.state(status)
     terminal.write(f"    {terminal.paint(state.text, state.style)}{clean_text(suffix)}")
     if attempt.error:
-        terminal.paragraph(attempt.error, indent="    ")
+        terminal.write("    " + clean_text(attempt.error))
     if attempt.location and attempt.location != shared:
         location = clean_text(_store_label(attempt.location))
         terminal.write("    " + terminal.paint(f"Files  {location}", DIM))
@@ -194,6 +217,11 @@ def _show_attempt(
         terminal.write("    " + terminal.paint(identifier, DIM))
     if attempt.log_path:
         terminal.write(f"    log  {terminal.paint(clean_text(attempt.log_path), DIM)}")
+
+
+def _score(value: float) -> str:
+    text = str(value)
+    return text if len(text) <= 8 else f"{value:.6g}"
 
 
 def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
@@ -212,7 +240,7 @@ def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
                 if item is None
                 else "unmeasured"
                 if item.value is None
-                else str(item.value)
+                else _score(item.value)
                 for item in (score.a, score.b)
             ]
             if score.better == "tie":
@@ -222,7 +250,9 @@ def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
             else:
                 winner = comparison.run_a if score.better == "a" else comparison.run_b
                 verdict = terminal.mark(f"{winner} is better", GREEN)
-            difference = "" if score.difference is None else f"{score.difference:+.6g}"
+            difference = ""
+            if score.difference is not None:
+                difference = f"{score.difference:+.6g}" if score.difference else "0"
             rows.append(
                 (
                     Cell(score.metric),
@@ -257,8 +287,8 @@ def show_releases(
         (
             Cell(bundle.id, DIM),
             Cell(bundle.body.type),
-            Cell(_release_text(bundle.body.source.run_id)),
-            Cell(_release_text(bundle.body.source.step)),
+            Cell(release_text(bundle.body.source.run_id)),
+            Cell(release_text(bundle.body.source.step)),
             Cell(str(len(bundle.body.findings))),
         )
         for bundle in bundles
@@ -270,15 +300,19 @@ def show_releases(
             details = f" at {record.revision}" if record.revision else ""
             if record.error:
                 details = f". {record.error}"
-            publish_id = terminal.paint(_release_text(record.publish_id), DIM)
+            publish_id = terminal.paint(release_text(record.publish_id), DIM)
             state = terminal.state(record.status)
             terminal.write(f"  publish {publish_id}  {terminal.paint(state.text, state.style)}")
-            terminal.paragraph(_release_text(place + details), indent="    ")
+            terminal.write("    " + release_text(place + details))
 
     terminal.table(
         ("RELEASE ID", "TYPE", "RUN ID", "STEP", "FINDINGS"), rows, after_row=show_publishes
     )
 
 
-def _release_text(text: str) -> str:
-    return str(show_release_value(clean_text(str(show_release_value(text)))))
+def release_text(text: str) -> str:
+    """Clean text for a terminal, also from a secret that other characters split."""
+    text = str(show_release_value(text))
+    joined = visible_text(text)
+    redacted = str(show_release_value(joined))
+    return clean_text(text) if redacted == joined else redacted
