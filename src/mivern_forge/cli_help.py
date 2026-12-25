@@ -23,7 +23,8 @@ def output_may_close() -> Iterator[None]:
         sys.stdout.flush()
     except BrokenPipeError:
         # Python flushes stdout again at exit.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        with open(os.devnull, "wb") as null:
+            os.dup2(null.fileno(), sys.stdout.fileno())
 
 
 def _usage(name: str | None) -> str:

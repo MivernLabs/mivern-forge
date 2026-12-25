@@ -27,12 +27,14 @@ def suggest(name: str, choices: Iterable[str]) -> str | None:
     for choice in set(choices) - {name, ""}:
         shortest = min(len(name), len(choice))
         difference = abs(len(choice) - len(name))
+        if choice.startswith(name) and shortest < 3:
+            continue
         if shortest >= 3 and (choice.startswith(name) or name.startswith(choice)):
             longer += choice.startswith(name)
             matches.append((difference, False, choice))
             continue
         limit = 1 if shortest <= 3 else 2
-        if name and difference <= limit:
+        if difference <= limit:
             distance = _distance(name, choice)
             if distance <= limit:
                 matches.append((distance, True, choice))

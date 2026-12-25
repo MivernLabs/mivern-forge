@@ -128,7 +128,7 @@ COMMANDS = {
             PROFILE,
             Argument(
                 "--allow-modal",
-                "Changes nothing here, because a plan starts no step. forge run needs it",
+                "Accepted with --profile, as in forge run. A plan starts no step",
                 action="store_true",
             ),
         ),

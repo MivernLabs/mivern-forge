@@ -269,6 +269,7 @@ def test_parser_suggests_without_running(
     [
         ["c"],
         ["re"],
+        ["ru"],
         ["run", "never.yaml", "--allow"],
         ["run", "never.yaml", "--allow-modl"],
         ["prune", "--all"],
@@ -352,6 +353,7 @@ def test_suggestion_distance() -> None:
     assert suggest("abcd", ["axyy"]) is None
     assert suggest("", ["anything", "a"]) is None
     assert suggest("st", ["start"]) is None
+    assert suggest("ru", ["run", "runs"]) is None
     assert suggest("sta", ["start"]) == "start"
     assert suggest("sta", ["start", "status"]) is None
     assert suggest("run-10", ["run-11", "run-12"]) is None
