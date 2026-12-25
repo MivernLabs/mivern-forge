@@ -228,6 +228,7 @@ Set `HF_HOME` to move the Hub cache, or `--workspace` to move the other two copi
 
 ## Related pages
 
+- [Post-train a model and publish it](post-train-and-publish.md)
 - [Publish files from a step](publish-step-files.md)
 - [Pass files between steps](pass-files-between-steps.md)
 - [Run a step on a Modal GPU](run-a-step-on-modal.md)
