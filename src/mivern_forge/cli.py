@@ -29,8 +29,8 @@ from mivern_forge.cli_output import (
     show_runs,
     show_status,
 )
-from mivern_forge.cli_prune import add_prune_command, run_prune
 from mivern_forge.cli_progress import RunProgress, show_run_result
+from mivern_forge.cli_prune import add_prune_command, run_prune
 from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline
