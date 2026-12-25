@@ -445,8 +445,9 @@ descriptors. A release adds nothing to `control.sqlite`.
 ## Publishes
 
 This section is Done ([publishing.py](../../src/mivern_forge/publishing.py)).
-`test_publishing.py` covers it with a local stand-in for the Hub. A publish to
-the real Hub is `unverified`.
+`test_publishing.py` covers it with a local stand-in for the Hub. One
+[publish to the real Hub](../validation/forge-qwen-publish-run.md) created a
+private repository.
 
 The first override or publish adds two tables to `control.sqlite`, under the
 workspace lock ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)).

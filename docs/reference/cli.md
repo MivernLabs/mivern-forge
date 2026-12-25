@@ -159,7 +159,7 @@ trying. Lines that Modal delivers late can appear out of order. For an ended
 step, Forge reads `log.txt` on the Volume. If the attempt ends while you watch
 the call, Forge prints the path of the complete log. A killed worker can leave no
 `log.txt`. Forge then names the `modal app logs` command for that call. Reading
-starts no job. Live viewing on Modal is unverified.
+starts no job.
 
 Following exits with code 0 when the run or attempt ends, regardless of its
 result. With `--output`, the view ends with the attempt that you watch. If Forge

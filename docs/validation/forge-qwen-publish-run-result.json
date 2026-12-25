@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-25",
+  "forge_commit": "ec58561fcc55",
+  "modal_sdk": "1.7.0",
+  "huggingface_hub": "2.8.0",
+  "hf_xet": "1.8.2",
+  "volume_version": 2,
+  "image": "huggingface/trl@sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90",
+  "model": {
+    "repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775"
+  },
+  "dataset": {
+    "repo_id": "openai/gsm8k",
+    "revision": "740312add88f781978c0658806c59bc2815b9866"
+  },
+  "attempts": [
+    {"run": "baseline", "step": "evaluate", "outcome": "succeeded", "device": "t4", "started_at": "2026-12-25T15:54:49.977755Z", "finished_at": "2026-12-25T15:55:29.024930Z", "mean_answer_loss": 7.364637136459351, "cost_before_allowances_usd": 0.0096},
+    {"run": "qwen-first", "step": "train", "outcome": "succeeded", "device": "t4", "started_at": "2026-12-25T15:55:57.713628Z", "finished_at": "2026-12-25T15:57:43.800425Z", "saved_checkpoints": [20], "cost_before_allowances_usd": 0.3128},
+    {"run": "qwen-first", "step": "evaluate", "outcome": "succeeded", "device": "t4", "started_at": "2026-12-25T15:58:07.877535Z", "finished_at": "2026-12-25T15:58:45.831032Z", "mean_answer_loss": 1.6995089650154114, "cost_before_allowances_usd": 0.0094}
+  ],
+  "publish": {
+    "repository": "new and private",
+    "files": 7,
+    "bytes": 999525140,
+    "command_seconds": 37,
+    "files_identical_on_the_hub": 7,
+    "branches_after": ["main"],
+    "readable_without_login": false,
+    "second_preview": "nothing to publish"
+  },
+  "prune": {
+    "modal_folders_deleted": 1,
+    "modal_files_deleted": 10,
+    "modal_checkpoint_bytes": 5928699669,
+    "volume_files_before": 40,
+    "volume_files_after": 30
+  },
+  "cost_before_allowances_usd": {"network_egress": 0.2839, "t4": 0.0302, "memory": 0.0091, "cpu": 0.0086},
+  "billed_usd": 0.0
+}

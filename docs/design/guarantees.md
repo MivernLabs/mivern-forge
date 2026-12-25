@@ -565,7 +565,8 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   ([pruning.py](../../src/mivern_forge/pruning.py),
   [pruning_delete.py](../../src/mivern_forge/pruning_delete.py),
   [test_pruning.py](../../tests/test_pruning.py)). Done on this machine and on a fake backend. A
-  Modal SDK test checks the request that removes files. No live deletion on Modal has run.
+  Modal SDK test checks the request that removes files. One
+  [run on Modal](../validation/forge-qwen-publish-run.md) deleted a finished checkpoint.
 
 The compute contract says [when the wrapper saves](compute-contract.md#checkpoints-of-a-step), and
 the state format has [the files](state-format.md#checkpoints).
