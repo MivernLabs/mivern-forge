@@ -27,6 +27,7 @@ from mivern_forge.pipeline.evaluation import (
 )
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.suggestions import UnknownStep
 
 if TYPE_CHECKING:
     from mivern_forge.workspace import RunRecord
@@ -121,7 +122,19 @@ def _read_run(
         found[name] = _Saved(evaluation, manifest.producer.code_sha256, fields)
     if not found:
         selection = "" if step is None else f" for step {step!r}"
-        raise ValueError(f"Run {run.run_id!r} has no evaluation{selection}")
+        message = f"Run {run.run_id!r} has no evaluation{selection}"
+        if step is not None and step not in run.steps:
+            evaluations = (
+                name
+                for name, record in run.steps.items()
+                if record.result is not None
+                and any(
+                    ref.contract == EVALUATION_PORT.contract
+                    for ref in record.result.outputs.values()
+                )
+            )
+            raise UnknownStep(message, step, evaluations)
+        raise ValueError(message)
     return found
 
 

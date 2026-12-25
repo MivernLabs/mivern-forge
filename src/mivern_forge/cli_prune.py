@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,27 +25,6 @@ from mivern_forge.workspace import Workspace
 # How many runs with files at a provider the text names. JSON has all of them.
 _SHOWN_RUNS = 5
 _WHAT = {"work": "working copies", "checkpoints": "checkpoints"}
-
-
-def add_prune_command(add_parser: Callable[..., argparse.ArgumentParser]) -> None:
-    help_text = "List the working copies and checkpoints that nothing needs, or delete that list"
-    command = add_parser("prune", help=help_text, description=help_text)
-    command.add_argument("runs", nargs="*", metavar="RUN", help="Saved run ID (default: every run)")
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    command.add_argument(
-        "--confirm", metavar="CODE", help="Delete exactly what the preview with this code showed"
-    )
-    command.add_argument("--json", action="store_true", help="Print JSON")
-    command.add_argument(
-        "--profile", metavar="FILE", help="YAML profile of the Volume with checkpoints of the runs"
-    )
-    command.add_argument(
-        "--allow-modal",
-        action="store_true",
-        help="Authorize reading files on Modal, and deleting them with --confirm",
-    )
 
 
 def run_prune(arguments: argparse.Namespace, output: Terminal) -> int:

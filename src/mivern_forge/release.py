@@ -53,8 +53,8 @@ from mivern_forge.release_inputs import (
 )
 from mivern_forge.secret_rules import RULES_VERSION, scan_files, shown_paths
 from mivern_forge.workspace import RunRecord, Workspace
+from mivern_forge.workspace_paths import RELEASES as RELEASES
 
-RELEASES = "releases"
 CARD_PATH = "README.md"
 MAX_FOLDER_ENTRIES = 10_000
 _DATASET_KINDS = frozenset({"dataset", "directory", "file"})

@@ -67,27 +67,23 @@ Check that the `forge` command works in your active environment:
 forge --help
 ```
 
-`--help` prints the CLI usage summary to stdout and exits with status `0`:
+`--help` prints the command groups to stdout and exits with status `0`. Run
+`forge run --help` for a command's arguments, options and examples.
+Use `forge --version` to see the installed version. You can also run
+`python -m mivern_forge --help`. See the [CLI reference](../reference/cli.md).
 
-```text
-usage: forge [-h] {run,plan} ...
+## Enable shell completion
 
-Plan and run Forge pipelines
+Add the line for your shell to its startup file:
 
-positional arguments:
-  {run,plan}
+| Shell | File | Line |
+| --- | --- | --- |
+| Bash | `~/.bashrc` | `eval "$(forge completion bash)"` |
+| Zsh | `~/.zshrc` | `autoload -Uz compinit && compinit && source <(forge completion zsh)` |
+| Fish | `~/.config/fish/config.fish` | `forge completion fish \| source` |
 
-options:
-  -h, --help  show this help message and exit
-```
-
-You can also run the same CLI entry point as a Python module with `-m mivern_forge`:
-
-```bash
-python -m mivern_forge --help
-```
-
-The CLI has no `--version` flag. See [CLI reference](../reference/cli.md) for all commands and flags.
+If you installed Forge in a virtual environment, activate it before loading the
+script. Completion works while the environment is active.
 
 ## Next steps
 

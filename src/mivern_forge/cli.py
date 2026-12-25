@@ -15,11 +15,12 @@ import traceback
 from collections.abc import Callable, Collection, Iterator, Sequence
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import NoReturn
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
+from mivern_forge.cli_entry import main as main
 from mivern_forge.cli_output import (
     describe_location,
     release_text,
@@ -30,10 +31,10 @@ from mivern_forge.cli_output import (
     show_status,
 )
 from mivern_forge.cli_progress import RunProgress, show_run_result
-from mivern_forge.cli_prune import add_prune_command, run_prune
+from mivern_forge.cli_prune import run_prune
 from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ModalProfile, load_profile
-from mivern_forge.config import _DocumentPipeline, load_pipeline
+from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
@@ -64,46 +65,9 @@ from mivern_forge.publishing import (
 from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
 from mivern_forge.release_card import HubSource
 from mivern_forge.secret_rules import shown_paths
+from mivern_forge.suggestions import UnknownRun, UnknownStep, suggest
 from mivern_forge.terminal import CYAN, RED, Terminal, clean_text
 from mivern_forge.workspace import RunRecord, Workspace
-
-_RUN_STATUSES = (
-    "cancelled",
-    "cancelling",
-    "failed",
-    "interrupted",
-    "invalid",
-    "pending",
-    "running",
-    "succeeded",
-)
-
-
-class _ForgeParser(argparse.ArgumentParser):
-    def __init__(self, **kwargs: Any) -> None:
-        if sys.version_info >= (3, 14):
-            kwargs["color"] = False
-        super().__init__(allow_abbrev=False, **kwargs)
-        self.add_argument(
-            "--color",
-            dest="color",
-            action="store_true",
-            default=argparse.SUPPRESS,
-            help="Use color at a terminal, and for errors in a pipe",
-        )
-        self.add_argument(
-            "--no-color",
-            dest="color",
-            action="store_false",
-            default=argparse.SUPPRESS,
-            help="Use no color",
-        )
-        self.add_argument(
-            "--no-input",
-            action="store_true",
-            default=argparse.SUPPRESS,
-            help="Never ask a question",
-        )
 
 
 def _show_provenance(
@@ -571,9 +535,11 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
             valid_steps = workspace.run(arguments.run).steps
             if arguments.step not in valid_steps:
                 valid = ", ".join(valid_steps) or "none"
-                raise ValueError(
+                raise UnknownStep(
                     f"Unknown pipeline step: {arguments.step} in run {arguments.run}. "
-                    f"Valid steps: {valid}"
+                    f"Valid steps: {valid}",
+                    arguments.step,
+                    valid_steps,
                 )
         events = workspace.logs(
             arguments.run, step=arguments.step, after=arguments.after, limit=arguments.limit
@@ -634,6 +600,7 @@ def _cancel(workspace: str, run_id: str, errors: Terminal) -> int:
         return 130
     except (OSError, ValueError, sqlite3.Error) as error:
         _error_line(errors, f"forge: {error}")
+        _lookup_suggestion(errors, error, workspace)
         _debug_error(error)
         return 1
     return 0
@@ -735,216 +702,6 @@ def _retry_command(refused: ApprovalNeeded, workspace: str, profile_path: Path |
     return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
 
 
-def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | None) -> int:
-    parser = _ForgeParser(prog="forge", description="Plan, run and inspect Forge pipelines")
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"forge {version('mivern-forge')}",
-        help="Show the Forge version and exit",
-    )
-    commands = parser.add_subparsers(dest="command")
-    for name, help_text in (
-        ("run", "Run a pipeline and reuse matching results"),
-        ("plan", "Check a pipeline file and show what Forge would run"),
-    ):
-        command = commands.add_parser(name, help=help_text, description=help_text)
-        command.add_argument("pipeline", help="Path to a mivern.forge/v1 YAML pipeline")
-        command.add_argument(
-            "--workspace",
-            default=".forge" if name == "run" else None,
-            help=(
-                "Workspace directory (default: .forge)"
-                if name == "run"
-                else "Workspace directory for a local reuse preview (default directory: .forge)"
-            ),
-        )
-        command.add_argument(
-            "--allow-modal",
-            action="store_true",
-            help="Authorize steps on Modal with --profile, which cost money",
-        )
-        command.add_argument(
-            "--profile",
-            metavar="FILE",
-            help="YAML profile of the provider that runs the steps with a compute request",
-        )
-        if name == "run":
-            command.add_argument(
-                "--json", action="store_true", help="Print JSON also at a terminal"
-            )
-            command.add_argument("--run-id", help="Run ID (default: generated by Forge)")
-            command.add_argument(
-                "--resume",
-                action="store_true",
-                help="Continue an existing run. Use --run-id to name a run other than the default",
-            )
-    for name, help_text in (
-        ("runs", "List saved runs"),
-        ("show", "Show a saved run, its steps and their attempts and results"),
-        ("status", "Show the state of each step in a run"),
-        ("logs", "Show saved events for a run"),
-        ("explain", "Explain why a step ran or was reused"),
-    ):
-        command = commands.add_parser(name, help=help_text, description=help_text)
-        command.add_argument(
-            "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-        )
-        command.add_argument("--json", action="store_true", help="Print JSON")
-        if name == "runs":
-            command.add_argument(
-                "--limit", type=int, default=50, help="Maximum runs to list (default: 50)"
-            )
-            command.add_argument("--before", metavar="RUN", help="List runs registered before RUN")
-            command.add_argument("--pipeline", help="List only runs of this pipeline")
-            command.add_argument(
-                "--status", choices=_RUN_STATUSES, help="List only runs in this state"
-            )
-        else:
-            command.add_argument("run", help="Saved run ID")
-        if name == "show":
-            command.add_argument(
-                "--all",
-                action="store_true",
-                help="Show every attempt, output path, plan key and recorded source detail",
-            )
-        if name == "logs":
-            command.add_argument("--step", help="List only events for this step")
-            command.add_argument(
-                "--after",
-                type=int,
-                default=0,
-                metavar="SEQUENCE",
-                help="Start after this sequence number (default: 0)",
-            )
-            command.add_argument(
-                "--limit", type=int, default=100, help="Maximum events to list (default: 100)"
-            )
-        if name == "explain":
-            command.add_argument("step", help="Step to explain")
-            command.add_argument("--against", metavar="RUN", help="Compare with this earlier run")
-    help_text = "Build a local release bundle from a saved run"
-    command = commands.add_parser("release", help=help_text, description=help_text)
-    command.add_argument("run", help="Saved run ID")
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    kind = command.add_mutually_exclusive_group(required=True)
-    kind.add_argument("--model", metavar="STEP", help="Step with the model to release")
-    kind.add_argument("--dataset", metavar="STEP", help="Step with the dataset to release")
-    command.add_argument("--evaluation", metavar="STEP", help="Step with scores for the model")
-    command.add_argument(
-        "--card", required=True, metavar="FILE", help="Markdown card for the release"
-    )
-    selection = command.add_mutually_exclusive_group()
-    selection.add_argument(
-        "--include",
-        metavar="GLOB",
-        action="append",
-        help="Keep the files that match GLOB. Repeat it for more patterns",
-    )
-    selection.add_argument(
-        "--card-only", action="store_true", help="Build a bundle with just the card"
-    )
-    command.add_argument(
-        "--profile", metavar="FILE", help="YAML profile of the remote artifact store"
-    )
-    command.add_argument(
-        "--allow-modal", action="store_true", help="Authorize reading artifacts on Modal"
-    )
-    help_text = "Preview a publish of a release to the Hub, or confirm it with its code"
-    command = commands.add_parser("publish", help=help_text, description=help_text)
-    command.add_argument("release", help="Release ID, or the start of it")
-    command.add_argument("--to", required=True, metavar="OWNER/NAME", help="Hub repository")
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    command.add_argument(
-        "--confirm", metavar="CODE", help="Send exactly what the preview with this code showed"
-    )
-    command.add_argument(
-        "--public", action="store_true", help="Allow a repository that is public already"
-    )
-    command.add_argument(
-        "--files", action="store_true", help="List the files that the publish adds and replaces"
-    )
-    command.add_argument(
-        "--override", metavar="FINDING", help="Accept one finding for this repository"
-    )
-    command.add_argument("--reason", metavar="TEXT", help="Why the finding is acceptable")
-    help_text = "List saved release bundles with their publishes"
-    command = commands.add_parser("releases", help=help_text, description=help_text)
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    command.add_argument("--json", action="store_true", help="Print JSON")
-    help_text = "Compare evaluations from two saved runs"
-    command = commands.add_parser("compare", help=help_text, description=help_text)
-    command.add_argument("run_a", help="First run ID")
-    command.add_argument("run_b", help="Second run ID")
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    command.add_argument("--step", help="Compare only this evaluation step")
-    command.add_argument("--json", action="store_true", help="Print JSON")
-    command.add_argument("--profile", metavar="FILE", help="YAML profile of the evaluation storage")
-    command.add_argument(
-        "--allow-modal", action="store_true", help="Authorize reading evaluations on Modal"
-    )
-    help_text = "Approve one more attempt of a step, and resume its local run"
-    command = commands.add_parser("retry", help=help_text, description=help_text)
-    command.add_argument("--json", action="store_true", help="Print JSON also at a terminal")
-    command.add_argument("run", help="Saved run ID")
-    command.add_argument("step", help="Step to run again")
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    command.add_argument(
-        "--pipeline", help="Path to the YAML pipeline (default: the file that the run started from)"
-    )
-    command.add_argument(
-        "--yes",
-        action="store_true",
-        help=(
-            "Repeat the step without a question if it finished and its files are not usable, "
-            "or if Forge cannot find its job at the provider"
-        ),
-    )
-    command.add_argument(
-        "--checkpoint",
-        metavar="PATH",
-        help=(
-            "Folder of the checkpoint to resume from, in the file location of the step (default: "
-            "the newest good one)"
-        ),
-    )
-    command.add_argument(
-        "--profile", metavar="FILE", help="YAML profile (default: the file of the first start)"
-    )
-    command.add_argument(
-        "--allow-modal", action="store_true", help="Authorize steps on Modal, which cost money"
-    )
-    help_text = "Cancel a run and wait until it has ended"
-    command = commands.add_parser("cancel", help=help_text, description=help_text)
-    command.add_argument("run", help="Saved run ID")
-    command.add_argument(
-        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
-    )
-    add_prune_command(commands.add_parser)
-    arguments = parser.parse_args(argv)
-    if arguments.command is None:
-        parser.print_help(file=sys.stderr)
-        return 2
-    color = getattr(arguments, "color", None)
-    output = Terminal(sys.stdout, color)
-    errors = Terminal(sys.stderr, color)
-    try:
-        return _dispatch(arguments, output, errors, force_exit)
-    except Exception as error:  # noqa: BLE001 - the CLI owns the failure report
-        return _unexpected_error(error, errors)
-
-
 def _dispatch(
     arguments: argparse.Namespace,
     output: Terminal,
@@ -981,6 +738,7 @@ def _dispatch(
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
             release = arguments.command in {"release", "releases"}
             _error_line(errors, f"forge: {error}", release=release)
+            _lookup_suggestion(errors, error, arguments.workspace, release=release)
             _debug_error(error, release=release)
             return 1
         except Exception as error:
@@ -1079,8 +837,27 @@ def _dispatch(
         if not expected and not user_error:
             raise
         with contextlib.suppress(OSError):
-            for line in user_error or (f"forge: {error}",):
-                _error_line(errors, line)
+            keys = (
+                pipeline_key_errors(error)
+                if not user_error
+                and pipeline_path is not None
+                and isinstance(error, ValidationError)
+                else []
+            )
+            if keys and pipeline_path is not None and isinstance(error, ValidationError):
+                if error.error_count() > len(keys):
+                    _error_line(errors, f"forge: {error}")
+                for key, valid_keys in keys:
+                    _error_line(
+                        errors,
+                        f"forge: {clean_text(pipeline_path.name)} has an unknown key: {clean_text(key)}",
+                    )
+                    _spelling(errors, suggest(key, valid_keys))
+                    errors.write("  Valid keys: " + ", ".join(valid_keys))
+            else:
+                for line in user_error or (f"forge: {error}",):
+                    _error_line(errors, line)
+                _lookup_suggestion(errors, error, workspace)
             if isinstance(error, ApprovalNeeded):
                 print(
                     "forge: If it is safe to run the step again, approve one more attempt with: "
@@ -1089,6 +866,22 @@ def _dispatch(
                 )
             _debug_error(error)
         return 1
+
+
+def _spelling(errors: Terminal, guess: str | None, *, release: bool = False) -> None:
+    if guess is not None:
+        _error_line(errors, f"  Did you mean {clean_text(guess)}?", release=release)
+
+
+def _lookup_suggestion(
+    errors: Terminal, error: BaseException, workspace: str, *, release: bool = False
+) -> None:
+    if isinstance(error, UnknownRun):
+        from mivern_forge.completion import run_ids
+
+        _spelling(errors, suggest(error.run_id, run_ids(workspace)), release=release)
+    elif isinstance(error, UnknownStep):
+        _spelling(errors, suggest(error.step, error.choices), release=release)
 
 
 def _error_line(errors: Terminal, line: str, *, release: bool = False) -> None:
@@ -1284,23 +1077,6 @@ def _unexpected_error(error: Exception, errors: Terminal, *, release: bool = Fal
     )
     _debug_error(error, release=release)
     return 1
-
-
-def main(
-    argv: Sequence[str] | None = None, *, force_exit: Callable[[int], NoReturn] | None = None
-) -> int:
-    # Python has no stream object for a descriptor that the caller closed (`2>&-`).
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    try:
-        return _main(argv, force_exit)
-    except KeyboardInterrupt:
-        print("forge: Interrupted", file=sys.stderr)
-        return 130
-    except Exception as error:  # noqa: BLE001 - report unexpected failures at the CLI boundary
-        return _unexpected_error(error, Terminal(sys.stderr))
 
 
 if __name__ == "__main__":
