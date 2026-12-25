@@ -125,6 +125,10 @@ Use `--include` for several smaller releases.
   publishes. The next preview shows the result.
 
 The automatic tests use the real Hub client with a local stand-in for the Hub.
+One [publish to the real Hub](../validation/forge-qwen-publish-run.md) created a
+private repository and uploaded 1.0 GB through Xet storage. The tests turn Xet off
+and use the older upload path.
+
 These points about the real Hub are `unverified`:
 
 | Point | What Forge does |
@@ -133,8 +137,7 @@ These points about the real Hub are `unverified`:
 | Whether the Hub compares uploaded bytes with their SHA-256 | Forge compares the size and the digest that the Hub lists. It does not download the files again. |
 | How long the Hub works on one commit | Forge waits up to 120 seconds after the reply is lost, then asks you to run the command again. |
 | The errors for full storage, and for a token that can write but not create | Forge names the status code and both causes. |
-| Uploads through Xet storage | The tests turn it off and use the older upload path. |
-| Whether a branch, commit or repository is visible at once after it was created | Forge stops with an error if it is not. Run the same command again. |
+| Whether a branch, commit or repository is always visible at once after it was created | It was in the one publish. Forge stops with an error if it is not. Run the same command again. |
 
 ## Compute requests
 

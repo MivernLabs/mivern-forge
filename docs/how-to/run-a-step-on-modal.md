@@ -184,7 +184,7 @@ command beneath the `sent` line of `forge run` to follow that function call:
 forge logs first --step model --output --follow --workspace modal-runs --profile modal.yaml --allow-modal
 ```
 
-Live viewing on Modal is unverified. When the attempt ends, Forge prints the
+When the attempt ends, Forge prints the
 path of the complete `log.txt` on the Volume. Run the command without
 `--follow` to read that file. If Forge saved the app ID and failed before it
 saved a call ID, it prints a `modal app logs` command for the app.

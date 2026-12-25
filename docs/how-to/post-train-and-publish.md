@@ -335,9 +335,10 @@ Run `forge releases` to list your saved bundles and their publish receipts. See
 [`forge publish`](../reference/cli.md#forge-publish) for `--public`, overriding findings, and
 resuming an interrupted upload.
 
-The automatic tests run the real Hub client against a local stand-in. They do not verify a publish
-to the real Hugging Face Hub. See [Publish limits](../reference/limits.md#publish-limits) for the
-unverified points.
+The automatic tests run the real Hub client against a local stand-in. One
+[run with Qwen](../validation/forge-qwen-publish-run.md) published to a new private repository on the
+real Hub. See [Publish limits](../reference/limits.md#publish-limits) for the points that are still
+unverified.
 
 ## Run Qwen on Modal
 
@@ -396,11 +397,10 @@ To score the original Qwen model, copy `baseline.yaml` and give it the `repo_id`
 and `forge release` as well if this machine does not yet hold verified local copies of the remote
 outputs.
 
-Offline planning checks `train-qwen.yaml` with `modal.yaml`. No live run on Modal has verified this
-pipeline. A different `Qwen/Qwen2.5-0.5B-Instruct` pipeline ran on a Modal T4 with checkpointing,
-interruption, resume, and comparison. See
-[Train, stop and resume a small Qwen model on Modal](../validation/forge-modal-qwen-run.md) for
-that record and its measured costs.
+One [run on Modal](../validation/forge-qwen-publish-run.md) took 3 minutes and lowered
+`mean_answer_loss` from 7.365 to 1.700. It cost $0.33 before Modal's allowances. An earlier run with
+a different Qwen pipeline
+[was killed and resumed from a checkpoint](../validation/forge-modal-qwen-run.md).
 
 ## Free the disk space
 
@@ -428,8 +428,6 @@ releases stay. For the checkpoints of a run on Modal, use
   a public repository or change visibility on the Hub.
 - Forge deletes nothing on its own. Checkpoints and working copies stay until you run
   [`forge prune`](../reference/cli.md#forge-prune).
-- Neither live publishing to the real Hugging Face Hub nor running `train-qwen.yaml` on Modal is
-  verified.
 
 ## Related pages
 
