@@ -312,7 +312,8 @@ def test_real_shell_tab_preserves_arguments(
         pytest.skip(f"{shell} is not installed")
     setup = shell_environment / "setup"
     preamble = {
-        "bash": "",
+        # Bash can be built to read a system file that sets its own prompt.
+        "bash": "PS1='FORGE_READY> '\n",
         "zsh": "autoload -Uz compinit && compinit -D\n",
         "fish": "function fish_prompt; printf 'FORGE_READY> '; end\n",
     }[shell]
