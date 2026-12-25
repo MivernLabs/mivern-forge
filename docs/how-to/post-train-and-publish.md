@@ -54,8 +54,7 @@ The folder holds six files:
   and dataset, trains for 8 steps with a checkpoint every 4 steps, and scores the trained model.
 - [`steps.py`](../../examples/how-to/post-train-and-publish/steps.py) defines `train` and
   `evaluate` for both pipelines.
-- [`card.md`](../../examples/how-to/post-train-and-publish/card.md) provides the model card for
-  `forge release`.
+- `card.md` provides the model card for `forge release`.
 - [`train-qwen.yaml`](../../examples/how-to/post-train-and-publish/train-qwen.yaml) runs the same
   `steps.py` functions on `Qwen/Qwen2.5-0.5B-Instruct` for 40 steps on a T4 GPU.
 - [`modal.yaml`](../../examples/how-to/post-train-and-publish/modal.yaml) holds the Modal compute
