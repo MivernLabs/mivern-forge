@@ -44,7 +44,7 @@ This section is Done.
 - Five tables hold runs, tasks, attempts, the shared cache and events
   ([state_schema.py, line 112](../../src/mivern_forge/pipeline/state_schema.py#L112)).
 - Forge refuses a file with any other version, for reads and for writes
-  ([state.py, lines 484 to 484](../../src/mivern_forge/pipeline/state.py#L483-L484),
+  ([state.py, lines 483 to 484](../../src/mivern_forge/pipeline/state.py#L483-L484),
   [state_schema.py, lines 211 to 212](../../src/mivern_forge/pipeline/state_schema.py#L211-L212)).
 - The outputs of a step are saved on the task row and with
   `cache="reuse"`, copied to the cache row
@@ -85,7 +85,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 650 to 676](../../src/mivern_forge/pipeline/runner.py#L650-L676)). Forge marks
+([runner.py, lines 654 to 680](../../src/mivern_forge/pipeline/runner.py#L654-L680)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -98,7 +98,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1632](../../src/mivern_forge/pipeline/runner.py#L1632)).
+([runner.py, line 1646](../../src/mivern_forge/pipeline/runner.py#L1646)).
 
 | Column | Meaning |
 | --- | --- |
@@ -163,7 +163,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 595 to 600](../../src/mivern_forge/pipeline/runner.py#L595-L600)). Each local store
+([runner.py, lines 594 to 604](../../src/mivern_forge/pipeline/runner.py#L594-L604)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 

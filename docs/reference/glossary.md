@@ -23,16 +23,15 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Declaring base (`base_dir`) | Directory that anchors adapter resource binding and YAML file references. Relative paths opened directly by ordinary Python code follow the process working directory. |
 | Dependency | Upstream artifact reference (`inputs`) or ordering prerequisite (`needs`) that must finish before a step is ready. |
 | Environment digest (`environment_sha256`) | For a callable step, SHA-256 digest over the Python implementation, version and `-O` level, the operating system, the machine type, and every installed package with its version and origin. |
-| Local runner | Forge component that schedules ready steps and verifies their outputs. |
 | Failed | Local run state when a step raises an unhandled exception, or Forge stops the run on a replay refusal or validation error. Resumable with `--resume` or `resume=True`. |
 | File or directory export (`FileExport`, `DirectoryExport`) | One closed file or directory that a step publishes and a downstream step receives as a path. |
 | Group | Mapped or default `group` column of nonblank strings or integers checked by `disjoint_groups` so no group appears in more than one split. |
 | Invalid | Displayed state of a finished run or step whose saved files changed or went missing. |
-| Invocation | One submitted operation task that an `InvocationController` tracks with its job binding and receipt. |
 | Kind | Nonempty artifact category label paired with a versioned contract on a port or manifest. |
 | Launch authority | Caller permission to run or retry steps on Modal. The CLI uses `--allow-modal`. |
 | Licence | Licence terms and evidence that an artifact manifest can record. |
 | Lineage | Ordered immutable identities of the input artifacts that produced a published output. |
+| Local runner | Forge component that schedules ready steps and verifies their outputs. |
 | Manifest (`artifact.json`) | Completion record written after payload validation, listing contract, kind, producer, payload SHA-256 digests, byte counts, and lineage. |
 | `manifest_sha256` | Expected SHA-256 digest of an artifact manifest. Equal to `artifact_id`. |
 | Modal profile | Separate YAML file that selects Modal and names the version 2 Volume for steps with compute requests. |

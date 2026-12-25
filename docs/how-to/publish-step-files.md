@@ -50,12 +50,11 @@ if __name__ == "__main__":
 
 Follow these rules in your step function:
 
-1. Import `Pipeline` and `Step` from `mivern_forge`.
-2. Import `ModelExport` and `current_task_context` from `mivern_forge`.
-3. Annotate the step function's return type as `ModelExport`.
-4. Call `current_task_context()` inside the step to access `workdir`, `log`, and `check_cancelled`.
-5. Create a child directory inside `context.workdir`.
-6. Write and close your model files inside that child directory.
+1. Import `Pipeline`, `Step`, `ModelExport` and `current_task_context` from `mivern_forge`.
+2. Annotate the step function's return type as `ModelExport`.
+3. Call `current_task_context()` inside the step to access `workdir`, `log`, and `check_cancelled`.
+4. Create a child directory inside `context.workdir`.
+5. Write and close your model files inside that child directory.
 7. Call `context.check_cancelled()` at safe boundaries.
 8. Call `context.log(message)` for status updates.
 9. Return `ModelExport(export)` so Forge inventories and verifies the files during publication.

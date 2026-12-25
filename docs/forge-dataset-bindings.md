@@ -184,7 +184,7 @@ or nonempty string check does not certify label quality, rights or absence of le
 
 ## Sharded data and execution-owned storage
 
-`DatasetInput` is a reader resolved inside the executor. `scan()` yields bounded
+`DatasetInput` is a reader that Forge opens where the step runs. `scan()` yields bounded
 Arrow record batches; `describe()` exposes footer-derived schema/counts. An explicit
 `to_pandas()` conversion is bounded to 100,000 rows and 64 MiB by default. A function
 annotated with `DataFrame` requests that bounded materialization when given a table

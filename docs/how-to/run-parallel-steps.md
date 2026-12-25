@@ -57,7 +57,7 @@ Each part of `main()` sets up one boundary of the graph:
 
 1. `needs=[ready]` orders both `words` and `letters` after `ready` without passing data between them.
 2. `inputs={"words": words.output, "letters": letters.output}` passes each branch's single return port to `summary`. For a multi-output step, select a named port with `Step.outputs[port]`.
-3. `concurrency=2` lets up to two ready steps run at once in a local thread pool. The default is `1`. The range is `1` through `64` and accepts only exact integers.
+3. `concurrency=2` lets up to two ready steps run at once in a local thread pool. The default is `1`. Use an exact integer from `1` through `64`.
 
 Run the Python script from `examples/how-to/run-parallel-steps`:
 

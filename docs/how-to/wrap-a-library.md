@@ -1,6 +1,6 @@
 # Wrap a library in an adapter
 
-Use this guide when you want to wrap a Python library in a reusable Forge `Adapter` with validated configuration, callable identity hashing, and default cache and replay policies. This guide covers local operation adapters rather than custom executors or typed learning trainers.
+Use this guide when you want to wrap a Python library in a reusable Forge `Adapter` with validated configuration, callable identity hashing, and default cache and replay policies. This guide covers adapters for your own operations. For a trainer, see [Train an embedding model](train-an-embedding-model.md).
 
 ## Prerequisites
 

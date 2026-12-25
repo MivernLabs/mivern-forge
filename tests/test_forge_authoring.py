@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, JsonValue
@@ -21,6 +22,7 @@ from mivern_forge.adapters.base import (
 )
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.operations import OperationRegistry
+from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.values import MAX_VALUE_BYTES, register_value_contracts
 
 
@@ -30,6 +32,10 @@ def add(left: int, right: int = 1) -> int:
 
 def double(value: int) -> int:
     return value * 2
+
+
+def read_ready(path: str) -> str:
+    return Path(path).read_text()
 
 
 def completed() -> None:
@@ -100,6 +106,33 @@ def test_python_concurrency_requires_exact_bounded_integers(tmp_path: Path, inva
     with pytest.raises(ValueError, match="integer between 1 and 64"):
         pipeline.retry(step, workspace, concurrency=invalid)
     assert not workspace.exists()
+
+
+def test_concurrency_of_a_call_replaces_the_pipeline_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used: list[int] = []
+    run_spec = LocalRunner.run_spec
+
+    def record(runner: LocalRunner, *args: Any, **options: Any) -> dict[str, Any]:
+        used.append(runner.concurrency)
+        return run_spec(runner, *args, **options)
+
+    monkeypatch.setattr(LocalRunner, "run_spec", record)
+    ready = tmp_path / "ready"
+    step = Step("open", read_ready, {"path": str(ready)})
+    pipeline = Pipeline("numbers", [step], concurrency=3)
+    for concurrency in (None, 1, 5):
+        with pytest.raises(FileNotFoundError):
+            pipeline.run(tmp_path / f"runs-{concurrency}", concurrency=concurrency, run_id="one")
+    ready.write_text("yes")
+    for concurrency in (None, 1, 5):
+        result = pipeline.retry(
+            step, tmp_path / f"runs-{concurrency}", concurrency=concurrency, run_id="one"
+        )
+        assert result[step].value == "yes"
+    assert used == [3, 1, 5, 3, 1, 5]
+    assert pipeline.concurrency == 3
 
 
 @pytest.mark.parametrize("concurrency", [1, 64])
@@ -188,6 +221,7 @@ def test_json_only_pipeline_needs_no_optional_dependencies(tmp_path: Path) -> No
     script.write_text("""
 import importlib.abc, socket, sys
 from pathlib import Path
+from typing import Any
 class Block(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] in {'mivern_embed','pandas','pyarrow','torch','modal','transformers','sentence_transformers'}:
