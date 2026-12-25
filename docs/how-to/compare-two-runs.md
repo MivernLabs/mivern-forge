@@ -231,6 +231,7 @@ If `evaluation.json` changed on disk after publication, `forge compare` refuses 
 
 ## Related pages
 
+- [Post-train a model and publish it](post-train-and-publish.md)
 - [Artifacts](../concepts/artifacts.md)
 - [CLI reference](../reference/cli.md)
 - [Python API reference](../reference/python-api.md)

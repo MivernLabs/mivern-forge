@@ -1,0 +1,4 @@
+provider: modal
+volume: my-forge-files
+image: huggingface/trl@sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90
+max_queue_time: 15m

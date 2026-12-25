@@ -1,0 +1,25 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: baseline-on-cpu
+adapters:
+  hub: {type: hub}
+steps:
+  base:
+    operation: hub.fetch_model
+    inputs:
+      repo_id: HuggingFaceTB/SmolLM2-135M
+      revision: 93efa2f097d58c2a74874c7e644dbc9b0cee75a2
+      exclude: [README.md, .gitattributes]
+    limits: {max_bytes: 300000000, max_files: 16}
+  benchmark:
+    operation: hub.fetch_dataset
+    inputs:
+      repo_id: openai/gsm8k
+      revision: 740312add88f781978c0658806c59bc2815b9866
+      include: [main/test-00000-of-00001.parquet]
+    limits: {max_bytes: 1000000, max_files: 1}
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs: {model: step://base/result, benchmark: step://benchmark/result}
+    packages: [torch, transformers, pyarrow]
+    compute: {max_duration: 10m}

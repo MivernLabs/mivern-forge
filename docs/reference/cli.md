@@ -251,7 +251,9 @@ the rules changed in a newer Forge, build the release again.
 | `1` | A finding blocks the publish, or Forge refused or could not finish it. |
 | `130` | You pressed Ctrl-C. |
 
-See [Publish limits](limits.md#publish-limits) for the limits.
+See [Publish limits](limits.md#publish-limits) for the limits, and
+[Post-train a model and publish it](../how-to/post-train-and-publish.md) for a
+full walkthrough.
 
 ## `forge cancel`
 

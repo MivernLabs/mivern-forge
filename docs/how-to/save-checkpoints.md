@@ -170,6 +170,7 @@ Forge deletes no checkpoint. Local checkpoints stay under `runs/artifacts/attemp
 
 ## Related pages
 
+- [Post-train a model and publish it](post-train-and-publish.md)
 - [Run a step on a GPU or with a time limit](request-compute.md)
 - [Run a step on a Modal GPU](run-a-step-on-modal.md)
 - [Python API reference](../reference/python-api.md#checkpoints-of-a-step)

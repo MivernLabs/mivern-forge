@@ -45,6 +45,7 @@ const sidebars: SidebarsConfig = {
         'docs/how-to/resume-a-run',
         'docs/how-to/inspect-a-run',
         'docs/how-to/compare-two-runs',
+        'docs/how-to/post-train-and-publish',
         'docs/how-to/wrap-a-library',
       ],
     },
