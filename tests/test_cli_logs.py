@@ -150,10 +150,14 @@ def test_follow_exits_when_controller_is_gone(tmp_path: Path) -> None:
     result = forge(tmp_path, "logs", "run", "--follow")
     assert result.code == 0
     assert result.err == b"forge: No Forge process follows this run.\n"
-    waiting = forge(tmp_path, "logs", "run", "--step", "train", "--output")
+    ended = forge(tmp_path, "logs", "run", "--step", "train", "--output")
+    assert ended.code == 1
+    assert ended.err == b"forge: Step 'train' did not start in run 'run'\n"
+    with controller_lock(tmp_path, run_id="run"):
+        state.begin_run("run")
+        waiting = forge(tmp_path, "logs", "run", "--step", "train", "--output")
     assert waiting.code == 1
     assert waiting.err.startswith(b"forge: Step 'train' has not started. ")
-    assert b"use: forge logs run --follow" in waiting.err
 
 
 def test_attempt_selection_retry_reuse_and_missing_log(tmp_path: Path) -> None:
@@ -272,6 +276,8 @@ def test_version_one_logs_stay_read_only(tmp_path: Path) -> None:
         ("--step", "train", "--output", "--limit=100"),
         ("--follow", "--limit=1"),
         ("--step", "train", "--profile", "modal.yaml", "--allow-modal"),
+        ("--step", "train", "--output", "--profile", "modal.yaml"),
+        ("--step", "train", "--output", "--allow-modal"),
     ],
 )
 def test_incompatible_logs_options_exit_two(options: tuple[str, ...]) -> None:

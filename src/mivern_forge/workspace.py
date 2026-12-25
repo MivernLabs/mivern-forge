@@ -686,10 +686,12 @@ class Workspace:
                     ).fetchone()
                     selected = last[0] if last else None
                     if selected is None and task["status"] == "pending":
-                        raise ValueError(
-                            f"Step {step!r} has not started. To see when it starts, use: "
-                            f"forge logs {run_id} --follow"
-                        )
+                        if run.status in {"running", "cancelling"}:
+                            raise ValueError(
+                                f"Step {step!r} has not started. "
+                                "forge logs RUN --follow shows when it starts"
+                            )
+                        raise ValueError(f"Step {step!r} did not start in run {run_id!r}")
 
             row = db.execute("SELECT * FROM attempts WHERE attempt_id=?", (selected,)).fetchone()
             if row is None:
