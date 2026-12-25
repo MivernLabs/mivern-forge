@@ -552,6 +552,8 @@ def test_reports_arrow_types_that_it_cannot_decode(kind: str, array: pa.Array) -
         ("zip that cannot be read", _zip({"data": b"text"})[:-30]),
         ("Parquet that cannot be read", _parquet(pa.table({"a": ["b"]}))[:-20]),
     ],
+    # Some contents hold the current time, and parallel test processes need equal names.
+    ids=lambda value: value if isinstance(value, str) else "content",
 )
 def test_reports_files_that_hide_their_text(kind: str, content: bytes) -> None:
     result = scan_files({"b": content, "a": content, "c.txt": b"text"})
