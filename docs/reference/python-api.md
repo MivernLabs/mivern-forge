@@ -802,35 +802,7 @@ This step trains the output of a step named `base` and saves a checkpoint every 
     compute: {max_duration: 30m}
 ```
 
-To train on a GPU, set the device of the adapter and request the GPU in the step:
-
-```yaml title="examples/how-to/train-an-embedding-model/train-gpu.yaml (excerpt)"
-  trainer: {type: sentence_transformers, config: {device: cuda}}
-```
-
-```yaml title="examples/how-to/train-an-embedding-model/train-gpu.yaml (excerpt)"
-    compute: {gpus: 1, device_type: t4, cpu: 4, memory: 16384, max_duration: 30m}
-```
-
-The compute profile names an image that has the training packages:
-
-```yaml title="examples/how-to/train-an-embedding-model/modal.yaml"
-provider: modal
-volume: my-forge-files
-image: gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf
-max_queue_time: 15m
-```
-
-An ordinary function can then score the trained model on held-out questions:
-
-```python title="examples/how-to/train-an-embedding-model/steps.py (excerpt)"
-    count = len(benchmark)
-    return Evaluation(
-        benchmark="benchmark",
-        settings={"candidates": len(answers)},
-        scores=[Score(RECIPROCAL_RANK, total / count, evaluated=count, expected=count)],
-    )
-```
+See [Train an embedding model](../how-to/train-an-embedding-model.md) for the full pipeline, GPU settings, Modal profile, and evaluation step.
 
 #### `SentenceTransformersAdapter.fine_tune`
 

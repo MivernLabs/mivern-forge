@@ -6,7 +6,7 @@ Forge groups adapters by the work they do and the runtime dependencies they need
 
 - **Dataset adapters** (`PandasAdapter`, `ParquetAdapter`) own source fingerprinting, reading, data representation, and dataset transforms. They load lazily and require the `pandas` extra.
 - **Hub adapter** (`HubAdapter`) fetches pinned model and dataset files as verified artifacts. It uses the `hub` extra. See [Fetch files from Hugging Face Hub](../how-to/fetch-from-the-hub.md).
-- **Training adapters** (`SentenceTransformersAdapter`) own training recipe validation, model checks, training execution, checkpoints, and `ModelExport` creation. The model comes from an earlier step or from a local directory. `SentenceTransformersAdapter` loads lazily and requires the `sentence-transformers` extra.
+- **Training adapters** (`SentenceTransformersAdapter`) own training recipe validation, model checks, training execution, checkpoints, and `ModelExport` creation. The model comes from an earlier step or from a local directory. `SentenceTransformersAdapter` loads lazily and requires the `sentence-transformers` extra. See [Train an embedding model](../how-to/train-an-embedding-model.md).
 - **Execution adapters** (`ExecutionAdapter` and `LocalExecutor`) own where and how a compiled pipeline runs, plus how results are verified and returned.
 
 ## Local execution
