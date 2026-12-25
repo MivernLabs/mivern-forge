@@ -31,7 +31,8 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: pyproject.toml
-      # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores.
+      # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores and the
+      # packages of the datatrove example, whose test skips without them.
       # The CPU backend keeps the CUDA builds of torch off the runner, since no test
       # uses a GPU.
       - name: Install Forge and check tools
@@ -41,7 +42,8 @@ jobs:
           uv venv --python "$PYTHON_VERSION" .venv
           uv pip install --exclude-newer '7 days' --torch-backend cpu --python .venv/bin/python \
             -e '.[modal,sentence-transformers]' pytest pytest-xdist ruff mypy \
-            types-PyYAML pandas-stubs types-protobuf
+            types-PyYAML pandas-stubs types-protobuf \
+            'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3'
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       # The completion tests press Tab in each shell. Ubuntu's image has only Bash.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh fish
