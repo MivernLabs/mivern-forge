@@ -60,6 +60,7 @@ class Repository:
     private: bool
     commits: dict[str, Commit] = field(default_factory=dict)
     branches: dict[str, str] = field(default_factory=dict)
+    card_data: dict[str, dict[str, object]] = field(default_factory=dict)
 
     def commit(
         self,
@@ -272,7 +273,13 @@ class HubStandIn:
                 return {}
             case ("GET", "revision", revision):
                 sha = self._commit(repository, revision).revision
-                return {"id": name, "sha": sha, "private": repository.private, "tags": []}
+                return {
+                    "id": name,
+                    "sha": sha,
+                    "private": repository.private,
+                    "tags": [],
+                    "cardData": repository.card_data.get(sha),
+                }
             case ("GET", "commits", revision):
                 return [
                     {

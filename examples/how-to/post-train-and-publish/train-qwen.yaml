@@ -1,0 +1,44 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: post-train-qwen
+adapters:
+  hub: {type: hub}
+steps:
+  base:
+    operation: hub.fetch_model
+    inputs:
+      repo_id: Qwen/Qwen2.5-0.5B-Instruct
+      revision: 7ae557604adf67be50417f59c2c2f167def9a775
+      exclude: [README.md, .gitattributes]
+    limits: {max_bytes: 1100000000, max_files: 16}
+  training_data:
+    operation: hub.fetch_dataset
+    inputs:
+      repo_id: openai/gsm8k
+      revision: 740312add88f781978c0658806c59bc2815b9866
+      include: [main/train-00000-of-00001.parquet]
+    limits: {max_bytes: 5000000, max_files: 1}
+  benchmark:
+    operation: hub.fetch_dataset
+    inputs:
+      repo_id: openai/gsm8k
+      revision: 740312add88f781978c0658806c59bc2815b9866
+      include: [main/test-00000-of-00001.parquet]
+    limits: {max_bytes: 1000000, max_files: 1}
+  train:
+    operation: {python: ./steps.py:train}
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    inputs:
+      base: step://base/result
+      training_data: step://training_data/result
+      steps: 40
+      save_steps: 20
+    packages: [torch, transformers, accelerate, pyarrow]
+    limits: {max_bytes: 1100000000, max_files: 16}
+    compute: {gpus: 1, device_type: t4, cpu: 4, memory: 24576, max_duration: 30m}
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs: {model: step://train/result, benchmark: step://benchmark/result}
+    packages: [torch, transformers, pyarrow]
+    compute: {gpus: 1, device_type: t4, cpu: 2, memory: 16384, max_duration: 10m}
