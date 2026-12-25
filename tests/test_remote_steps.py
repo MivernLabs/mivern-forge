@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -566,7 +567,7 @@ def test_g6_ids_saved_before_wait(project: Project, forge: Forge) -> None:
 def test_g7_lost_submit_response(project: Project, forge: Forge) -> None:
     project.pipeline(fit=remote("numbers", replay_safe=True))
     project.provider.change(drop_submit="after-call")
-    assert "did not confirm the start" in forge.run()
+    assert re.search(r"did not confirm the start of the job \(.*execution key \w+\)", forge.run())
     assert project.jobs() == 1
 
 

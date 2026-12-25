@@ -181,7 +181,7 @@ requests, time limits and how to read outputs.
 - `forge cancel` accepts runs in the local workspace, including runs with Modal steps. Forge has no public `Pipeline.cancel()` method.
 - Forge looks for requests of other runs between steps, so a long step delays them.
 - For a step without a compute request, step code stops on cancellation only when it calls `current_task_context().check_cancelled()`. A step with a compute request and the processes it started end at once without help from step code.
-- A cancelled local `forge run` or `forge retry` exits `3` and reports `"status": "cancelled"` on stdout.
+- A cancelled local `forge run` or `forge retry` exits `3`. In a pipe or with `--json` it reports `"status": "cancelled"` on stdout.
 - Ctrl-C interrupts a local `forge run` or `forge retry`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The run and its unfinished steps then show as `interrupted` in the run catalog. Python callers of `Pipeline.run()` and `Pipeline.retry()` receive `KeyboardInterrupt`.
 - In parallel local runs, Forge stops scheduling steps and ends active steps with a compute request along with their child processes. For active steps without a compute request, Forge signals them through `current_task_context().check_cancelled()` and waits for their worker threads to exit. An in-process step that blocks or ignores the interruption can delay exit, because Forge cannot forcibly stop in-process Python threads, and those steps must stop and reap any subprocesses they start.
 - A run also shows as `interrupted` when its controller was killed. In a workspace that is not converted yet, runs from Forge versions without `active-run` show the saved status.

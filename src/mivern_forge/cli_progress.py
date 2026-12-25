@@ -15,6 +15,10 @@ from mivern_forge.pipeline.authoring import PipelineResult
 from mivern_forge.pipeline.state import IN_PROCESS, RunEvent
 from mivern_forge.terminal import CYAN, DIM, Terminal, clean_text, duration, width
 
+# How long the end of a command waits for a step's line that a full pipe holds up.
+_CLOSE_SECONDS = 1.0
+_ENDS = {"failed", "cancelled", "unknown", "unresolved"}
+
 
 class RunProgress:
     def __init__(self, terminal: Terminal) -> None:
@@ -27,16 +31,26 @@ class RunProgress:
         self._started_at = ""
         self._step_width = 0
         self._end: RunEvent | None = None
+        # A step of an earlier process has no start here, so its time says little.
+        self._started: set[str] = set()
         self._done: set[str] = set()
         self._reused: set[str] = set()
 
     def close(self) -> None:
-        with self._lock, suppress(OSError, ValueError):
-            if self._closed:
-                return
-            self._closed = True
+        """Print the end of the run, and no line after it."""
+        if self._closed:
+            return
+        # A thread that waits for the reader of a full pipe can keep the lock for ever.
+        free = self._lock.acquire(timeout=_CLOSE_SECONDS)
+        self._closed = True
+        if not free:
+            return
+        try:
             if self._end is not None:
-                self._run_end(self._end)
+                with suppress(OSError, ValueError):
+                    self._run_end(self._end)
+        finally:
+            self._lock.release()
 
     def message(self, message: str) -> None:
         self.step_log(clean_text(message))
@@ -90,7 +104,7 @@ class RunProgress:
                 f"{self._prefix(event)}Run {name} of pipeline {clean_text(event.pipeline)}, {count} {steps}"
             )
         elif event.event in {"succeeded", "failed", "cancelled"}:
-            # Recovery can finish an earlier attempt at the run before this invocation starts it.
+            # Forge can finish an earlier attempt at the run before this invocation starts it.
             self._end = event
 
     def _run_end(self, event: RunEvent) -> None:
@@ -98,6 +112,10 @@ class RunProgress:
         symbol, word = state.text.split(" ", 1)
         symbol = self._terminal.paint(symbol, state.style)
         word = self._terminal.paint(word, state.style)
+        line = f"{self._prefix(event)}{symbol} Run {clean_text(event.run_id)} {word}"
+        if not self._started_at:
+            self._write(line)
+            return
         elapsed = duration(self._started_at, event.time)
         when = f" in {elapsed}" if elapsed else ""
         reused, done = len(self._reused), len(self._done)
@@ -105,25 +123,23 @@ class RunProgress:
         counts = f"{done} {steps} done"
         if reused:
             counts = f"{reused} {steps} reused" + (f" and {done} done" if done else "")
-        self._write(
-            f"{self._prefix(event)}{symbol} Run {clean_text(event.run_id)} {word}{when}, {counts}"
-        )
+        self._write(f"{line}{when}, {counts}")
 
     def _step_line(self, event: RunEvent) -> None:
         assert event.step is not None
         state = event.event
         text = event.detail
         if state == "started":
+            self._started.add(event.step)
             text = _started(event)
         elif state in {"sent", "following", "queued", "running"}:
             provider = "Modal" if event.adapter == "modal" else event.adapter
             text = f"on {provider}"
             if state == "following":
                 text = f"an earlier job on {provider}"
-            elif state == "sent" and event.adapter == "modal":
-                text = "Modal may need minutes to build the image"
         elif state == "reused":
-            self._done.discard(event.step)
+            if event.step in self._done:  # Forge just took this result from the step's job.
+                return
             self._reused.add(event.step)
             text = (
                 f"from run {event.origin}"
@@ -131,9 +147,9 @@ class RunProgress:
                 else "verified result of this run"
             )
         elif state in {"succeeded", "failed", "cancelled"}:
-            elapsed = duration(event.started_at, event.time)
+            started = event.step in self._started
+            elapsed = duration(event.started_at, event.time) if started else ""
             if state == "succeeded":
-                self._reused.discard(event.step)
                 self._done.add(event.step)
                 state, text = "done", f"in {elapsed}" if elapsed else ""
             elif elapsed:
@@ -153,14 +169,16 @@ class RunProgress:
         line = f"{self._prefix(event)}{symbol} {padded}  {label}"
         if text:
             line += f"{' ' * max(2, 10 - len(word))}{clean_text(text)}"
-        self._write(line)
-        if state in {"sent", "following"} and event.adapter == "modal":
-            self._modal_logs(event)
+        self._write("\n".join([line, *self._modal_logs(event)]))
 
-    def _modal_logs(self, event: RunEvent) -> None:
+    def _modal_logs(self, event: RunEvent) -> list[str]:
         ids = event.provider_ids or {}
-        if APP_KIND not in ids:
-            return
+        if event.adapter != "modal" or APP_KIND not in ids:
+            return []
+        # Without a call, Modal did not take the job, and only the app's log can say why.
+        shown = {"sent", "following"} if CALL_KIND in ids else _ENDS | {"following"}
+        if event.event not in shown:
+            return []
         args = ["modal", "app", "logs", clean_text(ids[APP_KIND]), "-f"]
         base = shlex.join(args)
         call = (
@@ -170,10 +188,11 @@ class RunProgress:
         terminal = self._terminal
         indent = " " * 18
         if call and terminal.interactive and width(indent + command) > terminal.columns:
-            self._write(indent + terminal.paint(base + " \\", DIM))
-            self._write(indent + "  " + terminal.paint(call, DIM))
-        else:
-            self._write(indent + terminal.paint(command, DIM))
+            return [
+                indent + terminal.paint(base + " \\", DIM),
+                indent + "  " + terminal.paint(call, DIM),
+            ]
+        return [indent + terminal.paint(command, DIM)]
 
 
 def _started(event: RunEvent) -> str:
@@ -196,6 +215,8 @@ def _started(event: RunEvent) -> str:
         limit = f"{minutes:g}m" if minutes and not seconds else f"{limit:g}s"
     if limit:
         where += f", at most {limit}"
+    if event.adapter == "modal":
+        where += ". A new image can take minutes"
     return where
 
 
