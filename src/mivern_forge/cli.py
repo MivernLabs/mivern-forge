@@ -534,7 +534,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     selection = command.add_mutually_exclusive_group()
     selection.add_argument(
-        "--include", metavar="GLOB", action="append", help="Select a payload path"
+        "--include",
+        metavar="GLOB",
+        action="append",
+        help="Keep the files that match GLOB. Repeat it for more patterns",
     )
     selection.add_argument(
         "--card-only", action="store_true", help="Build a bundle with just the card"

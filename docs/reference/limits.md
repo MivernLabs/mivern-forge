@@ -79,7 +79,8 @@ direct subfolders, including the generated `README.md` at the root. Use
 Forge checks licence identifiers from user cards and pinned Hub cards.
 Repositories that a step downloads outside `HubAdapter` are outside this
 check's view. A licence finding records a missing declaration, an unknown
-source licence, a base model mismatch or a restricted source licence.
+licence of the card or a source, a base model mismatch or a restricted source
+licence.
 Forge compares identifiers, names and links.
 
 The scan finds secrets with known prefixes for Hugging Face, AWS, GitHub,
