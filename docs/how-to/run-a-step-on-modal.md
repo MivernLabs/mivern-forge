@@ -251,7 +251,7 @@ How `forge retry` behaves on a Modal run:
 
 - Forge loads the saved pipeline file and saved profile path from run `first` and checks that the compiled plan has not changed. It keeps every verified result that the run already holds, runs `model` and its dependencies, and then continues with `summary`. Pass `--profile FILE` to use a different profile path.
 - If the earlier Modal job is still running, `forge retry` refuses to start a second one and tells you to follow it with `forge run --resume` or cancel the run first.
-- If the earlier attempt is `unresolved` or finished without usable files, `forge retry` warns that repeating the work can cost money twice and prompts `Run the step again? [y/N]` on stderr. Check Modal first so you do not pay for an old job that is still running. Pass `--yes` when stdin is not a terminal.
+- If the earlier attempt is `unresolved` or finished without usable files, `forge retry` warns that repeating the work can cost money twice. Check Modal first so you do not pay for an old job that is still running. Forge can prompt `Run the step again? [y/N]` when stdin and stderr are terminals, `CI` is empty or unset, and you omit `--no-input`. Pass `--yes` to confirm without a prompt.
 - While another step in the run is `unresolved` or `unknown`, `forge retry` runs only the step you approved and the steps it needs, then stops until the remaining unsettled step is settled.
 
 ## Read the output on this machine

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import pty
 import signal
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -121,7 +124,8 @@ def test_g8_replay_rules(
     if succeeds:
         assert project.value("one", "fit") == 3
         return
-    assert "The local group leader exited without a status" in error
+    heading = "forge: Step fit failed. The local group leader exited without a status"
+    assert error.count(heading) == 1
     # The limit holds for the whole run, so a resume starts one attempt.
     if replay_safe:
         project.run("one", "--resume", code=1)
@@ -387,6 +391,48 @@ def test_step_that_finished_without_its_files_needs_a_confirmation(project: Proj
     assert _causes(project.workspace) == causes
 
 
+def test_retry_without_interactive_input_never_prompts(project: Project) -> None:
+    _lose_the_output(project)
+    base_args = ["retry", "one", "fit", "--workspace", str(project.workspace)]
+    terminal, slave = pty.openpty()
+    settings = [
+        ([], slave, True, ""),
+        ([], subprocess.DEVNULL, False, ""),
+        (["--no-input", *base_args], slave, False, ""),
+        ([*base_args, "--no-input"], slave, False, ""),
+        ([], slave, False, "1"),
+    ]
+    try:
+        for options, stdin, redirect, ci in settings:
+            log = project.root / "retry.stderr"
+            # Use one PTY end for both streams when the prompt would otherwise be allowed.
+            with log.open("w+b") as stderr:
+                process = subprocess.run(
+                    [sys.executable, "-m", "mivern_forge", *(options or base_args)],
+                    stdin=stdin,
+                    stderr=stderr if redirect else slave,
+                    stdout=subprocess.PIPE,
+                    env=dict(os.environ, CI=ci),
+                    cwd=project.root,
+                    timeout=15,
+                    check=False,
+                )
+                if redirect:
+                    stderr.seek(0)
+                    output = stderr.read()
+                else:
+                    os.set_blocking(terminal, False)
+                    output = os.read(terminal, 4096)
+            assert process.returncode == 1, output
+            assert process.stdout == b""
+            assert b"Add --yes to confirm it" in output
+            assert b"Run the step again?" not in output
+        assert len(_attempts(project.workspace)) == 1
+    finally:
+        os.close(terminal)
+        os.close(slave)
+
+
 @pytest.mark.parametrize(
     ("answer", "restore", "code", "attempts"),
     [("n\n", False, 1, 1), ("", False, 1, 1), ("y\n", False, 0, 2), ("y\n", True, 0, 1)],
@@ -403,6 +449,8 @@ def test_forge_retry_asks_and_then_checks_again(
     payload, away = _lose_the_output(project)
     before = (lambda: away.rename(payload)) if restore else (lambda: None)
     monkeypatch.setattr(sys, "stdin", _Answer(answer, before))
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.delenv("CI", raising=False)
     monkeypatch.chdir(project.root)
     assert main(["retry", "one", "fit", "--workspace", str(project.workspace)]) == code
     out, err = capsys.readouterr()
@@ -748,6 +796,8 @@ def test_pipeline_that_changes_during_the_question_is_refused(
     file = project.root / "pipeline.yaml"
     changed = file.read_text().replace("numbers:", "numbers:\n    cache: reuse")
     monkeypatch.setattr(sys, "stdin", _Answer("y\n", lambda: file.write_text(changed)))
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.delenv("CI", raising=False)
     monkeypatch.chdir(project.root)
     assert main(["retry", "one", "fit", "--workspace", str(project.workspace)]) == 1
     assert "The pipeline changed since run one started" in capsys.readouterr().err

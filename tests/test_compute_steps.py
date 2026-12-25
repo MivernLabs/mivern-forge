@@ -290,8 +290,8 @@ def test_plan_holds_the_compute_part_and_replay_safe(project: Project) -> None:
 @pytest.mark.parametrize(
     ("operation", "compute", "outcome", "message"),
     [
-        ("fail", {}, "code-failure", "The loss is not a number"),
-        ("leave", {}, "code-failure", "SystemExit(0)"),
+        ("fail", {}, "code-failure", "ValueError: The loss is not a number"),
+        ("leave", {}, "code-failure", "SystemExit: 0"),
         ("wait", {"max_duration": "8s"}, "timed-out", "The local step reached max_duration"),
     ],
 )
@@ -1194,6 +1194,85 @@ def test_failure_of_another_step_stops_the_step(project: Project) -> None:
     assert record.status == "failed"
     for attempt in record.steps["step"].attempts:
         assert (attempt.status, attempt.cancel_reason) == ("cancelled", "run-failed")
+
+
+@pytest.mark.parametrize("origin", ["saved", "missing", "other-run"])
+def test_recovery_attributes_a_failed_run_to_the_original_step(
+    project: Project, origin: str
+) -> None:
+    with (project.root / "steps.py").open("a", encoding="utf-8") as source:
+        source.write(
+            "\ndef inproc(folder: str) -> int:\n"
+            "    from pathlib import Path\n"
+            "    import time\n"
+            "    deadline = time.monotonic() + 15\n"
+            "    while not list(Path(folder).glob('*.ready')):\n"
+            "        if time.monotonic() >= deadline:\n"
+            "            raise AssertionError('compute step did not get ready')\n"
+            "        time.sleep(0.02)\n"
+            "    raise KeyError('origin')\n"
+        )
+    project.pipeline(
+        {
+            "inproc": {"operation": "inproc", "inputs": {"folder": str(project.shared)}},
+            "comp": {"operation": "wait", "inputs": {"folder": str(project.shared)}, "compute": {}},
+        },
+        concurrency=2,
+    )
+    project.write(
+        "driver.py",
+        "import os, sys\n"
+        "from mivern_forge.cli import main\n"
+        "from mivern_forge.pipeline.state import StateStore\n"
+        "StateStore.finish_run = lambda *args, **kwargs: os._exit(19)\n"
+        "raise SystemExit(main(sys.argv[1:]))\n",
+    )
+    project.python("driver.py", *project.command("one")[2:], code=19)
+    record = project.record("one")
+    (comp,) = record.steps["comp"].attempts
+    assert (comp.status, comp.cancel_reason) == ("cancelled", "run-failed")
+    (inproc,) = record.steps["inproc"].attempts
+    assert inproc.error == "KeyError: 'origin'"
+    if origin == "missing":
+        with StateStore(project.workspace).connection(write=True) as db:
+            db.execute("UPDATE attempts SET error=NULL WHERE attempt_id=?", (inproc.attempt_id,))
+    run = "two" if origin == "other-run" else "one"
+    error = project.run(run, code=1)
+    assert "forge: Step comp failed" not in error
+    if origin == "missing":
+        assert error == "forge: Another pipeline task stopped the run\n"
+    else:
+        assert error.count("forge: Step inproc failed. KeyError: 'origin'\n") == 1
+        assert f"forge show {run}" in error
+        if origin == "other-run":
+            assert "forge show one" not in error
+
+
+def test_run_goes_on_after_only_a_step_in_the_forge_process_failed(project: Project) -> None:
+    with (project.root / "steps.py").open("a", encoding="utf-8") as source:
+        source.write(
+            "\ndef once(folder: str) -> int:\n"
+            "    from pathlib import Path\n"
+            "    marker = Path(folder) / 'tried'\n"
+            "    if not marker.exists():\n"
+            "        marker.touch()\n"
+            "        raise KeyError('origin')\n"
+            "    return 1\n"
+        )
+    inputs = {"folder": str(project.shared)}
+    project.pipeline({"once": {"operation": "once", "inputs": inputs, "replay_safe": True}})
+    project.write(
+        "driver.py",
+        "import os, sys\n"
+        "from mivern_forge.cli import main\n"
+        "from mivern_forge.pipeline.state import StateStore\n"
+        "StateStore.finish_run = lambda *args, **kwargs: os._exit(19)\n"
+        "raise SystemExit(main(sys.argv[1:]))\n",
+    )
+    project.python("driver.py", *project.command("one")[2:], code=19)
+    assert project.record("one").steps["once"].status == "failed"
+    project.run("one")
+    assert project.record("one").status == "succeeded"
 
 
 def test_cancel_after_forge_died(project: Project) -> None:

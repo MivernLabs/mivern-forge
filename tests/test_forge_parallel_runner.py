@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier, Event, Lock, get_ident
+from time import sleep
 from typing import Any
 
 import pytest
@@ -279,6 +280,93 @@ def test_observer_failure_blocks_descendants_and_resume_reuses_completed_task(
     assert status["status"] == "succeeded"
     assert scenario.calls == {"source": 1, "dependent": 1}
     assert [completion.step for completion in seen] == ["source", "dependent"]
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_exit_that_no_step_raised_keeps_the_run_open(tmp_path: Path, concurrency: int) -> None:
+    scenario = Scenario()
+    runner = LocalRunner(tmp_path / "workspace", scenario.registry, concurrency=concurrency)
+    spec = pipeline({"source": step("source"), "dependent": step("dependent", source="source")})
+
+    def leave(completion: StepCompletion) -> None:
+        raise SystemExit(143)
+
+    with pytest.raises(SystemExit):
+        runner.run_spec(spec, base_dir=tmp_path, run_id="left", on_step_completed=leave)
+    assert runner.state.status("left")["status"] == "running"
+    assert runner.run_spec(spec, base_dir=tmp_path, run_id="left")["status"] == "succeeded"
+    assert scenario.calls == {"source": 1, "dependent": 1}
+
+
+def test_exit_before_an_automatic_retry_keeps_the_run_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def leave(self: LocalRunner, run_id: str, *args: object, **kwargs: object) -> None:
+        with self.state.connection(write=True) as db:  # As between two automatic attempts.
+            db.execute("UPDATE tasks SET status='failed' WHERE run_id=?", (run_id,))
+        raise SystemExit(143)
+
+    monkeypatch.setattr(LocalRunner, "_complete_step", leave)
+    runner = LocalRunner(tmp_path / "workspace", Scenario().registry)
+    with pytest.raises(SystemExit):
+        runner.run_spec(pipeline({"source": step("source")}), base_dir=tmp_path, run_id="left")
+    assert runner.state.status("left")["status"] == "running"
+
+
+def test_interrupt_while_forge_stops_the_steps_waits_for_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running, interrupted, ended = Event(), Event(), Event()
+
+    def action(label: str, context: TaskContext) -> None:
+        if label == "fail":
+            assert running.wait(timeout=15)
+            raise ValueError("bad step")
+        running.set()
+        assert interrupted.wait(timeout=15)
+        sleep(0.2)
+        ended.set()
+
+    def interrupt(future: Future[Any]) -> bool:
+        if interrupted.is_set():
+            return False
+        interrupted.set()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Future, "cancel", interrupt)
+    runner = LocalRunner(tmp_path / "workspace", Scenario(action).registry, concurrency=2)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_spec(
+            pipeline({"fail": step("fail"), "hold": step("hold")}), base_dir=tmp_path, run_id="bad"
+        )
+    assert ended.is_set()
+    assert runner.state.status("bad")["status"] == "running"
+
+
+def test_step_that_fails_after_a_cancel_does_not_replace_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running, stopping = Event(), Event()
+
+    def action(label: str, context: TaskContext) -> None:
+        running.set()
+        assert stopping.wait(timeout=15)
+        raise RuntimeError("the step failed later")
+
+    def cancel() -> None:
+        if running.is_set():
+            raise PipelineCancelled("stop")
+
+    def stop(future: Future[Any]) -> bool:
+        stopping.set()
+        return False
+
+    monkeypatch.setattr(Future, "cancel", stop)
+    runner = LocalRunner(tmp_path / "workspace", Scenario(action).registry, concurrency=2)
+    status = runner.run_spec(
+        pipeline({"hold": step("hold")}), base_dir=tmp_path, run_id="stop", check_cancelled=cancel
+    )
+    assert status["status"] == "cancelled"
 
 
 def test_cancellation_keeps_outputs_and_does_not_replay_interrupted_operation(

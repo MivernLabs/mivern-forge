@@ -179,6 +179,7 @@ def test_save_and_resume_checkpoints(example: Callable[[str], Path]) -> None:
     failed = run(folder, *command, expected_exit=1)
     assert "Training starts after step 0\n" in failed.stderr
     assert "/checkpoints/step-50\n" in failed.stderr
+    assert "forge: Step model failed. Waiting for ready.txt. The step printed to " in failed.stderr
     (folder / "ready.txt").write_text("ready\n")
     retry = run(folder, *FORGE, "retry", "first", "model", "--workspace", "runs")
     assert "Training starts after step 50\n" in retry.stderr
@@ -275,8 +276,9 @@ def test_parallel_missing_letters_argument(example: Callable[[str], Path]) -> No
     source = config.read_text(encoding="utf-8")
     config.write_text(source.replace(", letters: step://letters/result", ""), encoding="utf-8")
     invalid = run(folder, *FORGE, "plan", config.name, expected_exit=1)
-    assert invalid.stderr.startswith("Traceback (most recent call last):\n")
-    assert invalid.stderr.endswith("TypeError: missing a required argument: 'letters'\n")
+    assert "TypeError: missing a required argument: 'letters'" in invalid.stderr
+    assert invalid.stderr.startswith("forge: Step summary cannot run.")
+    assert "Traceback" not in invalid.stderr
     assert invalid.stdout == ""
 
 
@@ -372,7 +374,9 @@ def test_dataset_validation_blocks_consumer(
     csv = folder / "text.csv"
     csv.write_text(csv.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
     result = run(folder, *FORGE, "run", "bind.yaml", "--workspace", "yaml-runs", expected_exit=1)
-    assert result.stderr == f"forge: {error}\n"
+    assert result.stderr.startswith(
+        f"forge: Step counts.dataset.validate failed. ValueError: {error}\n"
+    )
     assert result.stdout == ""
     with closing(sqlite3.connect(folder / "yaml-runs/control.sqlite")) as database:
         (task,) = database.execute("SELECT status FROM tasks WHERE name='counts'").fetchone()
@@ -431,7 +435,10 @@ def test_resume_failed_run(example: Callable[[str], Path]) -> None:
     missing = run(folder, *command, "--resume", expected_exit=1)
     assert missing.stderr == "forge: Cannot resume a run without existing local state\n"
     first = run(folder, *command, expected_exit=1)
-    assert first.stderr.splitlines() == ["Preparing input", "forge: Waiting for ready.txt"]
+    assert first.stderr.splitlines()[:2] == [
+        "Preparing input",
+        "forge: Step double failed. ValueError: Waiting for ready.txt",
+    ]
     (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
     explicit = run(folder, *command, expected_exit=1)
     assert explicit.stderr == "forge: Run needs an explicit pipeline resume\n"
@@ -457,7 +464,7 @@ def test_resume_refuses_unsafe_replay(example: Callable[[str], Path]) -> None:
     folder = example("how-to/resume-a-run")
     command = (*FORGE, "run", "blocked.yaml", "--workspace", "blocked-runs")
     assert (
-        "forge: Waiting for ready.txt"
+        "forge: Step double failed. ValueError: Waiting for ready.txt"
         in run(folder, *command, "--run-id", "first", expected_exit=1).stderr
     )
     (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
@@ -660,11 +667,13 @@ def test_wrap_library_python_and_yaml(example: Callable[[str], Path]) -> None:
 
     yaml.write_text(source.replace("digits: 2", "digits: 9"), encoding="utf-8")
     invalid = run(folder, *FORGE, "plan", "wrap.yaml", expected_exit=1)
-    assert invalid.stderr == "forge: digits must be an integer from 0 through 8\n"
+    assert invalid.stderr.startswith("forge: digits must be an integer from 0 through 8\n")
     assert invalid.stdout == ""
     yaml.write_text(source.replace("[1, 1, 5]", "[]"), encoding="utf-8")
     empty = run(folder, *FORGE, "run", "wrap.yaml", "--workspace", "empty-runs", expected_exit=1)
-    assert empty.stderr == "forge: mean requires at least one value\n"
+    assert empty.stderr.startswith(
+        "forge: Step mean failed. ValueError: mean requires at least one value\n"
+    )
     assert empty.stdout == ""
 
 

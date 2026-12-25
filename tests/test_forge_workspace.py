@@ -373,7 +373,8 @@ def test_catalog_cli(tmp_path: Path) -> None:
     logs = _forge(
         tmp_path, "logs", "first", "--step", "source", "--after", "1", "--limit", "1", "--json"
     )
-    assert json.loads(_forge(tmp_path, "logs", "first", "--step", "other", "--json").stdout) == []
+    unknown = _forge(tmp_path, "logs", "first", "--step", "other", "--json", exit_code=1)
+    assert unknown.stdout == "" and "Valid steps: source" in unknown.stderr
     (event,) = json.loads(logs.stdout)
     assert event["detail"] == "produced a value"
     assert event["sequence"] == 2

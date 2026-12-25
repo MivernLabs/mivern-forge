@@ -811,6 +811,7 @@ def test_input_that_differs_from_its_digest(project: Project, problem: str) -> N
         assert outcome.input is None
     else:
         assert (outcome.outcome_class, outcome.input) == ("input-corrupt", "values")
+    assert outcome.message.startswith("Input values failed its check.")
     if problem != "changed-by-step":
         log = f"attempts/{launch.attempt.execution_key}/gen-{outcome.generation}/log.txt"
         printed = project.files.read(log) or b""
@@ -846,7 +847,7 @@ def test_step_that_fails(project: Project) -> None:
     assert not project.provider.wait(project.submit(launch)).succeeded
     (outcome,) = project.outcomes(launch)
     assert (outcome.outcome_class, outcome.exit_code) == ("code-failure", 1)
-    assert outcome.message == "The loss is not a number"
+    assert outcome.message == "ValueError: The loss is not a number"
     log = f"attempts/{launch.attempt.execution_key}/gen-{outcome.generation}/log.txt"
     assert b"Traceback" in (project.files.read(log) or b"")
 
