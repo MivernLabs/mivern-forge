@@ -165,7 +165,7 @@ class _Stopped(ValueError):
 class _Unproven(ValueError):
     """The history of main shows neither the promotion nor its parent.
 
-    The promotion can no longer arrive, because the Hub accepts it only on that parent.
+    The Hub accepts the promotion only while main is at that parent.
     """
 
 
@@ -375,6 +375,15 @@ def _differences(found: Mapping[str, HubFile], expected: Mapping[str, HubFile]) 
     return problems
 
 
+def _check_rules(bundle: ReleaseBundle) -> None:
+    versions = (bundle.body.secret_rules_version, bundle.body.licence_rules_version)
+    if versions != (str(RULES_VERSION), LICENCE_RULES_VERSION):
+        raise ValueError(
+            "Another version of Forge checked this release with other rules. Run forge release "
+            "again and publish the new release"
+        )
+
+
 def _preview(
     workspace: Workspace,
     bundle: ReleaseBundle,
@@ -384,12 +393,7 @@ def _preview(
     public: bool,
     unfinished: _Publish | None,
 ) -> PublishPreview:
-    versions = (bundle.body.secret_rules_version, bundle.body.licence_rules_version)
-    if versions != (str(RULES_VERSION), LICENCE_RULES_VERSION):
-        raise ValueError(
-            "Another version of Forge checked this release with other rules. Run forge release "
-            "again and publish the new release"
-        )
+    _check_rules(bundle)
     seen = _read_repository(hub, public=public)
     if seen is not None:
         hub.check_write()
@@ -440,7 +444,7 @@ def _preview(
             visibility=visibility,
         )
     )
-    return PublishPreview(
+    preview = PublishPreview(
         release_id=bundle.id,
         readme_sha256=bundle.readme_sha256,
         selection=selection,
@@ -465,6 +469,15 @@ def _preview(
             if item.id in reasons
         ),
     )
+    if (
+        seen is not None
+        and new
+        and unfinished is not None
+        and not unfinished.confirmed_by(bundle, preview.code)
+    ):
+        # Another publish finds the repository that the interrupted one created.
+        return preview.model_copy(update={"new": False, "base_revision": seen.head})
+    return preview
 
 
 def preview_release(
@@ -478,7 +491,7 @@ def preview_release(
     hub = HubRepository(bundle.body.type, to)
     publishes = _publishes(workspace, state, hub)
     unfinished = next((item for item in publishes if item.open), None)
-    notices = []
+    notices, unproven = [], None
     if unfinished is not None and unfinished.status == "promoting":
         with controller_lock(state.workspace):
             # Another process can have ended the publish before this one got the lock.
@@ -488,11 +501,13 @@ def preview_release(
                 try:
                     notices.extend(_settle_for_preview(unfinished))
                 except _Unproven as error:
-                    notices.append(f"{error}. Confirming ends that publish")
-                    unfinished = None
+                    unfinished, unproven = None, error
         if unfinished is not None and not unfinished.open:
             unfinished = None
     preview = _preview(workspace, bundle, card, hub, public=public, unfinished=unfinished)
+    if unproven is not None:
+        ends = ". Confirming ends that publish" if preview.changes else ""
+        notices.append(f"{unproven}{ends}")
     if unfinished is not None:
         name = f"publish {unfinished.publish_id[:12]} of release {unfinished.release_id[:12]}"
         if unfinished.confirmed_by(bundle, preview.code):
@@ -660,6 +675,7 @@ def _publish(
         _create_repository(publish)
         log(f"Created the private repository {hub.repo_id}")
     if publish.status != "promoting":
+        _check_rules(bundle)
         _stage(workspace, publish, bundle, card, log)
     return _promote(publish, log)
 
@@ -731,6 +747,8 @@ def _create_repository(publish: _Publish) -> None:
         raise ValueError(f"The Hub does not show the new repository {hub.repo_id} yet. Try again")
     if seen.visibility != "private":
         raise publish.stop(f"The Hub created {hub.repo_id} as a public repository")
+    if any(not _is_hub_file(path) for path in hub.files(seen.head)):
+        raise publish.stop(f"The new repository {hub.repo_id} already has files")
     publish.save_base(seen.head)
 
 
@@ -785,6 +803,8 @@ def _stage(
     if head == publish.base:
         changed = (*preview.added, *preview.replaced)
         root = verify_bundle_payload(workspace, publish.state, bundle)
+        # Reading a large release takes time, and the repository can change meanwhile.
+        _check_repository(publish)
         contents: dict[str, Path | bytes] = {
             path: card if path == CARD_PATH else root / path for path in changed
         }
