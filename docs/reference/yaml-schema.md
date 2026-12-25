@@ -64,7 +64,7 @@ Unknown fields and wrong types fail validation. A registered operation with `com
 
 ## Referencing Python code
 
-Python references appear in `operation: {python: ...}`, `adapters.<name>.python`, `registry`, `prepare[].operation.python`, `fields.resolve.python`, `fields.resolve.operation.python`, and `executor.python`.
+Python references appear in `operation: {python: ...}`, `adapters.<name>.python`, `registry`, `prepare[].operation.python`, `fields.resolve.python`, and `fields.resolve.operation.python`.
 
 Two forms are valid:
 

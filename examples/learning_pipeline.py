@@ -195,7 +195,6 @@ def run_operation(
     run_id: str,
     inputs: Mapping[str, ArtifactRef] | None = None,
 ) -> dict[str, ArtifactRef]:
-    # Keep the plan name and step name used by existing example workspaces.
     spec = PipelineSpec(
         apiVersion="mivern.pipeline/v1",
         kind="Pipeline",

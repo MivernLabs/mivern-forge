@@ -1,7 +1,9 @@
 # Python API reference
 
 This page defines the public Python API. Everything else in the package is internal
-and can change in any version. Existing workspace files follow the
+and can change in any version. Some functions return or accept a type without an
+import path on this page. Only the members of that type that this page lists are
+public. Existing workspace files follow the
 [state and receipt format](../design/state-format.md).
 
 ## Package-root exports (`mivern_forge`)
@@ -71,7 +73,7 @@ CLI reuse preview also verifies files before it predicts a cache hit.
 
 ```python
 from mivern_forge import Workspace
-from mivern_forge.explanation import compare_step
+from mivern_forge.explanation import compare_step, explain_step
 
 workspace = Workspace(".forge")
 record = compare_step(
@@ -81,6 +83,7 @@ record = compare_step(
     events=workspace.logs("second", step="summary"),
 )
 print(record.changed_parts, record.reason)
+print(explain_step(workspace, "second", "summary").reason)
 ```
 
 `compare_step(run, step, previous=None, *, events=())` returns a frozen
@@ -143,8 +146,7 @@ changes, and `publishes()` returns its receipt.
 
 The names in `added`, `replaced`, `deleted` and `files` are the real ones. The
 command line hides recognized secrets in them, and these records do not.
-`PublishRecord` and `PublishOverride` are importable from
-`mivern_forge.publishing`.
+Import `PublishRecord` and `PublishOverride` from `mivern_forge.publishing`.
 
 #### Delete files that nothing needs
 
@@ -214,7 +216,7 @@ Pipeline(
 | `steps` | `Sequence[Step]` | Required | Steps in the pipeline graph. Every step name must be unique. |
 | `base_dir` | `str \| Path \| None` | `None` | Base directory for resolving relative resource and declaration paths. Defaults to the current working directory at construction. |
 | `concurrency` | `int` | `1` | Maximum ready steps to run concurrently. Use an exact integer from `1` through `64`. |
-| `registry` | `OperationRegistry \| None` | `None` | Optional registry for custom registered operations and artifact contracts. |
+| `registry` | `OperationRegistry \| None` | `None` | Optional registry for registered operations. `OperationRegistry` and `Operation` are internal. |
 | `document` | `Mapping[str, JsonValue] \| None` | `None` | Optional declaration deep-copied and retained for export and remote placement. |
 
 Returns a `Pipeline` instance. Construction validates `concurrency` without compiling the pipeline. Compilation raises `ValueError` for invalid or duplicate step names, references outside the pipeline, cycles, unsupported ports, or conflicting operation identities, and raises Pydantic `ValidationError` for invalid schema parameters.
@@ -312,6 +314,17 @@ Pipeline.to_document() -> dict[str, JsonValue]
 ```
 
 Takes no parameters and returns an explicit `mivern.forge/v1` declaration dictionary. Requires inspectable, public, reconstructable Python references, literal defaults, and declarable inputs. Raises `ValueError` for closures, decorated functions, local functions, changed definitions or defaults, unsupported values, ambiguous reserved strings or mappings, references outside the pipeline, unexportable adapters, inconsistent original declarations, or a registered operation without an explicit registry factory in a stored document.
+
+#### Load a pipeline file
+
+Import `load_pipeline` and `load_pipeline_document` from `mivern_forge.config`.
+
+```python
+load_pipeline(path: str | Path) -> Pipeline
+load_pipeline_document(raw: object, *, base_dir: str | Path) -> Pipeline
+```
+
+`load_pipeline` reads a [YAML pipeline file](yaml-schema.md). `load_pipeline_document` takes the same declaration as a mapping, such as the result of `Pipeline.to_document`, and resolves relative paths against `base_dir`. Both import the Python code that the declaration names, and neither runs a step. Both raise `ValueError` for an invalid declaration.
 
 ### `Step`
 
@@ -530,6 +543,7 @@ Compute(
     memory: int | None = None,
     local_disk: int | None = None,
     max_duration: float | str | None = None,
+    image: str | None = None,
 ) -> Compute
 ```
 
@@ -542,6 +556,7 @@ Compute(
 | `memory` | `int \| None` | `None` | Positive lower limit of memory in MiB checked during planning. Forge does not limit the step to it or reserve it. |
 | `local_disk` | `int \| None` | `None` | Positive lower limit of free disk space in GiB checked during planning. Forge does not limit the step to it or reserve it. |
 | `max_duration` | `float \| str \| None` | `None` | Positive wall-clock limit in seconds or text such as `"30m"` or `"4h"`. `None` sets no limit. Waiting for GPUs does not count against the limit. |
+| `image` | `str \| None` | `None` | Container image pinned by digest, which replaces the image of the [profile](cli.md#run-steps-at-a-provider). A step with an image needs a profile. |
 
 Pass it as `Step(..., compute=...)`. Unknown fields and wrong types raise Pydantic `ValidationError`. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) and [Limits](limits.md#compute-requests).
 
@@ -923,7 +938,7 @@ Raises `ValueError("This adapter operation must run inside a Forge task")` if ca
 | `limits` | `ArtifactLimits` | The limits of the running step for a file, directory or model output. |
 | `remote` | `bool` | Whether the current step runs on a remote worker. |
 | `log` | `(message: str) -> None` | Records a task log message (stored in local SQLite for a step in the Forge process, or in `log.txt` for a compute worker). |
-| `check_cancelled` | `() -> None` | Raises `PipelineCancelled` when a cancellation is recorded for the run. |
+| `check_cancelled` | `() -> None` | Raises `PipelineCancelled`, a `ValueError`, when a cancellation is recorded for the run. Let it leave the step. |
 
 Callables that produce a `ModelExport`, `DirectoryExport` or `TableExport` create a child directory under `current_task_context().workdir` and return the annotated export:
 
@@ -943,7 +958,7 @@ def export_model() -> ModelExport:
 
 ## `Adapter`
 
-Import `Adapter` from `mivern_forge`. Subclass `Adapter` (`ABC`) to declare identity and binding metadata for a custom integration separately from its operations.
+Import `Adapter` from `mivern_forge`. Import `CallBinding` from `mivern_forge.adapters.base` to override `bind`. Subclass `Adapter` (`ABC`) to declare identity and binding metadata for a custom integration separately from its operations.
 
 | Member | Type or signature | Default or behavior |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-"""Reusable integrations grouped by dataset, training and execution responsibilities."""
+"""Reusable integrations for datasets and training."""
 
 from mivern_forge.adapters.base import DatasetAdapter, TrainingAdapter
 

@@ -54,7 +54,10 @@ checkout as their working directory unless stated otherwise.
   parallel branches and the YAML interface.
 - [Dataset bindings](forge-dataset-bindings.md): fields, splits, consumer-side
   preparation, runtime metadata and bounded sharded input access.
-See [Learning bindings](forge-learning.md) and [Fit and evaluate a custom model](forge-custom-learning.md) for the internal training modules.
+
+[Learning bindings](forge-learning.md) and
+[Fit and evaluate a custom model](forge-custom-learning.md) describe internal training
+modules, which can change in any version.
 
 ## Examples
 

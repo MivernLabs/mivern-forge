@@ -150,9 +150,9 @@ DAG; declaration order need not be topological. Missing predecessors and cycles 
 before state is created.
 
 Set `concurrency` on `Pipeline`, `Pipeline.run` or `Pipeline.retry` to limit how
-many eligible tasks run on threads. Use an exact integer from 1 through 64. The default is one. This supports overlapping I/O and native library work;
-it does not promise Python CPU speedup. Avoid oversubscribing trainers' own threads
-or running several large models together on a laptop. Failure prevents new tasks,
+many eligible tasks run on threads. Use an exact integer from 1 through 64. The
+default is one. This supports overlapping I/O and native library work; it does not
+promise Python CPU speedup. Avoid oversubscribing trainers' own threads or running several large models together on a laptop. Failure prevents new tasks,
 requests cooperative cancellation of active peers, and joins active workers before
 reporting terminal state. Noncooperative functions must finish before return.
 
@@ -177,8 +177,8 @@ expose the public imports used above; they contain no adapter implementation.
 
 ## Place steps on Modal
 
-Add `compute` to each step that needs a Modal CPU or GPU. Pass a separate compute profile when you plan or run the pipeline. Forge plans on this machine
-and submits one job per selected step. The other steps run on this machine.
+Add `compute` to each step that needs a Modal CPU or GPU. Pass a separate compute
+profile when you plan or run the pipeline. Forge plans on this machine and submits one job per selected step. The other steps run on this machine.
 
 ```bash
 forge plan pipeline.yaml --profile modal.yaml

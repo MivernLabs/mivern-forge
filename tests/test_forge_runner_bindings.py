@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from forge_number_fixture import FIXTURES, Baseline, Number, fixture_registry
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from mivern_forge.pipeline.artifacts import ArtifactDraft, ArtifactRef, digest
 from mivern_forge.pipeline.operations import (
@@ -23,6 +23,7 @@ from mivern_forge.pipeline.planning import (
     compile_pipeline_spec,
 )
 from mivern_forge.pipeline.runner import LocalRunner, PipelineCancelled
+from mivern_forge.pipeline.tasks import OperationIdentity
 
 
 def make_runner(tmp_path: Path, action: Callable[[TaskContext], None] | None = None) -> LocalRunner:
@@ -290,6 +291,30 @@ def test_run_spec_rejects_invalid_plan_before_state(tmp_path: Path, invalid: str
     with pytest.raises(ValueError, match="expected plan key|Unsupported pipeline operation"):
         runner.run_spec(spec, base_dir=tmp_path, expected_plan_key="0" * 64)
     assert not runner.workspace.exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"operation": "Example"},
+        {"code_sha256": "short"},
+        {"environment_sha256": "short"},
+        {"outputs": {}},
+        {"inputs": {"../escape": {"kind": "value", "contract": "example.number/v1"}}},
+        {"job_id": "1"},
+    ],
+)
+def test_operation_identity_is_strict_and_frozen(tmp_path: Path, change: dict[str, object]) -> None:
+    operation = make_runner(tmp_path).registry.require("example.number@1")
+    identity = OperationIdentity.from_operation(operation)
+    with pytest.raises(ValidationError, match="frozen"):
+        identity.operation = "example.other@1"
+    fields = {name: getattr(identity, name) for name in OperationIdentity.model_fields}
+    assert OperationIdentity(**fields) == identity
+    with pytest.raises(ValidationError):
+        OperationIdentity(**{**fields, **change})
+    with pytest.raises(ValidationError):
+        OperationIdentity(**{**fields, "code_sha256": fields["code_sha256"].encode()})
 
 
 def test_run_spec_rejects_funded_operation_before_state(tmp_path: Path) -> None:
