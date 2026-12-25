@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, TypeVar
 from pydantic import JsonValue, TypeAdapter
 
 from mivern_forge.comparison import RunComparison, compare_runs
-from mivern_forge.compute.profile import load_profile
+from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
@@ -29,6 +29,8 @@ from mivern_forge.pipeline.state import (
 from mivern_forge.suggestions import UnknownRun
 
 if TYPE_CHECKING:
+    from mivern_forge.pruning import PrunePreview
+    from mivern_forge.pruning_delete import PruneReport
     from mivern_forge.publishing import (
         PublishOverride,
         PublishPreview,
@@ -558,6 +560,38 @@ class Workspace:
         from mivern_forge.publishing import list_publishes
 
         return list_publishes(self, release_id)
+
+    def preview_prune(
+        self,
+        runs: Sequence[str] = (),
+        *,
+        profile: str | Path | None = None,
+        allow_modal: bool = False,
+    ) -> PrunePreview:
+        """List the working copies and checkpoints that nothing needs, without a change.
+
+        Without ``runs`` the list covers every run.
+        """
+        from mivern_forge.pruning_delete import preview_prune
+
+        if (profile is not None) != allow_modal:
+            raise ValueError(
+                "Looking at files on Modal needs both a profile and allow_modal. "
+                "On the command line, add --profile FILE --allow-modal"
+            )
+        loaded = load_profile(profile) if profile is not None else None
+        return preview_prune(self._state, runs, loaded)
+
+    def prune(self, preview: PrunePreview) -> PruneReport:
+        """Delete exactly what the preview lists. Raise PreviewChanged if the list is another one."""
+        from mivern_forge.pruning_delete import prune
+
+        profile = None
+        if preview.volume is not None:
+            profile = ModalProfile(
+                provider="modal", volume=preview.volume, environment=preview.environment
+            )
+        return prune(self._state, preview.runs, profile, confirm=preview.code)
 
     def reusable(self, result_key: str) -> ResultRecord | None:
         """Read the result that a new run would try to reuse, before it verifies the files."""

@@ -140,6 +140,8 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
             return _matching([(name, spec.description) for name, spec in COMMANDS.items()], prefix)
         elif len(operands) < len(command.operands):
             pending = command.operands[len(operands)]
+        elif command.operands and command.operands[-1].repeated:
+            pending = command.operands[-1]
 
     if pending is None:
         return []

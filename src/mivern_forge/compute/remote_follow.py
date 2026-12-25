@@ -78,6 +78,7 @@ class _WatchedFiles:
         self.settle_seconds = files.settle_seconds
         self.upload = files.upload
         self.download = files.download
+        self.remove = files.remove
 
     def list(self, path: str) -> dict[str, int]:
         try:

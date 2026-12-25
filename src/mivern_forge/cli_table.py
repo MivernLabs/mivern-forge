@@ -32,6 +32,8 @@ class Argument(NamedTuple):
     choices: tuple[str, ...] = ()
     type: type[int] | None = None
     required: bool = False
+    # An operand that can be left out, or be given several times.
+    repeated: bool = False
 
     @property
     def flags(self) -> tuple[str, ...]:
@@ -44,7 +46,8 @@ class Argument(NamedTuple):
     @property
     def label(self) -> str:
         if not self.name.startswith("-"):
-            return f"<{self.metavar or self.name}>"
+            label = f"<{self.metavar or self.name}>"
+            return f"[{label} ...]" if self.repeated else label
         label = ", ".join(self.flags)
         return f"{label} {self.metavar}" if self.metavar else label
 
@@ -293,6 +296,35 @@ COMMANDS = {
             ),
             Argument("--override", "Accept one finding for this repository", "FINDING"),
             Argument("--reason", "Why the finding is acceptable", "TEXT"),
+        ),
+    ),
+    "prune": Command(
+        "Clean up",
+        "List or delete the checkpoints and copies that nothing needs",
+        ("forge prune", "forge prune first --profile modal.yaml --allow-modal"),
+        (
+            Argument(
+                "runs",
+                "Look only at these runs. Default: every run",
+                "run",
+                value="run",
+                repeated=True,
+            ),
+        ),
+        (
+            WORKSPACE,
+            JSON,
+            Argument("--confirm", "Delete exactly what the preview with this code showed", "CODE"),
+        ),
+        (
+            READ_PROFILE._replace(
+                description="YAML profile of the Volume with checkpoints of the runs"
+            ),
+            Argument(
+                "--allow-modal",
+                "Allow reads from Modal, and with --confirm the deletion there",
+                action="store_true",
+            ),
         ),
     ),
     "completion": Command(

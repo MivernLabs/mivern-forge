@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TypeVar
 
@@ -50,17 +50,23 @@ def copy_ref(ref: ArtifactRef) -> ArtifactRef:
     return ref.model_copy(update={"path": f"copies/{ref.artifact_id}"})
 
 
+def wrong_file(
+    found: Mapping[str, int], ref: ArtifactRef, manifest: ArtifactManifest
+) -> str | None:
+    """Return a file of an artifact that a listing does not have with its size."""
+    sizes = {f"{ref.path}/artifact.json": len(manifest.encode())}
+    sizes |= {f"{ref.path}/payload/{item.path}": item.size_bytes for item in manifest.payloads}
+    return next((path for path, size in sizes.items() if found.get(path) != size), None)
+
+
 def missing_file(
     files: FileLocation, ref: ArtifactRef, manifest: ArtifactManifest, check: Check
 ) -> str | None:
     """Return a file of an artifact that is not there with its size after the location's wait."""
-    sizes = {f"{ref.path}/artifact.json": len(manifest.encode())}
-    sizes |= {f"{ref.path}/payload/{item.path}": item.size_bytes for item in manifest.payloads}
     end = time.monotonic() + (files.settle_seconds or 0)
     interval = _POLL_SECONDS
     while True:
-        found = answered(lambda: files.list(ref.path), check)
-        missing = next((path for path, size in sizes.items() if found.get(path) != size), None)
+        missing = wrong_file(answered(lambda: files.list(ref.path), check), ref, manifest)
         if missing is None or time.monotonic() >= end:
             return missing
         pause(interval, check)

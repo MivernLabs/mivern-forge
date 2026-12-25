@@ -169,6 +169,9 @@ class FileLocation(Protocol):
     def download(self, path: str, target: Path) -> None:
         """Copy the content of the folder ``path`` into ``target``."""
 
+    def remove(self, path: str, *, recursive: bool = False) -> None:
+        """Remove a file, or with ``recursive`` a folder and all in it. Nothing there is no error."""
+
 
 class ComputeProvider(Protocol):
     """Start and follow jobs from the Forge machine.

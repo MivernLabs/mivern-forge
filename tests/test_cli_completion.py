@@ -57,6 +57,8 @@ def test_callback_uses_command_table(catalog: Path) -> None:
     assert candidates(["completion", "f"])[0][0] == "fish"
     assert candidates(["publish", "--confirm", ""]) == []
     assert candidates(["publish", "--confirm=abc"]) == []
+    assert candidates(["prune", "--confirm", ""]) == []
+    assert candidates(["prune", f"--workspace={catalog}", "--", "other", "-odd"])[0][0] == RUN
     assert candidates(["show", f"--workspace={catalog}", "--", "-odd"])[0][0] == RUN
     assert candidates(["logs", "--workspace", str(catalog), "--step=ste", "--", RUN, ""]) == []
     assert candidates(["retry", "--workspace", str(catalog), "--", RUN, ""]) == [(STEP, "failed")]

@@ -198,6 +198,14 @@ Before a step looks for a result of another run or starts, Forge adds a `not-reu
 each reason why it cannot know the step's code, and a `warning` event for each part that it does not
 follow. `detail` holds the text ([What Forge cannot see](identity.md#what-forge-cannot-see)).
 
+`forge prune` adds a `work-prune-started` event right before it deletes the working copy of an
+attempt, and a `checkpoints-prune-started` event right before it deletes the checkpoints of an
+attempt. `detail` holds the folders and their size. Without a saved event Forge deletes nothing. The
+deletion can still fail or stop after the event, so the event does not prove that the files are
+gone. The next `forge prune` lists what is left, and adds another event if it deletes that. In a
+version 1 workspace it adds a version 1 event and does not convert the state
+([pruning_delete.py](../../src/mivern_forge/pruning_delete.py)).
+
 ### `run_details`
 
 One row per run, written when the run is registered.

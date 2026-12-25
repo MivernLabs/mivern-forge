@@ -222,7 +222,7 @@ Set `HF_HOME` to move the Hub cache, or `--workspace` to move the other two copi
 ## Limits
 
 - **Default output limits.** A `ModelExport` or `DirectoryExport` allows up to 512 MiB, 4,096 files, and 8,192 filesystem entries by default. Set `limits` on the step for larger models or datasets.
-- **Disk space on a local fetch.** Budget for three copies of the selected bytes. The Hub cache (`HF_HOME`) holds one copy, the task work directory holds one copy, and the Forge artifact store holds one copy. A step on this machine runs again after a package change. It then takes the files from the Hub cache instead of downloading them again, and it adds two more copies to the workspace. Forge does not delete the old ones.
+- **Disk space on a local fetch.** Budget for three copies of the selected bytes. The Hub cache (`HF_HOME`) holds one copy, the task work directory holds one copy, and the Forge artifact store holds one copy. A step on this machine runs again after a package change. It then takes the files from the Hub cache instead of downloading them again, and it adds two more copies to the workspace. Run [`forge prune`](../reference/cli.md#forge-prune) to delete the copies in the work directories. Forge does not delete the old artifacts.
 - **Disk space on a remote fetch.** A remote worker holds up to three copies on its local disk (Hub cache, task work directory, and staged artifact) and uploads one copy to the Volume. Reading that remote output on your local machine creates another copy in the local workspace.
 - **Cancellation.** A fetch without `compute` checks for a cancel before the download and before it copies each file. If you cancel during the download, the step stops when the Hub client returns.
 

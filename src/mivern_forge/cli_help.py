@@ -223,6 +223,8 @@ def _add(
         spec["choices"] = item.choices
     if item.type:
         spec["type"] = item.type
+    if item.repeated:
+        spec["nargs"] = "*"
     if item.required and not in_group:
         spec["required"] = True
     parser.add_argument(*item.flags, **spec)

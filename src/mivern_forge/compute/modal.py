@@ -162,6 +162,17 @@ class ModalVolume:
                         output.write(chunk)
                 temporary.replace(destination)
 
+    def remove(self, path: str, *, recursive: bool = False) -> None:
+        from modal.exception import ConflictError, InvalidError, NotFoundError
+
+        path = relative_path(path)
+        volume = self._open()
+        try:
+            with _provider_call(ConflictError), suppress(FileNotFoundError, NotFoundError):
+                volume.remove_file(path, recursive=recursive)
+        except InvalidError as error:
+            raise ValueError(str(error)) from error
+
 
 def _list(volume: modal.Volume, path: str) -> dict[str, int]:
     from modal.exception import NotFoundError
