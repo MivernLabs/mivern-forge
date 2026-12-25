@@ -18,10 +18,18 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import CodeType, ModuleType
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from yaml.nodes import MappingNode
 
 from mivern_forge.adapters.base import TrainingAdapter
@@ -278,6 +286,49 @@ class _PipelineSpec(_StrictSpec):
         if any(re.fullmatch(NAME, name) is None for name in values):
             raise ValueError("Step and adapter names must be valid Forge names")
         return values
+
+
+def pipeline_key_errors(error: ValidationError) -> list[tuple[str, tuple[str, ...]]]:
+    """Find the allowed keys at the locations of unknown keys in a pipeline document."""
+    models = (_PipelineSpec, _DatasetSpec, _MetadataSpec, _TrainingRequestSpec)
+    model = next((spec for spec in models if spec.__name__ == error.title), None)
+    if model is None:
+        return []
+    schema = model.model_json_schema()
+    definitions = schema.get("$defs", {})
+
+    def resolve(node: dict[str, Any]) -> dict[str, Any]:
+        reference = node.get("$ref")
+        return definitions.get(reference.rsplit("/", 1)[-1], {}) if reference else node
+
+    found = []
+    for detail in error.errors(include_url=False, include_input=False):
+        *parents, key = detail["loc"] or ("",)
+        if detail["type"] != "extra_forbidden" or not isinstance(key, str):
+            continue
+        node = schema
+        for part in parents:
+            node = resolve(node)
+            if "anyOf" in node:
+                node = next(
+                    (
+                        resolve(branch)
+                        for branch in node["anyOf"]
+                        if resolve(branch).get("title") == part
+                    ),
+                    {},
+                )
+            elif isinstance(part, int):
+                node = node.get("items", {})
+            elif part in node.get("properties", {}):
+                node = node["properties"][part]
+            else:
+                child = node.get("additionalProperties")
+                node = child if isinstance(child, dict) else {}
+        keys = tuple(resolve(node).get("properties", {}))
+        if keys:
+            found.append((key, keys))
+    return found
 
 
 class _PythonReferences:

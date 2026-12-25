@@ -22,6 +22,8 @@ from mivern_forge.pipeline.state_schema import (
     has_callable_steps,
     prepare_state,
 )
+from mivern_forge.suggestions import UnknownRun
+from mivern_forge.workspace_paths import CONTROL_DB
 
 # The identity scheme that makes the plan key and the result keys of a new run.
 IDENTITY_VERSION = 2
@@ -550,7 +552,7 @@ class StateStore:
         self.on_event = on_event
         self.event_run: str | None = None
         self.workspace = Path(workspace).resolve()
-        self.path = self.workspace / "control.sqlite"
+        self.path = self.workspace / CONTROL_DB
 
     def _open(self, mode: str) -> _StateConnection:
         if not self.path.is_file():
@@ -689,7 +691,7 @@ class StateStore:
         with self.connection(snapshot=True) as db:
             run = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
             if run is None:
-                raise ValueError(f"Unknown pipeline run: {run_id}")
+                raise UnknownRun(run_id)
             rows = _task_rows(db, run_id)
         tasks = [
             {key: row[key] for key in ("run_id", "name", "task_key", "status", "attempt_id")}

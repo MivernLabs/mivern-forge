@@ -1,14 +1,13 @@
 """Console entry point that can handle an interrupt while Forge imports."""
 
-import os
 import sys
 
 
 def main() -> int:
     try:
-        from mivern_forge.cli import main as run
+        from mivern_forge.cli_entry import console
 
-        return run(force_exit=os._exit)
+        return console()
     except KeyboardInterrupt:
         print("forge: Interrupted", file=sys.stderr)
         return 130

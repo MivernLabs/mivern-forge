@@ -516,5 +516,5 @@ def test_times_of_the_same_day_say_today() -> None:
 def test_parser_keeps_usage_plain(saved: Path) -> None:
     result = _forge(saved, "runs", "--bad-option", tty="stderr", environment={"FORCE_COLOR": "1"})
     assert result.code == 2 and result.out == b""
-    assert b"usage: forge" in result.err and b"unrecognized arguments" in result.err
+    assert b"Usage  forge" in result.err and b"unrecognized arguments" in result.err
     assert b"\x1b" not in result.err

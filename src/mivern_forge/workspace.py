@@ -26,6 +26,7 @@ from mivern_forge.pipeline.state import (
     reusable_rows,
     state_version,
 )
+from mivern_forge.suggestions import UnknownRun
 
 if TYPE_CHECKING:
     from mivern_forge.publishing import (
@@ -325,7 +326,7 @@ def _run_record(
 ) -> RunRecord:
     row = db.execute(f"SELECT * FROM ({projection}) WHERE run_id=?", (active, run_id)).fetchone()
     if row is None:
-        raise ValueError(f"Unknown pipeline run: {run_id}")
+        raise UnknownRun(run_id)
     summary = _run_summary(row)
     return RunRecord(
         **summary.model_dump(),
@@ -414,7 +415,7 @@ class Workspace:
             if before is not None:
                 row = db.execute("SELECT rowid FROM runs WHERE run_id=?", (before,)).fetchone()
                 if row is None:
-                    raise ValueError(f"Unknown pipeline run: {before}")
+                    raise UnknownRun(before)
                 position = row[0]
             rows = db.execute(
                 f"""
@@ -585,7 +586,7 @@ class Workspace:
 
         def query(db: sqlite3.Connection) -> tuple[LogRecord, ...]:
             if db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone() is None:
-                raise ValueError(f"Unknown pipeline run: {run_id}")
+                raise UnknownRun(run_id)
             rows = db.execute(
                 "SELECT * FROM events WHERE run_id=? AND sequence>? "
                 "AND (? IS NULL OR step=?) ORDER BY sequence LIMIT ?",

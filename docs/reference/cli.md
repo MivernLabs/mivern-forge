@@ -21,8 +21,22 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`.
 | `forge releases` | List saved release bundles and where they were published. |
 | `forge cancel` | Cancel a local run and wait until it has ended. |
 | `forge retry` | Approve one more attempt of a step and resume its local run. |
+| `forge completion SHELL` | Print the completion script for Bash, Zsh or Fish. |
 
 Run `forge <command> --help` for the options of a command. Running `forge` on its own prints the full help to stderr and exits `2`. Use the full spelling of long options. Every command accepts `--no-input` before or after its name to suppress prompts.
+
+## Shell completion
+
+Enable completion in your shell using the
+[installation instructions](../getting-started/installation.md#enable-shell-completion).
+Tab completes commands, options, statuses, saved run IDs, steps and release IDs.
+For saved runs, Forge reads the newest 100 records from `.forge` or the directory
+you already typed after `--workspace`. The shell completes file paths.
+Use `--` before a positional ID that starts with a hyphen, or use `--option=VALUE`
+for an option value that starts with one.
+
+Completion reads local state without creating or upgrading a workspace. It loads
+no pipeline code and contacts no provider. It offers no value for `--confirm`.
 
 ## Terminal output
 
@@ -444,7 +458,7 @@ The CLI `path` field is relative to the store that holds the output.
 ## Output streams
 
 - **stdout** receives help text, inspection output, the `forge plan` JSON line, or the summary or JSON from `forge run` and `forge retry`. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
-- **stderr** receives run progress, redirected Python-level output, CLI error messages (`forge: ...`), argparse usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
+- **stderr** receives run progress, redirected Python-level output, CLI error messages (`forge: ...`), usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](../concepts/pipelines-steps-runs.md#upgrade-a-workspace).
 - Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) for in-process steps. A compute worker writes `log.txt` in its attempt directory. On Modal, the output of a step also appears in the log of its app while the step runs.
 
 ## Exit codes
@@ -477,8 +491,13 @@ If Ctrl-C interrupts a parallel run while a step still runs in the Forge
 process, Forge names that step while it waits. Press Ctrl-C again to stop
 waiting.
 
-Use the installed `forge` command to handle Ctrl-C while Python loads Forge.
-`python -m mivern_forge` starts handling Ctrl-C after those imports.
+Both `forge` and `python -m mivern_forge` exit with code 130 when Ctrl-C
+interrupts the loading of command code. The installed `forge` command also
+handles Ctrl-C while Python loads Forge's entry point.
+
+When Forge recognizes a likely spelling for an unknown command, option, run ID,
+step name, status or pipeline key, it prints a suggestion on stderr. The original
+command still fails with its usual exit code.
 
 ## Common local error messages
 

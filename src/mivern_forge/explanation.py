@@ -11,6 +11,7 @@ from pydantic import JsonValue
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes
 from mivern_forge.pipeline.planning import NoReuse, step_reference, steps_without_reuse
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
+from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace import LogRecord, RunRecord, StepRecord, Workspace
 
 
@@ -45,7 +46,7 @@ class StepExplanation(Record):
 
 def _saved_step(run: RunRecord, step: str) -> StepRecord:
     if step not in run.steps:
-        raise ValueError(f"Unknown pipeline step: {step} in run {run.run_id}")
+        raise UnknownStep(f"Unknown pipeline step: {step} in run {run.run_id}", step, run.steps)
     return run.steps[step]
 
 

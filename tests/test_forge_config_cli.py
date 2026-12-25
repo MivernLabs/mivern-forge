@@ -506,6 +506,7 @@ _COMMAND_ARGUMENTS = {
     "retry": ("demo", "source"),
     "cancel": ("demo",),
     "publish": ("demo", "--to", "acme/support"),
+    "completion": ("bash",),
 }
 
 
@@ -514,7 +515,7 @@ def test_top_level_help_and_version(tmp_path: Path) -> None:
     assert help_output.returncode == 0
     assert help_output.stderr == ""
     for command in _COMMAND_ARGUMENTS:
-        assert re.search(rf"^    {command}\s+\S", help_output.stdout, re.MULTILINE)
+        assert re.search(rf"^  {command}\s+\S", help_output.stdout, re.MULTILINE)
     missing = _forge(tmp_path)
     assert missing.returncode == 2
     assert missing.stdout == ""
@@ -527,13 +528,17 @@ def test_top_level_help_and_version(tmp_path: Path) -> None:
 
 
 def test_subcommand_descriptions_and_recovery_option_help(tmp_path: Path) -> None:
-    for name in ("release", "publish", "releases", "compare", "retry", "cancel"):
+    for name in _COMMAND_ARGUMENTS:
         result = _forge(tmp_path, name, "--help")
         assert result.returncode == 0
-        assert result.stdout.split("\n\n")[1].startswith(
-            ("Build ", "Preview ", "List ", "Compare ", "Approve ", "Cancel ")
-        )
-    assert "other than the default" in " ".join(_forge(tmp_path, "run", "--help").stdout.split())
+        assert result.stderr == ""
+        assert result.stdout.startswith(f"Usage  forge {name}")
+        assert "\nExit codes\n" in result.stdout
+        assert "\nExamples\n  forge " in result.stdout
+        assert all(len(line) <= 80 for line in result.stdout.splitlines())
+    assert "Use --run-id for an ID you set" in " ".join(
+        _forge(tmp_path, "run", "--help").stdout.split()
+    )
     assert "cannot find its job at the provider" in " ".join(
         _forge(tmp_path, "retry", "--help").stdout.split()
     )
@@ -568,24 +573,15 @@ def test_long_options_require_full_spelling_and_have_help(tmp_path: Path, comman
     prefix = (command,) if command else ()
     help_output = _forge(tmp_path, *prefix, "--help")
     assert help_output.returncode == 0, help_output.stderr
-    help_text = help_output.stdout.split("options:\n", 1)[1]
-    entries = re.split(r"\n(?=  (?:-|\w))", "\n" + help_text)[1:]
+    entries = re.findall(r"^  (?:-[A-Za-z], )?(--[a-z][a-z-]*)(.*)$", help_output.stdout, re.M)
     assert entries
-    for entry in entries:
-        spelling, *wrapped = entry.splitlines()
-        option = re.search(r"--[a-z][a-z-]*", spelling)
-        assert option is not None, entry
-        assert re.search(r" {2,}\S", spelling[2:]) or wrapped, entry
-        full = option.group()
+    for full, remainder in entries:
+        takes_value = remainder.startswith(" ") and not remainder.startswith("  ")
         shortened = full[:-1]
         arguments = list(_COMMAND_ARGUMENTS.get(command, ()))
         if full in arguments:
             arguments[arguments.index(full)] = shortened
         else:
-            # An equals value lets argparse parse a shortened option that takes an argument.
-            takes_value = spelling[option.end() :].startswith(" ") and not spelling[
-                option.end() :
-            ].startswith("  ")
             arguments.append(f"{shortened}=1" if takes_value else shortened)
         rejected = _forge(tmp_path, *prefix, *arguments)
         assert rejected.returncode == 2, (command, shortened, rejected.stderr)
@@ -602,7 +598,7 @@ def test_run_and_log_filters_name_valid_values(tmp_path: Path) -> None:
     unknown_status = _forge(tmp_path, "runs", "--status", "sucess")
     assert unknown_status.returncode == 2
     assert unknown_status.stdout == ""
-    message = unknown_status.stderr.splitlines()[-1]
+    message = unknown_status.stderr.splitlines()[0]
     assert "sucess" in message
     _, _, choices = message.partition("choose from ")
     for status in (
@@ -624,6 +620,7 @@ def test_run_and_log_filters_name_valid_values(tmp_path: Path) -> None:
     assert unknown_step.stdout == ""
     assert unknown_step.stderr == (
         "forge: Unknown pipeline step: soruce in run demo. Valid steps: source\n"
+        "  Did you mean source?\n"
     )
     events = _forge(tmp_path, "logs", "demo", "--step", "source")
     assert events.returncode == 0
@@ -997,11 +994,22 @@ def test_python_step_exception_remains_picklable(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_console_interrupt_during_import_exits_130(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("console", "module", "arguments"),
+    [
+        (True, "mivern_forge.cli_entry", ("--version",)),
+        (True, "mivern_forge.cli", ("plan", "never-loaded.yaml")),
+        (False, "mivern_forge.cli", ("plan", "never-loaded.yaml")),
+    ],
+    ids=["console-entry", "console-command", "module-command"],
+)
+def test_console_interrupt_during_import_exits_130(
+    tmp_path: Path, console: bool, module: str, arguments: tuple[str, ...]
+) -> None:
     (tmp_path / "sitecustomize.py").write_text(
         "import os, sys\n"
         "def wait_for_signal(event, args):\n"
-        "    if event == 'import' and args[0] == 'mivern_forge.cli':\n"
+        "    if event == 'import' and args[0] == os.environ['FORGE_TEST_IMPORT']:\n"
         "        os.write(int(os.environ['FORGE_TEST_READY']), b'r')\n"
         "        os.read(int(os.environ['FORGE_TEST_BLOCK']), 1)\n"
         "sys.addaudithook(wait_for_signal)\n",
@@ -1009,14 +1017,20 @@ def test_console_interrupt_during_import_exits_130(tmp_path: Path) -> None:
     )
     ready, report = os.pipe()
     block, release = os.pipe()
+    program = (
+        [Path(sys.executable).with_name("forge")]
+        if console
+        else [sys.executable, "-m", "mivern_forge"]
+    )
     try:
         with subprocess.Popen(
-            [Path(sys.executable).with_name("forge"), "--version"],
+            [*program, *arguments],
             env=dict(
                 os.environ,
                 PYTHONPATH=os.pathsep.join(
                     filter(None, (str(tmp_path), os.environ.get("PYTHONPATH")))
                 ),
+                FORGE_TEST_IMPORT=module,
                 FORGE_TEST_READY=str(report),
                 FORGE_TEST_BLOCK=str(block),
             ),

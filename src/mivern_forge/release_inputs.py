@@ -19,6 +19,7 @@ from mivern_forge.pipeline.provenance import GitDetails
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.release_card import LocalSource, ReleaseSource, ReleaseType, read_hub_source
+from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace import ResultRecord, RunRecord, Workspace, _result
 
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
@@ -57,7 +58,7 @@ def selected_output(
 ) -> AcceptedOutput:
     record = run.steps.get(step)
     if record is None:
-        raise ValueError(f"Unknown step {step!r} in run {run.run_id!r}")
+        raise UnknownStep(f"Unknown step {step!r} in run {run.run_id!r}", step, run.steps)
     result = record.result
     if record.status != "succeeded" or result is None:
         raise ValueError(f"Step {step!r} in run {run.run_id!r} has no successful accepted result")

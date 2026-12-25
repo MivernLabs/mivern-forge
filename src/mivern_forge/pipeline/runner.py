@@ -104,6 +104,7 @@ from mivern_forge.pipeline.verification import (
     publish_task_outputs,
     verify_task_outputs,
 )
+from mivern_forge.suggestions import UnknownStep
 
 # How often one run starts a replay-safe step again by itself after an infrastructure failure.
 MAX_INFRASTRUCTURE_RETRIES = 2
@@ -409,7 +410,7 @@ class LocalRunner:
         """Refuse a retry with a changed plan, or of a step that has a result."""
         tasks = {task["name"] for task in self.state.status(run_id)["tasks"]}
         if retry.step not in tasks:
-            raise ValueError(f"Run {run_id} has no step {retry.step}")
+            raise UnknownStep(f"Run {run_id} has no step {retry.step}", retry.step, tasks)
         self.state.check_plan(run_id, plan.key)
         step = next(step for step in plan.steps if step.name == retry.step)
         if retry.checkpoint is not None and step.compute is None:
