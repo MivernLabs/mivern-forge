@@ -1,3 +1,5 @@
-from mivern_forge_start import main
+import os
 
-raise SystemExit(main())
+from mivern_forge.cli import main
+
+raise SystemExit(main(force_exit=os._exit))

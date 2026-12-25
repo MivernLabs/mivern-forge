@@ -33,6 +33,7 @@ from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef
 from mivern_forge.pipeline.authoring import Pipeline, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
+from mivern_forge.pipeline.diagnostics import RunDiagnostics
 from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.identity_code import DECLARED_MODULES
 from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory
@@ -494,9 +495,13 @@ class _DocumentPipeline(Pipeline):
     _source: Mapping[str, str] | None = None
 
     def _compile(
-        self, inventory: SourceInventory, *, profile: ComputeProfile | None = None
+        self,
+        inventory: SourceInventory,
+        *,
+        profile: ComputeProfile | None = None,
+        diagnostics: RunDiagnostics | None = None,
     ) -> tuple[PipelineSpec, OperationRegistry]:
-        spec, registry = super()._compile(inventory, profile=profile)
+        spec, registry = super()._compile(inventory, profile=profile, diagnostics=diagnostics)
         spec._source = self._source
         return spec, registry
 

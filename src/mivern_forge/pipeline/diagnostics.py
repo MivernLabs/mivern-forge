@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
+from threading import Lock
 
 
 @dataclass(frozen=True)
@@ -17,9 +18,32 @@ class StepFailure:
     input: str | None = None
 
 
-interrupt_wait: ContextVar[Callable[[tuple[str, ...]], None] | None] = ContextVar(
-    "interrupt_wait", default=None
-)
+@dataclass(frozen=True)
+class LocalRunInterruption:
+    workspace: Path
+    run_id: str
+    non_replay_safe_steps: tuple[str, ...] | None
+    # The steps whose jobs go on at a provider without this process.
+    remote_steps: tuple[str, ...] = ()
+
+
+@dataclass
+class RunDiagnostics:
+    """Collect reports for a single CLI invocation, including reports from worker threads."""
+
+    waiting: Callable[[tuple[str, ...]], None]
+    interruption: LocalRunInterruption | None = None
+    force_exit: bool = False
+    _failures: list[tuple[BaseException, StepFailure]] = field(default_factory=list, init=False)
+    _lock: Lock = field(default_factory=Lock, init=False)
+
+    def fail(self, error: BaseException, failure: StepFailure) -> None:
+        with self._lock:
+            self._failures.append((error, failure))
+
+    def failures(self) -> tuple[tuple[BaseException, StepFailure], ...]:
+        with self._lock:
+            return tuple(self._failures)
 
 
 def exception_message(error: BaseException) -> str:
@@ -28,13 +52,3 @@ def exception_message(error: BaseException) -> str:
         return message or "No error message"
     name = type(error).__name__
     return f"{name}: {message}" if message else name
-
-
-def mark_step_failure(error: BaseException, failure: StepFailure) -> None:
-    # Keep the exception and its traceback intact for Python callers.
-    vars(error)["forge_step_failure"] = failure
-
-
-def step_failure(error: BaseException) -> StepFailure | None:
-    failure = getattr(error, "forge_step_failure", None)
-    return failure if isinstance(failure, StepFailure) else None

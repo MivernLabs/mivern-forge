@@ -30,7 +30,7 @@ from mivern_forge.pipeline.artifacts import (
     canonical_bytes,
     digest,
 )
-from mivern_forge.pipeline.diagnostics import StepFailure, mark_step_failure
+from mivern_forge.pipeline.diagnostics import RunDiagnostics, StepFailure
 from mivern_forge.pipeline.evaluation import INPUT_CHECKS, dump_evaluation
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.identity_callable import callable_state
@@ -171,6 +171,7 @@ def _call_operation(
     inventory: SourceInventory,
     *,
     in_image: bool = False,
+    diagnostics: RunDiagnostics | None = None,
 ) -> Operation:
     function = step.operation
     if isinstance(function, Operation):
@@ -202,7 +203,8 @@ def _call_operation(
     try:
         signature.bind(**arguments)
     except TypeError as error:
-        mark_step_failure(error, StepFailure(step.name))
+        if diagnostics is not None:
+            diagnostics.fail(error, StepFailure(step.name))
         raise
     traced = step._traced or function
     listed = tuple(step.code_dependencies)
@@ -441,6 +443,12 @@ class Pipeline:
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
         self._code_dependencies: tuple[Path, ...] = ()
+        self._diagnostics: RunDiagnostics | None = None
+
+    def _take_diagnostics(self) -> RunDiagnostics | None:
+        diagnostics = self._diagnostics
+        self._diagnostics = None
+        return diagnostics
 
     def to_document(self) -> dict[str, JsonValue]:
         """Export explicit code references/configuration without compiling or reading data."""
@@ -449,13 +457,19 @@ class Pipeline:
         return export_pipeline(self)
 
     def _compile(
-        self, inventory: SourceInventory, *, profile: ModalProfile | None = None
+        self,
+        inventory: SourceInventory,
+        *,
+        profile: ModalProfile | None = None,
+        diagnostics: RunDiagnostics | None = None,
     ) -> tuple[PipelineSpec, OperationRegistry]:
         from mivern_forge.pipeline.declarations import step_source
         from mivern_forge.pipeline.lowering import lower_steps
 
         steps = lower_steps(self.steps, inventory)
-        spec, registry = self._compile_steps(steps, inventory, profile=profile)
+        spec, registry = self._compile_steps(
+            steps, inventory, profile=profile, diagnostics=diagnostics
+        )
         lowered = {step.name: step for step in steps}
         spec._compute = {
             step.name: ComputeSource(
@@ -473,6 +487,7 @@ class Pipeline:
         inventory: SourceInventory,
         *,
         profile: ModalProfile | None = None,
+        diagnostics: RunDiagnostics | None = None,
     ) -> tuple[PipelineSpec, OperationRegistry]:
         """Compile steps whose inputs are only artifacts, step outputs and plain values."""
         if not steps or len({step.name for step in steps}) != len(steps):
@@ -533,7 +548,12 @@ class Pipeline:
                         step.compute.image is not None or profile is not None
                     )
                     operation = _call_operation(
-                        step, kinds, self.base_dir, inventory, in_image=in_image
+                        step,
+                        kinds,
+                        self.base_dir,
+                        inventory,
+                        in_image=in_image,
+                        diagnostics=diagnostics,
                     )
                     registry.register(operation)
                 operations[step] = operation
@@ -555,7 +575,8 @@ class Pipeline:
                     try:
                         literal[name] = _json_argument(value, hints.get(name, object))
                     except Exception as error:
-                        mark_step_failure(error, StepFailure(step.name, input=name))
+                        if diagnostics is not None:
+                            diagnostics.fail(error, StepFailure(step.name, input=name))
                         raise
             if isinstance(step.operation, Operation):
                 if literal:
@@ -594,7 +615,9 @@ class Pipeline:
     def _compile_local_plan(
         self, workspace: str | Path, *, profile: ModalProfile | None = None
     ) -> tuple[CompiledPlan, LocalRunner]:
-        spec, registry = self._compile(SourceInventory(self.base_dir), profile=profile)
+        spec, registry = self._compile(
+            SourceInventory(self.base_dir), profile=profile, diagnostics=self._take_diagnostics()
+        )
         runner = LocalRunner(workspace, registry)
         plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store, profile=profile)
         return plan, runner
@@ -682,7 +705,8 @@ class Pipeline:
         from mivern_forge.pipeline.provenance import collect_provenance
 
         inventory = SourceInventory(self.base_dir)
-        spec, registry = self._compile(inventory, profile=profile)
+        diagnostics = self._take_diagnostics()
+        spec, registry = self._compile(inventory, profile=profile, diagnostics=diagnostics)
 
         def describe(plan: CompiledPlan) -> dict[str, JsonValue]:
             source = (spec._source or {}).get("pipeline")
@@ -695,7 +719,9 @@ class Pipeline:
                 pipeline_file=None if source is None else Path(source),
             )
 
-        runner = LocalRunner(workspace, registry, concurrency=concurrency, describe=describe)
+        runner = LocalRunner(
+            workspace, registry, concurrency=concurrency, describe=describe, diagnostics=diagnostics
+        )
         completed: list[StepCompletion] = []
 
         status = runner.run_spec(

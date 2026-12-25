@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from threading import Event, Lock
-from types import TracebackType
 from typing import Any, Literal
 
 from pydantic import JsonValue
@@ -71,11 +70,10 @@ from mivern_forge.pipeline.checkpoint_publication import (
     CheckpointLimits,
 )
 from mivern_forge.pipeline.diagnostics import (
+    LocalRunInterruption,
+    RunDiagnostics,
     StepFailure,
     exception_message,
-    interrupt_wait,
-    mark_step_failure,
-    step_failure,
 )
 from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
 from mivern_forge.pipeline.planning import (
@@ -91,6 +89,7 @@ from mivern_forge.pipeline.state import (
     AttemptCause,
     CancelReason,
     ControllerBusy,
+    FailedAttempt,
     Location,
     OpenAttempt,
     SavedInput,
@@ -149,15 +148,6 @@ class _PeerFailed(PipelineCancelled):
 def _cancel_reason(error: Exception) -> CancelReason:
     by_user = isinstance(error, PipelineCancelled) and not isinstance(error, _PeerFailed)
     return "user" if by_user else "run-failed"
-
-
-@dataclass(frozen=True)
-class LocalRunInterruption:
-    workspace: Path
-    run_id: str
-    non_replay_safe_steps: tuple[str, ...] | None
-    # The steps whose jobs go on at a provider without this process.
-    remote_steps: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -239,6 +229,7 @@ class LocalRunner:
         checkpoint_limits: CheckpointLimits | None = None,
         concurrency: int = 1,
         describe: Callable[[CompiledPlan], Mapping[str, JsonValue]] | None = None,
+        diagnostics: RunDiagnostics | None = None,
     ) -> None:
         """Save what ``describe`` returns with each new run. It runs under the workspace lock."""
         if (
@@ -265,6 +256,7 @@ class LocalRunner:
         self._checkpoint_limits = checkpoint_limits
         self._concurrency = concurrency
         self._describe = describe
+        self._diagnostics = diagnostics
         self._in_process: set[str] = set()
         self._in_process_lock = Lock()
 
@@ -327,7 +319,7 @@ class LocalRunner:
             return False
         return True
 
-    def _recover_attempts(self) -> dict[str, ValueError]:
+    def _recover_attempts(self) -> dict[str, FailedAttempt]:
         """End the step processes that a stopped Forge process left, in every run.
 
         The caller holds the workspace lock and has not started a step. A step that finished keeps
@@ -349,20 +341,18 @@ class LocalRunner:
             self._save_end(attempt, recovered_end(store, attempt))
         self._compute.release_all_except(unknown)
 
-        failed: dict[str, ValueError] = {}
+        failed: dict[str, FailedAttempt] = {}
         for failure in self.state.failed_attempts():
             if failure.run_id in failed:
                 continue
             error = failure.error
-            if not failure.location.remote:
+            if failure.location is not None and not failure.location.remote:
                 store = self.open_store(failure.location.identity).root
                 with contextlib.suppress(OSError, IndexError):  # The log can be away.
                     error = _failure_message(generations(store, failure.attempt_id)[-1], error)
             # A job of another step can still run, and the run then has no final status yet.
             if self.state.finish_run(failure.run_id, error=error) in ("failed", "running"):
-                recovered = ValueError(error)
-                mark_step_failure(recovered, StepFailure(failure.step, failure.run_id, worker=True))
-                failed[failure.run_id] = recovered
+                failed[failure.run_id] = replace(failure, error=error)
         return failed
 
     def _save_end(self, attempt: OpenAttempt, end: AttemptEnd) -> dict[str, ArtifactRef] | None:
@@ -897,11 +887,8 @@ class LocalRunner:
                 f"{attempt.location}"
             )
         if end.failure == "infrastructure-failure":
-            error: ValueError = _InfrastructureFailure(message)
-        else:
-            error = ValueError(message)
-        mark_step_failure(error, StepFailure(step, run_id, worker=True))
-        return error
+            return _InfrastructureFailure(message)
+        return ValueError(message)
 
     def _follow_run(
         self,
@@ -963,6 +950,14 @@ class LocalRunner:
             run_id, skip=skip, check=check, log=log, replay_safe=replay_safe
         )
         if stopped is not None:
+            if self._diagnostics is not None:
+                for step, result in results.items():
+                    if isinstance(result, ValueError) and not isinstance(
+                        result, (ApprovalNeeded, PipelineCancelled)
+                    ):
+                        if isinstance(result, _InfrastructureFailure) and step in replay_safe:
+                            continue
+                        self._diagnostics.fail(result, StepFailure(step, run_id, worker=True))
             raise stopped
         failures = {s: r for s, r in results.items() if isinstance(r, _InfrastructureFailure)}
         unsettled = {s: r for s, r in results.items() if isinstance(r, UnsettledStep)}
@@ -1286,7 +1281,8 @@ class LocalRunner:
         """Raise the failure again if the step may not start once more by itself."""
         retries = self.state.automatic_attempts(run_id, step.name)
         if not step.operation.replay_safe or retries >= MAX_INFRASTRUCTURE_RETRIES:
-            mark_step_failure(failure, StepFailure(step.name, run_id, worker=True))
+            if self._diagnostics is not None:
+                self._diagnostics.fail(failure, StepFailure(step.name, run_id, worker=True))
             raise failure
         message = f"Retry {retries + 1} of {MAX_INFRASTRUCTURE_RETRIES}. {failure}"
         self.state.event(run_id, step.name, "retrying", message)
@@ -1515,6 +1511,10 @@ class LocalRunner:
             return result
         if stopped is not None and not isinstance(result, UnsettledStep):
             raise stopped
+        if self._diagnostics is not None and not isinstance(
+            result, (ApprovalNeeded, PipelineCancelled, _InfrastructureFailure)
+        ):
+            self._diagnostics.fail(result, StepFailure(step.name, run_id, worker=True))
         raise result
 
     def _finish_compute(
@@ -1584,8 +1584,8 @@ class LocalRunner:
             self._read_input(run_id, source)  # Marks the result that the input came from.
         failure = _InfrastructureFailure if end.failure == "infrastructure-failure" else ValueError
         failed = failure(_failure_message(self.store.root / launch.attempt.directory, end.message))
-        if end.failure != "infrastructure-failure":
-            mark_step_failure(failed, StepFailure(step.name, run_id, worker=True))
+        if self._diagnostics is not None and end.failure != "infrastructure-failure":
+            self._diagnostics.fail(failed, StepFailure(step.name, run_id, worker=True))
         raise failed
 
     def _execute(
@@ -1671,8 +1671,6 @@ class LocalRunner:
             raise
         except BaseException as error:
             cancelled = isinstance(error, PipelineCancelled)
-            if not cancelled:
-                mark_step_failure(error, StepFailure(step.name, run_id))
             self.state.fail_attempt(
                 run_id,
                 step.name,
@@ -1681,6 +1679,8 @@ class LocalRunner:
                 cancelled=cancelled,
                 event_detail=str(error),
             )
+            if self._diagnostics is not None and not cancelled:
+                self._diagnostics.fail(error, StepFailure(step.name, run_id))
             raise
 
     def run(
@@ -1815,12 +1815,18 @@ class LocalRunner:
             )
             status = self.state.status(run_id)
             if run_id in failed and not resume:
+                recovered = failed[run_id]
                 if status["status"] != "failed":
                     # A failed step stops the others, also when Forge was away at that time.
-                    self._cancel_jobs(run_id, log, _PeerFailed(str(failed[run_id])))
+                    self._cancel_jobs(run_id, log, _PeerFailed(recovered.error))
                     self._refuse_live(run_id)
-                    self.state.finish_run(run_id, error=str(failed[run_id]))
-                raise failed[run_id]
+                    self.state.finish_run(run_id, error=recovered.error)
+                problem = ValueError(recovered.error)
+                if self._diagnostics is not None and recovered.step is not None:
+                    self._diagnostics.fail(
+                        problem, StepFailure(recovered.step, run_id, worker=True)
+                    )
+                raise problem
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
                 raise ValueError("Run needs an explicit pipeline resume")
             self.state.begin_run(run_id)
@@ -1889,7 +1895,9 @@ class LocalRunner:
                         on_step_completed=on_step_completed,
                     )
                 self._check_cancelled(run_id, check_cancelled)
-            except KeyboardInterrupt as interrupt:
+            except KeyboardInterrupt:
+                if self._diagnostics is None:
+                    raise
                 non_replay_safe = {
                     step.name for step in plan.steps if not step.operation.replay_safe
                 }
@@ -1909,8 +1917,7 @@ class LocalRunner:
                         and task["name"] in non_replay_safe
                         and task["name"] not in remote
                     )
-                # Keep the original KeyboardInterrupt for Python callers and leave state intact.
-                vars(interrupt)["forge_run"] = LocalRunInterruption(
+                self._diagnostics.interruption = LocalRunInterruption(
                     self.workspace, run_id, blocked, remote
                 )
                 raise
@@ -1918,7 +1925,8 @@ class LocalRunner:
                 self._refuse_live(run_id)
                 self.state.finish_run(run_id, cancelled=True, unchecked=unchecked)
             except BaseException as error:
-                if not isinstance(error, Exception) and step_failure(error) is None:
+                if not isinstance(error, Exception) and not self._has_failed_step(run_id):
+                    # For example a signal handler that exits. The run can go on later.
                     raise
                 if self.state.cancelled(run_id):
                     # The request stays open until the processes of every step have ended.
@@ -1932,6 +1940,9 @@ class LocalRunner:
                 if self.state.finish_run(run_id) == "failed":
                     raise ValueError("A result that the run used failed a later check")
             return self.state.status(run_id)
+
+    def _has_failed_step(self, run_id: str) -> bool:
+        return any(task["status"] == "failed" for task in self.state.status(run_id)["tasks"])
 
     def _run_parallel(
         self,
@@ -1953,8 +1964,6 @@ class LocalRunner:
         stop = Event()
         failure_lock, cancellation_lock, log_lock = Lock(), Lock(), Lock()
         failure: BaseException | None = None
-        waiting_interrupt: KeyboardInterrupt | None = None
-        step_errors: list[BaseException] = []
         unsettled: UnsettledStep | ProviderRefused | None = None
         pending = [step for step in plan.steps if step.name not in outputs]
         active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
@@ -2012,97 +2021,96 @@ class LocalRunner:
                 # Record the cause before signalling peers so cooperative cancellation
                 # cannot replace the operation failure that stopped the run.
                 with failure_lock:
-                    if step_failure(error) is not None:
-                        step_errors.append(error)
                     if failure is None:
                         failure = error
                     stop.set()
                 raise
 
-        def note_second_interrupt(
-            _type: type[BaseException] | None,
-            error: BaseException | None,
-            _traceback: TracebackType | None,
-        ) -> None:
-            if (
-                isinstance(error, KeyboardInterrupt)
-                and waiting_interrupt is not None
-                and error is not waiting_interrupt
-            ):
-                vars(error)["forge_force_exit"] = True
+        executor = ThreadPoolExecutor(max_workers=self.concurrency)
 
-        with (
-            contextlib.ExitStack() as cleanup,
-            ThreadPoolExecutor(max_workers=self.concurrency) as executor,
-        ):
-            cleanup.push(note_second_interrupt)
+        def join_workers() -> None:
+            # An interrupt can mark a live thread as stopped if it lands in Thread.join().
+            wait(active)
+            executor.shutdown()
+
+        def wait_after_interrupt() -> None:
             try:
-                while active or (pending and unsettled is None):
-                    self._check_requests(run_id, check_external_cancelled)
-                    for step in tuple(pending):
-                        if len(active) >= self.concurrency or stop.is_set() or unsettled:
-                            break
-                        if not all(name in outputs for name in step.dependencies):
-                            continue
-                        inputs = inputs_for(step)
-                        task_key = step.task_key(inputs)
-                        if task_key in owned_keys.values():
-                            continue  # An equal step is running. This one takes its result.
-                        self._check_cancelled(run_id, check_external_cancelled)
-                        owned_keys[step.name] = task_key
-                        active[executor.submit(execute, step, inputs)] = step
-                        pending.remove(step)
-
-                    # The limit lets a cancel request of another run act meanwhile.
-                    completed, _ = wait(active, timeout=1, return_when=FIRST_COMPLETED)
-                    with failure_lock:
-                        if failure is not None:
-                            raise failure
-                    for future in completed:
-                        step = active.pop(future)
-                        task_key = owned_keys.pop(step.name)
-                        try:
-                            verified = future.result()
-                        except (UnsettledStep, ProviderRefused) as error:
-                            # An unsettled step names a job that can still cost money.
-                            if unsettled is None or isinstance(unsettled, ProviderRefused):
-                                unsettled = error
-                            continue
-                        if on_step_completed is not None:
-                            on_step_completed(
-                                StepCompletion(
-                                    step=step.name,
-                                    task_key=task_key,
-                                    outputs=dict(verified),
-                                )
-                            )
-                        outputs[step.name] = verified
-                if unsettled is not None:
-                    raise unsettled
-            except BaseException as error:
-                with failure_lock:
-                    if isinstance(error, KeyboardInterrupt):
-                        failure = error
-                    stop.set()
-                if isinstance(error, KeyboardInterrupt) and (notify := interrupt_wait.get()):
+                if self._diagnostics is not None:
                     with self._in_process_lock:
                         waiting = tuple(sorted(self._in_process))
                     if waiting:
-                        waiting_interrupt = error
-                        notify(waiting)
-                for future in active:
-                    future.cancel()
-                # Executor shutdown joins all workers before _run_plan records a
-                # terminal status or releases the workspace controller lock.
-                if isinstance(error, PipelineCancelled):
-                    with failure_lock:
-                        if failure is not None and failure is not error:
-                            if not isinstance(failure, KeyboardInterrupt):
-                                cleanup.callback(
-                                    vars(failure).__setitem__, "forge_step_errors", step_errors
-                                )
-                            raise failure from None
-                if not isinstance(error, KeyboardInterrupt):
-                    # The executor joins its workers before the caller reads this list.
-                    cleanup.callback(vars(error).__setitem__, "forge_step_errors", step_errors)
+                        self._diagnostics.waiting(waiting)
+                join_workers()
+            except KeyboardInterrupt:
+                if self._diagnostics is not None:
+                    self._diagnostics.force_exit = True
                 raise
+
+        try:
+            while active or (pending and unsettled is None):
+                self._check_requests(run_id, check_external_cancelled)
+                for step in tuple(pending):
+                    if len(active) >= self.concurrency or stop.is_set() or unsettled:
+                        break
+                    if not all(name in outputs for name in step.dependencies):
+                        continue
+                    inputs = inputs_for(step)
+                    task_key = step.task_key(inputs)
+                    if task_key in owned_keys.values():
+                        continue  # An equal step is running. This one takes its result.
+                    self._check_cancelled(run_id, check_external_cancelled)
+                    owned_keys[step.name] = task_key
+                    active[executor.submit(execute, step, inputs)] = step
+                    pending.remove(step)
+
+                # The limit lets a cancel request of another run act meanwhile.
+                completed, _ = wait(active, timeout=1, return_when=FIRST_COMPLETED)
+                with failure_lock:
+                    if failure is not None:
+                        raise failure
+                for future in completed:
+                    step = active.pop(future)
+                    task_key = owned_keys.pop(step.name)
+                    try:
+                        verified = future.result()
+                    except (UnsettledStep, ProviderRefused) as error:
+                        # An unsettled step names a job that can still cost money.
+                        if unsettled is None or isinstance(unsettled, ProviderRefused):
+                            unsettled = error
+                        continue
+                    if on_step_completed is not None:
+                        on_step_completed(
+                            StepCompletion(
+                                step=step.name,
+                                task_key=task_key,
+                                outputs=dict(verified),
+                            )
+                        )
+                    outputs[step.name] = verified
+            if unsettled is not None:
+                raise unsettled
+        except BaseException as error:
+            with failure_lock:
+                if isinstance(error, KeyboardInterrupt):
+                    failure = error
+                stop.set()
+            for future in active:
+                future.cancel()
+            # Join workers before recording a terminal status or releasing the controller lock.
+            if isinstance(error, KeyboardInterrupt):
+                wait_after_interrupt()
+            else:
+                try:
+                    join_workers()
+                except KeyboardInterrupt as interrupt:
+                    with failure_lock:
+                        failure = interrupt
+                    wait_after_interrupt()
+                    raise
+            if isinstance(error, PipelineCancelled):
+                with failure_lock:
+                    if failure is not None and failure is not error:
+                        raise failure from None
+            raise
+        else:
+            executor.shutdown()

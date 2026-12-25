@@ -179,6 +179,7 @@ def test_save_and_resume_checkpoints(example: Callable[[str], Path]) -> None:
     failed = run(folder, *command, expected_exit=1)
     assert "Training starts after step 0\n" in failed.stderr
     assert "/checkpoints/step-50\n" in failed.stderr
+    assert "forge: Step model failed. Waiting for ready.txt. The step printed to " in failed.stderr
     (folder / "ready.txt").write_text("ready\n")
     retry = run(folder, *FORGE, "retry", "first", "model", "--workspace", "runs")
     assert "Training starts after step 50\n" in retry.stderr
@@ -276,7 +277,7 @@ def test_parallel_missing_letters_argument(example: Callable[[str], Path]) -> No
     config.write_text(source.replace(", letters: step://letters/result", ""), encoding="utf-8")
     invalid = run(folder, *FORGE, "plan", config.name, expected_exit=1)
     assert "TypeError: missing a required argument: 'letters'" in invalid.stderr
-    assert invalid.stderr.startswith("forge: Step ")
+    assert invalid.stderr.startswith("forge: Step summary cannot run.")
     assert "Traceback" not in invalid.stderr
     assert invalid.stdout == ""
 
@@ -666,7 +667,7 @@ def test_wrap_library_python_and_yaml(example: Callable[[str], Path]) -> None:
 
     yaml.write_text(source.replace("digits: 2", "digits: 9"), encoding="utf-8")
     invalid = run(folder, *FORGE, "plan", "wrap.yaml", expected_exit=1)
-    assert invalid.stderr == "forge: digits must be an integer from 0 through 8\n"
+    assert invalid.stderr.startswith("forge: digits must be an integer from 0 through 8\n")
     assert invalid.stdout == ""
     yaml.write_text(source.replace("[1, 1, 5]", "[]"), encoding="utf-8")
     empty = run(folder, *FORGE, "run", "wrap.yaml", "--workspace", "empty-runs", expected_exit=1)

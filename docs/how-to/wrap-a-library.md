@@ -118,7 +118,7 @@ Try each edit below in a fresh copy of `examples/how-to/wrap-a-library`, or undo
 
 ### Invalid adapter configuration when loading YAML
 
-Changing `digits: 2` to `digits: 9` in `wrap.yaml` causes Forge to reject the adapter while loading the YAML. Running `forge plan wrap.yaml` exits with status `1` and prints on stderr:
+Changing `digits: 2` to `digits: 9` in `wrap.yaml` causes Forge to reject the adapter while loading the YAML. Running `forge plan wrap.yaml` exits with status `1`. Stderr includes:
 
 ```text
 forge: digits must be an integer from 0 through 8
@@ -128,7 +128,7 @@ Pass an integer from `0` through `8` in `adapters.averages.config`.
 
 ### Empty input list during execution
 
-Changing `values: [1, 1, 5]` to `values: []` in `wrap.yaml` and running `forge run wrap.yaml --workspace empty-runs` exits with status `1` and prints on stderr:
+Changing `values: [1, 1, 5]` to `values: []` in `wrap.yaml` and running `forge run wrap.yaml --workspace empty-runs` exits with status `1`. Stderr includes:
 
 ```text
 forge: Step mean failed. ValueError: mean requires at least one value

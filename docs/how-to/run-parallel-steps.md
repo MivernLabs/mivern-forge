@@ -139,7 +139,13 @@ Changing `needs: [ready]` on `words` to `needs: [summary]` prints `forge: Pipeli
 
 ### Missing required argument in YAML
 
-Removing `letters: step://letters/result` from `summary.inputs` causes `forge plan` to exit with status `1` and print a raw Python traceback ending in `TypeError: missing a required argument: 'letters'`. Supply every required parameter declared by the step function.
+Removing `letters: step://letters/result` from `summary.inputs` causes `forge plan` to exit with status `1`. Stderr includes:
+
+```text
+forge: Step summary cannot run. TypeError: missing a required argument: 'letters'
+```
+
+Supply every required parameter declared by the step function.
 
 ## Limits
 

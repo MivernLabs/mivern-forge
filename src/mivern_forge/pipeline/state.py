@@ -242,8 +242,8 @@ class FailedAttempt:
 
     attempt_id: str
     run_id: str
-    step: str
-    location: Location
+    step: str | None
+    location: Location | None
     error: str
 
 
@@ -1046,26 +1046,33 @@ class StateStore:
         return [_open_attempt(row) for row in rows]
 
     def failed_attempts(self) -> list[FailedAttempt]:
-        """List the steps that failed for their own reason in runs that are still open."""
+        """List what ended a run that is still open, with a step that failed before one it stopped.
+
+        A step in the Forge process counts only if a compute step was stopped for it. Without one,
+        the run goes on as after an interrupt.
+        """
         with self.connection() as db:
             rows = db.execute(
                 "SELECT attempts.*, kind, identity_json FROM tasks JOIN attempts USING (attempt_id) "
                 "JOIN locations USING (location_id) JOIN runs ON runs.run_id = tasks.run_id "
-                "WHERE adapter!=? AND runs.status IN ('running','cancelling') AND ("
-                "(tasks.status='failed' AND outcome_class!='infrastructure-failure') OR "
+                "WHERE runs.status IN ('running','cancelling') AND attempts.error IS NOT NULL AND ("
+                "(tasks.status='failed' AND outcome_class IS NOT 'infrastructure-failure') OR "
                 "(tasks.status='cancelled' AND cancel_reason='run-failed')) "
-                "ORDER BY tasks.status='cancelled', attempts.rowid",
-                (IN_PROCESS,),
+                "ORDER BY attempts.status='cancelled', attempts.rowid"
             ).fetchall()
+        ended = {row["run_id"] for row in rows if row["adapter"] != IN_PROCESS}
         return [
             FailedAttempt(
                 row["attempt_id"],
                 row["run_id"],
-                row["step"],
-                Location(row["kind"], row["identity_json"]),
+                row["step"] if row["status"] == "failed" else None,
+                Location(row["kind"], row["identity_json"])
+                if row["adapter"] != IN_PROCESS and row["status"] == "failed"
+                else None,
                 row["error"],
             )
             for row in rows
+            if row["run_id"] in ended
         ]
 
     def mark_unknown(

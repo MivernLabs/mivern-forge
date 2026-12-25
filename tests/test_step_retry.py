@@ -124,7 +124,8 @@ def test_g8_replay_rules(
     if succeeds:
         assert project.value("one", "fit") == 3
         return
-    assert "forge: Step fit failed. The local group leader exited without a status" in error
+    heading = "forge: Step fit failed. The local group leader exited without a status"
+    assert error.count(heading) == 1
     # The limit holds for the whole run, so a resume starts one attempt.
     if replay_safe:
         project.run("one", "--resume", code=1)

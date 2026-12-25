@@ -477,9 +477,12 @@ def test_cli_plan_run_and_error_have_machine_readable_stdout(tmp_path: Path) -> 
     assert "Traceback" not in process.stderr
 
 
-def _forge(folder: Path, *arguments: str, debug: bool = False) -> subprocess.CompletedProcess[str]:
+def _forge(
+    folder: Path, *arguments: str, debug: bool = False, driver: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    entry = ["-m", "mivern_forge"] if driver is None else [driver]
     return subprocess.run(
-        [sys.executable, "-m", "mivern_forge", *arguments],
+        [sys.executable, *entry, *arguments],
         cwd=folder,
         env=dict(os.environ, FORGE_DEBUG="1" if debug else ""),
         capture_output=True,
@@ -515,10 +518,48 @@ def test_top_level_help_and_version(tmp_path: Path) -> None:
     assert missing.returncode == 2
     assert missing.stdout == ""
     assert missing.stderr == help_output.stdout
-    release = _forge(tmp_path, "--version")
-    assert release.returncode == 0
-    assert release.stdout == f"forge {version('mivern-forge')}\n"
-    assert release.stderr == ""
+    for option in ("--version", "-V"):
+        release = _forge(tmp_path, option)
+        assert release.returncode == 0
+        assert release.stdout == f"forge {version('mivern-forge')}\n"
+        assert release.stderr == ""
+
+
+def test_subcommand_descriptions_and_recovery_option_help(tmp_path: Path) -> None:
+    for name in ("release", "releases", "compare", "retry", "cancel"):
+        result = _forge(tmp_path, name, "--help")
+        assert result.returncode == 0
+        assert result.stdout.split("\n\n")[1].startswith(
+            ("Build ", "List ", "Compare ", "Approve ", "Cancel ")
+        )
+    assert "other than the default" in " ".join(_forge(tmp_path, "run", "--help").stdout.split())
+    assert "cannot find its job at the provider" in " ".join(
+        _forge(tmp_path, "retry", "--help").stdout.split()
+    )
+
+
+def test_module_entry_point_does_not_import_console_start(tmp_path: Path) -> None:
+    (tmp_path / "sitecustomize.py").write_text(
+        "import sys\n"
+        "def check(event, args):\n"
+        "    if event == 'import' and args[0] == 'mivern_forge_start':\n"
+        "        raise AssertionError('The module entry point imported the console starter')\n"
+        "sys.addaudithook(check)\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "mivern_forge", "--version"],
+        env=dict(
+            os.environ,
+            PYTHONPATH=os.pathsep.join(filter(None, (str(tmp_path), os.environ.get("PYTHONPATH")))),
+        ),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"forge {version('mivern-forge')}\n"
 
 
 @pytest.mark.parametrize("command", ["", *_COMMAND_ARGUMENTS])
@@ -560,7 +601,9 @@ def test_run_and_log_filters_name_valid_values(tmp_path: Path) -> None:
     unknown_status = _forge(tmp_path, "runs", "--status", "sucess")
     assert unknown_status.returncode == 2
     assert unknown_status.stdout == ""
-    assert "'sucess'" in unknown_status.stderr
+    message = unknown_status.stderr.splitlines()[-1]
+    assert "sucess" in message
+    _, _, choices = message.partition("choose from ")
     for status in (
         "cancelled",
         "cancelling",
@@ -571,7 +614,7 @@ def test_run_and_log_filters_name_valid_values(tmp_path: Path) -> None:
         "running",
         "succeeded",
     ):
-        assert f"'{status}'" in unknown_status.stderr
+        assert re.search(rf"\b{status}\b", choices)
     assert _forge(tmp_path, "runs", "--status", "succeeded").stdout.startswith(
         "RUN ID\tPIPELINE\tSTATUS\tUPDATED\ndemo\tyaml-example\tsucceeded\t"
     )
@@ -670,13 +713,15 @@ def test_cli_names_the_step_and_the_input_with_a_wrong_value(tmp_path: Path, com
     assert "Traceback" not in result.stderr
 
 
-def test_cli_reports_both_failed_parallel_steps(tmp_path: Path) -> None:
+@pytest.mark.parametrize("shared", [False, True], ids=["separate-errors", "shared-error"])
+def test_cli_reports_both_failed_parallel_steps(tmp_path: Path, shared: bool) -> None:
     (tmp_path / "operations.py").write_text(
         "from threading import Barrier\n\n"
-        "ready = Barrier(2, timeout=15)\n\n"
+        "ready = Barrier(2, timeout=15)\n"
+        "error = KeyError('shared')\n\n"
         "def source(name: str) -> int:\n"
         "    ready.wait()\n"
-        "    raise KeyError(name)\n",
+        f"    raise {'error' if shared else 'KeyError(name)'}\n",
         encoding="utf-8",
     )
     path = _write_pipeline(
@@ -691,7 +736,8 @@ def test_cli_reports_both_failed_parallel_steps(tmp_path: Path) -> None:
     assert result.returncode == 1, result.stderr
     assert result.stdout == ""
     for name in ("left", "right"):
-        assert result.stderr.count(f"forge: Step {name} failed. KeyError: {name!r}") == 1
+        detail = "shared" if shared else name
+        assert result.stderr.count(f"forge: Step {name} failed. KeyError: {detail!r}") == 1
     assert "Traceback" not in result.stderr
 
 
@@ -749,16 +795,157 @@ def test_cli_shows_a_saved_error_without_a_type(tmp_path: Path) -> None:
 
 
 def test_cli_reports_unexpected_error_with_version_and_issue_link(tmp_path: Path) -> None:
-    (tmp_path / "operations.py").write_text("raise IndexError('bad index')\n", encoding="utf-8")
+    _write_operations(tmp_path)
     path = _write_pipeline(tmp_path)
-    result = _forge(tmp_path, "plan", path.name)
+    (tmp_path / "driver.py").write_text(
+        "import operator, sys\n"
+        "from mivern_forge import cli\n"
+        "cli._show_compute = operator.itemgetter(0)\n"
+        "raise SystemExit(cli.main(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    result = _forge(tmp_path, "plan", path.name, driver="driver.py")
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr.startswith("forge: Unexpected error. IndexError: bad index\n")
+    assert result.stderr.startswith("forge: Unexpected error. TypeError:")
     assert f"This is Forge {version('mivern-forge')} on Python" in result.stderr
     assert "FORGE_DEBUG=1" in result.stderr
     assert "https://github.com/MivernLabs/mivern-forge/issues" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("source", "message", "frame"),
+    [
+        ("raise IndexError('bad index')\n", "IndexError: bad index", "operations.py:1 in <module>"),
+        ("raise ValueError('bad config')\n", "bad config", "operations.py:1 in <module>"),
+        ("def source(:\n", "SyntaxError: invalid syntax", "operations.py:1"),
+    ],
+)
+def test_cli_reports_user_module_errors(
+    tmp_path: Path, source: str, message: str, frame: str
+) -> None:
+    (tmp_path / "operations.py").write_text(source, encoding="utf-8")
+    path = _write_pipeline(tmp_path)
+    result = _forge(tmp_path, "plan", path.name)
+    assert result.returncode == 1
+    assert result.stderr.startswith(f"forge: {message}\n  {frame}\n")
+    assert "    " + source in result.stderr
+    assert "Traceback" not in result.stderr and "This is Forge" not in result.stderr
+
+
+def test_unexpected_release_error_redacts_a_secret(tmp_path: Path) -> None:
+    secret = "hf_" + ("Ab3Kq8Nz" * 4) + "X9"
+    (tmp_path / "driver.py").write_text(
+        "import os, sys\n"
+        "from mivern_forge import cli\n"
+        "def fail(*args, **kwargs):\n"
+        "    raise IndexError(os.environ['SYNTHETIC_RELEASE_VALUE'])\n"
+        "cli._inspect = fail\n"
+        "raise SystemExit(cli.main(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, "driver.py", "release", "demo", "--model", "fit", "--card", "card.md"],
+        cwd=tmp_path,
+        env=dict(os.environ, SYNTHETIC_RELEASE_VALUE=secret, FORGE_DEBUG="1"),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr.startswith("forge: Unexpected error. IndexError:")
+    assert "Traceback" in result.stderr
+    assert secret not in result.stderr
+    assert result.stderr.count("IndexError: [secret]") == 2
+
+
+def test_cli_reports_a_step_and_the_error_that_stopped_the_run(tmp_path: Path) -> None:
+    (tmp_path / "operations.py").write_text(
+        "import os\n"
+        "def a() -> int:\n"
+        "    os.write(int(os.environ['READY']), b'a')\n"
+        "    os.read(int(os.environ['BLOCK']), 1)\n"
+        "    raise KeyError('a failed')\n"
+        "def b() -> int:\n"
+        "    return 1\n",
+        encoding="utf-8",
+    )
+    path = _write_pipeline(
+        tmp_path,
+        executor={"type": "local", "concurrency": 2},
+        steps={name: {"operation": {"python": f"./operations.py:{name}"}} for name in ("a", "b")},
+    )
+    (tmp_path / "driver.py").write_text(
+        "import os, sys\n"
+        "from mivern_forge.cli import main\n"
+        "from mivern_forge.pipeline import runner\n"
+        "from mivern_forge.pipeline.runner import LocalRunner, ReplayRefused\n"
+        "ready, writer = os.pipe()\n"
+        "block, release = os.pipe()\n"
+        "os.environ.update(READY=str(writer), BLOCK=str(block))\n"
+        "complete = LocalRunner._complete_step\n"
+        "wait = runner.wait\n"
+        "def execute(self, run_id, step, *args, **kwargs):\n"
+        "    if step.name == 'b':\n"
+        "        os.read(ready, 1)\n"
+        "        raise ReplayRefused(run_id, step.name, 'Replay of b refused')\n"
+        "    return complete(self, run_id, step, *args, **kwargs)\n"
+        "def join(futures, *args, **kwargs):\n"
+        "    if not kwargs:\n"
+        "        os.write(release, b'a')\n"
+        "    return wait(futures, *args, **kwargs)\n"
+        "LocalRunner._complete_step = execute\n"
+        "runner.wait = join\n"
+        "raise SystemExit(main(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    result = _forge(tmp_path, "run", path.name, "--run-id", "bad", driver="driver.py")
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.startswith("forge: Step a failed. KeyError: 'a failed'\n")
+    assert "forge: Replay of b refused\n" in result.stderr
+    assert "forge retry bad b" in result.stderr
+
+
+def test_nested_pipeline_failure_belongs_to_the_outer_step(tmp_path: Path) -> None:
+    (tmp_path / "operations.py").write_text(
+        "from mivern_forge import Pipeline, Step\n"
+        "def nested() -> int:\n"
+        "    raise KeyError('inner failure')\n"
+        "def source(value: int) -> int:\n"
+        "    Pipeline('inner', [Step('nested', nested)]).run('inner-runs', run_id='inner')\n"
+        "    return value\n",
+        encoding="utf-8",
+    )
+    path = _write_pipeline(tmp_path)
+    result = _forge(tmp_path, "run", path.name, "--run-id", "bad")
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.count("forge: Step source failed. KeyError: 'inner failure'") == 1
+    assert "forge: Step nested failed." not in result.stderr
+    assert "forge show inner" not in result.stderr
+
+
+def test_python_step_exception_remains_picklable(tmp_path: Path) -> None:
+    (tmp_path / "operations.py").write_text(
+        "def source(value: int) -> int:\n    raise KeyError('original')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "driver.py").write_text(
+        "import pickle\n"
+        "from mivern_forge.config import load_pipeline\n"
+        "try:\n"
+        "    load_pipeline('pipeline.yaml').run(run_id='bad')\n"
+        "except KeyError as error:\n"
+        "    assert vars(error) == {}\n"
+        "    assert pickle.loads(pickle.dumps(error)).args == ('original',)\n"
+        "else:\n"
+        "    raise AssertionError('The run did not propagate the KeyError')\n",
+        encoding="utf-8",
+    )
+    _write_pipeline(tmp_path)
+    result = _forge(tmp_path, driver="driver.py")
+    assert result.returncode == 0, result.stderr
 
 
 def test_console_interrupt_during_import_exits_130(tmp_path: Path) -> None:
@@ -812,20 +999,32 @@ def test_interrupt_wait_message_requires_an_in_process_step(tmp_path: Path, comp
     (tmp_path / "operations.py").write_text(
         "import os, signal\n"
         "def source(value: int) -> int:\n"
-        "    print('step ready', flush=True)\n"
-        f"    {wait}\n"
-        "    return value\n",
+        "    if 'FORGE_TEST_BLOCK' in os.environ:\n"
+        "        print('step ready', flush=True)\n"
+        f"        {wait}\n"
+        "    return value\n"
+        "def companion() -> int:\n"
+        "    if 'FORGE_TEST_BLOCK' in os.environ:\n"
+        "        print('compute ready', flush=True)\n"
+        "        signal.pause()\n"
+        "    return 7\n",
         encoding="utf-8",
     )
     step: dict[str, object] = {
         "operation": {"python": "./operations.py:source"},
         "inputs": {"value": 3},
+        "replay_safe": True,
     }
+    steps = {"source": step}
     if compute:
         step["compute"] = {"cpu": 1}
-    path = _write_pipeline(
-        tmp_path, executor={"type": "local", "concurrency": 2}, steps={"source": step}
-    )
+    else:
+        steps["companion"] = {
+            "operation": {"python": "./operations.py:companion"},
+            "compute": {"cpu": 1},
+            "replay_safe": True,
+        }
+    path = _write_pipeline(tmp_path, executor={"type": "local", "concurrency": 2}, steps=steps)
     terminal, slave = pty.openpty()
     block, release = os.pipe()
 
@@ -849,7 +1048,8 @@ def test_interrupt_wait_message_requires_an_in_process_step(tmp_path: Path, comp
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         ) as forge:
             try:
-                assert read_line() == b"step ready"
+                expected = {b"step ready"} if compute else {b"step ready", b"compute ready"}
+                assert {read_line() for _ in expected} == expected
                 forge.send_signal(signal.SIGINT)
                 if not compute:
                     assert read_line() == (
@@ -860,13 +1060,106 @@ def test_interrupt_wait_message_requires_an_in_process_step(tmp_path: Path, comp
                 assert forge.returncode == 130
                 assert stdout == ""
                 assert read_line() == b"forge: Run interrupted interrupted. To resume:"
-                assert read_line().startswith(b"forge run ")
+                resume = shlex.split(read_line().decode())
+                assert resume[:2] == ["forge", "run"]
             finally:
                 if forge.poll() is None:
                     forge.kill()
                     forge.communicate(timeout=15)
     finally:
         for fd in (terminal, slave, block, release):
+            os.close(fd)
+    if not compute:
+        resumed = _forge(tmp_path, *resume[1:])
+        assert resumed.returncode == 0, resumed.stderr
+        result = json.loads(resumed.stdout)
+        assert result["status"] == "succeeded"
+        assert set(result["outputs"]) == {"source", "companion"}
+
+
+@pytest.mark.parametrize("failure_first", [False, True], ids=["interrupt-first", "failure-first"])
+def test_interrupt_reports_step_failure_before_resume(tmp_path: Path, failure_first: bool) -> None:
+    (tmp_path / "operations.py").write_text(
+        "import os\n"
+        "def source() -> int:\n"
+        "    print('source ready', flush=True)\n"
+        "    os.read(int(os.environ['FORGE_SOURCE_GATE']), 1)\n"
+        "    return 1\n"
+        "def peer() -> int:\n"
+        "    print('peer ready', flush=True)\n"
+        "    os.read(int(os.environ['FORGE_PEER_GATE']), 1)\n"
+        "    raise KeyError('peer failed')\n",
+        encoding="utf-8",
+    )
+    path = _write_pipeline(
+        tmp_path,
+        executor={"type": "local", "concurrency": 2},
+        steps={
+            name: {"operation": {"python": f"./operations.py:{name}"}}
+            for name in ("source", "peer")
+        },
+    )
+    (tmp_path / "driver.py").write_text(
+        "import os, sys\n"
+        "from mivern_forge.cli import main\n"
+        "from mivern_forge.pipeline import runner\n"
+        "wait = runner.wait\n"
+        "def join(futures, *args, **kwargs):\n"
+        "    if not kwargs:\n"
+        "        print('joining', file=sys.stderr, flush=True)\n"
+        "    return wait(futures, *args, **kwargs)\n"
+        "runner.wait = join\n"
+        "raise SystemExit(main(sys.argv[1:], force_exit=os._exit))\n",
+        encoding="utf-8",
+    )
+    source, release_source = os.pipe()
+    peer, release_peer = os.pipe()
+    try:
+        with subprocess.Popen(
+            [sys.executable, "driver.py", "run", path.name, "--run-id", "bad"],
+            cwd=tmp_path,
+            env=dict(os.environ, FORGE_SOURCE_GATE=str(source), FORGE_PEER_GATE=str(peer)),
+            pass_fds=(source, peer),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        ) as forge:
+            assert forge.stderr is not None
+            stream = forge.stderr
+
+            def line() -> bytes:
+                result = bytearray()
+                while not result.endswith(b"\n"):
+                    assert select.select([stream], [], [], 15)[0], result
+                    byte = os.read(stream.fileno(), 1)
+                    assert byte
+                    result.extend(byte)
+                return bytes(result)
+
+            try:
+                assert {line(), line()} == {b"source ready\n", b"peer ready\n"}
+                if failure_first:
+                    os.write(release_peer, b"1")
+                    assert line() == b"joining\n"
+                forge.send_signal(signal.SIGINT)
+                assert b"Waiting for step" in line()
+                assert line() == b"joining\n"
+                if failure_first:
+                    forge.send_signal(signal.SIGINT)
+                else:
+                    os.write(release_peer, b"1")
+                    os.write(release_source, b"1")
+                stdout, stderr = forge.communicate(timeout=15)
+                assert forge.returncode == 130, stderr
+                assert stdout == b""
+                failure = stderr.index(b"forge: Step peer failed. KeyError: 'peer failed'")
+                assert failure < stderr.index(b"forge: Run bad interrupted. To resume:")
+            finally:
+                if forge.poll() is None:
+                    forge.kill()
+                    forge.communicate(timeout=15)
+    finally:
+        for fd in (source, release_source, peer, release_peer):
             os.close(fd)
 
 

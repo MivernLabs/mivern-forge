@@ -293,7 +293,7 @@ def main(task_file: Path, report_file: Path) -> int:
     except BaseException as error:  # noqa: BLE001 - this process ends here and reports the reason
         traceback.print_exc()
         failure = StepReport(
-            message=exception_message(error),
+            message=str(error) if isinstance(error, _InputFailed) else exception_message(error),
             input=error.name if isinstance(error, _InputFailed) else None,
             input_unavailable=isinstance(error, _InputFailed) and error.unavailable,
         )

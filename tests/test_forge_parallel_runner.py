@@ -281,6 +281,22 @@ def test_observer_failure_blocks_descendants_and_resume_reuses_completed_task(
     assert [completion.step for completion in seen] == ["source", "dependent"]
 
 
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_exit_that_no_step_raised_keeps_the_run_open(tmp_path: Path, concurrency: int) -> None:
+    scenario = Scenario()
+    runner = LocalRunner(tmp_path / "workspace", scenario.registry, concurrency=concurrency)
+    spec = pipeline({"source": step("source"), "dependent": step("dependent", source="source")})
+
+    def leave(completion: StepCompletion) -> None:
+        raise SystemExit(143)
+
+    with pytest.raises(SystemExit):
+        runner.run_spec(spec, base_dir=tmp_path, run_id="left", on_step_completed=leave)
+    assert runner.state.status("left")["status"] == "running"
+    assert runner.run_spec(spec, base_dir=tmp_path, run_id="left")["status"] == "succeeded"
+    assert scenario.calls == {"source": 1, "dependent": 1}
+
+
 def test_cancellation_keeps_outputs_and_does_not_replay_interrupted_operation(
     tmp_path: Path,
 ) -> None:

@@ -21,7 +21,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`.
 | `forge cancel` | Cancel a local run and wait until it has ended. |
 | `forge retry` | Approve one more attempt of a step and resume its local run. |
 
-Run `forge <command> --help` for the options of a command. Running `forge` on its own prints the full help to stderr and exits `2`. Use the full spelling of long options.
+Run `forge <command> --help` for the options of a command. Running `forge` on its own prints the full help to stderr and exits `2`. Use the full spelling of long options. Every command accepts `--no-input` before or after its name to suppress prompts.
 
 ## Inspect saved runs
 
@@ -92,7 +92,7 @@ package changes means the recorded values match.
 | `logs --limit LIMIT` | Return up to this many matching events. Defaults to 100. |
 
 The inspection commands use existing local SQLite state. A missing workspace,
-run ID, or step for `explain` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
+run ID, or step for `explain` or `logs --step` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
 SQLite journal, the first read needs write access to the workspace to recover it. See
 [Inspect a run](../how-to/inspect-a-run.md) for how Forge displays an interrupted run.
 
@@ -155,7 +155,7 @@ A step with a compute request and any processes it started end at once without h
 ## `forge retry`
 
 ```bash
-forge retry [-h] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--checkpoint PATH] [--profile FILE] [--allow-modal] RUN STEP
+forge retry [-h] [--no-input] [--workspace WORKSPACE] [--pipeline FILE] [--yes] [--checkpoint PATH] [--profile FILE] [--allow-modal] RUN STEP
 ```
 
 | Argument or flag | Type | Default | Meaning |
@@ -337,17 +337,22 @@ On a step failure, Forge prints the step name and its error on stderr. The
 message includes the exception type unless it is `RuntimeError`. For a step
 that ran in the Forge process, the report includes source lines from your
 code. It gives the number of steps with results and the command to inspect
-the run. If an input name or value is wrong, Forge prints that the step cannot
-run and creates no run. `forge plan` finds the same error.
+the run. If an input name is wrong, Forge prints that the step cannot run. If
+an input value is wrong, Forge prints that the step cannot use input `<name>`.
+These errors occur before Forge creates a run. `forge plan` finds the same errors.
 For a step in a separate process, find the worker traceback in its `log.txt`.
 
 Set `FORGE_DEBUG=1` to include Forge's traceback and any chained causes.
-Unexpected errors include the Forge and Python versions and the issue tracker
-address. Tracebacks can contain paths and values from your code.
+Unexpected errors in Forge include the Forge and Python versions and the issue
+tracker address. Errors in your Python files include the relevant source lines.
+Tracebacks can contain paths and values from your code.
 
 If Ctrl-C interrupts a parallel run while a step still runs in the Forge
 process, Forge names that step while it waits. Press Ctrl-C again to stop
 waiting.
+
+Use the installed `forge` command to handle Ctrl-C while Python loads Forge.
+`python -m mivern_forge` starts handling Ctrl-C after those imports.
 
 ## Common local error messages
 
@@ -370,7 +375,7 @@ waiting.
 | `forge: Run ID already belongs to a different semantic plan; use a new run ID` | Reusing an existing `--run-id` after changing the compiled plan. |
 | `forge: Forge <version> made run <id> with older step keys, ...` | Using a run ID of an [older Forge](../concepts/pipelines-steps-runs.md#upgrade-a-workspace) whose plan has Python function or adapter steps. Without a recorded version, the message starts with `An older Forge`. |
 | `forge: Step <step> failed. ValueError: The code of step <step> changed after planning. ...` | A source file of the step changed while the run was in progress. Start the run again. |
-| `Loaded Python code has changed source; reload it: <file>` | A function in memory no longer matches its file, because the file changed during the run or during a Python session. See [Edits in a running Python session](../concepts/identity.md#edits-in-a-running-python-session). |
+| `forge: Loaded Python code has changed source; reload it: <file>` | A function in memory no longer matches its file. If the error occurs during a step, its report also names the step and exception type. See [Edits in a running Python session](../concepts/identity.md#edits-in-a-running-python-session). |
 | `forge: Install required package '<name>' before planning this step.` | A package in `packages`, or one that a data format needs, is not installed. |
 | `forge: Cannot resume a run without existing local state` | Passing `--resume` for a workspace that has no `control.sqlite` state file at all. |
 | `forge: Unsupported pipeline state version` | Opening a workspace that a newer Forge wrote or converted. |
