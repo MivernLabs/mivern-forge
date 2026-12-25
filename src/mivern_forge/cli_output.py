@@ -1,0 +1,284 @@
+"""Terminal views of saved runs, comparisons and releases."""
+
+from __future__ import annotations
+
+import shlex
+from collections.abc import Mapping, Sequence
+
+from pydantic import JsonValue
+
+from mivern_forge.comparison import RunComparison, ScoreComparison
+from mivern_forge.pipeline.provenance import read_provenance
+from mivern_forge.publishing import PublishRecord
+from mivern_forge.release import ReleaseBundle, show_release_value
+from mivern_forge.terminal import (
+    BOLD,
+    CYAN,
+    DIM,
+    GREEN,
+    YELLOW,
+    Cell,
+    Terminal,
+    clean_text,
+    duration,
+)
+from mivern_forge.workspace import AttemptRecord, RunRecord, RunSummary, StepRecord
+
+
+def show_runs(terminal: Terminal, runs: Sequence[RunSummary]) -> None:
+    terminal.table(
+        ("RUN ID", "PIPELINE", "STATUS", "STARTED", "UPDATED"),
+        [
+            (
+                Cell(run.run_id),
+                Cell(run.pipeline or "-"),
+                terminal.state(run.status),
+                Cell(terminal.stamp(run.created_at), DIM),
+                Cell(terminal.stamp(run.updated_at), DIM),
+            )
+            for run in runs
+        ],
+        optional={3: 100},
+    )
+
+
+def describe_location(location: dict[str, JsonValue]) -> str:
+    details = (f"{name} {value}" for name, value in location.items() if name != "kind" and value)
+    return f"{location['kind']} ({', '.join(details)})"
+
+
+def _store_label(location: dict[str, JsonValue]) -> str:
+    if location.get("kind") == "modal-volume" and location.get("volume"):
+        return f"Modal Volume {location['volume']}"
+    return describe_location(location)
+
+
+def _where(
+    step: StepRecord, attempt: AttemptRecord | None, shared: dict[str, JsonValue] | None
+) -> str:
+    location = attempt.location if attempt is not None else None
+    if location is None and step.result is not None:
+        location = step.result.location
+    if not location and attempt is None and step.result is None:
+        return ""
+    if not location or location.get("kind") != "modal-volume":
+        return "this machine" if not location else str(location["kind"])
+    request = (attempt.request or {}) if attempt is not None else {}
+    gpus = request.get("gpus_per_node")
+    where = "Modal" if location == shared else _store_label(location)
+    if isinstance(gpus, int) and gpus > 0:
+        device = request.get("device_type")
+        hardware = f"{gpus} {device} GPU" if device else f"{gpus} GPU"
+        return f"{where}, {hardware}{'s' if gpus > 1 else ''}"
+    return f"{where}, CPU" if gpus == 0 else where
+
+
+def show_status(terminal: Terminal, run: RunRecord) -> None:
+    _run_heading(terminal, run)
+    terminal.table(
+        ("STEP", "STATUS"),
+        [(Cell(step.name), terminal.state(step.status)) for step in run.steps_in_plan_order()],
+        indent="  ",
+    )
+
+
+def _run_heading(terminal: Terminal, run: RunRecord) -> None:
+    status = terminal.state(run.status)
+    terminal.write(
+        f"Run {terminal.paint(clean_text(run.run_id), BOLD)}  {terminal.paint(status.text, status.style)}"
+    )
+
+
+def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
+    _run_heading(terminal, run)
+    terminal.paragraph(f"Pipeline  {run.pipeline or '-'}")
+    started = terminal.stamp(run.created_at)
+    updated = terminal.stamp(run.updated_at)
+    times = f"Started   {started}, last change {updated}" if started else f"Updated   {updated}"
+    terminal.paragraph(times, style=DIM)
+    steps = run.steps_in_plan_order()
+    locations = [attempt.location for step in steps for attempt in step.attempts]
+    locations.extend(step.result.location for step in steps if step.result is not None)
+    remote = [location for location in locations if location]
+    shared = remote[0] if remote and all(location == remote[0] for location in remote) else None
+    if shared:
+        terminal.write(terminal.paint(clean_text(f"Files     {_store_label(shared)}"), DIM))
+    details = read_provenance(run.details)
+    if details is not None and details.git is not None:
+        git = details.git
+        commit = git.commit or "no commit"
+        missing = len(details.snapshot.missing) if details.snapshot else 0
+        note = ""
+        if missing:
+            files = "1 file is" if missing == 1 else f"{missing} files are"
+            note = f", {files} not in the saved code"
+        terminal.paragraph(f"Git       {git.branch or 'detached'} {commit}{note}", style=DIM)
+
+    terminal.write()
+    rows = []
+    for step in steps:
+        last = step.attempts[-1] if step.attempts else None
+        elapsed = duration(last.created_at, last.ended_at) if last else ""
+        rows.append(
+            (
+                Cell(step.name),
+                terminal.state(step.status),
+                Cell(elapsed, DIM),
+                Cell(_where(step, last, shared)),
+                Cell(last.attempt_id if last else "", DIM),
+                Cell(str(len(step.attempts)) if last else ""),
+            )
+        )
+    terminal.table(
+        ("STEP", "STATUS", "TIME", "WHERE", "LAST ATTEMPT", "TRIES"),
+        rows,
+        optional={2: 80, 3: 80, 4: 100, 5: 100},
+        indent="  ",
+    )
+    for step in steps:
+        if not step.attempts or (len(step.attempts) == 1 and step.status == "succeeded"):
+            continue
+        terminal.write()
+        count = len(step.attempts)
+        terminal.paragraph(f"{step.name}, {count} attempt{'s' if count != 1 else ''}", style=BOLD)
+        for attempt in step.attempts:
+            _show_attempt(terminal, attempt, shared)
+
+    if run.status == "interrupted":
+        detached = [
+            step.name
+            for step in steps
+            if any(
+                attempt.location
+                and not attempt.ended_at
+                and attempt.status in {"running", "cancelling", "unknown", "unresolved"}
+                for attempt in step.attempts
+            )
+        ]
+        if detached:
+            terminal.write()
+            names = ", ".join(detached)
+            terminal.paragraph(
+                f"No Forge process follows this run. Provider jobs can go on and cost money for "
+                f"these steps: {names}",
+                style=YELLOW,
+            )
+    terminal.write()
+    options = [] if workspace == ".forge" else ["--workspace", workspace]
+    command = shlex.join(["forge", "show", run.run_id, "--all", *options])
+    hint = terminal.mark(clean_text(command), CYAN)
+    terminal.write(terminal.paint(hint.text, hint.style))
+    terminal.paragraph("Also shows result paths, keys and saved code.", indent="  ")
+
+
+def _show_attempt(
+    terminal: Terminal, attempt: AttemptRecord, shared: dict[str, JsonValue] | None
+) -> None:
+    terminal.write("  " + terminal.paint(clean_text(attempt.attempt_id), DIM))
+    elapsed = duration(attempt.created_at, attempt.ended_at)
+    suffix = f" after {elapsed}" if elapsed else f" since {terminal.stamp(attempt.created_at)}"
+    if attempt.outcome_class:
+        suffix += f", {attempt.outcome_class}"
+    if attempt.observed:
+        suffix += f", last seen {terminal.stamp(str(attempt.observed['time']))}"
+    state = terminal.state(attempt.status)
+    terminal.write(f"    {terminal.paint(state.text, state.style)}{clean_text(suffix)}")
+    if attempt.error:
+        terminal.paragraph(attempt.error, indent="    ")
+    if attempt.location and attempt.location != shared:
+        location = clean_text(_store_label(attempt.location))
+        terminal.write("    " + terminal.paint(f"Files  {location}", DIM))
+    # The process group and port of a local attempt matter only to Forge.
+    for entry in (attempt.provider_ids or ()) if attempt.location else ():
+        identifier = clean_text(f"{entry['kind']}  {entry['id']}")
+        terminal.write("    " + terminal.paint(identifier, DIM))
+    if attempt.log_path:
+        terminal.write(f"    log  {terminal.paint(clean_text(attempt.log_path), DIM)}")
+
+
+def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
+    for step in comparison.steps:
+        terminal.paragraph(step.step, style=BOLD)
+        if step.code_changed:
+            terminal.paragraph(
+                f"Step code differs ({comparison.run_a} {step.code_sha256_a}, "
+                f"{comparison.run_b} {step.code_sha256_b})",
+                indent="  ",
+            )
+        rows = []
+        for score in step.scores:
+            values = [
+                "missing"
+                if item is None
+                else "unmeasured"
+                if item.value is None
+                else str(item.value)
+                for item in (score.a, score.b)
+            ]
+            if score.better == "tie":
+                verdict = Cell("tie")
+            elif score.better is None:
+                verdict = terminal.mark("no verdict", YELLOW)
+            else:
+                winner = comparison.run_a if score.better == "a" else comparison.run_b
+                verdict = terminal.mark(f"{winner} is better", GREEN)
+            difference = "" if score.difference is None else f"{score.difference:+.6g}"
+            rows.append(
+                (
+                    Cell(score.metric),
+                    Cell(score.scope),
+                    *(Cell(v) for v in values),
+                    Cell(difference),
+                    verdict,
+                )
+            )
+
+        if any(score.reasons for score in step.scores):
+            terminal.paragraph(f"A = {comparison.run_a}, B = {comparison.run_b}", indent="  ")
+
+        def show_reasons(index: int, scores: Sequence[ScoreComparison] = step.scores) -> None:
+            for reason in scores[index].reasons:
+                terminal.paragraph(reason, indent="    ")
+
+        terminal.table(
+            ("METRIC", "SCOPE", comparison.run_a, comparison.run_b, "DIFFERENCE", "RESULT"),
+            rows,
+            indent="  ",
+            after_row=show_reasons,
+        )
+
+
+def show_releases(
+    terminal: Terminal,
+    bundles: Sequence[ReleaseBundle],
+    publishes: Mapping[str, Sequence[PublishRecord]],
+) -> None:
+    rows = [
+        (
+            Cell(bundle.id, DIM),
+            Cell(bundle.body.type),
+            Cell(_release_text(bundle.body.source.run_id)),
+            Cell(_release_text(bundle.body.source.step)),
+            Cell(str(len(bundle.body.findings))),
+        )
+        for bundle in bundles
+    ]
+
+    def show_publishes(index: int) -> None:
+        for record in publishes.get(bundles[index].id, ()):
+            place = f"{record.repo_type} {record.repo_id}, {record.visibility}"
+            details = f" at {record.revision}" if record.revision else ""
+            if record.error:
+                details = f". {record.error}"
+            publish_id = terminal.paint(_release_text(record.publish_id), DIM)
+            state = terminal.state(record.status)
+            terminal.write(f"  publish {publish_id}  {terminal.paint(state.text, state.style)}")
+            terminal.paragraph(_release_text(place + details), indent="    ")
+
+    terminal.table(
+        ("RELEASE ID", "TYPE", "RUN ID", "STEP", "FINDINGS"), rows, after_row=show_publishes
+    )
+
+
+def _release_text(text: str) -> str:
+    return str(show_release_value(clean_text(str(show_release_value(text)))))

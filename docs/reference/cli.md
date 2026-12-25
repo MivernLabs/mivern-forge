@@ -11,7 +11,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`.
 | `forge plan` | Compile a `mivern.forge/v1` YAML pipeline and print the plan JSON. |
 | `forge run` | Execute (or reattach to / resume) a `mivern.forge/v1` YAML pipeline and print the result JSON. |
 | `forge runs` | List saved local runs, most recently registered first. |
-| `forge show` | Show a saved run's pipeline, plan key, Git state, code archive, steps, output references and attempts. |
+| `forge show` | Show a run's pipeline, step states and attempts. Add `--all` for full details. |
 | `forge status` | Show a saved run's status and the status of each step. |
 | `forge logs` | List saved events for a run in sequence order. |
 | `forge explain` | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
@@ -24,11 +24,33 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`.
 
 Run `forge <command> --help` for the options of a command. Running `forge` on its own prints the full help to stderr and exits `2`. Use the full spelling of long options. Every command accepts `--no-input` before or after its name to suppress prompts.
 
+## Terminal output
+
+Forge formats `runs`, `show`, `status`, `compare` and `releases` for a
+terminal. Times in these views use the local time zone. Tables drop optional
+columns when space is tight. Below 60 columns, each field gets its own line.
+Forge uses plain symbols if the output encoding is outside UTF-8.
+
+Pipes and files receive the same plain text, with tabs and UTC timestamps where
+the command uses them. Pass `--json` to get JSON at a terminal. JSON keeps the
+saved timestamps.
+
+Every command accepts `--color` and `--no-color` before or after its name.
+Forge decides separately for stdout and stderr. The first applicable rule wins:
+
+1. The last color flag on the command line sets the choice.
+2. A nonempty `NO_COLOR` turns color off.
+3. A nonempty `FORCE_COLOR` turns color on. The values `0` and `false` turn it off.
+4. A terminal uses color unless `TERM` is `dumb`. A pipe or file uses plain text.
+
+`--color` can color the `forge:` prefix of errors in a pipe. The inspection
+commands still use their pipe format.
+
 ## Inspect saved runs
 
 ```bash
 forge runs [--before RUN] [--pipeline NAME] [--status STATUS] [--limit LIMIT]
-forge show RUN
+forge show RUN [--all]
 forge status RUN
 forge logs RUN [--step STEP] [--after SEQUENCE] [--limit LIMIT]
 forge explain RUN STEP [--against RUN]
@@ -41,6 +63,11 @@ The default output is a text table or list. With `--json`, Forge prints one
 JSON line with sorted keys. `runs` and `logs` return arrays. `show` returns the
 full run record, including its saved plan and [what it was made from](../concepts/pipelines-steps-runs.md#what-forge-records-about-a-run). `status` returns the run ID, run
 status and a map from step names to statuses.
+
+At a terminal, `show` and `status` list steps in plan order. `show` gives
+more space to steps that failed, are running or needed another attempt.
+Use `show --all` for every attempt, the plan key, artifact paths and saved
+code details.
 
 `compare` matches evaluation steps by name and scores by metric name and scope.
 Use `--step NAME` to select one evaluation step in both runs. Forge verifies
@@ -232,7 +259,7 @@ See [Publish limits](limits.md#publish-limits) for the limits.
 forge cancel RUN [--workspace WORKSPACE]
 ```
 
-Forge records the request, waits until the run has ended, and prints the run ID and its final status. The status is `cancelled`, or `succeeded` if every step already had a result. A finished run keeps its status, and Forge prints what `forge status` shows for it. If the run is interrupted and another run is active, the cancel can wait until a running step of the other run ends. Ctrl-C ends the wait with exit code `130` and keeps the request. The next Forge process that uses the workspace then acts on it.
+Forge records the request, waits until the run has ended, and prints the run ID and its final status. The status is `cancelled`, or `succeeded` if every step already had a result. A finished run keeps its status, and Forge prints that status. If the run is interrupted and another run is active, the cancel can wait until a running step of the other run ends. Ctrl-C ends the wait with exit code `130` and keeps the request. The next Forge process that uses the workspace then acts on it.
 
 If a job at a provider still shows as active 10 minutes after the provider took the request to stop it, the command fails with exit code `1` and names the job. Look for the job at the provider, or run the command again to send the request once more.
 
@@ -383,7 +410,7 @@ A step at a provider does not need Forge while it runs. Ctrl-C and a closed lapt
 
 You can change the region or the Volume in the profile and go on with `--resume`. A job that is still running keeps the settings it started with.
 
-If Forge cannot tell whether a job exists, the step becomes `unresolved` and Forge starts nothing in its place. Run the same command again to look once more. `forge retry` starts a new attempt after you confirm it. The old job can still be running then, so look for it at the provider first. Until the step is settled, Forge starts no step other than the one you approve and the steps that it needs. `forge show` prints its IDs, its Volume and its last seen status.
+If Forge cannot tell whether a job exists, the step becomes `unresolved` and Forge starts nothing in its place. Run the same command again to look once more. `forge retry` starts a new attempt after you confirm it. The old job can still be running then, so look for it at the provider first. Until the step is settled, Forge starts no step other than the one you approve and the steps that it needs. `forge show --all` prints its IDs, its Volume and its last seen status.
 
 ### Run JSON output and artifact paths
 
@@ -400,8 +427,8 @@ If Forge cannot tell whether a job exists, the step becomes `unresolved` and For
 
 The CLI `path` field is relative to the store that holds the output.
 
-- For **local steps**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` is the full path of `payload/` in the store that holds the result.
-- For **steps at a provider**, `outputs.<step>.<port>.path` is relative to the provider's storage. `forge show` prints which storage that is.
+- For **local steps**, `outputs.<step>.<port>.path` is relative to `<workspace>/artifacts/` and points to the parent directory of `payload/` (for example, `attempts/<attempt-id>/result`). If a step reused a result from an artifact store outside the workspace, the path is relative to that store, and `forge show --all` prints the full path. To inspect a local JSON output file on disk, read `<workspace>/artifacts/<path>/payload/value.json`. In Python, `result[step].path` is the full path of `payload/` in the store that holds the result.
+- For **steps at a provider**, `outputs.<step>.<port>.path` is relative to the provider's storage. `forge show --all` prints which storage that is.
 
 ## Output streams
 

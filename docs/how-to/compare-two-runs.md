@@ -87,15 +87,13 @@ python compare.py candidate 5
 forge compare baseline candidate --step evaluate
 ```
 
-The comparison prints both values and names the better run for each metric:
+At a terminal, the comparison prints both values and names the better run for each metric:
 
 ```text
-A = baseline, B = candidate
 evaluate
-  accuracy [all]  A 0.75  B 1.0
-    Run B is better by 0.25
-  errors [all]  A 1.0  B 0.0
-    Run B is better by 1
+  METRIC    SCOPE  baseline  candidate  DIFFERENCE  RESULT
+  accuracy  all    0.75      1.0        +0.25       ✓ candidate is better
+  errors    all    1.0       0.0        -1          ✓ candidate is better
 ```
 
 Both runs used the same benchmark file bytes and the same `settings`. `accuracy` sets `higher_is_better=True`, so `1.0` beats `0.75`. `errors` sets `higher_is_better=False`, so `0.0` beats `1.0`.

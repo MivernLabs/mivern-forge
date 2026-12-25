@@ -169,7 +169,7 @@ What Forge does during the run:
 
 1. Forge runs `data` locally on this machine and verifies its output.
 2. Forge uploads a copy of `values` to `copies/<artifact_id>/` in the Volume unless a matching copy is already there.
-3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge prints `sending to modal` before the import and `sent to modal` after it, and `forge show` has no app ID until it ends. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
+3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge prints `sending to modal` before the import and `sent to modal` after it, and `forge show --all` has no app ID until it ends. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
 4. Forge polls the Volume and Modal for completion, starting every 0.5 seconds and backing off up to 15 seconds.
 5. On the worker, Forge checks the GPU model and count with `nvidia-smi` and verifies the sent code and input digests. It then runs `fit` and uploads the outputs, `log.txt`, and `receipt.json` to the attempt directory in the Volume.
 6. Forge accepts `model` from the receipt and file list without downloading it yet, then asks Modal to stop the app.
@@ -177,7 +177,7 @@ What Forge does during the run:
 
 ## Watch a step while it runs
 
-Forge copies the output of a step to the log of its Modal app every half second. Copy the app ID from the `sent to modal` line of `forge run` or from `forge show`, and follow the log:
+Forge copies the output of a step to the log of its Modal app every half second. Copy the app ID from the `sent to modal` line of `forge run` or from `forge show --all`, and follow the log:
 
 ```bash
 modal app logs <app-id> --follow
@@ -236,10 +236,10 @@ A step with `replay_safe: false` that fails, times out, gets cancelled, or hits 
 Inspect the run first:
 
 ```bash
-forge show first --workspace modal-runs
+forge show first --workspace modal-runs --all
 ```
 
-`forge show` prints each attempt's status, error message, log path in the Volume, Modal app ID, function call ID, and last seen provider status. If the step is `unresolved`, you can run the `forge run ... --resume` command again to check for the job once more before deciding to retry.
+`forge show --all` prints each attempt's status, error message, log path in the Volume, Modal app ID, function call ID, and last seen provider status. If the step is `unresolved`, you can run the `forge run ... --resume` command again to check for the job once more before deciding to retry.
 
 When you decide that repeating the step is safe, approve one more attempt:
 
@@ -260,7 +260,7 @@ The output of `model` lives in the Modal Volume, not in `modal-runs/artifacts/` 
 
 - Add a downstream step without `compute`, like `summary` in `train.yaml`. Forge downloads the remote output into `modal-runs/artifacts/copies/<artifact_id>/`, verifies its digests, passes the local files to `summary`, and writes `summary`'s output under `modal-runs/artifacts/`.
 - Run the pipeline from Python with `load_profile("modal.yaml")` from `mivern_forge.compute.profile`. Reading `result["model"].value` or `result["model"].path` downloads the output from the Volume into `<workspace>/artifacts/copies/<artifact_id>/`, verifies its manifest and payload digests, and returns the decoded value or local `payload/` directory.
-- Run `forge show first --workspace modal-runs` to see the output path inside the Volume and the Volume name, environment, and ID. You can download any output file or attempt `log.txt` directly from the Volume with `modal volume get my-forge-files <remote-path> <local-path>`.
+- Run `forge show first --workspace modal-runs --all` to see the output path inside the Volume and the Volume name, environment, and ID. You can download any output file or attempt `log.txt` directly from the Volume with `modal volume get my-forge-files <remote-path> <local-path>`.
 
 ## What limits cost and what does not
 

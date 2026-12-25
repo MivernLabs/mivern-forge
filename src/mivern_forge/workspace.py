@@ -7,6 +7,7 @@ import os
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
@@ -116,6 +117,34 @@ class RunRecord(RunSummary):
     source: dict[str, str] | None
     details: dict[str, JsonValue] | None
     steps: dict[str, StepRecord]
+
+    def steps_in_plan_order(self) -> tuple[StepRecord, ...]:
+        """Recover the compiler's sorted dependency layers from the saved plan."""
+        saved = self.plan.get("steps")
+        if not isinstance(saved, dict):
+            return tuple(self.steps.values())
+
+        graph: TopologicalSorter[str] = TopologicalSorter()
+        for name in self.steps:
+            entry = saved.get(name)
+            needs = entry.get("needs") if isinstance(entry, dict) else None
+            dependencies = (
+                [item for item in needs if isinstance(item, str) and item in self.steps]
+                if isinstance(needs, list)
+                else []
+            )
+            graph.add(name, *dependencies)
+        try:
+            graph.prepare()
+        except CycleError:
+            return tuple(self.steps.values())
+
+        ordered: list[StepRecord] = []
+        while graph.is_active():
+            ready = sorted(graph.get_ready())
+            ordered.extend(self.steps[name] for name in ready)
+            graph.done(*ready)
+        return tuple(ordered)
 
 
 class LogRecord(Record):
