@@ -505,6 +505,7 @@ _COMMAND_ARGUMENTS = {
     "compare": ("demo", "other"),
     "retry": ("demo", "source"),
     "cancel": ("demo",),
+    "publish": ("demo", "--to", "acme/support"),
 }
 
 
@@ -526,11 +527,11 @@ def test_top_level_help_and_version(tmp_path: Path) -> None:
 
 
 def test_subcommand_descriptions_and_recovery_option_help(tmp_path: Path) -> None:
-    for name in ("release", "releases", "compare", "retry", "cancel"):
+    for name in ("release", "publish", "releases", "compare", "retry", "cancel"):
         result = _forge(tmp_path, name, "--help")
         assert result.returncode == 0
         assert result.stdout.split("\n\n")[1].startswith(
-            ("Build ", "List ", "Compare ", "Approve ", "Cancel ")
+            ("Build ", "Preview ", "List ", "Compare ", "Approve ", "Cancel ")
         )
     assert "other than the default" in " ".join(_forge(tmp_path, "run", "--help").stdout.split())
     assert "cannot find its job at the provider" in " ".join(
@@ -589,7 +590,7 @@ def test_long_options_require_full_spelling_and_have_help(tmp_path: Path, comman
         rejected = _forge(tmp_path, *prefix, *arguments)
         assert rejected.returncode == 2, (command, shortened, rejected.stderr)
         assert f"unrecognized arguments: {shortened}" in rejected.stderr or (
-            "required" in rejected.stderr and full in {"--model", "--card"}
+            "required" in rejected.stderr and full in {"--model", "--card", "--to"}
         ), (command, shortened, rejected.stderr)
         assert rejected.stdout == ""
 
@@ -865,19 +866,30 @@ def test_third_interrupt_keeps_the_resume_command_and_the_forced_exit(tmp_path: 
     assert "--run-id bad --resume" in result.stderr
 
 
-def test_unexpected_release_error_redacts_a_secret(tmp_path: Path) -> None:
+@pytest.mark.parametrize("error", ["IndexError", "ValueError"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("release", "demo", "--model", "fit", "--card", "card.md"),
+        ("publish", "demo", "--to", "acme/support"),
+    ],
+    ids=["release", "publish"],
+)
+def test_release_errors_redact_a_secret(
+    tmp_path: Path, command: tuple[str, ...], error: str
+) -> None:
     secret = "hf_" + ("Ab3Kq8Nz" * 4) + "X9"
     (tmp_path / "driver.py").write_text(
         "import os, sys\n"
         "from mivern_forge import cli\n"
         "def fail(*args, **kwargs):\n"
-        "    raise IndexError(os.environ['SYNTHETIC_RELEASE_VALUE'])\n"
-        "cli._inspect = fail\n"
+        f"    raise {error}(os.environ['SYNTHETIC_RELEASE_VALUE'])\n"
+        "cli.Workspace = fail\n"
         "raise SystemExit(cli.main(sys.argv[1:]))\n",
         encoding="utf-8",
     )
     result = subprocess.run(
-        [sys.executable, "driver.py", "release", "demo", "--model", "fit", "--card", "card.md"],
+        [sys.executable, "driver.py", *command],
         cwd=tmp_path,
         env=dict(os.environ, SYNTHETIC_RELEASE_VALUE=secret, FORGE_DEBUG="1"),
         capture_output=True,
@@ -886,10 +898,11 @@ def test_unexpected_release_error_redacts_a_secret(tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 1
-    assert result.stderr.startswith("forge: Unexpected error. IndexError:")
+    heading = "[secret]" if error == "ValueError" else "Unexpected error. IndexError: [secret]"
+    assert result.stderr.startswith(f"forge: {heading}\n")
     assert "Traceback" in result.stderr
     assert secret not in result.stderr
-    assert result.stderr.count("IndexError: [secret]") == 2
+    assert f"{error}: [secret]\n" in result.stderr.partition("Traceback")[2]
 
 
 def test_cli_reports_a_step_and_the_error_that_stopped_the_run(tmp_path: Path) -> None:

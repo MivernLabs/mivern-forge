@@ -6,7 +6,7 @@ import errno
 import hashlib
 import logging
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
@@ -17,14 +17,19 @@ from pydantic import JsonValue
 from mivern_forge.adapters.base import Adapter, CallBinding, ModelExport, current_task_context
 from mivern_forge.pipeline.artifacts import relative_path
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport
+from mivern_forge.secret_rules import shown_paths
 
 if TYPE_CHECKING:
+    from huggingface_hub import HfApi
     from huggingface_hub.errors import HfHubHTTPError
     from huggingface_hub.hf_api import RepoFile
 
 _INSTALL = "HubAdapter requires mivern-forge[hub]. Install the hub extra."
 _HUB_LOGGERS = (
+    "huggingface_hub._commit_api",
     "huggingface_hub.file_download",
+    "huggingface_hub.hf_api",
+    "huggingface_hub.lfs",
     "huggingface_hub.utils._http",
     "httpx2",
     "httpcore2.http11",
@@ -115,14 +120,17 @@ def _valid_pattern(pattern: str) -> bool:
     )
 
 
-def _omit_signed_urls(record: logging.LogRecord) -> bool:
+def _omit_secrets(record: logging.LogRecord) -> bool:
     # The Hub client logs the address of a download that it repeats. That address can hold a
-    # signature. Its notes about waiting have none, and the user needs them.
-    return re.search(r"://\S*\?", record.getMessage()) is None
+    # signature, and a file name can hold a secret. Its notes about waiting have neither, and the
+    # user needs them.
+    message = record.getMessage()
+    signed = re.search(r"://\S*\?", message) is not None
+    return not signed and shown_paths((message,))[message] == message
 
 
 @contextmanager
-def _hub_request(*, remote: bool) -> Iterator[None]:
+def _hub_request(*, remote: bool, write: bool = False) -> Iterator[None]:
     """Turn a failure of the Hub client into advice, without the text of its request."""
     from httpx2 import HTTPError
     from huggingface_hub.errors import HfHubHTTPError, OfflineModeIsEnabled
@@ -130,28 +138,29 @@ def _hub_request(*, remote: bool) -> Iterator[None]:
     # The filter stays, because another fetch in this process can still be busy. Adding it again
     # changes nothing. A parent logger does not filter for its children, so each one has it.
     for name in _HUB_LOGGERS:
-        logging.getLogger(name).addFilter(_omit_signed_urls)
+        logging.getLogger(name).addFilter(_omit_secrets)
     try:
         yield
     except (OSError, HTTPError, RuntimeError, ValueError) as error:
         cause: BaseException = error
-        while isinstance(cause, OSError) and cause.__cause__ is not None:
+        # The client raises a RuntimeError around the failure of an upload.
+        while isinstance(cause, (OSError, RuntimeError)) and cause.__cause__ is not None:
             if isinstance(cause, (HfHubHTTPError, OfflineModeIsEnabled)):
                 break
             cause = cause.__cause__
         # Forge prints chained exceptions in worker logs. Keep the failure type, without
         # the client's request, response headers or message body.
-        raise ValueError(_advice(cause, remote=remote)) from RuntimeError(
+        raise ValueError(_advice(cause, remote=remote, write=write)) from RuntimeError(
             f"Hub client reported {type(cause).__name__}"
         )
 
 
-def _advice(cause: BaseException, *, remote: bool) -> str:
+def _advice(cause: BaseException, *, remote: bool, write: bool) -> str:
     from httpx2 import HTTPError
     from huggingface_hub.errors import HfHubHTTPError, OfflineModeIsEnabled
 
     if isinstance(cause, HfHubHTTPError):
-        return _response_advice(cause, remote=remote)
+        return _response_advice(cause, remote=remote, write=write)
     if isinstance(cause, OfflineModeIsEnabled):
         return (
             "Hub client is offline. Unset HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE, and try again."
@@ -181,7 +190,7 @@ def _gated(*, remote: bool) -> str:
     return f"Hub repository is gated. Request access to it, then {_sign_in(remote=remote)}."
 
 
-def _response_advice(error: HfHubHTTPError, *, remote: bool) -> str:
+def _response_advice(error: HfHubHTTPError, *, remote: bool, write: bool) -> str:
     from huggingface_hub.errors import (
         DisabledRepoError,
         GatedRepoError,
@@ -201,6 +210,11 @@ def _response_advice(error: HfHubHTTPError, *, remote: bool) -> str:
         return "Hub revision was not found. Check the full commit hash in the repository."
     if isinstance(error, DisabledRepoError):
         return "The Hub has disabled this repository."
+    if write and status in {HTTPStatus.PAYMENT_REQUIRED, HTTPStatus.FORBIDDEN}:
+        return (
+            f"The Hub refused the change with status {status}. Check that your token can write to "
+            "this repository, and that its owner has storage left."
+        )
     if status == HTTPStatus.PAYMENT_REQUIRED:
         return "The Hub download allowance of this account is used up."
     if status == HTTPStatus.UNAUTHORIZED:
@@ -212,6 +226,19 @@ def _response_advice(error: HfHubHTTPError, *, remote: bool) -> str:
     if status == HTTPStatus.TOO_MANY_REQUESTS:
         return "Hub rate limit reached. Try again later. An account that is signed in has a higher limit."
     return f"Hub request failed with status {status}. Try again later, and check HF_ENDPOINT."
+
+
+def _list_files(api: HfApi, repo_type: _RepoType, repo_id: str, revision: str) -> list[RepoFile]:
+    from huggingface_hub.hf_api import RepoFile
+
+    entries = api.list_repo_tree(repo_id, repo_type=repo_type, revision=revision, recursive=True)
+    return [entry for entry in entries if isinstance(entry, RepoFile)]
+
+
+def _check_checksums(files: Iterable[RepoFile], *, remote: bool) -> None:
+    # The Hub lists the files of a gated repository for everybody, with asterisks as checksums.
+    if any(file.lfs and not re.fullmatch("[0-9a-f]{64}", file.lfs.sha256) for file in files):
+        raise ValueError(_gated(remote=remote))
 
 
 def _check_limits(files: Mapping[str, RepoFile], limits: ArtifactLimits) -> int:
@@ -258,7 +285,6 @@ def _fetch(
 ) -> Path:
     try:
         from huggingface_hub import HfApi
-        from huggingface_hub.hf_api import RepoFile
         from huggingface_hub.utils import filter_repo_objects  # type: ignore[attr-defined] # Public SDK re-export.
     except ImportError as error:
         raise ValueError(_INSTALL) from error
@@ -270,24 +296,14 @@ def _fetch(
     context.check_cancelled()
     # The client keeps a list of the files too. Only a new one from the Hub shows what is missing.
     with _hub_request(remote=context.remote):
-        listed = [
-            entry
-            for entry in api.list_repo_tree(
-                repo_id, repo_type=repo_type, revision=revision, recursive=True
-            )
-            if isinstance(entry, RepoFile)
-        ]
+        listed = _list_files(api, repo_type, repo_id, revision)
     files = {
         relative_path(file.path): file
         for file in filter_repo_objects(
             listed, allow_patterns=include, ignore_patterns=exclude, key=lambda file: file.path
         )
     }
-    # The Hub lists the files of a gated repository for everybody, with asterisks as checksums.
-    if any(
-        file.lfs and not re.fullmatch("[0-9a-f]{64}", file.lfs.sha256) for file in files.values()
-    ):
-        raise ValueError(_gated(remote=context.remote))
+    _check_checksums(files.values(), remote=context.remote)
     size = _check_limits(files, context.limits)
     context.log(
         f"Hub {repo_type} {repo_id} at {revision} selected {len(files)} files and {size} bytes"

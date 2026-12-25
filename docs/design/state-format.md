@@ -35,20 +35,20 @@ Three version numbers stay separate, so that each can change alone.
 | --- | --- | --- | --- |
 | State version | SQLite `user_version` | 2 ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)) | None planned |
 | Record version | `api_version` in each worker record | `mivern.receipt/v1`, `mivern.outcome/v1`, `mivern.start/v1`, `mivern.saved-checkpoint/v1` ([records.py](../../src/mivern_forge/compute/records.py)) | None planned |
-| Identity version | `identity_version` on each run | 2 ([state.py, line 26](../../src/mivern_forge/pipeline/state.py#L26)) | None planned |
+| Identity version | `identity_version` on each run | 2 ([state.py, line 27](../../src/mivern_forge/pipeline/state.py#L27)) | None planned |
 
 ## State version 1
 
 This section is Done.
 
 - Five tables hold runs, tasks, attempts, the shared cache and events
-  ([state_schema.py, line 87](../../src/mivern_forge/pipeline/state_schema.py#L87)).
+  ([state_schema.py, line 112](../../src/mivern_forge/pipeline/state_schema.py#L112)).
 - Forge refuses a file with any other version, for reads and for writes
-  ([state.py, lines 454 to 455](../../src/mivern_forge/pipeline/state.py#L454-L455),
-  [state_schema.py, lines 186 to 187](../../src/mivern_forge/pipeline/state_schema.py#L186-L187)).
+  ([state.py, lines 484 to 484](../../src/mivern_forge/pipeline/state.py#L483-L484),
+  [state_schema.py, lines 211 to 212](../../src/mivern_forge/pipeline/state_schema.py#L211-L212)).
 - The outputs of a step are saved on the task row and with
   `cache="reuse"`, copied to the cache row
-  ([state.py, lines 108 to 113](../../src/mivern_forge/pipeline/state.py#L108-L113)). A cache row
+  ([state.py, lines 111 to 116](../../src/mivern_forge/pipeline/state.py#L111-L116)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
   ([planning.py, line 314](../../src/mivern_forge/pipeline/planning.py#L314)), so state cannot
@@ -85,7 +85,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 644 to 670](../../src/mivern_forge/pipeline/runner.py#L644-L670)). Forge marks
+([runner.py, lines 649 to 675](../../src/mivern_forge/pipeline/runner.py#L649-L675)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -98,7 +98,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1610](../../src/mivern_forge/pipeline/runner.py#L1610)).
+([runner.py, line 1631](../../src/mivern_forge/pipeline/runner.py#L1631)).
 
 | Column | Meaning |
 | --- | --- |
@@ -163,7 +163,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 589 to 594](../../src/mivern_forge/pipeline/runner.py#L589-L594)). Each local store
+([runner.py, lines 594 to 599](../../src/mivern_forge/pipeline/runner.py#L594-L599)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -227,7 +227,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 674 to 684](../../src/mivern_forge/pipeline/state.py#L674-L684)).
+  ([state.py, lines 703 to 713](../../src/mivern_forge/pipeline/state.py#L703-L713)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
@@ -432,7 +432,64 @@ redacts recognized secrets, including those in file names.
 
 Forge verifies both digests when it reads the bundle. Opening a release
 also verifies the artifact against the accepted result and the file
-descriptors. Release creation uses the existing SQLite state schema.
+descriptors. A release adds nothing to `control.sqlite`.
+
+## Publishes
+
+This section is Done ([publishing.py](../../src/mivern_forge/publishing.py)).
+`test_publishing.py` covers it with a local stand-in for the Hub. A publish to
+the real Hub is `unverified`.
+
+The first override or publish adds two tables to `control.sqlite`, under the
+workspace lock ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)).
+The state version stays 2. An older Forge that reads version 2 ignores the
+tables and keeps their rows. A workspace of version 1 is converted first, as a
+run does it. A preview adds no table.
+
+`publishes` has one row for each confirmed publish.
+
+| Column | Meaning |
+| --- | --- |
+| `publish_id` | A random ID. The staging branch on the Hub is `forge-<publish_id>`. |
+| `release_sha256` | The release ID. |
+| `endpoint`, `repo_type`, `repo_id` | The repository. |
+| `status` | See the next table. |
+| `plan_json` | The confirmed preview, the files of the release with their digests, the commit that the publish starts from, and the marker. |
+| `staged_revision` | The commit on the staging branch, after its files passed the comparison. |
+| `revision`, `receipt_json` | The commit on `main` and the receipt, for a published release. |
+| `error` | Why a publish stopped. |
+| `created_at`, `updated_at` | When Forge added the row and last changed it. |
+
+| Status | Meaning | What the next start does |
+| --- | --- | --- |
+| `confirmed` | The user confirmed the publish. Its repository or staging branch may exist. | It goes on with the same code, or another confirmed publish replaces it. |
+| `staged` | The staging branch holds the checked files. | As above. |
+| `promoting` | The commit to `main` may have been sent. | It settles this publish before anything else. |
+| `published` | The receipt is saved. | It deletes the staging branch if it is still there. |
+| `stopped` | The publish ended without a receipt. | As above. |
+
+A unique index allows one row that is neither `published` nor `stopped` for each
+repository.
+
+The marker is a random text that Forge sends only in the message of the commit
+to `main`. It tells the commit of this publish from the commits of others.
+After a lost reply, Forge accepts a commit only if it has the marker, the saved
+starting commit as the next older one, and exactly the expected files. If the
+marker is missing and `main` left the starting commit, the publish stopped. If
+the history proves neither, the row stays `promoting` until the user confirms a
+new preview. Forge then saves it as `stopped`, without a receipt.
+
+The receipt has API version `mivern.publish/v1`. It names the publish, the
+release, the repository with its visibility, the commits before and after, the
+staging commit, each file with its size and digests, the deleted files and the
+overrides with their reasons.
+
+`publish_overrides` has one row for each accepted finding. Its key is the
+finding ID, the endpoint, the repository type, the repository and the
+visibility. It also holds the reason and the time. A new reason for the same key
+replaces the old one. The receipt keeps the reason that was used.
+
+Forge saves no token. A later state version has to carry both tables over.
 
 ## Read interface
 
@@ -464,7 +521,7 @@ print(record.steps["train"].result.outputs)
 - One call reads everything in one transaction, so a running Forge cannot change it halfway.
 - The calls never migrate a workspace and never change a record. They open the database read-only,
   as the status call does today
-  ([state.py, lines 431 to 438](../../src/mivern_forge/pipeline/state.py#L431-L438)).
+  ([state.py, lines 460 to 467](../../src/mivern_forge/pipeline/state.py#L460-L467)).
 - A Forge process killed during a write can leave a journal that SQLite must roll back first. A
   read-only connection cannot do that and fails with `SQLITE_READONLY_ROLLBACK`
   ([SQLite result codes](https://www.sqlite.org/rescode.html)). The reader then takes the

@@ -19,6 +19,7 @@ from typing import Any, NoReturn
 
 from pydantic import JsonValue
 
+from mivern_forge.adapters.hub_publish import PUBLIC_HUB
 from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline
@@ -41,8 +42,16 @@ from mivern_forge.pipeline.runner import (
 )
 from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
+from mivern_forge.publishing import (
+    PublishPreview,
+    PublishRecord,
+    file_count,
+    override_finding,
+    publish_release,
+)
 from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
 from mivern_forge.release_card import HubSource
+from mivern_forge.secret_rules import shown_paths
 from mivern_forge.workspace import RunRecord, Workspace
 
 _RUN_STATUSES = (
@@ -304,9 +313,23 @@ def _list_releases(arguments: argparse.Namespace) -> int:
         damaged = True
         print(show_release_value(f"forge: {error}"), file=sys.stderr)
 
-    bundles = Workspace(arguments.workspace).releases(on_damage=report)
+    workspace = Workspace(arguments.workspace)
+    bundles = workspace.releases(on_damage=report)
+    publishes: dict[str, list[PublishRecord]] = {}
+    for record in workspace.publishes():
+        publishes.setdefault(record.release_id, []).append(record)
     if arguments.json:
-        rows = [show_release_value(bundle.model_dump(mode="json")) for bundle in bundles]
+        rows = [
+            show_release_value(
+                bundle.model_dump(mode="json")
+                | {
+                    "publishes": [
+                        record.model_dump(mode="json") for record in publishes.get(bundle.id, ())
+                    ]
+                }
+            )
+            for bundle in bundles
+        ]
         print(json.dumps(rows, sort_keys=True, allow_nan=False))
     else:
         print("RELEASE ID\tTYPE\tRUN ID\tSTEP\tFINDINGS")
@@ -317,7 +340,123 @@ def _list_releases(arguments: argparse.Namespace) -> int:
                 f"{body.source.step}\t{len(body.findings)}"
             )
             print(show_release_value(line))
+            for record in publishes.get(bundle.id, ()):
+                _show_publish(record)
     return int(damaged)
+
+
+def _show_publish(record: PublishRecord) -> None:
+    place = f"{record.repo_type} {record.repo_id}, {record.visibility}"
+    details = f" at {record.revision}" if record.revision else ""
+    if record.error:
+        details = f". {record.error}"
+    line = f"  publish {record.publish_id[:12]}  {record.status}  {place}{details}"
+    print(show_release_value(line))
+
+
+def _show_preview(preview: PublishPreview, *, list_files: bool) -> None:
+    def show(line: str) -> None:
+        print(show_release_value(line))
+
+    def show_files(paths: Sequence[str]) -> None:
+        names = shown_paths(paths)
+        for path in paths:
+            print(f"  {names[path]}")
+
+    selection = {
+        "all": "all files",
+        "include": "the files that match --include",
+        "card": "only the card",
+    }
+    show(f"Repository  {preview.url}  ({preview.repo_type}{', new' if preview.new else ''})")
+    if preview.endpoint != PUBLIC_HUB:
+        show(f"Endpoint    {preview.endpoint}, which is not the public Hub")
+    show(f"Visibility  {preview.visibility}")
+    show(f"Release     {preview.release_id[:12]}, {selection[preview.selection]}")
+    for notice in preview.notices:
+        show(f"Note        {notice}")
+    if not preview.changes:
+        show(f"main already has exactly these files, at {preview.base_revision}.")
+        show("There is nothing to publish.")
+        return
+    if preview.base_revision is not None:
+        show(f"Main        at {preview.base_revision}")
+    hint = "" if list_files else " (list them with --files)"
+    show(f"Uploads     {preview.upload_bytes:,} bytes")
+    for label, paths in (("Adds", preview.added), ("Replaces", preview.replaced)):
+        show(f"{label:<12}{file_count(len(paths))}{hint if paths else ''}")
+        if list_files:
+            show_files(paths)
+    show(f"Deletes     {file_count(len(preview.deleted))}")
+    show_files(preview.deleted)
+    show(f"Unchanged   {file_count(preview.unchanged)}")
+    show(
+        "Scan        finds secrets with known prefixes. It cannot find passwords or personal data."
+    )
+    for item in preview.overrides:
+        show(f'Overridden  {item.finding_id[:12]}  {item.rule}  {item.message}. "{item.reason}"')
+    if preview.findings:
+        show("Findings that block this publish:")
+        for finding in preview.findings:
+            show(f"  {finding.id[:12]}  {finding.rule}  {finding.message}")
+        show("Correct them, or accept each one with: --override FINDING --reason TEXT")
+        return
+    show(f"Nothing has been sent. To publish exactly this, add: --confirm {preview.code}")
+
+
+def _publish(arguments: argparse.Namespace) -> int:
+    def log(message: str) -> None:
+        print(show_release_value(f"forge: {message}"), file=sys.stderr)
+
+    try:
+        if (arguments.override is None) != (arguments.reason is None):
+            raise ValueError("Use --override FINDING and --reason TEXT together")
+        if arguments.override is not None and arguments.confirm is not None:
+            raise ValueError("Record the override first. It changes the preview and its code")
+        workspace = Workspace(arguments.workspace)
+        if arguments.override is not None:
+            override, visibility = override_finding(
+                workspace,
+                workspace._state,
+                arguments.release,
+                arguments.override,
+                to=arguments.to,
+                reason=arguments.reason,
+                public=arguments.public,
+            )
+            print(
+                f"Override recorded for finding {override.finding_id[:12]} at {arguments.to}, "
+                f"{visibility}."
+            )
+            return 0
+        if arguments.confirm is None:
+            preview = workspace.preview_publish(
+                arguments.release, to=arguments.to, public=arguments.public
+            )
+            _show_preview(preview, list_files=arguments.files)
+            return int(bool(preview.changes and preview.findings))
+        receipt = publish_release(
+            workspace,
+            workspace._state,
+            arguments.release,
+            to=arguments.to,
+            public=arguments.public,
+            confirm=arguments.confirm,
+            log=log,
+        )
+        print(f"Published {receipt.repo_id} at {receipt.revision}  ({receipt.visibility})")
+        verified = file_count(len(receipt.files))
+        print(f"Receipt   publish {receipt.publish_id[:12]}, verified {verified}")
+    except KeyboardInterrupt:
+        log("Interrupted. Run the same command again to go on")
+        return 130
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+        log(str(error))
+        _debug_error(error, release=True)
+        return 1
+    except Exception as error:  # noqa: BLE001 - a file name in the message can hold a secret
+        return _unexpected_error(error, release=True)
+    return 0
 
 
 def _inspect(arguments: argparse.Namespace) -> None:
@@ -637,7 +776,27 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
     command.add_argument(
         "--allow-modal", action="store_true", help="Authorize reading artifacts on Modal"
     )
-    help_text = "List saved release bundles"
+    help_text = "Preview a publish of a release to the Hub, or confirm it with its code"
+    command = commands.add_parser("publish", help=help_text, description=help_text)
+    command.add_argument("release", help="Release ID, or the start of it")
+    command.add_argument("--to", required=True, metavar="OWNER/NAME", help="Hub repository")
+    command.add_argument(
+        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+    )
+    command.add_argument(
+        "--confirm", metavar="CODE", help="Send exactly what the preview with this code showed"
+    )
+    command.add_argument(
+        "--public", action="store_true", help="Allow a repository that is public already"
+    )
+    command.add_argument(
+        "--files", action="store_true", help="List the files that the publish adds and replaces"
+    )
+    command.add_argument(
+        "--override", metavar="FINDING", help="Accept one finding for this repository"
+    )
+    command.add_argument("--reason", metavar="TEXT", help="Why the finding is acceptable")
+    help_text = "List saved release bundles with their publishes"
     command = commands.add_parser("releases", help=help_text, description=help_text)
     command.add_argument(
         "--workspace", default=".forge", help="Workspace directory (default: .forge)"
@@ -700,6 +859,8 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
         return 2
     if arguments.command == "cancel":
         return _cancel(arguments.workspace, arguments.run)
+    if arguments.command == "publish":
+        return _publish(arguments)
     if arguments.command in {
         "runs",
         "show",

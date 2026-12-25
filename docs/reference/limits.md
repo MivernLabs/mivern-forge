@@ -95,6 +95,47 @@ Scanning most files needs less than 100 MB of memory. Parquet and Arrow can
 need more, depending on how the files were written. A measured scan of a
 300 MB Parquet file of images used about 700 MB.
 
+## Publish limits
+
+One publish adds, replaces and deletes at most 100 files together. Forge refuses
+more before it sends anything. The Hub
+[recommends 50 to 100 files for one commit](https://huggingface.co/docs/hub/repositories-recommendations).
+Use `--include` for several smaller releases.
+
+- The limit of 10,000 entries per folder counts the files that stay in the
+  repository too.
+- Forge refuses a release that has a file where the repository has a folder, or
+  the other way round. Delete the old one on the Hub first.
+- A `.gitignore` in the repository can keep files out of an upload. Forge then
+  stops before `main` changes.
+- Forge creates only private repositories. Create a public one, or change the
+  visibility, on the Hub.
+- The scan has the gaps that [Release bundle limits](#release-bundle-limits)
+  lists. A preview without findings does not prove that a release has no secret.
+- A publish holds the workspace lock until it ends, so no run starts in that
+  workspace during an upload.
+- Forge waits at most 300 seconds for each reply of the Hub. A connection that
+  still moves data has no limit in total.
+- If the history of `main` was rewritten during a publish, Forge cannot tell
+  whether that publish reached `main`. It writes no receipt for it.
+- If a file name of the release looks like a secret, Forge hides the progress
+  bars of the Hub client. It refuses to upload while
+  `HF_HUB_DISABLE_PROGRESS_BARS=0` is set, because the client then shows them.
+- An older Forge or another program can change the repository between two
+  publishes. The next preview shows the result.
+
+The automatic tests use the real Hub client with a local stand-in for the Hub.
+These points about the real Hub are `unverified`:
+
+| Point | What Forge does |
+| --- | --- |
+| The status code when `main` moved before the last commit | Forge reads the history and does not use the code. |
+| Whether the Hub compares uploaded bytes with their SHA-256 | Forge compares the size and the digest that the Hub lists. It does not download the files again. |
+| How long the Hub works on one commit | Forge waits up to 120 seconds after the reply is lost, then asks you to run the command again. |
+| The errors for full storage, and for a token that can write but not create | Forge names the status code and both causes. |
+| Uploads through Xet storage | The tests turn it off and use the older upload path. |
+| Whether a branch, commit or repository is visible at once after it was created | Forge stops with an error if it is not. Run the same command again. |
+
 ## Compute requests
 
 - Compute requests run on the local machine unless you pass a Modal profile. The local limits below apply without a profile.
