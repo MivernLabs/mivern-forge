@@ -31,16 +31,17 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: pyproject.toml
-      # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores. The CPU backend keeps the CUDA builds of
-      # torch off the runner, since no test uses a GPU.
+      # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores.
+      # The CPU backend keeps the CUDA builds of torch off the runner, since no test
+      # uses a GPU.
       - name: Install Forge and check tools
         env:
           PYTHON_VERSION: ${{ matrix.python }}
         run: |
           uv venv --python "$PYTHON_VERSION" .venv
           uv pip install --exclude-newer '7 days' --torch-backend cpu --python .venv/bin/python \
-            -e '.[modal,sentence-transformers]' pytest pytest-xdist ruff mypy types-PyYAML pandas-stubs \
-            types-protobuf
+            -e '.[modal,sentence-transformers]' pytest pytest-xdist ruff mypy \
+            types-PyYAML pandas-stubs types-protobuf
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - run: ruff check src tests examples
       - run: ruff format --check src tests examples
