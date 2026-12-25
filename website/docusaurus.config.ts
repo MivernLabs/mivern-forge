@@ -55,7 +55,7 @@ const config: Config = {
     v4: true,
   },
 
-  // The site is built and served locally. The repository is private.
+  // The site is built and served locally.
   url: 'http://localhost',
   baseUrl: '/',
 
