@@ -1,6 +1,10 @@
 name: Checks
 
-on: [push, pull_request]
+# A pull request runs once for each push, not a second time for its branch.
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -11,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: boat-small
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -44,7 +48,7 @@ jobs:
       - run: python -m pytest -q tests
 
   docs:
-    runs-on: boat-small
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
