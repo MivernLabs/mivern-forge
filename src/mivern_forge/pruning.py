@@ -19,7 +19,7 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from mivern_forge.compute.copies import answered, check_manifest
+from mivern_forge.compute.copies import answered, wrong_file
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import PathPart
 from mivern_forge.compute.remote_follow import same_storage
@@ -38,39 +38,43 @@ from mivern_forge.pipeline.storage import FileArtifactStore
 
 Kind = Literal["work", "checkpoints"]
 
-# The events that a deletion saves for an attempt.
-WORK_DELETED = "work-deleted"
-CHECKPOINTS_DELETED = "checkpoints-deleted"
+# The events that Forge saves for an attempt right before it deletes the files. The deletion can
+# still fail or stop after that, so they only say that it started.
+WORK_PRUNE = "work-prune-started"
+CHECKPOINTS_PRUNE = "checkpoints-prune-started"
 
 _CODE_LENGTH = 12
 _PATH_PART: TypeAdapter[str] = TypeAdapter(PathPart)
 _T = TypeVar("_T")
 
 
-class PruneItem(Record):
-    """One folder that Forge can delete."""
+class AttemptFiles(Record):
+    """Where one attempt has files of one kind."""
 
     run_id: str
     step: str
     attempt_id: str
     kind: Kind
-    # The folder, from `root` on this machine or from the start of the storage at a provider.
-    path: str
-    root: str | None
+    # The folder on this machine or the storage at a provider in which `path` starts.
+    root: str | None = None
     location: dict[str, JsonValue] | None = None
+
+
+class PruneItem(AttemptFiles):
+    """One folder that Forge can delete."""
+
+    path: str
     files: int
     size_bytes: int
 
 
-class KeptFiles(Record):
-    """Files of an attempt that a user can expect to go, and why they stay."""
+class KeptFiles(AttemptFiles):
+    """A folder that a user can expect to go, and why it stays."""
 
-    run_id: str
-    step: str
-    attempt_id: str
-    kind: Kind
     reason: str
-    # Unknown if Forge did not look at the files.
+    # Unknown if Forge did not look. This then stands for all such folders of the attempt.
+    path: str | None = None
+    files: int | None = None
     size_bytes: int | None = None
 
 
@@ -151,14 +155,14 @@ def plan_prune(
     )
 
 
-def deleted_checkpoints(state: StateStore, run_id: str) -> set[str]:
-    """Return the attempts of a run whose checkpoints Forge deleted."""
+def pruned_checkpoints(state: StateStore, run_id: str) -> set[str]:
+    """Return the attempts of a run whose checkpoints Forge deleted or started to delete."""
     with state.connection() as db:
         if state_version(db) == 1:  # It had no checkpoints and no attempt in its events.
             return set()
         rows = db.execute(
             "SELECT DISTINCT attempt_id FROM events WHERE run_id=? AND event=?",
-            (run_id, CHECKPOINTS_DELETED),
+            (run_id, CHECKPOINTS_PRUNE),
         )
         return {row[0] for row in rows}
 
@@ -211,9 +215,9 @@ class _RunPlan:
             self._keep(attempt, "work", str(error))
             return
         if problem := _not_ended(attempt):
-            self._keep(attempt, "work", problem, found.size_bytes)
+            self._keep(attempt, "work", problem, [found])
         else:
-            self._add(attempt, "work", [found], self._state.workspace)
+            self._add(attempt, "work", [found])
 
     def _plan_checkpoints(self, attempts: list[_Attempt], result: SavedResult | None) -> None:
         candidates: list[tuple[_Attempt, list[_Folder]]] = []
@@ -235,19 +239,17 @@ class _RunPlan:
             if problem is None:
                 candidates.append((attempt, folders))
             else:
-                self._keep(attempt, "checkpoints", problem, _size(folders))
+                self._keep(attempt, "checkpoints", problem, folders)
         if not candidates or result is None:
             return
         try:
             self._check_result(result)
         except _Stays as error:
             for attempt, folders in candidates:
-                self._keep(attempt, "checkpoints", str(error), _size(folders))
+                self._keep(attempt, "checkpoints", str(error), folders)
             return
         for attempt, folders in candidates:
-            location = attempt.location
-            root = None if location.remote else _store(self._state, location)
-            self._add(attempt, "checkpoints", folders, root)
+            self._add(attempt, "checkpoints", folders)
 
     def _checkpoints(self, attempt: _Attempt) -> list[_Folder]:
         """Return the checkpoint folders of an attempt, whole or not. Raise _Stays without a look."""
@@ -269,16 +271,14 @@ class _RunPlan:
         """Raise _Stays unless the files of a result are whole.
 
         On this machine that is a check of every byte. At a provider it covers the manifest, and
-        the names and sizes of the files.
+        the names and sizes of the files. Forge looks there once, because the step ended before
+        this command took the workspace lock.
         """
         refs = [ArtifactRef.model_validate(value) for value in result.outputs.values()]
         try:
             if result.location.remote:
-                files = self._storage.ask(result.location, lambda target: target.files)
-                self._remote.check_outputs(result, _no_check)
                 for ref in refs:
-                    manifest = self._remote.manifest(result.result_id, ref)
-                    check_manifest(files, ref, manifest, _no_check)
+                    self._check_remote_output(result, ref)
                 return
             store = FileArtifactStore(_store(self._state, result.location), ContractRegistry())
             for ref in refs:
@@ -286,38 +286,52 @@ class _RunPlan:
         except (OSError, ValueError, RuntimeError, _Stays) as error:
             raise _Stays(f"Forge cannot confirm that the result is whole. {error}") from error
 
-    def _add(
-        self, attempt: _Attempt, kind: Kind, folders: list[_Folder], root: Path | None
-    ) -> None:
-        location = attempt.location
+    def _check_remote_output(self, result: SavedResult, ref: ArtifactRef) -> None:
+        manifest = self._remote.manifest(result.result_id, ref)
+        name = f"{ref.path}/artifact.json"
+        found, content = self._storage.ask(
+            result.location, lambda target: (target.files.list(ref.path), target.files.read(name))
+        )
+        if wrong := wrong_file(found, ref, manifest):
+            raise ValueError(f"{wrong} is missing or has the wrong size")
+        if content != manifest.encode():
+            raise ValueError(f"{name} has other content")
+
+    def _add(self, attempt: _Attempt, kind: Kind, folders: list[_Folder]) -> None:
+        files = self._files(attempt, kind)
         self.items += [
-            PruneItem(
-                run_id=self._run_id,
-                step=attempt.step,
-                attempt_id=attempt.attempt_id,
-                kind=kind,
+            PruneItem(**files, path=folder.path, files=folder.files, size_bytes=folder.size_bytes)
+            for folder in folders
+        ]
+
+    def _keep(
+        self, attempt: _Attempt, kind: Kind, reason: str, folders: Sequence[_Folder] = ()
+    ) -> None:
+        """Save why files stay. Without folders Forge did not look at them."""
+        files = self._files(attempt, kind)
+        if not folders:
+            self.kept.append(KeptFiles(**files, reason=reason))
+        self.kept += [
+            KeptFiles(
+                **files,
+                reason=reason,
                 path=folder.path,
-                root=None if root is None else str(root),
-                location={"kind": location.kind, **location.fields} if root is None else None,
                 files=folder.files,
                 size_bytes=folder.size_bytes,
             )
             for folder in folders
         ]
 
-    def _keep(
-        self, attempt: _Attempt, kind: Kind, reason: str, size_bytes: int | None = None
-    ) -> None:
-        self.kept.append(
-            KeptFiles(
-                run_id=self._run_id,
-                step=attempt.step,
-                attempt_id=attempt.attempt_id,
-                kind=kind,
-                reason=reason,
-                size_bytes=size_bytes,
-            )
-        )
+    def _files(self, attempt: _Attempt, kind: Kind) -> dict[str, Any]:
+        """Return the fields of `AttemptFiles`."""
+        location = attempt.location
+        place: dict[str, Any] = {"root": str(self._state.workspace)}
+        if location.remote:
+            place = {"location": {"kind": location.kind, **location.fields}}
+        elif kind == "checkpoints":
+            place = {"root": str(_store(self._state, location))}
+        own = {"run_id": self._run_id, "step": attempt.step, "attempt_id": attempt.attempt_id}
+        return {**own, "kind": kind, **place}
 
 
 class _Storage:
@@ -427,16 +441,31 @@ def _is_name(name: str) -> bool:
 
 def _local_checkpoints(store: Path, attempt_id: str) -> Iterator[_Folder]:
     base = f"attempts/{attempt_id}"
-    folder = folder_below(store, base)
-    for generation in () if folder is None else sorted(os.listdir(folder)):
-        if not generation.startswith("gen-") or not _is_name(generation):
+    for generation in _names_below(store, base):
+        if not generation.startswith("gen-"):
             continue
         parent = f"{base}/{generation}/checkpoints"
-        saves = folder_below(store, parent)
-        for name in () if saves is None else sorted(os.listdir(saves)):
+        for name in _names_below(store, parent):
             path = f"{parent}/{name}"
-            if _is_name(name) and (save := folder_below(store, path)) is not None:
+            if (save := folder_below(store, path)) is not None:
                 yield _measured(path, save)
+
+
+def _names_below(store: Path, path: str) -> list[str]:
+    """Return the names in a folder that can be folders of Forge.
+
+    A loose file, such as one that a file manager leaves, is not one. A link stays in the list,
+    so that `folder_below` refuses it.
+    """
+    folder = folder_below(store, path)
+    if folder is None:
+        return []
+    with os.scandir(folder) as entries:
+        return sorted(
+            entry.name
+            for entry in entries
+            if _is_name(entry.name) and not entry.is_file(follow_symlinks=False)
+        )
 
 
 def _remote_checkpoints(attempt_id: str, files: Mapping[str, int]) -> list[_Folder]:
@@ -469,10 +498,6 @@ def _measured(path: str, folder: Path) -> _Folder:
                 files += 1
                 sizes[info.st_dev, info.st_ino] = info.st_size
     return _Folder(path, files, sum(sizes.values()))
-
-
-def _size(folders: Sequence[_Folder]) -> int:
-    return sum(folder.size_bytes for folder in folders)
 
 
 def _no_check() -> None:

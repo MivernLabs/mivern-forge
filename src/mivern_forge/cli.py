@@ -52,7 +52,7 @@ from mivern_forge.pipeline.runner import (
 )
 from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
-from mivern_forge.pruning import deleted_checkpoints
+from mivern_forge.pruning import pruned_checkpoints
 from mivern_forge.publishing import (
     PublishPreview,
     PublishRecord,
@@ -126,15 +126,16 @@ def _show_provenance(
 
 
 def _resumed_from(
-    receipt: dict[str, JsonValue] | None, store: str | None, deleted: Collection[str]
+    receipt: dict[str, JsonValue] | None, store: str | None, pruned: Collection[str]
 ) -> str | None:
     """Name the checkpoint that an accepted result resumed from, if there was one.
 
-    ``deleted`` has the attempts whose checkpoints Forge deleted.
+    ``pruned`` has the attempts whose checkpoints Forge deleted or started to delete.
     """
     match (receipt or {}).get("resumed_from"):
         case {"path": str(path), "location": {"kind": str(kind), "identity_json": dict(identity)}}:
-            note = ", which forge prune deleted" if path.split("/")[1] in deleted else ""
+            started = path.split("/")[1] in pruned
+            note = ", which forge prune deleted or started to delete" if started else ""
             if kind == "local":
                 return f"{Path(store or '', path)}{note}"
             return f"{path} in {describe_location({'kind': kind, **identity})}{note}"
@@ -142,7 +143,7 @@ def _resumed_from(
             return None
 
 
-def _show_run_details(run: RunRecord, terminal: Terminal, *, deleted: Collection[str]) -> None:
+def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[str]) -> None:
     interactive = terminal.interactive
 
     def write(line: str) -> None:
@@ -170,7 +171,7 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, deleted: Collection
                 if step.result.location:
                     path = f"{ref.path} in {describe_location(step.result.location)}"
                 write(f"    {port}  {path}")
-            if checkpoint := _resumed_from(step.result.receipt, step.result.store, deleted):
+            if checkpoint := _resumed_from(step.result.receipt, step.result.store, pruned):
                 write(f"    resumed from  {checkpoint}")
         for attempt in step.attempts:
             kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
@@ -600,8 +601,8 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
                 if output.interactive and not arguments.all:
                     show_run(output, run, workspace=arguments.workspace)
                 else:
-                    deleted = deleted_checkpoints(workspace._state, run.run_id)
-                    _show_run_details(run, output, deleted=deleted)
+                    pruned = pruned_checkpoints(workspace._state, run.run_id)
+                    _show_run_details(run, output, pruned=pruned)
                 return
             result = run.model_dump(mode="json")
         else:

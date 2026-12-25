@@ -559,9 +559,10 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   locations, Forge says before it submits that the step starts without a checkpoint.
 - Only `forge prune` deletes a checkpoint, and only after the user confirms the list. The step needs
   a valid result in the same run, and Forge checks the files of that result first. The rule above
-  about the run, step and result key shows that no other start can need the checkpoint. Forge
-  removes the record before the files, so a deletion that stops leaves nothing that a start would
-  use ([pruning.py](../../src/mivern_forge/pruning.py),
+  about the run, step and result key shows that no other start in the workspace can need the
+  checkpoint. Forge saves an event before it deletes anything. It then removes the record before the
+  files, so a deletion that stops leaves nothing that a start would use
+  ([pruning.py](../../src/mivern_forge/pruning.py),
   [pruning_delete.py](../../src/mivern_forge/pruning_delete.py),
   [test_pruning.py](../../tests/test_pruning.py)). Done on this machine and on a fake backend. A
   Modal SDK test checks the request that removes files. No live deletion on Modal has run.

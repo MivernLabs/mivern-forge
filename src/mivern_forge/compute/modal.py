@@ -163,12 +163,12 @@ class ModalVolume:
                 temporary.replace(destination)
 
     def remove(self, path: str, *, recursive: bool = False) -> None:
-        from modal.exception import InvalidError, NotFoundError
+        from modal.exception import ConflictError, InvalidError, NotFoundError
 
         path = relative_path(path)
         volume = self._open()
         try:
-            with _provider_call(), suppress(FileNotFoundError, NotFoundError):
+            with _provider_call(ConflictError), suppress(FileNotFoundError, NotFoundError):
                 volume.remove_file(path, recursive=recursive)
         except InvalidError as error:
             raise ValueError(str(error)) from error

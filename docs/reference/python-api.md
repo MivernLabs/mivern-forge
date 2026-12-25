@@ -164,8 +164,8 @@ contacts Modal too. Ctrl-C during the deletion raises `PruneInterrupted`, a
 | Type | Fields |
 | --- | --- |
 | `PrunePreview` | `runs`, `volume`, `environment`, `items`, `kept`, `remote_runs`. `remote_runs` names the runs that can have files on Modal if the preview did not look there. The properties `code` and `size_bytes` are those of the command line. |
-| `PruneItem` | `run_id`, `step`, `attempt_id`, `kind`, `path`, `root`, `location`, `files`, `size_bytes`. `kind` is `"work"` or `"checkpoints"`. `path` starts at the folder `root`, or at the storage in `location`. |
-| `KeptFiles` | `run_id`, `step`, `attempt_id`, `kind`, `reason`, `size_bytes`. The size is `None` if Forge did not look at the files. |
+| `PruneItem` | One folder, with `run_id`, `step`, `attempt_id`, `kind`, `path`, `root`, `location`, `files`, `size_bytes`. `kind` is `"work"` or `"checkpoints"`. `path` starts at the folder `root`, or at the storage in `location`. |
+| `KeptFiles` | One folder with the fields of `PruneItem` and a `reason`. If Forge did not look at the files, `path`, `files` and `size_bytes` are `None`, and the entry stands for all such folders of the attempt. |
 | `PruneReport` | `deleted`, a tuple of items, and `failed`, a tuple of records with an `item` and a `reason`. The property `size_bytes` adds up the deleted items. |
 
 `PruneItem` and `KeptFiles` are importable from `mivern_forge.pruning`, and

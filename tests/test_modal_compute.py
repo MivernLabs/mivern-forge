@@ -748,7 +748,7 @@ def test_volume_identity_and_listing(transport: Transport, tmp_path: Path) -> No
 def test_remove_from_a_volume(transport: Transport) -> None:
     """One request takes a whole folder, and a path that is gone already is no error."""
     from google.protobuf.empty_pb2 import Empty
-    from modal.exception import ExecutionError, InvalidError, NotFoundError
+    from modal.exception import ConflictError, ExecutionError, InvalidError, NotFoundError
 
     volume = ModalProvider(PROFILE).files
     requests = []
@@ -781,6 +781,7 @@ def test_remove_from_a_volume(transport: Transport) -> None:
 
     for problem, raised in (
         (ConnectionError("lost"), ProviderUnavailable),
+        (ConflictError("another change"), ProviderUnavailable),
         (ExecutionError("refused"), ProviderRefused),
         (InvalidError("not a file"), ValueError),
     ):

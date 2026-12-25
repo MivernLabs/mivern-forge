@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
+from mivern_forge.cli_output import store_label
 from mivern_forge.compute.profile import ModalProfile, load_profile
-from mivern_forge.pruning import KeptFiles, PruneItem, PrunePreview
+from mivern_forge.pruning import AttemptFiles, KeptFiles, PruneItem, PrunePreview
 from mivern_forge.pruning_delete import (
     PreviewChanged,
     PruneInterrupted,
@@ -83,42 +85,43 @@ class _Row:
     run_id: str
     step: str
     what: str
+    place: str
     size_bytes: int | None
-    folders: int
     reason: str = ""
 
 
 def _rows(entries: Sequence[tuple[PruneItem | KeptFiles, str]]) -> list[_Row]:
-    """Add up the entries of each step that have the same reason, in their first order."""
-    groups: dict[tuple[str, str, str, str], list[PruneItem | KeptFiles]] = {}
+    """Add up the folders of each step in one place with the same reason, in their first order."""
+    groups: dict[tuple[str, str, str, str, str], list[PruneItem | KeptFiles]] = {}
     for entry, reason in entries:
-        key = (entry.run_id, entry.step, _WHAT[entry.kind], reason)
+        key = (entry.run_id, entry.step, entry.kind, _place(entry), reason)
         groups.setdefault(key, []).append(entry)
     rows = []
-    for (run_id, step, what, reason), group in groups.items():
+    for (run_id, step, kind, place, reason), group in groups.items():
         sizes = [entry.size_bytes for entry in group if entry.size_bytes is not None]
         size = sum(sizes) if len(sizes) == len(group) else None
-        rows.append(_Row(run_id, step, what, size, len(group), reason))
+        what = _WHAT[kind]
+        if all(entry.path is not None for entry in group):
+            what = f"{what} ({len(group)})"
+        rows.append(_Row(run_id, step, what, place, size, reason))
     return rows
 
 
+def _place(entry: AttemptFiles) -> str:
+    return "this machine" if entry.location is None else store_label(entry.location)
+
+
 def _show_preview(terminal: Terminal, preview: PrunePreview, arguments: argparse.Namespace) -> None:
-    removed = _rows([(item, "") for item in preview.items])
-    kept = _rows([(item, item.reason) for item in preview.kept])
+    removed = [(item, "") for item in preview.items]
+    kept = [(item, item.reason) for item in preview.kept]
     if terminal.interactive:
-        if removed:
-            _heading(terminal, "Forge can delete")
-            _table(terminal, removed)
-            terminal.write()
-        if kept:
-            _heading(terminal, "Forge keeps")
-            _table(terminal, kept)
-            terminal.write()
+        for title, entries in (("Forge can delete", removed), ("Forge keeps", kept)):
+            if entries:
+                _heading(terminal, title)
+                _table(terminal, _rows(entries))
+                terminal.write()
     else:
-        terminal.write("ACTION\tRUN ID\tSTEP\tFILES\tBYTES\tREASON")
-        for action, rows in (("delete", removed), ("keep", kept)):
-            for row in rows:
-                terminal.write(_line(action, row))
+        _lines(terminal, {"delete": removed, "keep": kept})
     if preview.remote_runs:
         names = ", ".join(preview.remote_runs[:_SHOWN_RUNS])
         more = len(preview.remote_runs) - _SHOWN_RUNS
@@ -127,6 +130,8 @@ def _show_preview(terminal: Terminal, preview: PrunePreview, arguments: argparse
             f"{f' and {more} more' if more > 0 else ''}. To include them, run:"
         )
         _show_command(terminal, _command(arguments, profile="FILE"))
+    if terminal.interactive and (removed or kept):
+        terminal.paragraph("Add --json to list each folder.")
     if not removed:
         terminal.paragraph("There is nothing to delete.")
         return
@@ -137,24 +142,36 @@ def _show_preview(terminal: Terminal, preview: PrunePreview, arguments: argparse
 
 def _show_report(terminal: Terminal, report: PruneReport, arguments: argparse.Namespace) -> None:
     deleted = f"Deleted {_folders(len(report.deleted))}, {_size(report.size_bytes)}."
+    failed = [(failure.item, failure.reason) for failure in report.failed]
     if terminal.interactive:
-        done = terminal.mark(deleted, YELLOW if report.failed else GREEN)
+        done = terminal.mark(deleted, YELLOW if failed else GREEN)
         terminal.write(terminal.paint(done.text, done.style))
     else:
+        _lines(terminal, {"deleted": [(item, "") for item in report.deleted], "failed": failed})
         terminal.write(deleted)
-    if not report.failed:
+    if not failed:
         return
-    failed = _rows([(failure.item, failure.reason) for failure in report.failed])
     if terminal.interactive:
         terminal.write()
-        _heading(terminal, "Not deleted, or not completely", RED)
-        _table(terminal, failed)
+        # A provider can delete a folder and lose the answer.
+        _heading(terminal, "Not confirmed as deleted", RED)
+        _table(terminal, _rows(failed))
         terminal.write()
-    else:
-        for row in failed:
-            terminal.write(_line("failed", row))
     terminal.paragraph("See what is left with:")
     _show_command(terminal, _command(arguments))
+
+
+def _lines(
+    terminal: Terminal, actions: Mapping[str, Sequence[tuple[PruneItem | KeptFiles, str]]]
+) -> None:
+    """Write one line for each folder, for a program that reads it."""
+    terminal.write("ACTION\tRUN ID\tSTEP\tFILES\tBYTES\tPLACE\tPATH\tREASON")
+    for action, entries in actions.items():
+        for entry, reason in entries:
+            size = "-" if entry.size_bytes is None else str(entry.size_bytes)
+            path = "-" if entry.path is None else str(Path(entry.root or "", entry.path))
+            files = (entry.run_id, entry.step, _WHAT[entry.kind], size, _place(entry), path)
+            terminal.write("\t".join(clean_text(cell) for cell in (action, *files, reason or "-")))
 
 
 def _heading(terminal: Terminal, text: str, style: str = BOLD) -> None:
@@ -164,28 +181,23 @@ def _heading(terminal: Terminal, text: str, style: str = BOLD) -> None:
 def _table(terminal: Terminal, rows: Sequence[_Row]) -> None:
     def show_reason(index: int) -> None:
         if rows[index].reason:
-            terminal.paragraph(f"{rows[index].reason}.", indent="    ")
+            terminal.paragraph(f"{rows[index].reason.removesuffix('.')}.", indent="    ")
 
     terminal.table(
-        ("RUN ID", "STEP", "FILES", "SIZE"),
+        ("RUN ID", "STEP", "FILES", "SIZE", "PLACE"),
         [
             (
                 Cell(row.run_id),
                 Cell(row.step),
-                Cell(f"{row.what} ({row.folders})"),
+                Cell(row.what),
                 Cell("not known" if row.size_bytes is None else _size(row.size_bytes)),
+                Cell(row.place),
             )
             for row in rows
         ],
         indent="  ",
         after_row=show_reason,
     )
-
-
-def _line(action: str, row: _Row) -> str:
-    size = "-" if row.size_bytes is None else str(row.size_bytes)
-    cells = (action, row.run_id, row.step, row.what, size, row.reason or "-")
-    return "\t".join(clean_text(cell) for cell in cells)
 
 
 def _show_command(terminal: Terminal, command: str) -> None:
@@ -210,10 +222,12 @@ def _folders(count: int) -> str:
 
 def _size(size_bytes: int) -> str:
     """Write a size in the units of 1000 that disks and Modal's prices use."""
-    size = float(size_bytes)
-    for unit in ("bytes", "kB", "MB", "GB"):
-        if size < 1000:
-            return f"{size_bytes} bytes" if unit == "bytes" else f"{size:.1f} {unit}"
+    if size_bytes < 1000:
+        return "1 byte" if size_bytes == 1 else f"{size_bytes} bytes"
+    size = size_bytes / 1000
+    for unit in ("kB", "MB", "GB"):
+        if size < 999.95:  # A larger one would round to 1000.0.
+            return f"{size:.1f} {unit}"
         size /= 1000
     return f"{size:.1f} TB"
 

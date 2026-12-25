@@ -167,6 +167,8 @@ requests, time limits and how to read outputs.
 - Checkpoints use disk or Volume storage until you delete them with [`forge prune`](cli.md#forge-prune). It deletes them only for a step with a whole result in the same run.
 - `forge prune` leaves the partial outputs of failed attempts, and the inputs that Forge uploaded to `copies/` on a Volume.
 - `forge prune` deletes working copies in `work/`. If a step returned the text of a path in its work directory, that path then leads nowhere. Return a [`FileExport` or `DirectoryExport`](../concepts/artifacts.md#files-and-directories) to keep the files.
+- Two workspaces that share an artifact store and have the same run ID share the checkpoints of that run only through `forge retry --checkpoint`. A `forge prune` in the workspace that saved them takes them from the other one too.
+- A job that Forge lost, and that you replaced with `forge retry`, can still write files. They show up in the next `forge prune` preview.
 - A local checkpoint takes its size twice while your trainer keeps its own copy.
 - At the start of a save, Forge makes hard links to the files of the checkpoint. If your trainer deletes the checkpoint after that, the save still works, and the files take disk space until it ends. A checkpoint that is deleted earlier, or on a file system without hard links, can be lost.
 - If your trainer completes several checkpoints during one upload, Forge saves only the newest of them.

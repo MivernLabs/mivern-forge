@@ -276,7 +276,8 @@ Before Forge offers the checkpoints of a step, it checks the result, because
 the checkpoints are the fallback if the result is damaged later. On this
 machine Forge reads every byte of the result, which takes a while for a large
 model. For a result on Modal it compares the manifest, and the names and sizes
-of the files. If the check fails or cannot run, the checkpoints stay.
+of the files. A file there with the same size and other bytes passes this check.
+If the check fails or cannot run, the checkpoints stay.
 
 A working copy of a failed step can hold files that the step never saved with
 Forge, such as a trainer's own checkpoints. No Forge command can use them, but
@@ -296,6 +297,13 @@ Without `--confirm`, the command changes nothing. It prints the files that it
 can delete for each run and step with their sizes, and the files that it keeps
 with the reason. The last line is the command with the code.
 
+At a terminal, a table adds up the folders of each step. It shows their number
+only if Forge looked at them. Use `--json` to list each folder. In a pipe,
+Forge prints one tab-separated line for each folder, after a header line:
+`ACTION`, `RUN ID`, `STEP`, `FILES`, `BYTES`, `PLACE`, `PATH` and `REASON`.
+`ACTION` is `delete` or `keep` in the preview, and `deleted` or `failed` after
+`--confirm`. A value that Forge does not know is `-`.
+
 `--confirm CODE` deletes exactly that list. The code stands for the selected
 runs, the Volume, and each folder with its number of files and its size. If one
 of them is different now, Forge deletes nothing and you preview again. Forge
@@ -305,14 +313,16 @@ Both commands take the workspace lock, so they stop if another Forge process
 works in the workspace. A run that a stopped Forge left does not block the
 others.
 
-After Ctrl-C or an error, the command prints what it deleted and what is left.
-Preview again to go on. Forge deletes the `checkpoint.json` of a checkpoint
-before its files, so no step resumes from a checkpoint that is partly deleted.
+After Ctrl-C or an error, the command prints what it deleted, and which folders
+can still be there. Preview again to go on. Forge deletes the `checkpoint.json`
+of a checkpoint before its files, so no step resumes from a checkpoint that is
+partly deleted.
 
-Each deletion adds an event to `forge logs`, `work-deleted` or
-`checkpoints-deleted`. `forge show --all` says if the checkpoint that a result
-resumed from is deleted. `forge show --json` prints the saved receipt, which
-still has the path.
+Before each deletion Forge adds an event to `forge logs`, `work-prune-started`
+or `checkpoints-prune-started`. If Forge cannot save the event, it deletes
+nothing more and stops. `forge show --all` says if Forge deleted, or started to
+delete, the checkpoint that a result resumed from. `forge show --json` prints
+the saved receipt, which still has the path.
 
 ### Files on Modal
 
