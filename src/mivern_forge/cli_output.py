@@ -51,7 +51,7 @@ def describe_location(location: dict[str, JsonValue]) -> str:
     return f"{location['kind']} ({', '.join(details)})"
 
 
-def _store_label(location: dict[str, JsonValue]) -> str:
+def store_label(location: dict[str, JsonValue]) -> str:
     if location.get("kind") == "modal-volume" and location.get("volume"):
         environment = location.get("environment")
         return f"Modal Volume {location['volume']}" + (f" in {environment}" if environment else "")
@@ -70,7 +70,7 @@ def _where(
         return "this machine" if not location else str(location["kind"])
     request = (attempt.request or {}) if attempt is not None else {}
     gpus = request.get("gpus_per_node")
-    where = "Modal" if location == shared else _store_label(location)
+    where = "Modal" if location == shared else store_label(location)
     if isinstance(gpus, int) and gpus > 0:
         device = request.get("device_type")
         hardware = f"{gpus} {device} GPU" if device else f"{gpus} GPU"
@@ -107,7 +107,7 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     remote = [location for location in locations if location]
     shared = remote[0] if remote and all(location == remote[0] for location in remote) else None
     if shared:
-        terminal.write(terminal.paint(clean_text(f"Files     {_store_label(shared)}"), DIM))
+        terminal.write(terminal.paint(clean_text(f"Files     {store_label(shared)}"), DIM))
     details = read_provenance(run.details)
     if details is not None and details.git is not None:
         git = details.git
@@ -209,7 +209,7 @@ def _show_attempt(
     if attempt.error:
         terminal.write("    " + clean_text(attempt.error))
     if attempt.location and attempt.location != shared:
-        location = clean_text(_store_label(attempt.location))
+        location = clean_text(store_label(attempt.location))
         terminal.write("    " + terminal.paint(f"Files  {location}", DIM))
     # The process group and port of a local attempt matter only to Forge.
     for entry in (attempt.provider_ids or ()) if attempt.location else ():

@@ -66,6 +66,8 @@ class Control(ComputeRecord):
     truncate: str | None = None
     # Save all or the first half of the files of each upload of a worker, and lose the answer.
     lose_upload_answer: Literal["all", "half"] | None = None
+    # Remove all but one file of a folder at a request for the whole folder, and lose the answer.
+    lose_remove_answer: bool = False
     # Keep an upload of a worker waiting while one of its paths has this text.
     hold_upload: str | None = None
     # A file in the mount of a worker that gives an error to its reader, by the end of its path.
@@ -197,6 +199,20 @@ class FakeFiles:
                 copy = target / name.removeprefix(f"{path}/")
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(file, copy)
+
+    def remove(self, path: str, *, recursive: bool = False) -> None:
+        control = _answer(self._root, "remove")
+        target = self._root / "volume" / path
+        if recursive:
+            files = [file for file in sorted(target.rglob("*")) if file.is_file()]
+            if control.lose_remove_answer and files:
+                # The connection ends in the middle, so some files are gone and others are not.
+                for file in files[:-1]:
+                    file.unlink()
+                raise ProviderUnavailable("The answer to the removal is lost")
+            shutil.rmtree(target, ignore_errors=True)
+        else:
+            target.unlink(missing_ok=True)
 
 
 class FakeProvider:

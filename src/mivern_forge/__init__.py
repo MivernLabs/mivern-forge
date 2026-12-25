@@ -9,6 +9,8 @@ from mivern_forge.pipeline.authoring import Pipeline, PipelineResult, Step
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.runner import ReplayRefused, UnsettledStep
+from mivern_forge.pruning import PrunePreview
+from mivern_forge.pruning_delete import PruneReport
 from mivern_forge.publishing import PublishPreview, PublishReceipt
 from mivern_forge.release import ReleaseBundle
 from mivern_forge.workspace import Workspace
@@ -28,6 +30,8 @@ __all__ = [
     "Pipeline",
     "PipelineResult",
     "Preparation",
+    "PrunePreview",
+    "PruneReport",
     "PublishPreview",
     "PublishReceipt",
     "ReleaseBundle",

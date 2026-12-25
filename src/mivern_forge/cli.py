@@ -12,7 +12,7 @@ import shlex
 import sqlite3
 import sys
 import traceback
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, NoReturn
@@ -30,6 +30,7 @@ from mivern_forge.cli_output import (
     show_status,
 )
 from mivern_forge.cli_progress import RunProgress, show_run_result
+from mivern_forge.cli_prune import add_prune_command, run_prune
 from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline
@@ -52,6 +53,7 @@ from mivern_forge.pipeline.runner import (
 )
 from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
+from mivern_forge.pruning import pruned_checkpoints
 from mivern_forge.publishing import (
     PublishPreview,
     PublishRecord,
@@ -124,18 +126,25 @@ def _show_provenance(
         write(f"Not recorded  {problem}")
 
 
-def _resumed_from(receipt: dict[str, JsonValue] | None, store: str | None) -> str | None:
-    """Name the checkpoint that an accepted result resumed from, if there was one."""
+def _resumed_from(
+    receipt: dict[str, JsonValue] | None, store: str | None, pruned: Collection[str]
+) -> str | None:
+    """Name the checkpoint that an accepted result resumed from, if there was one.
+
+    ``pruned`` has the attempts whose checkpoints Forge deleted or started to delete.
+    """
     match (receipt or {}).get("resumed_from"):
         case {"path": str(path), "location": {"kind": str(kind), "identity_json": dict(identity)}}:
+            started = path.split("/")[1] in pruned
+            note = ", which forge prune deleted or started to delete" if started else ""
             if kind == "local":
-                return str(Path(store or "", path))
-            return f"{path} in {describe_location({'kind': kind, **identity})}"
+                return f"{Path(store or '', path)}{note}"
+            return f"{path} in {describe_location({'kind': kind, **identity})}{note}"
         case _:
             return None
 
 
-def _show_run_details(run: RunRecord, terminal: Terminal) -> None:
+def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[str]) -> None:
     interactive = terminal.interactive
 
     def write(line: str) -> None:
@@ -163,7 +172,7 @@ def _show_run_details(run: RunRecord, terminal: Terminal) -> None:
                 if step.result.location:
                     path = f"{ref.path} in {describe_location(step.result.location)}"
                 write(f"    {port}  {path}")
-            if checkpoint := _resumed_from(step.result.receipt, step.result.store):
+            if checkpoint := _resumed_from(step.result.receipt, step.result.store, pruned):
                 write(f"    resumed from  {checkpoint}")
         for attempt in step.attempts:
             kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
@@ -593,7 +602,8 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
                 if output.interactive and not arguments.all:
                     show_run(output, run, workspace=arguments.workspace)
                 else:
-                    _show_run_details(run, output)
+                    pruned = pruned_checkpoints(workspace._state, run.run_id)
+                    _show_run_details(run, output, pruned=pruned)
                 return
             result = run.model_dump(mode="json")
         else:
@@ -921,6 +931,7 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
     command.add_argument(
         "--workspace", default=".forge", help="Workspace directory (default: .forge)"
     )
+    add_prune_command(commands.add_parser)
     arguments = parser.parse_args(argv)
     if arguments.command is None:
         parser.print_help(file=sys.stderr)
@@ -953,11 +964,14 @@ def _dispatch(
         "compare",
         "release",
         "releases",
+        "prune",
     }:
         status = 0
         try:
             if arguments.command == "releases":
                 status = _list_releases(arguments, output, errors)
+            elif arguments.command == "prune":
+                status = run_prune(arguments, output)
             else:
                 _inspect(arguments, output)
             sys.stdout.flush()

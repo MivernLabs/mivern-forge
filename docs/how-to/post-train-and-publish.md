@@ -27,11 +27,11 @@ Modal GPU with `Qwen/Qwen2.5-0.5B-Instruct`.
   [Optional extras](../reference/extras.md) for what each Forge extra installs.
 - Budget disk space for the workspace and the Hub cache. On an Apple silicon Mac, the baseline run
   and the training run together left 7 GB in `.forge`. Each saved checkpoint is 1.6 GB. The trained
-  model file is 269 MB. Forge keeps every saved checkpoint. The trainer's own copy stays in
-  `.forge/work`. See [Artifacts](../concepts/artifacts.md#why-the-store-copies-files) for why Forge
-  keeps both copies, [Save and resume checkpoints](save-checkpoints.md#limits) for local checkpoint
-  storage, and [Fetch files from Hugging Face Hub](fetch-from-the-hub.md#limits) for `HF_HOME` cache
-  space.
+  model file is 269 MB. Forge keeps every saved checkpoint, and the trainer's own copy stays in
+  `.forge/work`, until you run [`forge prune`](#free-the-disk-space). See
+  [Artifacts](../concepts/artifacts.md#why-the-store-copies-files) for why Forge keeps both copies,
+  [Save and resume checkpoints](save-checkpoints.md#limits) for local checkpoint storage, and [Fetch
+  files from Hugging Face Hub](fetch-from-the-hub.md#limits) for `HF_HOME` cache space.
 - You need no Hub token to fetch the public model and dataset, train, compare, or build a release.
   You need a Hub login on this machine only for `forge publish`, using a token that can write to
   your target repository.
@@ -402,6 +402,19 @@ interruption, resume, and comparison. See
 [Train, stop and resume a small Qwen model on Modal](../validation/forge-modal-qwen-run.md) for
 that record and its measured costs.
 
+## Free the disk space
+
+The checkpoints of the finished training and the working copies take most of the space in `.forge`.
+List them with their sizes:
+
+```bash
+forge prune
+```
+
+The last line prints the command that deletes exactly this list. The models, scores, receipts and
+releases stay. For the checkpoints of a run on Modal, use
+`forge prune --profile modal.yaml --allow-modal`.
+
 ## What this does not do
 
 - Training on 64 questions for 8 steps and evaluating on 16 questions exercises the full workflow.
@@ -413,9 +426,8 @@ that record and its measured costs.
   personal data, or unknown key formats.
 - `forge publish` creates only private repositories and never changes repository visibility. Create
   a public repository or change visibility on the Hub.
-- Forge deletes no checkpoints and provides no automatic cleanup for `.forge`. Local checkpoints
-  stay under `.forge/artifacts/attempts/*/gen-*/checkpoints/` until you remove them. Working copies
-  stay in `.forge/work`.
+- Forge deletes nothing on its own. Checkpoints and working copies stay until you run
+  [`forge prune`](../reference/cli.md#forge-prune).
 - Neither live publishing to the real Hugging Face Hub nor running `train-qwen.yaml` on Modal is
   verified.
 
