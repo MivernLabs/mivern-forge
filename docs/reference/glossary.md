@@ -71,6 +71,6 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Succeeded | Completed local run state when every step finishes with verified outputs. |
 | Task | Stored execution record of one step inside a run. |
 | Task key (`task_key`) | Semantic identity of a task computed from its bound operation, semantic parameters, and actual immutable input artifact identities. |
-| Training request (`TrainingRequest`) | Pair of a dataset binding or reference and a training `recipe` passed to `TrainingAdapter.train`. |
+| Training request (`TrainingRequest`) | A dataset binding or reference, a training `recipe`, and optionally a model from an earlier step, passed to `TrainingAdapter.train`. |
 | Workdir | Attempt-private directory (`<workspace>/work/<attempt-id>/`, available via `current_task_context().workdir`) where a step executes and stages outputs before the store copies, validates, and commits them under `artifacts/`. |
 | Workspace | Directory (default `.forge`) holding local SQLite run state, lock file, work directories and local artifacts. It also records attempts that run on Modal. |

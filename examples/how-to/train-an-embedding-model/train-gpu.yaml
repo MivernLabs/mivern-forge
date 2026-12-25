@@ -1,0 +1,48 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: train-embeddings-on-gpu
+adapters:
+  hub: {type: hub}
+  tables: {type: pandas}
+  trainer: {type: sentence_transformers, config: {device: cuda}}
+steps:
+  base:
+    operation: hub.fetch_model
+    inputs:
+      repo_id: sentence-transformers/all-MiniLM-L6-v2
+      revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+      # The repository also has the weights in other formats. The trainer needs only these files.
+      include:
+        - modules.json
+        - config.json
+        - config_sentence_transformers.json
+        - sentence_bert_config.json
+        - tokenizer.json
+        - tokenizer_config.json
+        - model.safetensors
+        - 1_Pooling/config.json
+    limits: {max_bytes: 100000000, max_files: 8}
+  pairs:
+    operation: tables.read_csv
+    inputs: {path: pairs.csv}
+  benchmark:
+    operation: tables.read_csv
+    inputs: {path: benchmark.csv}
+  train:
+    operation: trainer.train
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    inputs:
+      request:
+        model: step://base/result
+        dataset:
+          from: step://pairs/result
+          fields: {query: question, positive: answer}
+        recipe: {objective: mnrl, batch_size: 8, max_steps: 40, save_steps: 20}
+    limits: {max_bytes: 100000000, max_files: 16}
+    compute: {gpus: 1, device_type: t4, cpu: 4, memory: 16384, max_duration: 30m}
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs: {model: step://train/result, benchmark: step://benchmark/result}
+    packages: [sentence-transformers, torch, transformers]
+    compute: {gpus: 1, device_type: t4, cpu: 2, memory: 16384, max_duration: 10m}

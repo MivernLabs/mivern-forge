@@ -745,19 +745,30 @@ Import `SentenceTransformersAdapter`, `SentenceTransformersTrainConfig`, and `Tr
 
 ```python
 SentenceTransformersAdapter(
-    model: str,
+    model: str | None = None,
     revision: str | None = None,
     device: str = "cpu",
+    max_model_bytes: int = 268435456,
+    max_model_files: int = 64,
 ) -> SentenceTransformersAdapter
 ```
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `model` | `str` | Required | Path to an existing local Sentence Transformers directory, relative to `base_dir` or absolute. |
+| `model` | `str \| None` | `None` | Path to an existing local Sentence Transformers directory, relative to `base_dir` or absolute. Leave it out when the training request has a model. |
 | `revision` | `str \| None` | `None` | Must be `None`. Any non-`None` value raises `ValueError`. |
-| `device` | `str` | `"cpu"` | Nonblank PyTorch device string. Runtime availability of non-CPU devices depends on the installed ML runtime. |
+| `device` | `str` | `"cpu"` | Nonblank PyTorch device string, for example `"cuda"`. A GPU in the compute request does not change it. Runtime availability of non-CPU devices depends on the installed ML runtime. |
+| `max_model_bytes` | `int` | `268435456` (256 MiB) | Largest total size of the files in the local directory. |
+| `max_model_files` | `int` | `64` | Largest number of files in the local directory. |
 
-Returns a `SentenceTransformersAdapter` instance with `model_capability == "mivern.sentence_embeddings/v1"`. Raises `ValueError` for blank or wrong-typed `model` or `device`, or any non-`None` `revision`. Validates and pins the local model directory during binding.
+Returns a `SentenceTransformersAdapter` instance with `model_capability == "mivern.sentence_embeddings/v1"`. Raises `ValueError` for blank or wrong-typed `model` or `device`, any non-`None` `revision`, or a limit that is not a positive integer.
+
+A model comes from one of two places:
+
+- `TrainingRequest(model=...)` takes the output of an earlier step, such as a pinned [fetch from the Hub](../how-to/fetch-from-the-hub.md). The model is an ordinary artifact input of the step. Forge verifies it, records it in the lineage, and sends it to a provider with the step. The [`limits`](yaml-schema.md#stepsnamelimits) of the step that made the model apply to its size.
+- `model` in the adapter names a directory on this machine. Forge pins its files while it plans, and checks them against `max_model_bytes` and `max_model_files`. Forge does not send this directory to a provider.
+
+In both cases, the adapter refuses a model whose metadata can make the loader run code or read other files. See [Adapter limits](limits.md#adapter-limits). The limits are not part of the step's identity, so a higher limit does not lose the checkpoints of a failed attempt.
 
 #### `SentenceTransformersAdapter.train`
 
@@ -767,9 +778,59 @@ SentenceTransformersAdapter.train(request: TrainingRequest) -> ModelExport
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `request` | `TrainingRequest` | Required | Resolved dataset and validated recipe settings. |
+| `request` | `TrainingRequest` | Required | Resolved dataset, model and validated recipe settings. |
 
-Returns `ModelExport`. Counts and validates rows, stages the pinned local initialization, trains in the task workspace without saving checkpoints (`resume_from_checkpoint=False`, `push_to_hub=False`), and writes a verified inference export. Raises `ValueError` for unresolved data, too few rows, missing or invalid roles, or changed bindings; Pydantic `ValidationError` for bad recipe fields; `ImportError` if required training libraries are missing; and propagates learner exceptions.
+Returns `ModelExport`. Counts and validates rows, loads the model, trains it, and writes a verified inference export. Never uploads to the Hub. Raises `ValueError` for unresolved data, too few rows, missing or invalid roles, or changed bindings. While Forge plans the step, it raises `ValueError` when both or neither of the request and the adapter have a model, and when the recipe has `save_steps` but the step has no compute request. Also raises Pydantic `ValidationError` for bad recipe fields; `ImportError` if required training libraries are missing; and propagates learner exceptions.
+
+With `save_steps`, the trainer saves a checkpoint after each such number of steps and after the last step. Forge copies each checkpoint to its store. A later attempt of the same step continues from the newest good one, with the same optimizer state, learning rate schedule, order of rows, and random state. On a CPU, the result then equals that of a run that did not stop. `max_steps` counts from the first step of the first attempt. Set `replay_safe` to `True` to let Forge start that attempt without asking. See [Save and resume checkpoints](../how-to/save-checkpoints.md).
+
+This step trains the output of a step named `base` and saves a checkpoint every 20 steps:
+
+```yaml title="examples/how-to/train-an-embedding-model/train.yaml (excerpt)"
+  train:
+    operation: trainer.train
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    inputs:
+      request:
+        model: step://base/result
+        dataset:
+          from: step://pairs/result
+          fields: {query: question, positive: answer}
+        recipe: {objective: mnrl, batch_size: 8, max_steps: 40, save_steps: 20}
+    limits: {max_bytes: 100000000, max_files: 16}
+    compute: {max_duration: 30m}
+```
+
+To train on a GPU, set the device of the adapter and request the GPU in the step:
+
+```yaml title="examples/how-to/train-an-embedding-model/train-gpu.yaml (excerpt)"
+  trainer: {type: sentence_transformers, config: {device: cuda}}
+```
+
+```yaml title="examples/how-to/train-an-embedding-model/train-gpu.yaml (excerpt)"
+    compute: {gpus: 1, device_type: t4, cpu: 4, memory: 16384, max_duration: 30m}
+```
+
+The compute profile names an image that has the training packages:
+
+```yaml title="examples/how-to/train-an-embedding-model/modal.yaml"
+provider: modal
+volume: my-forge-files
+image: gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf
+max_queue_time: 15m
+```
+
+An ordinary function can then score the trained model on held-out questions:
+
+```python title="examples/how-to/train-an-embedding-model/steps.py (excerpt)"
+    count = len(benchmark)
+    return Evaluation(
+        benchmark="benchmark",
+        settings={"candidates": len(answers)},
+        scores=[Score(RECIPROCAL_RANK, total / count, evaluated=count, expected=count)],
+    )
+```
 
 #### `SentenceTransformersAdapter.fine_tune`
 
@@ -793,7 +854,7 @@ SentenceTransformersAdapter.fine_tune(
 | `batch_size` | `int` | `16` | Integer `>= 2`. |
 | `max_steps` | `int` | `-1` | `-1` to follow `epochs`, or a positive integer to cap optimizer steps. |
 
-Returns `ModelExport` trained with Multiple Negatives Ranking Loss inside a Forge task with a bound local model. Disables checkpoints and Hub upload. Raises `ValueError` for constraint violations.
+Returns `ModelExport` trained with Multiple Negatives Ranking Loss inside a Forge task. Uses the local model directory of the adapter, and refuses an adapter without one. Saves no checkpoints and does not upload to the Hub. Raises `ValueError` for constraint violations.
 
 ### `TrainingRequest`
 
@@ -801,6 +862,7 @@ Returns `ModelExport` trained with Multiple Negatives Ranking Loss inside a Forg
 TrainingRequest(
     dataset: object,
     recipe: Mapping[str, JsonValue] | BaseModel = {},
+    model: object = None,
 ) -> TrainingRequest
 ```
 
@@ -810,8 +872,19 @@ TrainingRequest(
 | --- | --- | --- | --- |
 | `dataset` | `object` | Required | Author-time `DatasetBinding` or dataset reference. Delivered as `DatasetInput` to `train`. |
 | `recipe` | `Mapping[str, JsonValue] \| BaseModel` | `{}` | Adapter-specific training settings. |
+| `model` | `object` | `None` | Output of a step that returns `ModelExport`, or the `ArtifactRef` of such an output. Delivered as `ModelExport` to `train`. |
 
-Returns a frozen `TrainingRequest`. Lowering raises `ValueError` if used outside `TrainingAdapter.train`, if extra step inputs accompany `request`, or if `recipe` is not JSON-compatible.
+Returns a frozen `TrainingRequest`. Lowering raises `ValueError` if used outside `TrainingAdapter.train`, if extra step inputs accompany `request`, if `recipe` is not JSON-compatible, or if `model` is not a model output.
+
+### `TrainingAdapter.check_request`
+
+```python
+TrainingAdapter.check_request(request: TrainingRequest, compute: Compute | None) -> None
+```
+
+Forge calls this method while it plans a `train` step. `request` has its dataset and model as authored, and `compute` is the compute request of the step. Raise `ValueError` to refuse the step.
+
+The default refuses a request with a model, so an adapter that does not read `request.model` never ignores one. Override the method in an adapter that reads it.
 
 ### `SentenceTransformersTrainConfig`
 
@@ -825,6 +898,7 @@ SentenceTransformersTrainConfig(
     learning_rate: float = 5e-5,
     warmup_ratio: float = 0.0,
     seed: int = 42,
+    save_steps: int | None = None,
 ) -> SentenceTransformersTrainConfig
 ```
 
@@ -833,10 +907,11 @@ SentenceTransformersTrainConfig(
 | `objective` | `Literal["mnrl", "mnrl_hard_negatives", "triplet"]` | `"mnrl"` | `mnrl` requires `query`, `positive`, and `>= 2` rows. `mnrl_hard_negatives` adds one nonempty `negative` per row and requires `>= 2` rows. `triplet` requires `query`, `positive`, `negative`, and `>= 1` row. |
 | `epochs` | `float` | `1.0` | Finite positive number. |
 | `batch_size` | `int` | `16` | Integer `>= 2`. |
-| `max_steps` | `int` | `-1` | `-1` to follow `epochs`, or a positive integer override. |
+| `max_steps` | `int` | `-1` | `-1` to follow `epochs`, or a positive integer override. A resumed attempt counts the steps before it. |
 | `learning_rate` | `float` | `5e-5` | Finite positive number. |
 | `warmup_ratio` | `float` | `0.0` | Finite number in `[0.0, 1.0]`. |
 | `seed` | `int` | `42` | Nonnegative integer. |
+| `save_steps` | `int \| None` | `None` | Positive integer, or `None` to save no checkpoints. Needs a compute request on the step. |
 
 Unknown fields and invalid values raise Pydantic `ValidationError`.
 

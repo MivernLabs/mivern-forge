@@ -255,6 +255,7 @@ class _MetadataSpec(_StrictSpec):
 class _TrainingRequestSpec(_StrictSpec):
     dataset: JsonValue
     recipe: dict[str, JsonValue] = Field(default_factory=dict)
+    model: JsonValue = None
 
 
 class _StepSpec(_StrictSpec):
@@ -518,7 +519,11 @@ class _InputReferences:
 
     def training(self, value: JsonValue) -> TrainingRequest:
         spec = _TrainingRequestSpec.model_validate(value)
-        return TrainingRequest(dataset=self.resolve(spec.dataset, dataset=True), recipe=spec.recipe)
+        return TrainingRequest(
+            dataset=self.resolve(spec.dataset, dataset=True),
+            recipe=spec.recipe,
+            model=self.resolve(spec.model),
+        )
 
 
 def _nested_code_dependencies(value: JsonValue, *, training_request: bool = False) -> list[str]:
@@ -527,7 +532,11 @@ def _nested_code_dependencies(value: JsonValue, *, training_request: bool = Fals
         return []
     if set(value) == {"metadata_of"}:
         return _nested_code_dependencies(value["metadata_of"])
-    if training_request and "dataset" in value and set(value) <= {"dataset", "recipe"}:
+    if (
+        training_request
+        and "dataset" in value
+        and set(value) <= _TrainingRequestSpec.model_fields.keys()
+    ):
         return _nested_code_dependencies(value["dataset"])
     if "from" not in value or not ({"fields", "prepare", "requirement"} & value.keys()):
         return []

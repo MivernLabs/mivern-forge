@@ -43,6 +43,14 @@ if TYPE_CHECKING:
     from mivern_forge.config import _AdapterSpec
 
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
+# The defaults of SentenceTransformersAdapter. Its module needs packages that an export does not.
+_SENTENCE_TRANSFORMERS: dict[str, JsonValue] = {
+    "model": None,
+    "revision": None,
+    "device": "cpu",
+    "max_model_bytes": 256 * 1024**2,
+    "max_model_files": 64,
+}
 
 
 def _literal(value: object) -> JsonValue:
@@ -195,10 +203,11 @@ class _Exporter:
             "mivern_forge.adapters.training.sentence_transformers",
             "SentenceTransformersAdapter",
         ):
-            declaration = {
-                "type": "sentence_transformers",
-                "config": _attributes(owner, ("model", "revision", "device")),
-            }
+            config = _attributes(owner, tuple(_SENTENCE_TRANSFORMERS))
+            for name in ("max_model_bytes", "max_model_files"):
+                if config[name] == _SENTENCE_TRANSFORMERS[name]:
+                    del config[name]  # Documents without a limit keep their exported form.
+            declaration = {"type": "sentence_transformers", "config": dict(config)}
         else:
             hook = getattr(owner, "declaration", None)
             if not callable(hook):
@@ -285,7 +294,10 @@ class _Exporter:
         if isinstance(value, DatasetMetadata):
             return {"metadata_of": self._value(value.source)}
         if isinstance(value, TrainingRequest):
-            return {"dataset": self._value(value.dataset), "recipe": _object(value.recipe)}
+            request = {"dataset": self._value(value.dataset), "recipe": _object(value.recipe)}
+            if value.model is not None:
+                request["model"] = self._value(value.model)
+            return dict(request)
         if isinstance(value, ArtifactRef):
             return {"artifact": value.model_dump(mode="json")}
         if isinstance(value, Mapping):
@@ -498,7 +510,7 @@ def _normalized(data: dict[str, JsonValue], base: Path) -> dict[str, JsonValue]:
         elif spec.type == "parquet":
             config = {"max_source_bytes": 8 * 1024**3, "max_shards": 4095}
         elif spec.type == "sentence_transformers":
-            config = {"revision": None, "device": "cpu"}
+            config = dict(_SENTENCE_TRANSFORMERS)
         return {
             "type": spec.type,
             "python": reference(spec.python) if spec.python else None,
@@ -532,7 +544,11 @@ def _normalized(data: dict[str, JsonValue], base: Path) -> dict[str, JsonValue]:
         if not isinstance(raw, dict):
             return raw
         if training:
-            return {"dataset": value(raw["dataset"], dataset=True), "recipe": raw.get("recipe", {})}
+            return {
+                "dataset": value(raw["dataset"], dataset=True),
+                "recipe": raw.get("recipe", {}),
+                "model": raw.get("model"),
+            }
         if dataset and {"artifact_id", "manifest_sha256", "kind", "contract", "path"} <= raw.keys():
             return {"artifact": ArtifactRef.model_validate(raw).model_dump(mode="json")}
         if set(raw) == {"metadata_of"}:

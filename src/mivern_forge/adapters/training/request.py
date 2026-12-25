@@ -15,7 +15,11 @@ class TrainingRequest:
     The dataset is intentionally broad at the authoring boundary: it may refer to
     an upstream task or a dataset binding. The compiler resolves those references
     before invoking a training adapter, which validates its execution input.
+
+    ``model`` is the output of a step that gives a model, or the ArtifactRef of one. The trainer
+    gets a ModelExport with its verified files.
     """
 
     dataset: object
     recipe: Mapping[str, JsonValue] | BaseModel = field(default_factory=dict)
+    model: object = None

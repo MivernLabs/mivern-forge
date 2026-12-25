@@ -16,7 +16,7 @@ You can use Forge to build workflows with these features:
 - Bind tabular datasets to semantic roles with `DatasetBinding`, ordered `Preparation` transforms, `Resolve` field selectors, and row validation.
 - Read CSV and Parquet data with `PandasAdapter` and sharded Parquet tables with `ParquetAdapter`.
 - [Fetch pinned model and dataset files](../how-to/fetch-from-the-hub.md) with `HubAdapter`.
-- Fine-tune local embedding models with `SentenceTransformersAdapter` and `TrainingRequest`, then export verified model directories with `ModelExport`.
+- Fine-tune embedding models from a local directory or an earlier step with `SentenceTransformersAdapter` and `TrainingRequest`, then export verified model directories with `ModelExport`.
 - Run pipelines locally in serial or bounded parallel mode (`LocalExecutor`), run selected CPU or GPU steps on Modal (`--profile FILE --allow-modal`), or pass a custom `ExecutionAdapter` in Python.
 
 ## Current limits
@@ -25,8 +25,8 @@ Forge has these limits today:
 
 - Local execution supports macOS and Linux only. Forge does not support native Windows.
 - The CLI has no `--version` command, and Python has no public `Pipeline.cancel()` method.
-- Steps with a `compute` request can [save checkpoints](../how-to/save-checkpoints.md) and resume from them. `SentenceTransformersAdapter` disables training checkpoints.
-- `SentenceTransformersAdapter` trains from an existing local model directory only. It does not download models or upload to Hugging Face Hub.
+- Steps with a `compute` request can [save checkpoints](../how-to/save-checkpoints.md) and resume from them. `SentenceTransformersAdapter.train` does so when its recipe has `save_steps`.
+- `SentenceTransformersAdapter` does not download models or upload to Hugging Face Hub. It takes its model from an earlier step, such as a `HubAdapter` fetch, or from a local directory.
 - With a Modal profile, Forge sends each step with `compute` to Modal and keeps run state in the local workspace. See [Run a step on a Modal GPU](../how-to/run-a-step-on-modal.md).
 - YAML uses the `local` executor. Python also accepts custom execution adapters.
 

@@ -114,7 +114,8 @@ when installed adapters already provide the behavior you need.
   preparation at a consumer boundary. Applications retain control of labels,
   leakage checks, filtering and eligibility rules.
 - **Training:** `SentenceTransformersAdapter` consumes a dataset binding and a
-  `TrainingRequest`. Model initialization is explicitly pinned and staged. Other
+  `TrainingRequest`. The model is a pinned local directory or the output of an earlier
+  step, such as a Hub fetch. Training can save checkpoints and resume from them. Other
   trainers can be ordinary functions or application-owned adapters.
 - **Execution:** Forge runs pipelines locally by default. To place steps with
   `compute` on Modal, run with `--profile FILE --allow-modal`. See

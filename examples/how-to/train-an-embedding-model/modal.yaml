@@ -1,0 +1,4 @@
+provider: modal
+volume: my-forge-files
+image: gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf
+max_queue_time: 15m

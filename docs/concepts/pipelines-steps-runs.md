@@ -30,7 +30,7 @@ Local planning does not initialize the workspace directory on disk.
 
 Forge keeps input resolution separate from execution storage:
 
-- `base_dir` is the declaring base directory that anchors adapter resource binding (such as CSV files in `PandasAdapter` or local model directories in `SentenceTransformersAdapter`) and YAML file references. Relative paths that ordinary Python code opens follow the process working directory, not `base_dir`. In Python, `base_dir` defaults to the current working directory when you construct `Pipeline`. In YAML, Forge uses the parent directory of the YAML file.
+- `base_dir` is the declaring base directory that anchors adapter resource binding (such as CSV files in `PandasAdapter` or a local model directory in `SentenceTransformersAdapter`) and YAML file references. Relative paths that ordinary Python code opens follow the process working directory, not `base_dir`. In Python, `base_dir` defaults to the current working directory when you construct `Pipeline`. In YAML, Forge uses the parent directory of the YAML file.
 - `workspace` is the directory where a local executor stores run state, locks, temporary work directories, and published artifacts. It defaults to `.forge` relative to the current process working directory.
 
 Moving or changing `workspace` does not change how Forge resolves declared input paths.

@@ -89,7 +89,7 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  226](../../src/mivern_forge/pipeline/lowering.py#L226)).
+  253](../../src/mivern_forge/pipeline/lowering.py#L253)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
   lines 113 to 119](../../src/mivern_forge/pipeline/planning.py#L113-L119)).
