@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-25",
+  "forge_commit": "d29eaefc0f78",
+  "modal_sdk": "1.7.0",
+  "huggingface_hub": "2.8.0",
+  "volume_version": 2,
+  "image": "gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf",
+  "image_packages": {
+    "python": "3.13.16",
+    "sentence-transformers": "5.7.0",
+    "transformers": "5.20.2",
+    "torch": "2.11.0+cu130",
+    "accelerate": "1.15.0",
+    "datasets": "4.8.5",
+    "tokenizers": "0.23.3"
+  },
+  "model": {
+    "repo_id": "sentence-transformers/all-MiniLM-L6-v2",
+    "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+  },
+  "plan_key": "6a6d52b572ec068278d38b8981ad8b93701538c8b36f76c79d80ac951e4f42cb",
+  "run": {"started_at": "2026-12-25T19:01:25.596283Z", "finished_at": "2026-12-25T19:10:41.989238Z"},
+  "attempts": [
+    {"step": "train", "outcome": "succeeded", "device": "t4", "seconds_before_sent": 379.6, "started_at": "2026-12-25T19:08:25.032300Z", "finished_at": "2026-12-25T19:09:12.641167Z", "train_runtime_seconds": 4.338, "saved_checkpoints": [20], "cost_before_allowances_usd": 0.0315},
+    {"step": "evaluate", "outcome": "succeeded", "device": "t4", "seconds_before_sent": 1.1, "started_at": "2026-12-25T19:09:45.975826Z", "finished_at": "2026-12-25T19:10:27.430232Z", "mean_reciprocal_rank": 0.9375, "questions": 16, "cost_before_allowances_usd": 0.0051}
+  ],
+  "cost_before_allowances_usd": {"t4": 0.0139, "network_egress": 0.0130, "cpu": 0.0061, "memory": 0.0036},
+  "billed_usd": 0.0
+}
