@@ -6,13 +6,15 @@ import asyncio
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from pathlib import Path
 from socket import gaierror
 from ssl import SSLError
@@ -26,9 +28,16 @@ from test_remote_steps import Project as Runs
 from test_remote_worker import IMAGE, Project
 
 from mivern_forge.cli import main
-from mivern_forge.compute.modal import APP_KIND, CALL_KIND, ModalProvider, ModalVolume
+from mivern_forge.cli_logs import write_log_commands
+from mivern_forge.compute.modal import (
+    APP_KIND,
+    CALL_KIND,
+    ModalProvider,
+    ModalVolume,
+    read_call_log,
+)
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile
-from mivern_forge.compute.records import StartMarker
+from mivern_forge.compute.records import AttemptIdentity, StartMarker
 from mivern_forge.compute.remote import (
     ProviderRefused,
     ProviderUnavailable,
@@ -38,6 +47,8 @@ from mivern_forge.compute.remote import (
     WorkerFiles,
 )
 from mivern_forge.pipeline.state import Location, StateStore, controller_lock
+from mivern_forge.terminal import Terminal
+from mivern_forge.workspace import Workspace
 
 if TYPE_CHECKING:
     from modal_proto import api_pb2 as api
@@ -1397,15 +1408,15 @@ def _saved_log_attempt(tmp_path: Path) -> tuple[StateStore, list[str]]:
     ]
 
 
-@pytest.mark.parametrize("stall", [False, True])
 def test_logs_follow_modal_call_until_saved_attempt_ends(
     transport: Transport,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    stall: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from modal_proto import api_pb2 as a
 
+    monkeypatch.setattr("mivern_forge.compute.modal._LOG_POLL_SECONDS", 0.01)
     state, command = _saved_log_attempt(tmp_path)
     path = f"attempts/{KEY}/gen-first/log.txt"
     seen: list[str] = []
@@ -1426,11 +1437,8 @@ def test_logs_follow_modal_call_until_saved_attempt_ends(
             info=a.FunctionCallInfo(total_inputs=1, created_at=timestamp.timestamp() - 1)
         )
 
-    async def count(request: api.AppCountLogsRequest) -> api.AppCountLogsResponse:
+    def count(request: api.AppCountLogsRequest) -> api.AppCountLogsResponse:
         assert request.app_id == APP and request.function_call_id == CALL
-        if stall and seen:
-            # A log request that never returns cannot keep the ended view open.
-            await asyncio.wait_for(asyncio.Event().wait(), timeout=8)
         response = a.AppCountLogsResponse()
         bucket = response.buckets.add(stdout_logs=3)
         bucket.bucket_start_at.FromDatetime(timestamp)
@@ -1445,7 +1453,7 @@ def test_logs_follow_modal_call_until_saved_attempt_ends(
         if first:
             state.fail_attempt("run", "train", KEY, "failed")
             assert state.finish_run("run", error="failed") == "failed"
-        if not first or stall:
+        if not first:
             # Identical log entries can share a timestamp. They are distinct from a replay
             # of the initial entry that was already shown on an earlier poll.
             items.extend(
@@ -1468,15 +1476,16 @@ def test_logs_follow_modal_call_until_saved_attempt_ends(
 
     transport.bind("FunctionCallFromId", call_from_id)
     transport.bind("FunctionCallGetInfo", info)
-    transport.stub.AppCountLogs = count
+    transport.bind("AppCountLogs", count)
     transport.bind("AppFetchLogs", logs)
     transport.stub.VolumeListFiles2 = SimpleNamespace(unary_stream=files)
     with controller_lock(tmp_path, run_id="run"):
         assert main([*command, "--follow"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "started\nstarted\nlast line\n"
-    assert path in captured.err
-    assert len(seen) == 1 if stall else len(seen) >= 2
+    assert "This attempt of step train ended: failed" in captured.err
+    assert f"The complete log is in the Modal Volume at {path}" in captured.err
+    assert len(seen) == 2
     assert "VolumeGetFile2" not in transport.events
 
 
@@ -1519,3 +1528,206 @@ def test_logs_reads_only_the_ended_attempt_volume_log(
     profile.write_text(good)
     assert main(command) == 0
     assert transport.events == ["VolumeGetOrCreate", "VolumeGetFile2"]
+
+
+@dataclass
+class _CallLog:
+    """The log of a call as the SDK gives it, one page or error for each read."""
+
+    pages: list[list[tuple[float, str]] | Exception]
+    since: list[datetime | None]
+    on_first_read: Callable[[], object] = lambda: None
+
+    def fetch(self, *, since: datetime | None = None) -> Iterator[SimpleNamespace]:
+        if not self.since:
+            self.on_first_read()
+        self.since.append(since)
+        page = self.pages.pop(0)
+        if isinstance(page, Exception):
+            raise page
+        for seconds, message in page:
+            stamp = _LOG_START + timedelta(seconds=seconds)
+            yield SimpleNamespace(timestamp=stamp, message=message, source="stdout", context_ids=[])
+
+
+_LOG_START = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture
+def call_log(monkeypatch: pytest.MonkeyPatch) -> _CallLog:
+    import modal
+
+    log = _CallLog([], [])
+    monkeypatch.setattr(modal.FunctionCall, "from_id", lambda call: SimpleNamespace(logs=log))
+    monkeypatch.setattr("mivern_forge.compute.modal._LOG_POLL_SECONDS", 0.001)
+    monkeypatch.setattr("mivern_forge.compute.modal._LOG_RETRY_SECONDS", 0.004)
+    return log
+
+
+def _read_log(log: _CallLog, *, notes: list[str] | None = None) -> str:
+    output: list[bytes] = []
+    note = (notes if notes is not None else []).append
+    # The attempt ends before the last read.
+    read_call_log(CALL, output.append, watching=lambda: len(log.pages) > 1, note=note)
+    return b"".join(output).decode()
+
+
+def test_call_log_shows_late_and_equal_entries_once(call_log: _CallLog) -> None:
+    call_log.pages = [
+        [(0, "a"), (50, "c"), (50, "c")],
+        [(0, "a"), (30, "late"), (50, "c"), (50, "c"), (51, "d")],
+        [(30, "late"), (50, "c"), (50, "c"), (50, "c"), (51, "d")],
+    ]
+    assert _read_log(call_log) == "acclatedc"
+    window = timedelta(seconds=30)
+    assert call_log.since == [
+        None,
+        _LOG_START + timedelta(seconds=50) - window,
+        _LOG_START + timedelta(seconds=51) - window,
+    ]
+
+
+def test_call_log_goes_on_after_lost_connections(call_log: _CallLog) -> None:
+    from modal.exception import ResourceExhaustedError, ServiceError
+
+    call_log.pages = [
+        ServiceError("gone"),
+        [(0, "a")],
+        ResourceExhaustedError("too many requests"),
+        ServiceError("gone"),
+        [(0, "a"), (1, "b")],
+    ]
+    notes: list[str] = []
+    assert _read_log(call_log, notes=notes) == "ab"
+    assert notes == ["Modal does not answer. Forge keeps trying"]
+
+    call_log.pages = [[(0, "a")], ServiceError("gone")]
+    notes.clear()
+    assert _read_log(call_log, notes=notes) == "a"
+    assert notes == ["Modal does not answer. The last lines can be missing"]
+
+
+def test_call_log_ends_on_refusals_and_when_nothing_was_read(call_log: _CallLog) -> None:
+    from modal.exception import AuthError, NotFoundError, ServiceError
+
+    for error, reported, message in (
+        (AuthError("login expired"), ProviderRefused, "login expired"),
+        (NotFoundError("no such call"), ValueError, f"Cannot read the log of Modal call {CALL}"),
+    ):
+        call_log.pages = [[(0, "a")], error, [(1, "b")]]
+        with pytest.raises(reported, match=message):
+            _read_log(call_log)
+    call_log.pages = [ServiceError("gone"), ServiceError("gone")]
+    with pytest.raises(ProviderUnavailable):
+        _read_log(call_log)
+
+
+@pytest.fixture
+def volume_logs(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    listed = SimpleNamespace(
+        list=lambda root: {path: len(data) for path, data in files.items()}, read=files.get
+    )
+    monkeypatch.setattr(
+        "mivern_forge.cli_logs.open_saved_volume",
+        lambda target, location, label: SimpleNamespace(files=listed),
+    )
+    return files
+
+
+def test_logs_without_a_controller_shows_the_whole_call_log(
+    tmp_path: Path, call_log: _CallLog, volume_logs: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state, command = _saved_log_attempt(tmp_path)
+    for options in ([], ["--follow"]):
+        call_log.pages = [[(0, "a\n"), (1, "b\n")]]
+        assert main([*command, *options]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == "a\nb\n"
+        assert ("No Forge process follows this run" in captured.err) is bool(options)
+    run = Workspace(tmp_path).run("run")
+    assert run.status == "interrupted"
+    stream = StringIO()
+    write_log_commands(Terminal(stream, color=False), run, str(tmp_path))
+    assert "forge logs run --step train --output --workspace" in stream.getvalue()
+    assert "--follow" not in stream.getvalue()
+
+
+@pytest.mark.parametrize("generations", [0, 2])
+def test_logs_name_what_is_left_of_an_ended_job(
+    tmp_path: Path,
+    call_log: _CallLog,
+    volume_logs: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+    generations: int,
+) -> None:
+    state, command = _saved_log_attempt(tmp_path)
+    paths = [f"attempts/{KEY}/gen-{number}/log.txt" for number in range(generations)]
+    volume_logs.update(dict.fromkeys(paths, b"output"))
+    volume_logs[f"attempts/{KEY}/gen-0/work/log.txt"] = b"a file of the step"
+
+    def end() -> None:
+        state.fail_attempt("run", "train", KEY, "failed")
+        assert state.finish_run("run", error="failed") == "failed"
+
+    # The attempt ends during the first read, so one more read follows.
+    call_log.on_first_read = end
+    call_log.pages = [[(0, "a\n")], [(0, "a\n"), (1, "b\n")]]
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "a\nb\n"
+    hint = f"modal app logs {APP} --function-call {CALL}"
+    for path in paths:
+        assert path in captured.err
+    assert (hint in captured.err) is not bool(paths)
+    assert main(command) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    for path in paths:
+        assert path in captured.err
+    assert (hint in captured.err) is not bool(paths)
+
+
+def test_logs_read_only_the_accepted_generation(
+    tmp_path: Path,
+    call_log: _CallLog,
+    volume_logs: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state, command = _saved_log_attempt(tmp_path)
+    identity = AttemptIdentity(
+        run_id="run", step="train", result_key="0" * 64, execution_key=KEY, generation="second"
+    )
+    outcome = identity.model_dump(mode="json")
+    call_log.on_first_read = lambda: state.fail_attempt(
+        "run", "train", KEY, "failed", outcome=outcome
+    )
+    call_log.pages = [[(0, "a\n")], [(0, "a\n")]]
+    volume_logs[f"attempts/{KEY}/gen-first/log.txt"] = b"first\n"
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "a\n"
+    assert "The saved log.txt is gone" in captured.err
+    assert "The complete log" not in captured.err
+    volume_logs[f"attempts/{KEY}/gen-second/log.txt"] = b"second\n"
+    assert main(command) == 0
+    assert capsys.readouterr().out == "second\n"
+
+
+def test_ctrl_c_during_a_log_request_ends_the_view(
+    transport: Transport, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, command = _saved_log_attempt(tmp_path)
+
+    async def interrupted(request: api.FunctionCallFromIdRequest) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.wait_for(asyncio.Event().wait(), timeout=30)
+
+    transport.stub.FunctionCallFromId = interrupted
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 130
+    captured = capsys.readouterr()
+    assert f"The step goes on. → forge cancel run --workspace {tmp_path} stops it" in captured.err
+    assert Workspace(tmp_path).run("run").steps["train"].status == "running"

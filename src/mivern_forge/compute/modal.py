@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 import subprocess
 import sys
+import time
 from collections import Counter
-from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
-from contextlib import aclosing, contextmanager, suppress
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
@@ -52,6 +52,9 @@ _MARKER_DICT = "forge-start-markers"
 _JOB_FOLDER = "/forge-job"
 _VOLUME_MOUNT = "/forge-volume"
 _CONTAINER_LIST_TIMEOUT = 10
+_LOG_POLL_SECONDS = 2.0
+_LOG_RETRY_SECONDS = 30.0
+_LOG_OVERLAP = timedelta(seconds=30)
 _BOOTSTRAP_LOCK = Lock()
 
 
@@ -100,84 +103,60 @@ def _provider_call(*also: type[Exception]) -> Iterator[None]:
 
 
 def read_call_log(
-    call_id: str, write: Callable[[bytes], None], *, watching: Callable[[], bool] | None
+    call_id: str,
+    write: Callable[[bytes], None],
+    *,
+    watching: Callable[[], bool] = lambda: False,
+    note: Callable[[str], None] = lambda message: None,
 ) -> None:
-    """Read one call's log. Following uses the controller's state as its stop signal."""
-    from modal.exception import InvalidError, NotFoundError
-
-    try:
-        asyncio.run(_read_call_log(call_id, write, watching=watching))
-    except (InvalidError, NotFoundError) as error:
-        raise ValueError(f"Cannot read the log of Modal call {call_id}. {error}") from error
-
-
-async def _read_call_log(
-    call_id: str, write: Callable[[bytes], None], *, watching: Callable[[], bool] | None
-) -> None:
+    """Write the log of one call, and go on with new entries while ``watching`` is true."""
     import modal
+    from modal.exception import InvalidError, NotFoundError, ResourceExhaustedError
 
-    logs = modal.FunctionCall.from_id(call_id).logs
+    def fetch(since: datetime | None) -> Iterator[modal.types.LogEntry]:
+        with _provider_call(ResourceExhaustedError):
+            yield from modal.FunctionCall.from_id(call_id).logs.fetch(since=since)
 
-    async def fetch(since: datetime | None = None) -> AsyncGenerator[modal.types.LogEntry, None]:
-        with _provider_call():
-            async with aclosing(logs.fetch.aio(since=since)) as records:
-                async for entry in records:
-                    yield entry
-
-    if watching is None:
-        async with aclosing(fetch()) as records:
-            async for entry in records:
-                write(entry.message.encode("utf-8"))
-        return
-
-    # SDK 1.7.0 can leave an in-flight iterator behind when cancelling logs.stream().
-    # Poll this same call with the public fetch cursor so an idle RPC can be cancelled.
-    closing = asyncio.Event()
-
-    async def snapshots() -> None:
-        cursor: datetime | None = None
-        seen: Counter[tuple[str, str, tuple[str, ...]]] = Counter()
-        while True:
-            final = closing.is_set()
-            remaining = seen.copy()
-            # Ask for a small overlap so the rounded timestamp of the last entry is included.
-            since = cursor - timedelta(microseconds=1) if cursor is not None else None
-            async with aclosing(fetch(since)) as records:
-                async for entry in records:
-                    if cursor is not None and entry.timestamp < cursor:
-                        continue
-                    if cursor != entry.timestamp:
-                        cursor = entry.timestamp
-                        seen.clear()
-                        remaining.clear()
-                    key = (entry.message, entry.source, tuple(entry.context_ids))
-                    if remaining[key]:
-                        remaining[key] -= 1
-                    else:
-                        seen[key] += 1
-                        write(entry.message.encode("utf-8"))
-            if final:
-                return
-            with suppress(TimeoutError):
-                await asyncio.wait_for(closing.wait(), timeout=1)
-
-    reader = asyncio.create_task(snapshots())
-    try:
-        while True:
-            done, _ = await asyncio.wait({reader}, timeout=1)
-            if done:
-                await reader
-                return
-            if not watching():
-                closing.set()
-                # Allow the in-flight fetch and a final read to deliver the remaining entries.
-                done, _ = await asyncio.wait({reader}, timeout=1.5)
-                if done:
-                    await reader
-                return
-    finally:
-        reader.cancel()
-        await asyncio.gather(reader, return_exceptions=True)
+    newest: datetime | None = None
+    since: datetime | None = None
+    seen: Counter[tuple[datetime, str, str, tuple[str, ...]]] = Counter()
+    complete = told = False
+    pause = 0.0
+    while True:
+        # Read the state before the log. The pause gives the last lines time to reach Modal.
+        more = watching()
+        time.sleep(pause)
+        try:
+            # Modal can deliver an entry after a newer one, so each read repeats a short window.
+            found: Counter[tuple[datetime, str, str, tuple[str, ...]]] = Counter()
+            for entry in fetch(since):
+                if since is not None and entry.timestamp < since:
+                    continue
+                key = (entry.timestamp, entry.source, entry.message, tuple(entry.context_ids))
+                found[key] += 1
+                if found[key] > seen[key]:
+                    seen[key] = found[key]
+                    newest = max(newest or entry.timestamp, entry.timestamp)
+                    write(entry.message.encode("utf-8"))
+        except (InvalidError, NotFoundError) as error:
+            raise ValueError(f"Cannot read the log of Modal call {call_id}. {error}") from error
+        except ProviderUnavailable:
+            if not more:
+                if not complete:
+                    raise
+                note("Modal does not answer. The last lines can be missing")
+            elif not told:
+                note("Modal does not answer. Forge keeps trying")
+                told = True
+            pause = min(max(pause * 2, _LOG_POLL_SECONDS), _LOG_RETRY_SECONDS)
+        else:
+            complete = True
+            pause = _LOG_POLL_SECONDS
+            if newest is not None:
+                since = newest - _LOG_OVERLAP
+                seen = Counter({key: count for key, count in seen.items() if key[0] >= since})
+        if not more:
+            return
 
 
 class ModalVolume:
