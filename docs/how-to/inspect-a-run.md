@@ -106,8 +106,7 @@ Use `forge show first --workspace cli-runs --json` to get the full saved record
 as JSON. Read `steps.summary.result.outputs.result.path` from that record
 and prefix it with `cli-runs/artifacts/` to locate the files on disk. If
 `steps.summary.result.store` is set, the files are in another artifact store. Prefix
-the path with that folder instead. The text output of `forge show` then prints the full
-path.
+the path with that folder instead. Use `forge show --all` to print the full path in text.
 
 The default store and the workspace hold these files:
 

@@ -94,7 +94,7 @@ writes one JSON line to stdout with `"status": "succeeded"` and the output refer
 `.forge`. On an Apple silicon Mac on CPU with no Hub token, `baseline` measured a
 `mean_answer_loss` of `3.108823925256729`.
 
-Run `forge show baseline` to inspect the saved run and its artifact paths. See
+Run `forge show baseline --all` to inspect the saved run and its artifact paths. See
 [Inspect a run and its artifacts](inspect-a-run.md) for details.
 
 ## Train the model
@@ -220,7 +220,7 @@ writes a new result. `--resume` therefore continues from the newest verified che
 asking a question. Forge passes the read-only checkpoint directory in `FORGE_RESUME_DIR`. `steps.py`
 then prints `Training starts after step 4` and finishes training and evaluation.
 
-Run `forge show resumed` to see the `resumed from` checkpoint path recorded for `train`. See
+Run `forge show resumed --all` to see the `resumed from` checkpoint path recorded for `train`. See
 [Resume a failed or interrupted local run](resume-a-run.md) and
 [Save and resume checkpoints](save-checkpoints.md) for `replay_safe: false`, `forge retry`, and
 choosing a specific checkpoint.
@@ -236,10 +236,9 @@ forge compare baseline first --step evaluate
 On the Apple silicon Mac runs above, Forge printed:
 
 ```text
-A = baseline, B = first
 evaluate
-  mean_answer_loss [all]  A 3.108823925256729  B 1.344228819012642
-    Run B is better by 1.7646
+  METRIC            SCOPE  baseline  first    DIFFERENCE  RESULT
+  mean_answer_loss  all    3.10882   1.34423  -1.7646     ✓ first is better
 ```
 
 Forge verifies both evaluation artifacts before reading them. It names a better run only when both

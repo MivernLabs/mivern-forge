@@ -20,6 +20,15 @@ from typing import Any, NoReturn
 from pydantic import JsonValue
 
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
+from mivern_forge.cli_output import (
+    describe_location,
+    release_text,
+    show_comparison,
+    show_releases,
+    show_run,
+    show_runs,
+    show_status,
+)
 from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.config import _DocumentPipeline, load_pipeline
@@ -52,6 +61,7 @@ from mivern_forge.publishing import (
 from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
 from mivern_forge.release_card import HubSource
 from mivern_forge.secret_rules import shown_paths
+from mivern_forge.terminal import CYAN, RED, Terminal, clean_text
 from mivern_forge.workspace import RunRecord, Workspace
 
 _RUN_STATUSES = (
@@ -68,7 +78,23 @@ _RUN_STATUSES = (
 
 class _ForgeParser(argparse.ArgumentParser):
     def __init__(self, **kwargs: Any) -> None:
+        if sys.version_info >= (3, 14):
+            kwargs["color"] = False
         super().__init__(allow_abbrev=False, **kwargs)
+        self.add_argument(
+            "--color",
+            dest="color",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Use color at a terminal, and for errors in a pipe",
+        )
+        self.add_argument(
+            "--no-color",
+            dest="color",
+            action="store_false",
+            default=argparse.SUPPRESS,
+            help="Use no color",
+        )
         self.add_argument(
             "--no-input",
             action="store_true",
@@ -77,25 +103,24 @@ class _ForgeParser(argparse.ArgumentParser):
         )
 
 
-def _show_provenance(details: ProvenanceDetails) -> None:
-    print(f"Python    {details.python_version or '-'}")
+def _show_provenance(
+    details: ProvenanceDetails, write: Callable[[str], None], *, full_ids: bool
+) -> None:
+    write(f"Python    {details.python_version or '-'}")
     if details.git is not None:
-        commit = (details.git.commit or "no commit")[:12]
+        commit = details.git.commit or "no commit"
+        if not full_ids:
+            commit = commit[:12]
         edits = " with uncommitted changes" if details.git.dirty else ""
-        print(f"Git       {details.git.branch or 'detached'} {commit}{edits}")
+        write(f"Git       {details.git.branch or 'detached'} {commit}{edits}")
     if details.lockfile is not None:
-        print(f"Lockfile  {details.lockfile.path}")
+        write(f"Lockfile  {details.lockfile.path}")
     if details.snapshot is not None:
-        print(f"Code      {details.snapshot.path}")
+        write(f"Code      {details.snapshot.path}")
         for path in details.snapshot.missing:
-            print(f"  not in it  {path}")
+            write(f"  not in it  {path}")
     for problem in details.problems:
-        print(f"Not recorded  {problem}")
-
-
-def _show_location(location: dict[str, JsonValue]) -> str:
-    details = (f"{name} {value}" for name, value in location.items() if name != "kind" and value)
-    return f"{location['kind']} ({', '.join(details)})"
+        write(f"Not recorded  {problem}")
 
 
 def _resumed_from(receipt: dict[str, JsonValue] | None, store: str | None) -> str | None:
@@ -104,48 +129,57 @@ def _resumed_from(receipt: dict[str, JsonValue] | None, store: str | None) -> st
         case {"path": str(path), "location": {"kind": str(kind), "identity_json": dict(identity)}}:
             if kind == "local":
                 return str(Path(store or "", path))
-            return f"{path} in {_show_location({'kind': kind, **identity})}"
+            return f"{path} in {describe_location({'kind': kind, **identity})}"
         case _:
             return None
 
 
-def _show_run(run: RunRecord) -> None:
-    print(f"{run.run_id}  {run.pipeline or '-'}  {run.status}")
-    print(f"Plan key  {run.plan_key}")
-    print(f"Updated   {run.updated_at}")
+def _show_run_details(run: RunRecord, terminal: Terminal) -> None:
+    interactive = terminal.interactive
+
+    def write(line: str) -> None:
+        terminal.write(clean_text(line) if interactive else line)
+
+    def stamp(value: str) -> str:
+        return terminal.stamp(value) if interactive else value
+
+    write(f"{run.run_id}  {run.pipeline or '-'}  {run.status}")
+    write(f"Plan key  {run.plan_key}")
+    write(f"Updated   {stamp(run.updated_at)}")
     for kind, path in (run.source or {}).items():
-        print(f"{kind.title()}  {path}")
+        write(f"{kind.title()}  {path}")
     details = read_provenance(run.details)
     if details is not None:
-        _show_provenance(details)
+        _show_provenance(details, write, full_ids=interactive)
     elif run.details:
-        print("Details   not readable by this Forge version. Use --json to see them.")
-    for name, step in run.steps.items():
-        print(f"  {name}  {step.status}")
+        write("Details   not readable by this Forge version. Use --json to see them.")
+    steps = run.steps_in_plan_order() if interactive else tuple(run.steps.values())
+    for step in steps:
+        write(f"  {step.name}  {step.status}")
         if step.result:
             for port, ref in step.result.outputs.items():
                 path = str(Path(step.result.store or "", ref.path))
                 if step.result.location:
-                    path = f"{ref.path} in {_show_location(step.result.location)}"
-                print(f"    {port}  {path}")
+                    path = f"{ref.path} in {describe_location(step.result.location)}"
+                write(f"    {port}  {path}")
             if checkpoint := _resumed_from(step.result.receipt, step.result.store):
-                print(f"    resumed from  {checkpoint}")
+                write(f"    resumed from  {checkpoint}")
         for attempt in step.attempts:
             kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
-            print(f"    {attempt.attempt_id}  {attempt.status}{kind}")
+            write(f"    {attempt.attempt_id}  {attempt.status}{kind}")
             if attempt.location:
-                print(
-                    f"      runs at {attempt.adapter}, files in {_show_location(attempt.location)}"
+                write(
+                    f"      runs at {attempt.adapter}, files in {describe_location(attempt.location)}"
                 )
                 for entry in attempt.provider_ids or ():
-                    print(f"      {entry['kind']}  {entry['id']}")
+                    write(f"      {entry['kind']}  {entry['id']}")
                 if attempt.observed:
                     seen = attempt.observed
-                    print(f"      last seen {seen['status']} at {seen['time']}")
+                    write(f"      last seen {seen['status']} at {stamp(str(seen['time']))}")
             if attempt.log_path:
-                print(f"      log  {attempt.log_path}")
+                write(f"      log  {attempt.log_path}")
             if attempt.error:
-                print(f"      {attempt.error}")
+                write(f"      {attempt.error}")
 
 
 def _short(value: JsonValue) -> str:
@@ -305,13 +339,13 @@ def _show_release(bundle: ReleaseBundle, card: Path) -> None:
             show(f"  {finding.id[:12]}  {finding.rule}  {finding.message}")
 
 
-def _list_releases(arguments: argparse.Namespace) -> int:
+def _list_releases(arguments: argparse.Namespace, output: Terminal, errors: Terminal) -> int:
     damaged = False
 
     def report(error: ValueError) -> None:
         nonlocal damaged
         damaged = True
-        print(show_release_value(f"forge: {error}"), file=sys.stderr)
+        _error_line(errors, f"forge: {error}", release=True)
 
     workspace = Workspace(arguments.workspace)
     bundles = workspace.releases(on_damage=report)
@@ -331,6 +365,8 @@ def _list_releases(arguments: argparse.Namespace) -> int:
             for bundle in bundles
         ]
         print(json.dumps(rows, sort_keys=True, allow_nan=False))
+    elif output.interactive:
+        show_releases(output, bundles, publishes)
     else:
         print("RELEASE ID\tTYPE\tRUN ID\tSTEP\tFINDINGS")
         for bundle in bundles:
@@ -404,7 +440,7 @@ def _show_preview(preview: PublishPreview, *, list_files: bool) -> None:
     show(f"Nothing has been sent. To publish exactly this, add: --confirm {preview.code}")
 
 
-def _publish(arguments: argparse.Namespace) -> int:
+def _publish(arguments: argparse.Namespace, errors: Terminal) -> int:
     def log(message: str) -> None:
         print(show_release_value(f"forge: {message}"), file=sys.stderr)
 
@@ -425,8 +461,10 @@ def _publish(arguments: argparse.Namespace) -> int:
                 public=arguments.public,
             )
             print(
-                f"Override recorded for finding {override.finding_id[:12]} at {arguments.to}, "
-                f"{visibility}."
+                show_release_value(
+                    f"Override recorded for finding {override.finding_id[:12]} at {arguments.to}, "
+                    f"{visibility}."
+                )
             )
             return 0
         if arguments.confirm is None:
@@ -444,22 +482,28 @@ def _publish(arguments: argparse.Namespace) -> int:
             confirm=arguments.confirm,
             log=log,
         )
-        print(f"Published {receipt.repo_id} at {receipt.revision}  ({receipt.visibility})")
+        print(
+            show_release_value(
+                f"Published {receipt.repo_id} at {receipt.revision}  ({receipt.visibility})"
+            )
+        )
         verified = file_count(len(receipt.files))
-        print(f"Receipt   publish {receipt.publish_id[:12]}, verified {verified}")
+        print(
+            show_release_value(f"Receipt   publish {receipt.publish_id[:12]}, verified {verified}")
+        )
     except KeyboardInterrupt:
         log("Interrupted. Run the same command again to go on")
         return 130
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-        log(str(error))
+        _error_line(errors, f"forge: {error}", release=True)
         _debug_error(error, release=True)
         return 1
     except Exception as error:  # noqa: BLE001 - a file name in the message can hold a secret
-        return _unexpected_error(error, release=True)
+        return _unexpected_error(error, errors, release=True)
     return 0
 
 
-def _inspect(arguments: argparse.Namespace) -> None:
+def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
     if arguments.command == "release":
@@ -487,7 +531,10 @@ def _inspect(arguments: argparse.Namespace) -> None:
             allow_modal=arguments.allow_modal,
         )
         if not arguments.json:
-            _show_comparison(comparison)
+            if output.interactive:
+                show_comparison(output, comparison)
+            else:
+                _show_comparison(comparison)
             return
         result = comparison.model_dump(mode="json")
     elif arguments.command == "runs":
@@ -497,6 +544,9 @@ def _inspect(arguments: argparse.Namespace) -> None:
             pipeline=arguments.pipeline,
             status=arguments.status,
         )
+        if not arguments.json and output.interactive:
+            show_runs(output, runs)
+            return
         if not arguments.json:
             print("RUN ID\tPIPELINE\tSTATUS\tUPDATED")
             for summary in runs:
@@ -520,9 +570,10 @@ def _inspect(arguments: argparse.Namespace) -> None:
         )
         if not arguments.json:
             for event in events:
+                detail = clean_text(event.detail) if output.interactive else event.detail
                 print(
                     f"{event.sequence}\t{event.created_at}\t{event.step or '-'}\t"
-                    f"{event.event}\t{event.detail}"
+                    f"{event.event}\t{detail}"
                 )
             return
         result = [event.model_dump(mode="json") for event in events]
@@ -538,11 +589,17 @@ def _inspect(arguments: argparse.Namespace) -> None:
         run = workspace.run(arguments.run)
         if arguments.command == "show":
             if not arguments.json:
-                _show_run(run)
+                if output.interactive and not arguments.all:
+                    show_run(output, run, workspace=arguments.workspace)
+                else:
+                    _show_run_details(run, output)
                 return
             result = run.model_dump(mode="json")
         else:
             steps = {name: step.status for name, step in run.steps.items()}
+            if not arguments.json and output.interactive:
+                show_status(output, run)
+                return
             if not arguments.json:
                 print(f"{run.run_id}  {run.status}")
                 for name, status in steps.items():
@@ -552,7 +609,7 @@ def _inspect(arguments: argparse.Namespace) -> None:
     print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 
-def _cancel(workspace: str, run_id: str) -> int:
+def _cancel(workspace: str, run_id: str, errors: Terminal) -> int:
     # A cancel checks digests only, so it needs no operations and no contracts.
     runner = LocalRunner(workspace, OperationRegistry(ContractRegistry()))
     try:
@@ -565,7 +622,7 @@ def _cancel(workspace: str, run_id: str) -> int:
         )
         return 130
     except (OSError, ValueError, sqlite3.Error) as error:
-        print(f"forge: {error}", file=sys.stderr)
+        _error_line(errors, f"forge: {error}")
         _debug_error(error)
         return 1
     return 0
@@ -732,6 +789,12 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
             )
         else:
             command.add_argument("run", help="Saved run ID")
+        if name == "show":
+            command.add_argument(
+                "--all",
+                action="store_true",
+                help="Show every attempt, output path, plan key and recorded source detail",
+            )
         if name == "logs":
             command.add_argument("--step", help="List only events for this step")
             command.add_argument(
@@ -857,10 +920,25 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
     if arguments.command is None:
         parser.print_help(file=sys.stderr)
         return 2
+    color = getattr(arguments, "color", None)
+    output = Terminal(sys.stdout, color)
+    errors = Terminal(sys.stderr, color)
+    try:
+        return _dispatch(arguments, output, errors, force_exit)
+    except Exception as error:  # noqa: BLE001 - the CLI owns the failure report
+        return _unexpected_error(error, errors)
+
+
+def _dispatch(
+    arguments: argparse.Namespace,
+    output: Terminal,
+    errors: Terminal,
+    force_exit: Callable[[int], NoReturn] | None,
+) -> int:
     if arguments.command == "cancel":
-        return _cancel(arguments.workspace, arguments.run)
+        return _cancel(arguments.workspace, arguments.run, errors)
     if arguments.command == "publish":
-        return _publish(arguments)
+        return _publish(arguments, errors)
     if arguments.command in {
         "runs",
         "show",
@@ -874,24 +952,21 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
         status = 0
         try:
             if arguments.command == "releases":
-                status = _list_releases(arguments)
+                status = _list_releases(arguments, output, errors)
             else:
-                _inspect(arguments)
+                _inspect(arguments, output)
             sys.stdout.flush()
         except BrokenPipeError:
             # A reader such as head has what it needs. Python flushes stdout again at exit.
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
-            message = f"forge: {error}"
-            if arguments.command in {"release", "releases"}:
-                print(show_release_value(message), file=sys.stderr)
-            else:
-                print(message, file=sys.stderr)
-            _debug_error(error, release=arguments.command in {"release", "releases"})
+            release = arguments.command in {"release", "releases"}
+            _error_line(errors, f"forge: {error}", release=release)
+            _debug_error(error, release=release)
             return 1
         except Exception as error:
             if arguments.command in {"release", "releases"}:
-                return _unexpected_error(error, release=True)
+                return _unexpected_error(error, errors, release=True)
             raise
         return status
     exit_code = 0
@@ -950,7 +1025,7 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
             # Another Ctrl-C can stop these reports. The resume command matters more.
             with contextlib.suppress(KeyboardInterrupt):
                 if pipeline_path is not None:
-                    _show_step_errors(diagnostics, workspace, pipeline_path)
+                    _show_step_errors(diagnostics, workspace, pipeline_path, errors)
             _show_interruption(diagnostics.interruption, pipeline_path, profile_path)
             sys.stderr.flush()
         finally:
@@ -962,7 +1037,7 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
         expected = isinstance(error, (OSError, ValueError, RuntimeError, sqlite3.Error))
         user_error: tuple[str, ...] = ()
         if pipeline_path is not None:
-            _show_step_errors(diagnostics, workspace, pipeline_path)
+            _show_step_errors(diagnostics, workspace, pipeline_path, errors)
             if any(error is reported for reported, _ in diagnostics.failures()):
                 return 1
             if isinstance(error, Exception):
@@ -970,7 +1045,8 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
                 user_error = _user_error(error, pipeline_path.parent, message)
         if not expected and not user_error:
             raise
-        print(*(user_error or (f"forge: {error}",)), sep="\n", file=sys.stderr)
+        for line in user_error or (f"forge: {error}",):
+            _error_line(errors, line)
         if isinstance(error, ApprovalNeeded):
             print(
                 "forge: If it is safe to run the step again, approve one more attempt with: "
@@ -979,6 +1055,21 @@ def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | No
             )
         _debug_error(error)
         return 1
+
+
+def _error_line(errors: Terminal, line: str, *, release: bool = False) -> None:
+    if release:
+        line = str(show_release_value(line))
+    if errors.interactive:
+        clean = release_text if release else clean_text
+        # An indent keeps a line of saved text apart from the lines that Forge starts.
+        first, *rest = (clean(part) for part in line.split("\n"))
+        line = "\n".join(
+            [first, *(part if part[:1] in {"", " "} else f"  {part}" for part in rest)]
+        )
+    if line.startswith("forge:"):
+        line = errors.paint("forge:", RED) + line[len("forge:") :]
+    errors.write(line)
 
 
 def _debug_error(error: BaseException, *, release: bool = False) -> None:
@@ -1026,7 +1117,9 @@ def _user_error(error: Exception, base_dir: Path, message: str) -> tuple[str, ..
     return (f"forge: {message}", *lines)
 
 
-def _show_step_errors(diagnostics: RunDiagnostics, workspace: str, pipeline: Path) -> None:
+def _show_step_errors(
+    diagnostics: RunDiagnostics, workspace: str, pipeline: Path, errors: Terminal
+) -> None:
     failures = diagnostics.failures()
     if not failures:
         return
@@ -1041,7 +1134,7 @@ def _show_step_errors(diagnostics: RunDiagnostics, workspace: str, pipeline: Pat
             subject = f"Step {info.step} cannot {problem}"
         else:
             subject = f"Step {info.step} failed"
-        print(f"forge: {subject}. {message}", file=sys.stderr)
+        _error_line(errors, f"forge: {subject}. {message}")
         if not info.worker:
             for line in _user_frames(item, base_dir, inventory):
                 print(line, file=sys.stderr)
@@ -1059,7 +1152,10 @@ def _show_step_errors(diagnostics: RunDiagnostics, workspace: str, pipeline: Pat
             elif count is not None:
                 print(f"  {count} steps have results", file=sys.stderr)
             show_command = shlex.join(["forge", "show", info.run_id, *options])
-            print(f"  → {show_command}", file=sys.stderr)
+            hint = (
+                errors.mark(show_command, CYAN).text if errors.interactive else f"→ {show_command}"
+            )
+            errors.write("  " + errors.paint(hint, CYAN))
         _debug_error(item)
 
 
@@ -1124,12 +1220,8 @@ def _waiting_for_steps(steps: tuple[str, ...]) -> None:
         )
 
 
-def _unexpected_error(error: Exception, *, release: bool = False) -> int:
-    message = exception_message(error)
-    print(
-        f"forge: Unexpected error. {show_release_value(message) if release else message}",
-        file=sys.stderr,
-    )
+def _unexpected_error(error: Exception, errors: Terminal, *, release: bool = False) -> int:
+    _error_line(errors, f"forge: Unexpected error. {exception_message(error)}", release=release)
     system = "macOS" if sys.platform == "darwin" else platform.system()
     print(
         f"  This is Forge {version('mivern-forge')} on Python {platform.python_version()}, "
@@ -1146,13 +1238,18 @@ def _unexpected_error(error: Exception, *, release: bool = False) -> int:
 def main(
     argv: Sequence[str] | None = None, *, force_exit: Callable[[int], NoReturn] | None = None
 ) -> int:
+    # Python has no stream object for a descriptor that the caller closed (`2>&-`).
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     try:
         return _main(argv, force_exit)
     except KeyboardInterrupt:
         print("forge: Interrupted", file=sys.stderr)
         return 130
     except Exception as error:  # noqa: BLE001 - report unexpected failures at the CLI boundary
-        return _unexpected_error(error)
+        return _unexpected_error(error, Terminal(sys.stderr))
 
 
 if __name__ == "__main__":

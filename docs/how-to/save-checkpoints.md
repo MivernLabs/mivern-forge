@@ -89,13 +89,13 @@ forge retry first model --workspace runs
 
 The command exits with code `0`. Forge prints `Training starts after step 50` on stderr and writes the result JSON on stdout. Forge can also print `forge: Saved checkpoint .../checkpoints/step-100` on stderr. That line is not certain because a step that succeeds does not wait for its last save.
 
-Inspect the run with `forge show`:
+Inspect the run with `forge show --all`:
 
 ```bash
-forge show first --workspace runs
+forge show first --workspace runs --all
 ```
 
-Under `model  succeeded`, `forge show` prints the checkpoint path that the attempt resumed from:
+Under `model  succeeded`, Forge prints the checkpoint path that the attempt resumed from:
 
 ```text
     resumed from  attempts/<attempt>/gen-<start>/checkpoints/step-50

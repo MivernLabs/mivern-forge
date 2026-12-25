@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 from forge_number_fixture import fixture_registry
 from pydantic import BaseModel
+from terminal_program import forge
 
 from mivern_forge import Pipeline, Step
 from mivern_forge.pipeline.artifacts import ArtifactDraft
@@ -681,6 +682,8 @@ def test_compare_evaluations_of_two_runs(example: Callable[[str], Path]) -> None
     folder = example("how-to/compare-evaluations")
     run(folder, sys.executable, "compare.py", "baseline", "6")
     run(folder, sys.executable, "compare.py", "candidate", "5")
-    compared = run(folder, *FORGE, "compare", "baseline", "candidate", "--step", "evaluate")
+    arguments = ("compare", "baseline", "candidate", "--step", "evaluate", "--no-color")
+    compared = forge(folder / ".forge", *arguments, tty="stdout", columns=100)
+    assert compared.code == 0, compared
     guide = EXAMPLES.parent / "docs" / "how-to" / "compare-two-runs.md"
-    assert f"```text\n{compared.stdout}```" in guide.read_text(encoding="utf-8")
+    assert f"```text\n{compared.out.decode()}```" in guide.read_text(encoding="utf-8")
