@@ -199,8 +199,10 @@ class _Publish:
     def open(self) -> bool:
         return self.status not in {"published", "stopped"}
 
-    def confirmed_by(self, release_id: str, code: str) -> bool:
-        return self.release_id == release_id and self.preview.code == code
+    def confirmed_by(self, bundle: ReleaseBundle, code: str) -> bool:
+        # The release ID does not cover the finished card.
+        saved = (self.release_id, self.preview.readme_sha256, self.preview.code)
+        return saved == (bundle.id, bundle.readme_sha256, code)
 
     def save(self, status: PublishStatus, *, staged_revision: str | None = None) -> None:
         self.state.save_publish(self.publish_id, status, staged_revision=staged_revision)
@@ -493,7 +495,7 @@ def preview_release(
     preview = _preview(workspace, bundle, card, hub, public=public, unfinished=unfinished)
     if unfinished is not None:
         name = f"publish {unfinished.publish_id[:12]} of release {unfinished.release_id[:12]}"
-        if unfinished.confirmed_by(bundle.id, preview.code):
+        if unfinished.confirmed_by(bundle, preview.code):
             notices.append(f"Confirming goes on with the unfinished {name}")
         elif unfinished.status == "promoting":
             raise _finish_first(unfinished)
@@ -617,13 +619,15 @@ def _publish(
 ) -> PublishReceipt:
     publishes = _publishes(workspace, state, hub)
     for item in publishes:
-        # The process can stop between the receipt and the end of the command.
-        if item.receipt is not None and item.confirmed_by(bundle.id, confirm):
-            return item.receipt
+        # The process can stop between the receipt and the end of the command. A repository that was
+        # deleted has the same code again, and then this receipt proves nothing any more.
+        if item.receipt is not None and item.confirmed_by(bundle, confirm):
+            if _is_on_main(hub, item.receipt.revision):
+                return item.receipt
     publish = next((item for item in publishes if item.open), None)
     unproven = None
     if publish is not None and publish.status == "promoting":
-        mine = publish.confirmed_by(bundle.id, confirm)
+        mine = publish.confirmed_by(bundle, confirm)
         try:
             receipt = _wait_for_promotion(publish, log) if mine else _settle(publish)
         except _Unproven as error:
@@ -637,7 +641,7 @@ def _publish(
                 raise _finish_first(publish)
             if receipt is not None:
                 publish = None
-    if publish is None or not publish.confirmed_by(bundle.id, confirm):
+    if publish is None or not publish.confirmed_by(bundle, confirm):
         unfinished = None if unproven is not None else publish
         preview = _preview(workspace, bundle, card, hub, public=public, unfinished=unfinished)
         _check_confirmation(preview, confirm)
@@ -889,6 +893,10 @@ def _settle(publish: _Publish) -> PublishReceipt | None:
         )
         + ". Forge wrote no receipt"
     )
+
+
+def _is_on_main(hub: HubRepository, revision: str) -> bool:
+    return hub.read() is not None and any(item.revision == revision for item in hub.commits("main"))
 
 
 def _is_promotion(publish: _Publish, revision: str) -> bool:

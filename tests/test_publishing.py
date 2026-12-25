@@ -963,6 +963,20 @@ def test_repository_that_was_made_again_replaces_the_open_publish(site: Site) ->
     _published(site, _ONE, site.receipt())
 
 
+def test_deleted_repository_gets_the_release_again(site: Site) -> None:
+    release = site.release("one")
+    code = site.publish(release).confirm
+    assert site.publish(release, "--confirm", code).code == 0
+    first = site.receipt()
+    del site.hub.repositories["model", _REPO]
+    # A repository that is new again gives the same facts, so also the same code.
+    assert site.publish(release).confirm == code
+    assert site.publish(release, "--confirm", code).code == 0
+    assert site.statuses() == ["published", "published"]
+    assert site.receipt().publish_id != first.publish_id
+    _published(site, _ONE, site.receipt())
+
+
 @pytest.mark.parametrize("rules", ["RULES_VERSION", "LICENCE_RULES_VERSION"])
 def test_release_checked_with_other_rules_is_refused(
     site: Site, monkeypatch: pytest.MonkeyPatch, rules: str
