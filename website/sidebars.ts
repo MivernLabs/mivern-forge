@@ -47,6 +47,7 @@ const sidebars: SidebarsConfig = {
         'docs/how-to/compare-two-runs',
         'docs/how-to/post-train-and-publish',
         'docs/how-to/train-an-embedding-model',
+        'docs/how-to/clean-text-with-datatrove',
         'docs/how-to/wrap-a-library',
       ],
     },
