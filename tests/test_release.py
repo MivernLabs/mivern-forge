@@ -15,16 +15,32 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import yaml
 from test_remote_steps import Project
 
 from mivern_forge import ReleaseBundle, Workspace
 from mivern_forge import release as release_module
 from mivern_forge.cli import main
 from mivern_forge.compute import targets
-from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
+from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef, Licence
 from mivern_forge.pipeline.state import ControllerBusy, StateStore, controller_lock
-from mivern_forge.release import check_folder_entries, verify_bundle_payload
-from mivern_forge.release_card import make_finding, read_user_card, render_card
+from mivern_forge.release import (
+    ReleaseFile,
+    check_folder_entries,
+    scan_release,
+    verify_bundle_payload,
+)
+from mivern_forge.release_card import (
+    HubSource,
+    LocalSource,
+    ReleaseType,
+    _edit_front,
+    card_metadata,
+    licence_findings,
+    make_finding,
+    read_user_card,
+    render_card,
+)
 
 _SOURCE = """
 from mivern_forge import Evaluation, FileExport, Metric, Score
@@ -93,6 +109,17 @@ def _card(root: Path, front: str = "license: apache-2.0") -> Path:
     path = root / "card.md"
     path.write_text(f"---\n{front}\n---\n# My release\n", encoding="utf-8")
     return path
+
+
+def _hub_source(kind: ReleaseType, name: str) -> HubSource:
+    return HubSource(
+        type=kind,
+        repo_id=name,
+        revision="a" * 40,
+        licence=Licence(expression="mit", scope=kind),
+        license_name=None,
+        license_link=None,
+    )
 
 
 def _run(root: Path, run: str) -> None:
@@ -318,8 +345,12 @@ def test_release_reused_model_after_its_first_input_was_deleted(
     _run(tmp_path, "third")
     reused = workspace.run("third").steps["train"].result
     assert reused is not None and reused.origin_id is not None
-    bundle = workspace.release("third", model="train", card=_card(tmp_path))
-    assert "Step 'rows'" in bundle.body.findings[0].message
+    assert workspace.run("first").status == "invalid"
+    for run in ("first", "second", "third"):
+        bundle = workspace.release(run, model="train", card=_card(tmp_path))
+        assert "Step 'rows'" in bundle.body.findings[0].message
+    with pytest.raises(ValueError, match="no successful accepted result"):
+        workspace.release("first", dataset="rows", card=_card(tmp_path))
 
 
 def test_legacy_input_missing_manifest_names_the_origin(
@@ -458,6 +489,7 @@ def test_release_validates_the_evaluation_contract(workspace: Workspace, tmp_pat
         ("---\nlicense: mit\n", "closing ---"),
         ("---\nlicense: mit\nlicense: apache-2.0\n---\n", "Duplicate release card key 'license'"),
         ("---\n{license: mit}\n---\n", "block mapping"),
+        ("---\ntitle: {{ name }}\n---\n", "not valid YAML"),
         ("---\nlicense: mit\n---\n- Forge release `" + "a" * 64 + "`\n", "finished release card"),
     ],
 )
@@ -512,6 +544,9 @@ def test_release_folder_must_not_be_a_symlink(workspace: Workspace, tmp_path: Pa
     directory.symlink_to(moved, target_is_directory=True)
     with pytest.raises(ValueError, match="directory must not be a symlink"):
         workspace.open_release(bundle.id)
+    moved.rename(tmp_path / "elsewhere")
+    with pytest.raises(ValueError, match="directory must not be a symlink"):
+        workspace.release("first", model="train", card=_card(tmp_path))
 
 
 def test_release_scans_payload_card_and_names(
@@ -572,8 +607,14 @@ steps:
     groups = [f for f in third.body.findings if f.rule == "not-scanned"]
     assert len(groups) == 1 and groups[0].paths.keys() == {"a.gz", "b.gz"}
     findings = [f for f in third.body.findings if f.rule == "hugging-face-token"]
+    assert all(f.message.count("looks like") == 1 for f in findings)
     assert len(findings) == 4
-    assert any("README.md" in f.paths for f in findings)
+    readme = (tmp_path / "runs" / "releases" / third.id / "README.md").read_bytes()
+    scanned = readme.replace(f"- Forge release `{third.id}`\n".encode(), b"")
+    assert scanned != readme
+    assert [f.paths["README.md"] for f in findings if "README.md" in f.paths] == [
+        hashlib.sha256(scanned).hexdigest()
+    ]
     assert any("two.parquet" in f.paths for f in findings)
     assert any("[secret]" in key for f in findings for key in f.paths)
     assert token not in "".join(f.model_dump_json() for f in third.body.findings)
@@ -582,10 +623,80 @@ steps:
     assert token not in display and "[secret].skip" in display
 
 
-def test_dataset_card_does_not_choose_a_base_or_extend_datasets(tmp_path: Path) -> None:
-    from mivern_forge.pipeline.artifacts import Licence
-    from mivern_forge.release_card import HubSource, card_metadata, licence_findings, render_card
+@pytest.mark.parametrize(
+    ("suffix", "content"), [(".txt", b"name"), (".gz", gzip.compress(b"example", mtime=0))]
+)
+def test_finding_id_uses_the_real_path(tmp_path: Path, suffix: str, content: bytes) -> None:
+    found = []
+    for letters in (string.ascii_letters[:34], string.ascii_letters[10:44]):
+        name = "hf" + "_" + letters + suffix
+        (tmp_path / name).write_bytes(content)
+        file = ReleaseFile(
+            path=name,
+            size_bytes=len(content),
+            sha256=hashlib.sha256(content).hexdigest(),
+            git_blob_id="0" * 40,
+        )
+        found.append(scan_release(tmp_path, (file,), b"# Card\n"))
+    assert [f.paths for f in found[0]] == [f.paths for f in found[1]]
+    assert not {f.id for f in found[0]} & {f.id for f in found[1]}
 
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "other: &d [own/data]\ndatasets: *d",
+        "other: &d own/data\ndatasets:\n- a/b\n- *d",
+    ],
+)
+def test_card_edit_refuses_a_yaml_alias(tmp_path: Path, front: str) -> None:
+    card = read_user_card(_card(tmp_path, front))
+    with pytest.raises(ValueError, match="cannot edit datasets with a YAML alias"):
+        card_metadata(card, (_hub_source("dataset", "a/data"),), release_type="model")
+
+
+def test_card_edit_refuses_a_change_to_another_key() -> None:
+    with pytest.raises(ValueError, match="changed other front matter keys"):
+        _edit_front("title: |\n  text", {"datasets": ["a/data"]}, "\n")
+
+
+@pytest.mark.parametrize(
+    ("front", "datasets"),
+    [
+        ("datasets:\nlanguage: [en]", ["a/data"]),
+        ("datasets: null\nbase_model: ~\nlanguage: [en]", ["a/data"]),
+        ("base_model:\nlanguage: [en]\ndatasets: |\n  own/data", ["own/data", "a/data"]),
+        ("datasets: >\n  own/data\n\nlanguage: [en]", ["own/data", "a/data"]),
+        ("~: note\nlanguage: [en]", ["a/data"]),
+        ("datasets:\n- own/data  # mine\n# next\nlanguage: [en]", ["own/data", "a/data"]),
+    ],
+)
+def test_model_card_edits_keep_valid_front_matter(
+    tmp_path: Path, front: str, datasets: list[str]
+) -> None:
+    card = read_user_card(_card(tmp_path, front))
+    sources = (_hub_source("model", "a/first"), _hub_source("dataset", "a/data"))
+    edited, _ = card_metadata(card, sources, release_type="model")
+    opening, content, rest = edited.split("---\n")
+    assert (opening, rest) == ("", "")
+    values = yaml.safe_load(content)
+    values.pop(None, None)
+    assert values == {
+        "base_model": "a/first",
+        "datasets": datasets,
+        "language": ["en"],
+    }
+
+
+@pytest.mark.parametrize(
+    "front", ["license: null", "license: ~", "license:", "license: other\nlicense_name: null"]
+)
+def test_empty_licence_counts_as_missing(tmp_path: Path, front: str) -> None:
+    card = read_user_card(_card(tmp_path, front))
+    assert [f.rule for f in licence_findings(card.licence, (), ())] == ["licence-missing"]
+
+
+def test_dataset_card_does_not_choose_a_base_or_extend_datasets(tmp_path: Path) -> None:
     card = read_user_card(_card(tmp_path, "license: unknown\ndatasets: [owner/dataset]"))
     sources = (
         HubSource(
@@ -635,8 +746,6 @@ def test_dataset_card_does_not_choose_a_base_or_extend_datasets(tmp_path: Path) 
 
 
 def test_licence_finding_identity_excludes_display_names(tmp_path: Path) -> None:
-    from mivern_forge.release_card import LocalSource, licence_findings
-
     card = read_user_card(_card(tmp_path))
     origin = LocalSource(artifact_id="a" * 64, run_id="first", step="rows", output="result")
     rename = origin.model_copy(update={"step": "other", "run_id": "second"})

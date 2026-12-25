@@ -93,7 +93,8 @@ print(release.id)
 patterns or set `card_only=True` for an empty payload selection. Supply both
 `profile` and `allow_modal=True` when Forge needs to download a remote artifact.
 `ReleaseBundle.id` is the full digest. The bundle's `body` contains the source,
-selection, evaluation and licence findings. See [Release bundles](cli.md#release-bundles)
+selection, files, lineage, evaluation and findings about licences, secrets and
+files that the scan could not read. See [Release bundles](cli.md#release-bundles)
 for the input rules.
 
 ### Evaluation results

@@ -260,7 +260,7 @@ def scan_release(root: Path, payload: tuple[ReleaseFile, ...], card: bytes) -> t
             make_finding(
                 match.rule,
                 rules_version=str(RULES_VERSION),
-                message=f"{match.path}, {match.position}, looks like {match.label}",
+                message=f"{match.path}, {match.position}, {match.label}",
                 position=match.position,
                 paths={match.path: checksum},
                 identity_paths={path: checksum},
@@ -318,7 +318,8 @@ def build_release(
     user_card = read_user_card(card)
     with controller_lock(state.workspace):
         run = workspace.run(run_id)
-        if run.status != "succeeded":
+        # An "invalid" run succeeded, and the files of one of its results are gone since then.
+        if run.status not in {"succeeded", "invalid"}:
             raise ValueError(f"Run {run_id!r} must have succeeded before creating a release")
         kinds = frozenset({"model"}) if model is not None else _DATASET_KINDS
         output = selected_output(run, step, kinds=kinds, label=release_type)
@@ -399,7 +400,7 @@ def _save_bundle(root: Path, body: ReleaseBody, release_id: str, readme: bytes) 
     catalog.mkdir(exist_ok=True)
     directory = catalog / release_id
     readme_sha256 = hashlib.sha256(readme).hexdigest()
-    if directory.exists():
+    if directory.exists() or directory.is_symlink():
         saved, _ = _read_bundle_directory(directory)
         if saved.readme_sha256 != readme_sha256:
             raise ValueError(

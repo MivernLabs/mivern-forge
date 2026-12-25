@@ -30,6 +30,15 @@ _RELEASE_LINE = re.compile(r"^- Forge release `[0-9a-fA-F]{64}`[ \t]*\r?$", re.M
 _Sha256 = Annotated[str, Field(pattern=SHA256)]
 
 
+class _TextLoader(yaml.BaseLoader):
+    """Read every scalar as text, except the null of YAML 1.2, as the Hub does."""
+
+
+_NULL = "tag:yaml.org,2002:null"
+_TextLoader.add_implicit_resolver(_NULL, re.compile(r"(?:~|null|Null|NULL|)$"), ["~", "n", "N", ""])
+_TextLoader.add_constructor(_NULL, lambda loader, node: None)
+
+
 class Finding(Record):
     """The stable identity and evidence for one release check."""
 
@@ -228,9 +237,13 @@ def _front_nodes(front: str) -> dict[str, tuple[Node, Node]]:
 
 
 def _front_values(front: str) -> dict[str, object]:
-    # BaseLoader reads scalars as text, including repo names, dates and identifiers.
     _front_nodes(front)
-    values: object = yaml.load(front, Loader=yaml.BaseLoader)
+    try:
+        values: object = yaml.load(front, Loader=_TextLoader)
+    except yaml.YAMLError:
+        raise ValueError(
+            "Release card front matter is not valid YAML. Put quotes around a value with braces"
+        ) from None
     return values if isinstance(values, dict) else {}
 
 
@@ -280,7 +293,12 @@ def _edit_front(front: str, changes: dict[str, str | list[str]], newline: str) -
         line = f"{name}: {json.dumps(value, ensure_ascii=False)}"
         if name in nodes:
             key, old = nodes[name]
-            edits.append((key.start_mark.index, _value_end(old), line))
+            # An alias has the position of its anchor, which is earlier in the file.
+            if (end := _value_end(old)) < key.end_mark.index:
+                raise ValueError(f"Forge cannot edit {name} with a YAML alias. Write the value out")
+            # The end of a block scalar is on the next line.
+            size = len(front[:end].rstrip("\r\n"))
+            edits.append((key.start_mark.index, size, line))
         else:
             updated += line + newline
     for start, end, text in sorted(edits, reverse=True):
@@ -289,7 +307,8 @@ def _edit_front(front: str, changes: dict[str, str | list[str]], newline: str) -
     prior_values, new_values = _front_values(front), _front_values(updated)
     unedited = set(before) - changes.keys()
     if set(after) - changes.keys() != unedited or any(
-        prior_values[name] != new_values[name]
+        # YAML reads a key such as ~ as null, so its name is not in the values.
+        prior_values.get(name) != new_values.get(name)
         or front[before[name][0].start_mark.index : _value_end(before[name][1])]
         != updated[after[name][0].start_mark.index : _value_end(after[name][1])]
         for name in unedited
@@ -323,7 +342,7 @@ def card_metadata(
             changes["base_model"] = declared
         if not isinstance(declared, str) or declared not in models:
             raise ValueError(
-                f"Card base_model contradicts the run. Expected one of {', '.join(sorted(models))}"
+                f"Card base_model contradicts the run. Remove it, or set it to one of {', '.join(sorted(models))}"
             )
 
     bases = tuple(source for source in hub if source.type == "model" and source.repo_id == declared)
@@ -331,7 +350,7 @@ def card_metadata(
     if datasets:
         existing = metadata.get("datasets")
         if isinstance(existing, str):
-            existing = [existing]
+            existing = [existing.strip()]
         if existing is not None and (
             not isinstance(existing, list) or any(not isinstance(item, str) for item in existing)
         ):
