@@ -22,6 +22,7 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 - [Resume a failed or interrupted local run](how-to/resume-a-run.md)
 - [Inspect a run and its artifacts](how-to/inspect-a-run.md)
 - [Compare two runs](how-to/compare-two-runs.md)
+- [Train an embedding model](how-to/train-an-embedding-model.md)
 - [Post-train a model and publish it](how-to/post-train-and-publish.md)
 - [Wrap a library in an adapter](how-to/wrap-a-library.md)
 

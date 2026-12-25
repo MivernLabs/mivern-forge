@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 167 to 335](../../src/mivern_forge/pipeline/authoring.py#L167-L335)). The
+([authoring.py, lines 167 to 337](../../src/mivern_forge/pipeline/authoring.py#L167-L337)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](guarantees.md#how-to-read-this-page) and
 [Terms](guarantees.md#terms).
@@ -97,7 +97,7 @@ shows what version 2 puts in each part.
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 276 to 310](../../src/mivern_forge/pipeline/planning.py#L276-L310)). A plan that has only registered
+lines 276 to 316](../../src/mivern_forge/pipeline/planning.py#L276-L316)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Code

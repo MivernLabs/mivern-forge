@@ -431,6 +431,7 @@ releases stay. For the checkpoints of a run on Modal, use
 
 ## Related pages
 
+- [Train an embedding model](train-an-embedding-model.md)
 - [Fetch files from Hugging Face Hub](fetch-from-the-hub.md)
 - [Publish files from a step](publish-step-files.md)
 - [Save and resume checkpoints](save-checkpoints.md)

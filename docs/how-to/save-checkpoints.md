@@ -183,6 +183,7 @@ Forge keeps every checkpoint until you delete it. See [Limits](../reference/limi
 ## Related pages
 
 - [Post-train a model and publish it](post-train-and-publish.md)
+- [Train an embedding model](train-an-embedding-model.md)
 - [Run a step on a GPU or with a time limit](request-compute.md)
 - [Run a step on a Modal GPU](run-a-step-on-modal.md)
 - [Python API reference](../reference/python-api.md#checkpoints-of-a-step)
