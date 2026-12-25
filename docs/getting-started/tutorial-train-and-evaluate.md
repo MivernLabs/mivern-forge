@@ -14,7 +14,7 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[sentence-tr
 
 ## Step 1. Prepare a local model
 
-`SentenceTransformersAdapter` requires an existing local model directory and never downloads weights from the network. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](../../examples/learning/minilm-smoke/prepare_model.py) to fetch and verify a pinned copy of `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). See [`examples/learning/minilm-smoke/README.md`](../../examples/learning/minilm-smoke/README.md) for the pinned revision and file inventory.
+`SentenceTransformersAdapter` never downloads weights from the network. In this tutorial, it reads the model from a local directory. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](../../examples/learning/minilm-smoke/prepare_model.py) to fetch and verify a pinned copy of `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). See [`examples/learning/minilm-smoke/README.md`](../../examples/learning/minilm-smoke/README.md) for the pinned revision and file inventory.
 
 From the Forge package root, pick a new absolute directory whose parent exists and download the model:
 
@@ -210,7 +210,7 @@ The final JSON line confirms `"status": "succeeded"`, `"queries": 2`, and `"hit_
 
 ## Step 5. Recover from an interrupted run
 
-If you press Ctrl-C during `training`, rerunning with the same `--run-id first` fails with `Step training: No verified output. This step does not permit replay without explicit approval`. If `training` raises an error instead, the rerun fails with `Run needs an explicit pipeline resume`, and a resume would then stop on the same replay rule. `SentenceTransformersAdapter.train` defaults to `replay_safe=False` and disables training checkpoints, so `Pipeline.run` refuses to replay an unfinished training step under the same run ID. In Python, `Pipeline.retry("training", workspace, run_id="first")` approves one more attempt under the same run ID when repeating training is safe.
+If you press Ctrl-C during `training`, rerunning with the same `--run-id first` fails with `Step training: No verified output. This step does not permit replay without explicit approval`. If `training` raises an error instead, the rerun fails with `Run needs an explicit pipeline resume`, and a resume would then stop on the same replay rule. `SentenceTransformersAdapter.train` defaults to `replay_safe=False`, and this pipeline saves no checkpoints, so `Pipeline.run` refuses to replay an unfinished training step under the same run ID. In Python, `Pipeline.retry("training", workspace, run_id="first")` approves one more attempt under the same run ID when repeating training is safe.
 
 From `tutorial.py`, pass a new `--run-id` to start over in the same workspace without repeating finished data steps:
 

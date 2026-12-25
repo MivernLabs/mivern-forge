@@ -36,4 +36,4 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[modal,sente
 
 ## Model weights are not installed by extras
 
-Installing `.[sentence-transformers]` installs only Python packages. Neither the installer nor `SentenceTransformersAdapter` downloads model weights. Prepare and verify a local model directory separately before running training, as shown in [Train and evaluate a model](../getting-started/tutorial-train-and-evaluate.md).
+Installing `.[sentence-transformers]` installs only Python packages. Neither the installer nor `SentenceTransformersAdapter` downloads model weights. Fetch a pinned model in an earlier step with [`HubAdapter`](../how-to/fetch-from-the-hub.md), which needs the `hub` extra, or prepare a local model directory as shown in [Train and evaluate a model](../getting-started/tutorial-train-and-evaluate.md).

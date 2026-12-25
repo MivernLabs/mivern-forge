@@ -67,7 +67,9 @@ Publication needs free disk space for a second copy of the output. Forge also re
 | `HubAdapter` | A nonempty selection within the step's artifact limits. Forge reads the files and their sizes from the Hub before it downloads them. Publication checks the actual output. |
 | `PandasAdapter` | `max_source_bytes` defaults to 1 MiB per ordinary source file and allows `1` through `67,108,864` bytes (64 MiB). |
 | `ParquetAdapter` | Defaults and upper caps are 8 GiB of declared source bytes and 4,095 shards. The published table adds `table.json` and must still stay within sharded table publication caps. |
-| `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory with at most 64 files, 128 entries, and 256 MiB total. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Symlinks, configurations requiring external weights, remote model IDs, and any non-`None` `revision` are rejected. |
+| `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory. `max_model_files` defaults to 64 files and `max_model_bytes` to 256 MiB, and both accept any positive integer. The directory can have twice as many entries as files. Symlinks, remote model IDs, and any non-`None` `revision` are rejected. |
+| `SentenceTransformersAdapter` model from an earlier step | The [`limits`](#raise-a-limit) of the step that made the model. `max_model_files` and `max_model_bytes` do not apply. |
+| `SentenceTransformersAdapter` model metadata | Applies to both kinds of model. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Configurations that require external weights, such as PEFT adapters, are rejected. |
 | `SentenceTransformersAdapter` Hub export | Does not upload to Hugging Face Hub (`push_to_hub=False`). |
 
 ## Release bundle limits
@@ -180,7 +182,7 @@ requests, time limits and how to read outputs.
 - A step that succeeds ends the upload of its last checkpoint.
 - Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
 - The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
-- `SentenceTransformersAdapter.train` and `SentenceTransformersAdapter.fine_tune` disable checkpoint saving and pass `resume_from_checkpoint=False`.
+- `SentenceTransformersAdapter.train` saves checkpoints only with `save_steps` in its recipe, and keeps two of them in the folder of the trainer. `SentenceTransformersAdapter.fine_tune` saves none.
 - A registered operation can also publish checkpoint artifacts through [`TaskContext.checkpoints`](../forge-learning.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
 
 ## Cancellation, Ctrl-C, and replay limits

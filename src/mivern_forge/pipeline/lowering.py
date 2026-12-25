@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, get_type_hints
@@ -18,7 +18,7 @@ from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Reso
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
 from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.values import json_value
+from mivern_forge.pipeline.values import PORTS, json_value, output_kind
 
 if TYPE_CHECKING:
     from mivern_forge.pipeline.authoring import Step
@@ -53,8 +53,20 @@ class TrainingCall(Adapter):
     def bind(self, method: str, arguments: Mapping[str, JsonValue], base_dir: Path) -> CallBinding:
         return self.adapter.bind("train", arguments, base_dir)
 
+    def operation(self, inputs: Mapping[str, object]) -> Callable[..., ModelExport]:
+        """Return the call for these inputs.
+
+        A request without a model has its own method, so that its result key says nothing of models.
+        """
+        return self.invoke_with_model if "model" in inputs else self.invoke
+
     def invoke(self, dataset: DatasetInput, recipe: dict[str, JsonValue]) -> ModelExport:
         return self.adapter.train(TrainingRequest(dataset=dataset, recipe=recipe))
+
+    def invoke_with_model(
+        self, dataset: DatasetInput, recipe: dict[str, JsonValue], model: ModelExport
+    ) -> ModelExport:
+        return self.adapter.train(TrainingRequest(dataset=dataset, recipe=recipe, model=model))
 
 
 def _recipe(value: Mapping[str, JsonValue] | BaseModel) -> dict[str, JsonValue]:
@@ -62,6 +74,21 @@ def _recipe(value: Mapping[str, JsonValue] | BaseModel) -> dict[str, JsonValue]:
     if not isinstance(result, dict):
         raise ValueError("A training recipe must be a JSON object")
     return result
+
+
+def _is_model(value: object) -> bool:
+    from mivern_forge.pipeline.authoring import StepOutput
+    from mivern_forge.pipeline.operations import Operation
+
+    port = PORTS["model"]
+    if isinstance(value, ArtifactRef):
+        return (value.kind, value.contract) == (port.kind, port.contract)
+    if not isinstance(value, StepOutput):
+        return False
+    operation = value.step.operation
+    if isinstance(operation, Operation):
+        return operation.outputs.get(value.port) == port
+    return output_kind(get_type_hints(operation).get("return")) == "model"
 
 
 def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[Step, ...]:
@@ -80,7 +107,7 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
     def reference(value: object) -> object:
         if isinstance(value, StepOutput):
             if value.step not in clones:
-                raise ValueError("Dataset binding depends on a step outside the pipeline")
+                raise ValueError("A step input depends on a step outside the pipeline")
             return StepOutput(clones[value.step], value.port)
         return value
 
@@ -218,13 +245,21 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             if set(original.inputs) != {"request"}:
                 raise ValueError("A training request is the complete train call input")
             recipe = _recipe(request.recipe)
+            owner.check_request(replace(request, recipe=recipe), original.compute)
             requirement = owner.requirements("train", {"recipe": recipe}).get("dataset")
             dataset = request.dataset
             declared = dataset if isinstance(dataset, DatasetBinding) else DatasetBinding(dataset)
             source, checked = binding(declared, f"{step.name}.dataset", step, requirement)
-            step.operation = TrainingCall(owner, inventory).invoke
             step._traced = original.operation
             step.inputs = {"dataset": source, "recipe": recipe, "forge_check_dataset": checked}
+            if request.model is not None:
+                if not _is_model(request.model):
+                    raise ValueError(
+                        f"The model in the request of step {step.name} has to be the output of a "
+                        "step that returns ModelExport, or the ArtifactRef of such an output"
+                    )
+                step.inputs["model"] = reference(request.model)
+            step.operation = TrainingCall(owner, inventory).operation(step.inputs)
             step._dataset_checks = {"dataset": "forge_check_dataset"}
         else:
             inputs = arguments(original.inputs, step.name, step, lower_bindings=False)

@@ -16,6 +16,7 @@ from mivern_forge.pipeline.operations import TaskContext
 
 if TYPE_CHECKING:
     from mivern_forge.adapters.training.request import TrainingRequest
+    from mivern_forge.compute.records import Compute
     from mivern_forge.datasets.contracts import DatasetRequirement
 
 
@@ -78,6 +79,17 @@ class TrainingAdapter(Adapter, ABC):
     @abstractmethod
     def model_capability(self) -> str:
         """Capability of the models produced by this trainer."""
+
+    def check_request(self, request: TrainingRequest, compute: Compute | None) -> None:
+        """Refuse a request that this trainer cannot run, while Forge plans the step.
+
+        ``compute`` is the compute request of the step. A trainer that reads ``request.model``
+        overrides this method, so that no other trainer ignores a model.
+        """
+        if request.model is not None:
+            raise ValueError(
+                f"{type(self).__name__} does not take a model from its training request"
+            )
 
     def train(self, request: TrainingRequest) -> ModelExport:
         """Execute a resolved request; family integrations opt into this workflow."""

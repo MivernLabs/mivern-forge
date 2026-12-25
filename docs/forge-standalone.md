@@ -170,8 +170,8 @@ The division of responsibility is:
   a consumer's semantic roles. For a pair dataset, map `query` to your question
   column and `positive` to its matching document column. Extra physical columns
   need not be renamed or deleted in the original dataset.
-- `TrainingRequest(dataset=..., recipe={...})` supplies the dataset binding and
-  optimization settings to `SentenceTransformersAdapter.train`. The adapter owns
+- `TrainingRequest(dataset=..., recipe={...}, model=...)` supplies the dataset binding,
+  the optimization settings and an optional model from an earlier step to `SentenceTransformersAdapter.train`. The adapter owns
   conversion, supported loss selection, optimization and safe model export.
 - Dataset preparation can be an explicit upstream function or adapter operation.
   Inline `Preparation` and runtime `Resolve` bindings are also available when a

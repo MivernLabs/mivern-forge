@@ -208,7 +208,7 @@ to load a programmatically constructed declaration.
 The optional `SentenceTransformersAdapter` is a training integration, not one
 adapter per training operation. From the package checkout, install
 `uv pip install '.[sentence-transformers]'` and
-supply a materialized local Sentence Transformers inference directory:
+supply a local Sentence Transformers inference directory:
 
 ```python
 from mivern_forge.adapters.training import SentenceTransformersAdapter
@@ -230,16 +230,19 @@ pipeline = Pipeline("fine-tune", [left, right, merged, trained])
 
 In YAML, declare `type: sentence_transformers` with the same constructor `config`,
 then call `trainer.fine_tune`. Local model placement is relative to the YAML directory.
-Initial support requires bounded local native model files (64 files, 256 MiB;
-metadata files at most 1 MiB), rejects external loader overrides, and stages the
-verified initialization into the attempt. It does not download Hub models or restore
-optimizer state. Trainer work stays private; exported inference files become the
+A local directory needs native model files. `max_model_files` and `max_model_bytes` limit it
+(64 files and 256 MiB by default; metadata files at most 1 MiB). The adapter rejects external
+loader overrides and stages the verified files into the attempt. It does not download Hub
+models. Trainer work stays private; exported inference files become the
 model artifact. Training defaults to no shared cache and no automatic replay;
 dataset adapter operations can reuse verified outputs. Ordinary functions likewise
 default to no shared cache; explicit `Step(cache="reuse", replay_safe=True)` is a
 caller assertion about that function's semantics.
 
-The reusable `train(TrainingRequest(...))` entry point additionally supports
+The reusable `train(TrainingRequest(...))` entry point also takes its model from an earlier
+step, such as a pinned Hub fetch, and saves checkpoints with `save_steps` in its recipe. See
+[SentenceTransformersAdapter.train](reference/python-api.md#sentencetransformersadaptertrain).
+It additionally supports
 objective-dependent dataset requirements, consumer field bindings, runtime mapping
 and preparation. See [Dataset bindings](forge-dataset-bindings.md) for paired Python
 and YAML declarations; `fine_tune()` retains its pair-only behavior.

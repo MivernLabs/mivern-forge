@@ -233,7 +233,7 @@ def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractReg
         adapter = getattr(step.operation, "__self__", None)
         assert not isinstance(step.operation, Operation) and isinstance(adapter, TrainingAdapter)
         step._traced = step.operation
-        step.operation = TrainingCall(adapter, inventory).invoke
+        step.operation = TrainingCall(adapter, inventory).operation(step.inputs)
     spec, registry = pipeline._compile_steps((step,), inventory)
     operation = registry.require(spec.steps[step.name].operation)
     raw = operation.parameters.model_validate(spec.steps[step.name].params)
