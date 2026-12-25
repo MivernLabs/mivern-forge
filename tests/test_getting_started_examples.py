@@ -105,8 +105,14 @@ def test_yaml_quickstart(tmp_path: Path) -> None:
         text=True,
         timeout=30,
     )
-    assert first.stderr.splitlines() == ["Running add", "Running double"]
-    assert second.stderr == ""
+    assert [line for line in first.stderr.splitlines() if not line.startswith("forge: ")] == [
+        "Running add",
+        "Running double",
+    ]
+    assert "Run first succeeded" in first.stderr
+    assert "Run second succeeded" in second.stderr
+    assert second.stderr.count("reused   ") == 2
+    assert second.stderr.count("from run first") == 2
     initial, reused = json.loads(first.stdout), json.loads(second.stdout)
     assert initial["run_id"] == "first"
     assert reused["run_id"] == "second"

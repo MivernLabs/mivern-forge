@@ -1240,7 +1240,9 @@ def test_recovery_attributes_a_failed_run_to_the_original_step(
     error = project.run(run, code=1)
     assert "forge: Step comp failed" not in error
     if origin == "missing":
-        assert error == "forge: Another pipeline task stopped the run\n"
+        progress, message = error.splitlines()
+        assert "Run one failed" in progress
+        assert message == "forge: Another pipeline task stopped the run"
     else:
         assert error.count("forge: Step inproc failed. KeyError: 'origin'\n") == 1
         assert f"forge show {run}" in error

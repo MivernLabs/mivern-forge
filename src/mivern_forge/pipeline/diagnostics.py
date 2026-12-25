@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
+from mivern_forge.pipeline.state import RunEvent
+
 
 @dataclass(frozen=True)
 class StepFailure:
@@ -32,8 +34,12 @@ class RunDiagnostics:
     """Collect reports for a single CLI invocation, including reports from worker threads."""
 
     waiting: Callable[[tuple[str, ...]], None]
+    on_event: Callable[[RunEvent], None] | None = None
+    log: Callable[[str], None] | None = None
+    step_log: Callable[[str], None] | None = None
     interruption: LocalRunInterruption | None = None
     force_exit: bool = False
+    last_steps: tuple[str, ...] = ()
     _failures: list[tuple[BaseException, StepFailure]] = field(default_factory=list, init=False)
     _lock: Lock = field(default_factory=Lock, init=False)
 

@@ -96,8 +96,9 @@ forge run pipeline.yaml --workspace ./runs --run-id second
 
 `python -m mivern_forge` offers the same commands when the console entry point is
 not installed in an existing environment. Planning creates no workspace or worker;
-it imports declared code and reads bound local resources. Run prints JSON references
-to stdout; operation output goes to stderr. Adapter source paths and code dependencies
+it imports declared code and reads bound local resources. A run shows the final result paths
+on stdout at a terminal. Pass `--json` for JSON references. Run progress and Python output
+from operations go to stderr. Adapter source paths and code dependencies
 are resolved against the YAML file's directory, independently of the CLI's working
 directory. The Pandas reader hashes bounded ordinary CSV/Parquet bytes during
 planning and checks the exact bytes again before parsing. Its default source bound

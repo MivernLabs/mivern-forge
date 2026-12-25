@@ -5,8 +5,8 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -329,6 +329,29 @@ def _open_attempt(row: sqlite3.Row) -> OpenAttempt:
     )
 
 
+@dataclass(frozen=True)
+class RunEvent:
+    """An event and the facts its transaction saved."""
+
+    run_id: str
+    step: str | None
+    event: str
+    detail: str
+    time: str
+    pipeline: str = ""
+    steps: tuple[str, ...] = ()
+    adapter: str = ""
+    started_at: str = ""
+    request: Mapping[str, JsonValue] | None = None
+    provider_ids: Mapping[str, str] | None = None
+    origin: str | None = None
+
+
+class _StateConnection(sqlite3.Connection):
+    events: list[RunEvent] | None = None
+    event_run: str | None = None
+
+
 def _add_event(
     db: sqlite3.Connection,
     run_id: str,
@@ -337,10 +360,76 @@ def _add_event(
     detail: str = "",
     attempt_id: str | None = None,
 ) -> None:
+    time = now()
     db.execute(
         "INSERT INTO events (run_id,step,event,detail,created_at,attempt_id) VALUES (?,?,?,?,?,?)",
-        (run_id, step, event, detail, now(), attempt_id),
+        (run_id, step, event, detail, time, attempt_id),
     )
+    if not isinstance(db, _StateConnection) or db.events is None or db.event_run != run_id:
+        return
+    if event == "run-started":
+        pipeline = db.execute(
+            "SELECT pipeline FROM run_details WHERE run_id=?", (run_id,)
+        ).fetchone()
+        steps = db.execute("SELECT name FROM tasks WHERE run_id=? ORDER BY name", (run_id,))
+        db.events.append(
+            RunEvent(
+                run_id,
+                step,
+                event,
+                detail,
+                time,
+                pipeline[0] if pipeline else "",
+                tuple(row[0] for row in steps),
+            )
+        )
+        return
+    if event == "reused":
+        origin = db.execute(
+            "SELECT COALESCE(origin.run_id, result.run_id) FROM tasks "
+            "JOIN results AS result ON result.result_id=tasks.result_id "
+            "LEFT JOIN results AS origin ON origin.result_id=result.origin_id "
+            "WHERE tasks.run_id=? AND tasks.name=?",
+            (run_id, step),
+        ).fetchone()
+        db.events.append(
+            RunEvent(run_id, step, event, detail, time, origin=origin[0] if origin else None)
+        )
+        return
+    if attempt_id is not None and event in {
+        "started",
+        "sent",
+        "following",
+        "running",
+        "queued",
+        "succeeded",
+        "failed",
+        "cancelled",
+    }:
+        row = db.execute(
+            "SELECT adapter, created_at, request_json, provider_ids_json FROM attempts "
+            "WHERE attempt_id=?",
+            (attempt_id,),
+        ).fetchone()
+        if row is not None:
+            ids = {
+                item["kind"]: item["id"] for item in json.loads(row["provider_ids_json"] or "[]")
+            }
+            db.events.append(
+                RunEvent(
+                    run_id,
+                    step,
+                    event,
+                    detail,
+                    time,
+                    adapter=row["adapter"],
+                    started_at=row["created_at"],
+                    request=json.loads(row["request_json"] or "{}"),
+                    provider_ids=ids,
+                )
+            )
+            return
+    db.events.append(RunEvent(run_id, step, event, detail, time))
 
 
 def _end_attempts(db: sqlite3.Connection, run_id: str, status: str) -> None:
@@ -453,16 +542,22 @@ def _succeed_attempt(db: sqlite3.Connection, attempt_id: str | None) -> None:
 
 
 class StateStore:
-    def __init__(self, workspace: str | Path) -> None:
+    def __init__(
+        self, workspace: str | Path, *, on_event: Callable[[RunEvent], None] | None = None
+    ) -> None:
+        self.on_event = on_event
+        self.event_run: str | None = None
         self.workspace = Path(workspace).resolve()
         self.path = self.workspace / "control.sqlite"
 
-    def _open(self, mode: str) -> sqlite3.Connection:
+    def _open(self, mode: str) -> _StateConnection:
         if not self.path.is_file():
             raise ValueError("No local pipeline state exists in this workspace")
         uri = f"file:{quote(str(self.path))}?mode={mode}"
         # Without an isolation level, only the statements of this class start a transaction.
-        db = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
+        db = sqlite3.connect(
+            uri, uri=True, timeout=5, isolation_level=None, factory=_StateConnection
+        )
         db.row_factory = sqlite3.Row
         return db
 
@@ -473,6 +568,9 @@ class StateStore:
         """Read version 1 or 2, or change version 2 in one transaction."""
         with closing(self._open("rw" if write else "ro")) as db:
             if write:
+                if self.on_event is not None:
+                    db.events = []
+                    db.event_run = self.event_run
                 db.execute("PRAGMA foreign_keys=ON")
                 # Take the write lock before the first read. A cancel request can then not
                 # arrive between a read and the change that depends on it.
@@ -491,6 +589,11 @@ class StateStore:
                 )
             with db:
                 yield db
+        # Let the transaction commit and the connection close before calling any observer.
+        if self.on_event is not None and db.events:
+            for event in db.events:
+                with suppress(Exception):
+                    self.on_event(event)
 
     def recover_journal(self) -> None:
         """Let SQLite roll back what a killed process left. The caller holds the workspace lock."""
@@ -622,6 +725,7 @@ class StateStore:
                 "WHERE run_id=?",
                 (now(), run_id),
             )
+            _add_event(db, run_id, None, "run-started")
 
     def mark_cancelling(self, run_id: str) -> None:
         with self.connection(write=True) as db:
@@ -671,6 +775,14 @@ class StateStore:
             db.execute(
                 "UPDATE runs SET status=?, updated_at=? WHERE run_id=?", (status, now(), run_id)
             )
+            if status != "succeeded":
+                for (step,) in db.execute(
+                    "SELECT name FROM tasks WHERE run_id=? AND status='pending' ORDER BY name",
+                    (run_id,),
+                ):
+                    _add_event(
+                        db, run_id, step, "not-started", "The run stopped before the step started"
+                    )
             _add_event(db, run_id, None, status, error or "")
             return status
 
@@ -885,6 +997,8 @@ class StateStore:
                 "WHERE run_id=? AND name=?",
                 (task_key, attempt_id, run_id, step),
             )
+            if cause == "approved":
+                _add_event(db, run_id, step, "retrying", "One more attempt approved", attempt_id)
             _add_event(db, run_id, step, "started", attempt_id, attempt_id)
 
     def accept_attempt(
@@ -1002,11 +1116,14 @@ class StateStore:
                 (json.dumps(entries, sort_keys=True), attempt_id),
             )
 
-    def save_provider_id(self, attempt_id: str, kind: str, value: str) -> None:
+    def save_provider_id(
+        self, attempt_id: str, kind: str, value: str, *, sent: bool = False
+    ) -> None:
         """Add an ID of a provider to an attempt. An entry never changes once it is saved."""
         with self.connection(write=True) as db:
             row = db.execute(
-                "SELECT provider_ids_json FROM attempts WHERE attempt_id=?", (attempt_id,)
+                "SELECT provider_ids_json, run_id, step FROM attempts WHERE attempt_id=?",
+                (attempt_id,),
             ).fetchone()
             entries = json.loads(row[0] or "[]")
             if any(entry["kind"] == kind for entry in entries):
@@ -1016,8 +1133,10 @@ class StateStore:
                 "UPDATE attempts SET provider_ids_json=? WHERE attempt_id=?",
                 (json.dumps(entries, sort_keys=True), attempt_id),
             )
+            if sent:
+                _add_event(db, row["run_id"], row["step"], "sent", attempt_id, attempt_id)
 
-    def save_observed(self, attempt_id: str, status: str) -> None:
+    def save_observed(self, attempt_id: str, status: str, *, announce: bool = False) -> None:
         """Save what the provider said last. An attempt that it knows again runs again."""
         with self.connection(write=True) as db:
             db.execute(
@@ -1033,6 +1152,11 @@ class StateStore:
             )
             if found.rowcount:
                 db.execute("UPDATE tasks SET status='running' WHERE attempt_id=?", (attempt_id,))
+            if announce:
+                row = db.execute(
+                    "SELECT run_id, step FROM attempts WHERE attempt_id=?", (attempt_id,)
+                ).fetchone()
+                _add_event(db, row["run_id"], row["step"], status, attempt_id, attempt_id)
 
     def save_cancel_reason(self, attempt_id: str, reason: CancelReason) -> None:
         with self.connection(write=True) as db:
@@ -1173,13 +1297,13 @@ class StateStore:
                     attempt_id,
                 ),
             )
-            if ended.rowcount and not cancelled:
+            if ended.rowcount:
                 # The run can end for another reason, and its last event then has another text.
                 _add_event(
                     db,
                     run_id,
                     step,
-                    "failed",
+                    status,
                     error if event_detail is None else event_detail,
                     attempt_id,
                 )

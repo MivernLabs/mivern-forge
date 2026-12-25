@@ -375,9 +375,7 @@ def test_dataset_validation_blocks_consumer(
     csv = folder / "text.csv"
     csv.write_text(csv.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
     result = run(folder, *FORGE, "run", "bind.yaml", "--workspace", "yaml-runs", expected_exit=1)
-    assert result.stderr.startswith(
-        f"forge: Step counts.dataset.validate failed. ValueError: {error}\n"
-    )
+    assert f"forge: Step counts.dataset.validate failed. ValueError: {error}\n" in result.stderr
     assert result.stdout == ""
     with closing(sqlite3.connect(folder / "yaml-runs/control.sqlite")) as database:
         (task,) = database.execute("SELECT status FROM tasks WHERE name='counts'").fetchone()
@@ -436,19 +434,19 @@ def test_resume_failed_run(example: Callable[[str], Path]) -> None:
     missing = run(folder, *command, "--resume", expected_exit=1)
     assert missing.stderr == "forge: Cannot resume a run without existing local state\n"
     first = run(folder, *command, expected_exit=1)
-    assert first.stderr.splitlines()[:2] == [
-        "Preparing input",
-        "forge: Step double failed. ValueError: Waiting for ready.txt",
-    ]
+    assert "Preparing input\n" in first.stderr
+    assert "forge: Step double failed. ValueError: Waiting for ready.txt\n" in first.stderr
     (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
     explicit = run(folder, *command, expected_exit=1)
     assert explicit.stderr == "forge: Run needs an explicit pipeline resume\n"
     resumed = run(folder, *command, "--resume")
-    assert resumed.stderr == "Doubling input\n"
+    assert "Doubling input\n" in resumed.stderr
+    assert "Run first succeeded" in resumed.stderr
     assert json_output(folder, "retry-runs", resumed.stdout, "double") == 12
     reattached = run(folder, *command)
     assert reattached.stdout == resumed.stdout
-    assert reattached.stderr == ""
+    assert reattached.stderr.count("reused   ") == 2
+    assert "Doubling input" not in reattached.stderr
 
     config = folder / "retry.yaml"
     config.write_text(
@@ -471,15 +469,19 @@ def test_resume_refuses_unsafe_replay(example: Callable[[str], Path]) -> None:
     (folder / "ready.txt").write_text("ready\n", encoding="utf-8")
     blocked = run(folder, *command, "--run-id", "first", "--resume", expected_exit=1)
     retry = "forge retry first double --workspace blocked-runs"
-    assert blocked.stderr == (
-        "forge: Step double: No verified output/checkpoint; operation does not permit replay\n"
+    assert blocked.stderr.endswith(
+        "forge: Step double: No verified output. This step does not permit replay without explicit approval\n"
         f"forge: If it is safe to run the step again, approve one more attempt with: {retry}\n"
     )
     retried = run(folder, *FORGE, *retry.split()[1:])
-    assert retried.stderr.splitlines() == ["Doubling input"]
+    assert "Doubling input\n" in retried.stderr
+    assert "retrying  One more attempt approved" in retried.stderr
     assert json_output(folder, "blocked-runs", retried.stdout, "double") == 12
     new_run = run(folder, *command, "--run-id", "second")
-    assert new_run.stderr.splitlines() == ["Preparing input", "Doubling input"]
+    assert [line for line in new_run.stderr.splitlines() if not line.startswith("forge: ")] == [
+        "Preparing input",
+        "Doubling input",
+    ]
     assert json_output(folder, "blocked-runs", new_run.stdout, "double") == 12
 
 
@@ -498,7 +500,8 @@ def test_replay_after_sigint(example: Callable[[str], Path]) -> None:
         )
     readiness.write_text("ready\n", encoding="utf-8")
     replayed = run(folder, *command)
-    assert replayed.stderr == "Doubling input\n"
+    assert "Doubling input\n" in replayed.stderr
+    assert "Run first succeeded" in replayed.stderr
     assert json_output(folder, "interrupt-runs", replayed.stdout, "double") == 12
 
 
@@ -637,8 +640,8 @@ show_result(result)
         command = (*FORGE, "run", "inspect.yaml", "--workspace", str(workspace), "--run-id")
         reattached = run(folder, *command, "first", expected_exit=1)
         assert reattached.stdout == ""
-        assert reattached.stderr == (
-            "forge: Step summary: No verified output/checkpoint; operation does not permit replay\n"
+        assert reattached.stderr.endswith(
+            "forge: Step summary: No verified output. This step does not permit replay without explicit approval\n"
             "forge: If it is safe to run the step again, approve one more attempt with: "
             f"forge retry first summary --workspace {workspace}\n"
         )
@@ -672,9 +675,7 @@ def test_wrap_library_python_and_yaml(example: Callable[[str], Path]) -> None:
     assert invalid.stdout == ""
     yaml.write_text(source.replace("[1, 1, 5]", "[]"), encoding="utf-8")
     empty = run(folder, *FORGE, "run", "wrap.yaml", "--workspace", "empty-runs", expected_exit=1)
-    assert empty.stderr.startswith(
-        "forge: Step mean failed. ValueError: mean requires at least one value\n"
-    )
+    assert "forge: Step mean failed. ValueError: mean requires at least one value\n" in empty.stderr
     assert empty.stdout == ""
 
 

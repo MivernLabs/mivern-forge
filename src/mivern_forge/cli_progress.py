@@ -1,0 +1,234 @@
+"""Live output for the CLI's local controller."""
+
+from __future__ import annotations
+
+import os
+import shlex
+from collections.abc import Sequence
+from contextlib import suppress
+from pathlib import Path
+from threading import Lock
+
+from mivern_forge.compute.modal import APP_KIND, CALL_KIND
+from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
+from mivern_forge.pipeline.authoring import PipelineResult
+from mivern_forge.pipeline.state import IN_PROCESS, RunEvent
+from mivern_forge.terminal import CYAN, DIM, Terminal, clean_text, duration, width
+
+
+class RunProgress:
+    def __init__(self, terminal: Terminal) -> None:
+        self._terminal = terminal
+        self._descriptor: int | None = None
+        with suppress(OSError):
+            self._descriptor = terminal.stream.fileno()
+        self._lock = Lock()
+        self._closed = False
+        self._started_at = ""
+        self._step_width = 0
+        self._end: RunEvent | None = None
+        self._done: set[str] = set()
+        self._reused: set[str] = set()
+
+    def close(self) -> None:
+        with self._lock, suppress(OSError, ValueError):
+            if self._closed:
+                return
+            self._closed = True
+            if self._end is not None:
+                self._run_end(self._end)
+
+    def message(self, message: str) -> None:
+        self.step_log(clean_text(message))
+
+    def step_log(self, message: str) -> None:
+        with self._lock, suppress(OSError, ValueError):
+            if not self._closed:
+                self._write(f"forge: {message}")
+
+    def waiting(self, steps: tuple[str, ...]) -> None:
+        subject = "step" if len(steps) == 1 else "steps"
+        self.message(
+            f"Waiting for {subject} {', '.join(steps)} to end. Press Ctrl-C again to stop now"
+        )
+
+    def event(self, event: RunEvent) -> None:
+        with self._lock, suppress(OSError, ValueError):
+            if self._closed:
+                return
+            if event.step is None:
+                self._run_line(event)
+            else:
+                self._step_line(event)
+
+    def _write(self, line: str) -> None:
+        stream = self._terminal.stream
+        if self._descriptor is None:
+            self._terminal.write(line)
+            stream.flush()
+            return
+        # A broken pipe can leave TextIOWrapper with bytes to flush again at shutdown.
+        data = memoryview(
+            (line + "\n").encode(stream.encoding or "utf-8", stream.errors or "strict")
+        )
+        while data:
+            data = data[os.write(self._descriptor, data) :]
+
+    def _prefix(self, event: RunEvent) -> str:
+        time = self._terminal.paint(self._terminal.clock(event.time), DIM)
+        return f"forge: {time} "
+
+    def _run_line(self, event: RunEvent) -> None:
+        name = clean_text(event.run_id)
+        if event.event == "run-started":
+            self._end = None
+            self._started_at = event.time
+            self._step_width = max((width(clean_text(step)) for step in event.steps), default=0)
+            count = len(event.steps)
+            steps = "step" if count == 1 else "steps"
+            self._write(
+                f"{self._prefix(event)}Run {name} of pipeline {clean_text(event.pipeline)}, {count} {steps}"
+            )
+        elif event.event in {"succeeded", "failed", "cancelled"}:
+            # Recovery can finish an earlier attempt at the run before this invocation starts it.
+            self._end = event
+
+    def _run_end(self, event: RunEvent) -> None:
+        state = self._terminal.state(event.event)
+        symbol, word = state.text.split(" ", 1)
+        symbol = self._terminal.paint(symbol, state.style)
+        word = self._terminal.paint(word, state.style)
+        elapsed = duration(self._started_at, event.time)
+        when = f" in {elapsed}" if elapsed else ""
+        reused, done = len(self._reused), len(self._done)
+        steps = "step" if (reused or done) == 1 else "steps"
+        counts = f"{done} {steps} done"
+        if reused:
+            counts = f"{reused} {steps} reused" + (f" and {done} done" if done else "")
+        self._write(
+            f"{self._prefix(event)}{symbol} Run {clean_text(event.run_id)} {word}{when}, {counts}"
+        )
+
+    def _step_line(self, event: RunEvent) -> None:
+        assert event.step is not None
+        state = event.event
+        text = event.detail
+        if state == "started":
+            text = _started(event)
+        elif state in {"sent", "following", "queued", "running"}:
+            provider = "Modal" if event.adapter == "modal" else event.adapter
+            text = f"on {provider}"
+            if state == "following":
+                text = f"an earlier job on {provider}"
+            elif state == "sent" and event.adapter == "modal":
+                text = "Modal may need minutes to build the image"
+        elif state == "reused":
+            self._done.discard(event.step)
+            self._reused.add(event.step)
+            text = (
+                f"from run {event.origin}"
+                if event.origin != event.run_id and event.origin
+                else "verified result of this run"
+            )
+        elif state in {"succeeded", "failed", "cancelled"}:
+            elapsed = duration(event.started_at, event.time)
+            if state == "succeeded":
+                self._reused.discard(event.step)
+                self._done.add(event.step)
+                state, text = "done", f"in {elapsed}" if elapsed else ""
+            elif elapsed:
+                text = f"after {elapsed}"
+        elif state == "not-started":
+            state = "skipped"
+        elif state not in {"retrying", "unknown", "unresolved"}:
+            return
+
+        terminal = self._terminal
+        cell = terminal.state(state)
+        symbol, word = cell.text.split(" ", 1)
+        symbol = terminal.paint(symbol, cell.style)
+        label = terminal.paint(word, cell.style)
+        name = clean_text(event.step)
+        padded = name + " " * max(0, self._step_width - width(name))
+        line = f"{self._prefix(event)}{symbol} {padded}  {label}"
+        if text:
+            line += f"{' ' * max(2, 10 - len(word))}{clean_text(text)}"
+        self._write(line)
+        if state in {"sent", "following"} and event.adapter == "modal":
+            self._modal_logs(event)
+
+    def _modal_logs(self, event: RunEvent) -> None:
+        ids = event.provider_ids or {}
+        if APP_KIND not in ids:
+            return
+        args = ["modal", "app", "logs", clean_text(ids[APP_KIND]), "-f"]
+        base = shlex.join(args)
+        call = (
+            shlex.join(["--function-call", clean_text(ids[CALL_KIND])]) if CALL_KIND in ids else ""
+        )
+        command = f"{base} {call}" if call else base
+        terminal = self._terminal
+        indent = " " * 18
+        if call and terminal.interactive and width(indent + command) > terminal.columns:
+            self._write(indent + terminal.paint(base + " \\", DIM))
+            self._write(indent + "  " + terminal.paint(call, DIM))
+        else:
+            self._write(indent + terminal.paint(command, DIM))
+
+
+def _started(event: RunEvent) -> str:
+    if event.adapter == IN_PROCESS:
+        return "in this process"
+    if event.adapter == LOCAL_PROCESS:
+        where = "on this machine in its own process"
+    else:
+        provider = "Modal" if event.adapter == "modal" else event.adapter
+        where = f"on {provider}"
+    request = event.request or {}
+    count = request.get("gpus_per_node")
+    if isinstance(count, int) and count:
+        device = request.get("device_type")
+        hardware = f"{device} " if device else ""
+        where += f", {count} {hardware}GPU{'s' if count > 1 else ''}"
+    limit = request.get("max_duration")
+    if isinstance(limit, (int, float)):
+        minutes, seconds = divmod(limit, 60)
+        limit = f"{minutes:g}m" if minutes and not seconds else f"{limit:g}s"
+    if limit:
+        where += f", at most {limit}"
+    return where
+
+
+def show_run_result(
+    terminal: Terminal, result: PipelineResult, *, last_steps: Sequence[str], workspace: str
+) -> None:
+    rows = [
+        (name, port, value)
+        for name in last_steps
+        if name in result.outputs
+        for port, value in result.outputs[name].outputs.items()
+    ]
+    if rows:
+        cwd = Path.cwd()
+        name_width = max(width(clean_text(name)) for name, _, _ in rows)
+        port_width = max(width(clean_text(port)) for _, port, _ in rows)
+        terminal.write()
+        terminal.write("Results of the last steps")
+        for name, port, value in rows:
+            path = value.ref.path
+            location = f"Modal Volume, {path}"
+            if value.fetch is None:
+                path_on_disk = value.store.root / path
+                location = str(
+                    path_on_disk.relative_to(cwd)
+                    if path_on_disk.is_relative_to(cwd)
+                    else path_on_disk
+                )
+            name, port = clean_text(name), clean_text(port)
+            name += " " * (name_width - width(name))
+            port += " " * (port_width - width(port))
+            terminal.write(f"  {name}  {port}  {clean_text(location)}")
+    options = [] if workspace == ".forge" else ["--workspace", workspace]
+    command = shlex.join(["forge", "show", result.run_id, *options])
+    hint = terminal.mark(clean_text(command), CYAN)
+    terminal.write(terminal.paint(hint.text, hint.style))

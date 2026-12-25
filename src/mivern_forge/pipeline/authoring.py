@@ -732,7 +732,9 @@ class Pipeline:
             on_step_completed=completed.append,
             retry=retry,
             profile=profile,
-            log=None if profile is None else _say,
+            log=None
+            if profile is None
+            else (_say if diagnostics is None else diagnostics.log or _say),
         )
         # A reused result can be in another store than the one this run writes to. The status comes
         # from before the run let go of the workspace, so it names the store of these outputs.

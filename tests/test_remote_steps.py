@@ -288,8 +288,7 @@ def test_g1_run_with_remote_and_local_steps(project: Project, forge: Forge) -> N
         report={"operation": "double", "inputs": {"value": "step://again/result"}},
     )
     output = forge.run()
-    sending = output.index("sending to fake. A new image can take fake some minutes")
-    assert sending < output.index(f"sent to fake ({APP_KIND} ap-")
+    assert output.index("fit     started   on fake") < output.index("fit     sent      on fake")
     assert [project.value(step) for step in ("fit", "again", "report")] == [3, 6, 12]
     assert project.jobs() == 2
     store = project.workspace / "artifacts"
@@ -556,7 +555,7 @@ def test_g6_ids_saved_before_wait(project: Project, forge: Forge) -> None:
     assert project.causes() == [("first", "running")]
     assert project.status() == "interrupted"
     project.go()
-    assert "Forge looks for the job of an earlier process" in forge.run()
+    assert "fit  following  an earlier job on fake" in forge.run()
     assert project.causes() == [("first", "succeeded")]
     assert project.jobs() == 1
 
