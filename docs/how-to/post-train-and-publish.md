@@ -89,10 +89,10 @@ Its last step scores the fetched model:
     compute: {max_duration: 10m}
 ```
 
-Forge fetches the pinned model and test split, verifies their checksums, and runs `evaluate`. It
-writes one JSON line to stdout with `"status": "succeeded"` and the output references under
-`.forge`. On an Apple silicon Mac on CPU with no Hub token, `baseline` measured a
-`mean_answer_loss` of `3.108823925256729`.
+Forge fetches the pinned model and test split, verifies their checksums, and runs `evaluate`.
+At a terminal, stdout shows the path to the evaluation result under `.forge`. Pass `--json` for
+the output references and `"status": "succeeded"`. On an Apple silicon Mac on CPU with no Hub
+token, `baseline` measured a `mean_answer_loss` of `3.108823925256729`.
 
 Run `forge show baseline --all` to inspect the saved run and its artifact paths. See
 [Inspect a run and its artifacts](inspect-a-run.md) for details.
@@ -155,8 +155,8 @@ steps:
 ```
 
 `HubAdapter` reuses the verified `base` model and `benchmark` test split from `baseline` and
-downloads only the GSM8K train split. During training, stderr prints the start line and each saved
-checkpoint path:
+downloads only the GSM8K train split. Alongside the step progress, stderr includes the start of
+training and the saved checkpoint paths:
 
 ```text
 Training starts after step 0
@@ -199,8 +199,8 @@ Forge prints the `checkpoint-4` line:
 forge run train.yaml --run-id resumed
 ```
 
-Forge exits with code `130` without a traceback and prints the interruption notice and full resume
-command on stderr:
+Forge exits with code `130`. After the step progress and the checkpoint notice, stderr ends with
+the interruption notice and the full resume command:
 
 ```text
 Training starts after step 0

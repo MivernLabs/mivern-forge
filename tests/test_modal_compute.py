@@ -990,6 +990,69 @@ def test_run_sends_a_step_to_modal(
     assert transport.events.count("FunctionMap") == 1
 
 
+def test_cli_reports_queued_and_reattaches_to_running_modal_job(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from modal_proto import api_pb2
+
+    from mivern_forge.compute import remote_follow
+
+    server = Server(transport, runs.provider, monkeypatch)
+    runs.pipeline(fit=waiting(runs))
+    forge = Forge(runs, capsys)
+    started = False
+
+    def marker(request: api.DictGetRequest) -> api.DictGetResponse:
+        if started:
+            return server._marker(request)
+        return api_pb2.DictGetResponse(found=False)
+
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    transport.bind("DictGet", marker)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            remote_follow, "time", SimpleNamespace(monotonic=time.monotonic, sleep=interrupt)
+        )
+        queued = forge.run(code=130)
+    assert "fit  started   on Modal" in queued
+    assert "fit  queued    on Modal" in queued
+    assert "fit  running" not in queued
+    command = f"modal app logs {APP} -f --function-call {CALL}"
+    assert queued.count(command) == 1
+    assert "does not permit replay" not in queued
+
+    until(lambda: runs.provider.marker(transport.key) is not None)
+    started = True
+    polls_left = 2
+
+    def release(seconds: float) -> None:
+        nonlocal polls_left
+        polls_left -= 1
+        if polls_left == 0:
+            runs.go()
+        elif polls_left < 0:
+            time.sleep(seconds)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remote_follow, "_FIRST_POLL_SECONDS", 0)
+        patch.setattr(
+            remote_follow, "time", SimpleNamespace(monotonic=time.monotonic, sleep=release)
+        )
+        resumed = forge.resume()
+    assert resumed.count(command) == 1
+    assert "fit  following" in resumed
+    assert resumed.count("fit  running   on Modal") == 1
+    assert "fit  done" in resumed
+    assert "Run one succeeded" in resumed
+    assert resumed.index("fit  running") < resumed.index("fit  done")
+    assert transport.events.count("FunctionMap") == 1
+
+
 @pytest.mark.parametrize("call", ["SecretGetOrCreate", "FunctionCreate"])
 @pytest.mark.parametrize("name", ["NotFoundError", "InvalidError"])
 def test_refused_job_is_no_crash(

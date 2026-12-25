@@ -111,7 +111,7 @@ Run the YAML pipeline:
 forge run branches.yaml --workspace yaml-runs
 ```
 
-After `ready` verifies, both `words` and `letters` become ready, so up to two ready steps run at once. Forge releases `summary` only after both branch outputs verify. `forge run` prints JSON containing `outputs.summary.result.path`. Set `RESULT_PATH` to that reference path and read `yaml-runs/artifacts/<path>/payload/value.json` to inspect `{"letters": 14, "words": 3}`:
+After `ready` verifies, both `words` and `letters` become ready, so up to two ready steps run at once. Forge releases `summary` only after both branch outputs verify. `forge run` shows the final path in the terminal summary. To get the path relative to the artifact store, pass `--json` and set `RESULT_PATH` to `outputs.summary.result.path` and read `yaml-runs/artifacts/<path>/payload/value.json` to inspect `{"letters": 14, "words": 3}`:
 
 ```bash
 cat "yaml-runs/artifacts/$RESULT_PATH/payload/value.json"

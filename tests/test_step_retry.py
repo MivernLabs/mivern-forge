@@ -121,6 +121,23 @@ def test_g8_replay_rules(
     assert _causes(project.workspace, "numbers") == [("first", "succeeded")]
     events = [event.event for event in Workspace(project.workspace).logs("one")]
     assert events.count("retrying") == len(causes) - 1
+    lines = [
+        fields[4]
+        for line in error.splitlines()
+        if len(fields := line.split()) >= 5
+        and fields[0] == "forge:"
+        and fields[2] in {"·", "!", "✗", "✓", "-", "x", "ok"}
+        and fields[3] == "fit"
+    ]
+    assert lines == [
+        status
+        for index, (_, ending) in enumerate(causes)
+        for status in (
+            *(("retrying",) if index else ()),
+            "started",
+            "done" if ending == "succeeded" else ending,
+        )
+    ]
     if succeeds:
         assert project.value("one", "fit") == 3
         return

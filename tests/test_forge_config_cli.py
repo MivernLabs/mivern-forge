@@ -849,21 +849,26 @@ def test_third_interrupt_keeps_the_resume_command_and_the_forced_exit(tmp_path: 
         "from pathlib import Path\n"
         "from mivern_forge import cli\n"
         "from mivern_forge.pipeline.authoring import Pipeline\n"
+        "from mivern_forge.pipeline.state import RunEvent\n"
         "def run(self, *args, **kwargs):\n"
+        "    global found\n"
         "    found = self._diagnostics\n"
         "    found.interruption = cli.LocalRunInterruption(Path('.forge'), 'bad', ())\n"
         "    found.force_exit = True\n"
         "    raise KeyboardInterrupt\n"
         "def interrupted(*args):\n"
         "    raise KeyboardInterrupt\n"
+        "def leave(code):\n"
+        "    found.on_event(RunEvent('bad', 'late', 'succeeded', '', '2000-01-02T03:04:05Z'))\n"
+        "    os._exit(7)\n"
         "Pipeline.run = run\n"
         "cli._show_step_errors = interrupted\n"
-        "raise SystemExit(cli.main(sys.argv[1:], force_exit=lambda code: os._exit(7)))\n",
+        "raise SystemExit(cli.main(sys.argv[1:], force_exit=leave))\n",
         encoding="utf-8",
     )
     result = _forge(tmp_path, "run", path.name, driver="driver.py")
     assert result.returncode == 7, result.stderr
-    assert "--run-id bad --resume" in result.stderr
+    assert "--run-id bad --resume" in result.stderr.splitlines()[-1]
 
 
 @pytest.mark.parametrize("error", ["IndexError", "ValueError"])
@@ -947,7 +952,7 @@ def test_cli_reports_a_step_and_the_error_that_stopped_the_run(tmp_path: Path) -
     )
     result = _forge(tmp_path, "run", path.name, "--run-id", "bad", driver="driver.py")
     assert result.returncode == 1, result.stderr
-    assert result.stderr.startswith("forge: Step a failed. KeyError: 'a failed'\n")
+    assert "forge: Step a failed. KeyError: 'a failed'\n" in result.stderr
     assert "forge: Replay of b refused\n" in result.stderr
     assert "forge retry bad b" in result.stderr
 
@@ -1093,7 +1098,17 @@ def test_interrupt_wait_message_requires_an_in_process_step(tmp_path: Path, comp
         ) as forge:
             try:
                 expected = {b"step ready"} if compute else {b"step ready", b"compute ready"}
-                assert {read_line() for _ in expected} == expected
+                progress = []
+                while expected:
+                    line = read_line()
+                    if line in expected:
+                        expected.remove(line)
+                    else:
+                        assert line.startswith(b"forge: ")
+                        progress.append(line)
+                assert any(b"source" in line and b"started" in line for line in progress)
+                if not compute:
+                    assert any(b"companion" in line and b"started" in line for line in progress)
                 forge.send_signal(signal.SIGINT)
                 if not compute:
                     assert read_line() == (
@@ -1106,6 +1121,7 @@ def test_interrupt_wait_message_requires_an_in_process_step(tmp_path: Path, comp
                 assert read_line() == b"forge: Run interrupted interrupted. To resume:"
                 resume = shlex.split(read_line().decode())
                 assert resume[:2] == ["forge", "run"]
+                assert not select.select([terminal], [], [], 0)[0]
             finally:
                 if forge.poll() is None:
                     forge.kill()
@@ -1181,9 +1197,17 @@ def test_interrupt_reports_step_failure_before_resume(tmp_path: Path, failure_fi
                 return bytes(result)
 
             try:
-                assert {line(), line()} == {b"source ready\n", b"peer ready\n"}
+                expected = {b"source ready\n", b"peer ready\n"}
+                while expected:
+                    item = line()
+                    if item in expected:
+                        expected.remove(item)
+                    else:
+                        assert item.startswith(b"forge: ")
                 if failure_first:
                     os.write(release_peer, b"1")
+                    failed_line = line()
+                    assert b"peer" in failed_line and b"failed" in failed_line
                     assert line() == b"joining\n"
                 forge.send_signal(signal.SIGINT)
                 assert b"Waiting for step" in line()
@@ -1314,6 +1338,10 @@ def test_cli_stops_a_running_pipeline(
         assert result["status"] == "cancelled"
         assert set(result["outputs"]) == {"prepare"}
         assert state.status(actual_run_id)["status"] == "cancelled"
+        lines = stderr.splitlines()
+        for name in workers:
+            assert any(f"{name}  " in line and "cancelled" in line for line in lines)
+        assert f"Run {actual_run_id} cancelled" in lines[-1]
         return
 
     assert process.returncode == 130, stderr
@@ -1343,11 +1371,11 @@ def test_cli_stops_a_running_pipeline(
         timeout=10,
     )
     if replay_safe:
-        assert "refuse to replay" not in stderr
+        assert "These steps are not replay-safe" not in stderr
         assert result_process.returncode == 0, result_process.stderr
         assert json.loads(result_process.stdout)["status"] == "succeeded"
     else:
-        assert "refuse to replay" in stderr
+        assert "These steps are not replay-safe" in stderr
         assert all(name in stderr for name in workers)
         assert result_process.returncode == 1
-        assert "operation does not permit replay" in result_process.stderr
+        assert "does not permit replay without explicit approval" in result_process.stderr

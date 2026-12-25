@@ -68,14 +68,14 @@ What each argument and flag changes:
 - `--workspace yaml-runs` stores run state and outputs in `yaml-runs` instead of the default `.forge` workspace.
 - `--run-id first` names this run `first` inside the workspace instead of using Forge's default generated run ID.
 
-`forge run` prints one JSON line to stdout and redirects Python `print` output from steps to stderr. On stderr, you see:
+`forge run` prints the start and end of each step on stderr, alongside the Python output from the steps:
 
 ```text
 Running add
 Running double
 ```
 
-On stdout, Forge prints JSON with `"run_id": "first"`, `"status": "succeeded"`, and output references under `"outputs"`.
+On stdout, Forge shows the path of the final `doubled` result. In a pipe or when you pass `--json`, it prints a JSON line with `"run_id": "first"`, `"status": "succeeded"`, and output references under `"outputs"`.
 
 Now run the same pipeline under a second run ID in the same workspace:
 
@@ -88,13 +88,13 @@ What each flag changes:
 - `--workspace yaml-runs` points at the same workspace so Forge can check cached outputs from `first`.
 - `--run-id second` starts a new run named `second` instead of reattaching to `first`.
 
-Stderr is empty because neither function runs. On stdout, `"status"` is `"succeeded"`, `"run_id"` changes to `"second"`, and `outputs.doubled.result.path` matches the first run because Forge reused the verified outputs.
+Stderr reports that Forge reused both steps from `first`. The `doubled` result path matches the first run.
 
 See [CLI reference](../reference/cli.md) for the full run output schema and [Reuse and recovery](../concepts/reuse-and-recovery.md) for how shared caching works.
 
 ## Step 4. Read the output value
 
-`forge run` prints output references rather than decoded values. To read the result for `doubled`, take the value of `outputs.doubled.result.path` from the stdout JSON and open `yaml-runs/artifacts/<path>/payload/value.json`. That file contains `10`.
+To read the result for `doubled`, open `payload/value.json` under the result path in the terminal summary. If you pass `--json`, open `yaml-runs/artifacts/<path>/payload/value.json`, using `outputs.doubled.result.path` for `<path>`. The file contains `10`.
 
 See [Artifacts](../concepts/artifacts.md) and [Inspect a run and its artifacts](../how-to/inspect-a-run.md) for the artifact reference fields, integrity verification, and how CLI paths differ from Python's `.path` property.
 
