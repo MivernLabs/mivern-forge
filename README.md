@@ -72,7 +72,8 @@ it into an interactive shell.
 
 Steps point directly to functions or adapter methods. Output references establish
 dependencies; `needs` adds ordering dependencies. Independent local branches can
-run concurrently when you configure `LocalExecutor(concurrency=...)`.
+run concurrently when you set `concurrency` on `Pipeline`, `Pipeline.run` or
+`Pipeline.retry`.
 
 ## The same pipeline in YAML
 
@@ -136,8 +137,7 @@ and remains non-replay-safe.
 Keep the same workspace, source, configuration and run ID to reattach to a run.
 Changed code or plan identity requires a new run ID. `resume=True` does not restore
 a trainer's optimizer state: native checkpoint decoding and explicit recovery belong
-to the training integration. An interrupted claimed invocation without terminal
-evidence remains unresolved and is not automatically dispatched again.
+to the training integration.
 
 Forge keeps control state in the local workspace on Linux or macOS using POSIX
 files, locks and SQLite. Modal steps keep their output files on a version 2 Volume.

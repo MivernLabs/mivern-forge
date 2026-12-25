@@ -85,7 +85,7 @@ Referenced code still must be packaged, pinned and admitted in the worker image;
 exporting a document does not upload files or grant execution authority.
 Callable signature defaults must be reproducible literals. Computed or modified
 defaults are rejected during export; pass runtime values explicitly through step
-inputs instead. Changed local executor settings are also detected rather than
+inputs instead. Changes to local concurrency are also detected rather than
 silently replaced by a previously loaded document.
 
 The recipe supports `mnrl`, `mnrl_hard_negatives` and `triplet`. The latter two

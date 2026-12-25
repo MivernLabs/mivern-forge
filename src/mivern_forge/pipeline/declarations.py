@@ -368,13 +368,8 @@ class _Exporter:
         }
         if self.registry_reference is not None:
             result["registry"] = self.registry_reference
-        executor = self.pipeline.executor
-        if (
-            executor is not None
-            and type(executor).__module__ == "mivern_forge.adapters.execution.local"
-            and type(executor).__name__ == "LocalExecutor"
-        ):
-            result["executor"] = {"type": "local", **_attributes(executor, ("concurrency",))}
+        if self.pipeline.concurrency != 1:
+            result["executor"] = {"type": "local", "concurrency": self.pipeline.concurrency}
         return result
 
 

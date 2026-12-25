@@ -404,7 +404,6 @@ def test_opt_in_actual_local_training_export_loads_for_inference(
     assert json.loads((exported.path / "modules.json").read_text())
 
     from mivern_forge import Pipeline, Step
-    from mivern_forge.adapters.execution import LocalExecutor
 
     source = tmp_path / "pairs.csv"
     DataFrame({"query": ["a", "b"], "document": ["aa", "bb"]}).to_csv(source, index=False)
@@ -420,7 +419,6 @@ def test_opt_in_actual_local_training_export_loads_for_inference(
     )
     result = Pipeline("actual-local", [reader, trained]).run(
         tmp_path / "pipeline",
-        executor=LocalExecutor(),
     )
     assert result.status == "succeeded"
     published = SentenceTransformer(str(result[trained].path), local_files_only=True, device="cpu")

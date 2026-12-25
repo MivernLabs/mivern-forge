@@ -8,7 +8,7 @@ This page lists the current size bounds, platform constraints, and execution lim
 - Native Windows is not supported because local control imports `fcntl` and uses nonblocking exclusive `flock` locks alongside SQLite.
 - One local controller holds `controller.lock` per workspace at a time. It holds an exclusive lock on `active-run` while it drives the named run.
 - Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](../concepts/pipelines-steps-runs.md#upgrade-a-workspace). An older Forge refuses version 2. Forge records remote step attempts in the local workspace.
-- `LocalExecutor` `concurrency` must be an exact integer from `1` through `64`.
+- Python and YAML `concurrency` must be an exact integer from `1` through `64`.
 
 ## Artifact and codec size limits
 
@@ -183,7 +183,7 @@ requests, time limits and how to read outputs.
 - Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
 - The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
 - `SentenceTransformersAdapter.train` saves checkpoints only with `save_steps` in its recipe, and keeps two of them in the folder of the trainer. `SentenceTransformersAdapter.fine_tune` saves none.
-- A registered operation can also publish checkpoint artifacts through [`TaskContext.checkpoints`](../forge-learning.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
+- An [internal registered operation](../forge-learning.md) can also publish checkpoint artifacts through [`TaskContext.checkpoints`](../forge-learning.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
 
 ## Cancellation, Ctrl-C, and replay limits
 

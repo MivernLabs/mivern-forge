@@ -1,15 +1,13 @@
 # Model, training and evaluation bindings
 
-Forge provides independent model, training-recipe and evaluation-protocol resources,
-plus operation factories that connect application adapters to the existing runner
-and typed invocation interface. The core imports no ML library, Embed code or
-provider SDK. No production model training or paid execution is added by this slice.
+This guide describes internal modules. The [Python API reference](reference/python-api.md)
+lists the public API. For a public training workflow, see the
+[training and evaluation tutorial](getting-started/tutorial-train-and-evaluate.md).
 
-The interfaces live in
-[`resources.learning`](../src/mivern_forge/resources/learning.py)
-and [`pipeline.learning`](../src/mivern_forge/pipeline/learning.py).
-They use the existing artifact store, contract registry, `OperationTaskAdapter`
-and provider interfaces; there is no separate trainer runtime or scheduler.
+[`resources.learning`](../src/mivern_forge/resources/learning.py) defines model,
+training recipe and evaluation protocol resources. The factories in
+[`pipeline.learning`](../src/mivern_forge/pipeline/learning.py) connect application
+adapters to the local runner, artifact store and contract registry.
 
 ## Independent resources
 
@@ -56,9 +54,8 @@ The wrapper preserves the adapter's licences, metadata and provenance, and reser
 keys and snapshots, and capability. The runner supplies producer pins and lineage.
 
 Training defaults to `cache="never"` and is not automatically replay-safe. Completed
-tasks in the same logical run retain the existing reuse rules. A new invocation
-alone does not authorize replay of unresolved work. Checkpoint interpretation and
-resume compatibility are not implemented by this factory.
+tasks in the same logical run retain the existing reuse rules. The application
+owns checkpoint interpretation and resume compatibility.
 
 `pipeline.checkpoints.make_training_resume_operation` adds an explicit resume
 operation with `dataset` and `checkpoint` inputs. `TrainingCheckpointBinding`
@@ -121,9 +118,9 @@ The resulting fixture maps `x` to `2x+1`. Evaluation checks the two authored
 benchmark values against that rule and reports mean absolute error `0.0` with
 coverage `2/2`. This is expected fixture behavior, not model-quality evidence.
 Repeating the command reattaches and verifies committed artifacts. Changing a
-resource requires a new accepted invocation/plan; it cannot rewrite old ownership.
+resource changes the plan and requires a new run ID.
 
-The consumer uses the existing typed task bridge and queued local provider.
+The example runs each registered operation with `LocalRunner`.
 Benchmark-only tests publish an external fixture model and evaluate it without
 constructing a training task. Model, recipe and protocol definitions can change
 independently. Real Embed trainers, retrieval protocols, checkpoints and model
@@ -131,8 +128,7 @@ formats remain in Embed. The [Embed adapters](https://github.com/MivernLabs/mive
 explicit prepared artifacts to those existing trainers and the retrieval evaluator;
 they preserve the narrower scope and validation qualifications documented there.
 
-See [operation tasks](forge-operation-tasks.md), [invocations](forge-invocations.md)
-and [Forge scope](https://github.com/MivernLabs/mivern-embed/blob/main/docs/mivern-forge.md).
+See [Forge scope](https://github.com/MivernLabs/mivern-embed/blob/main/docs/mivern-forge.md).
 
 ## Publish native checkpoints from a registered operation
 

@@ -265,7 +265,7 @@ How `forge retry` behaves on a Modal run:
 The output of `model` lives in the Modal Volume, not in `modal-runs/artifacts/` on this machine. You can read it locally in three ways:
 
 - Add a downstream step without `compute`, like `summary` in `train.yaml`. Forge downloads the remote output into `modal-runs/artifacts/copies/<artifact_id>/`, verifies its digests, passes the local files to `summary`, and writes `summary`'s output under `modal-runs/artifacts/`.
-- Run the pipeline from Python with `load_profile("modal.yaml")` from `mivern_forge.compute.profile`. Reading `result["model"].value` or `result["model"].path` downloads the output from the Volume into `<workspace>/artifacts/copies/<artifact_id>/`, verifies its manifest and payload digests, and returns the decoded value or local `payload/` directory.
+- Run the pipeline from Python with `load_profile("modal.yaml")` from `mivern_forge`. Reading `result["model"].value` or `result["model"].path` downloads the output from the Volume into `<workspace>/artifacts/copies/<artifact_id>/`, verifies its manifest and payload digests, and returns the decoded value or local `payload/` directory.
 - Run `forge show first --workspace modal-runs --all` to see the output path inside the Volume and the Volume name, environment, and ID. You can download any output file or attempt `log.txt` directly from the Volume with `modal volume get my-forge-files <remote-path> <local-path>`.
 
 ## What limits cost and what does not

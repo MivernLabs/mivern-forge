@@ -147,7 +147,8 @@ columns before training starts.
 
 After training finishes, `evaluate` in `steps.py` encodes each held-out question and each unique
 answer. It ranks the answers by similarity and returns `mean_reciprocal_rank`, where higher is
-better:
+better. Import `ModelExport` from `mivern_forge` in new step files. This example
+keeps the imports used in the recorded GPU run.
 
 ```python title="examples/how-to/train-an-embedding-model/steps.py"
 """Measure how well an embedding model finds the answer to a held-out question."""

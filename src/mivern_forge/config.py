@@ -33,7 +33,6 @@ from pydantic import (
 from yaml.nodes import MappingNode
 
 from mivern_forge.adapters.base import TrainingAdapter
-from mivern_forge.adapters.execution import LocalExecutor
 from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.compute.profile import ModalProfile as ComputeProfile
 from mivern_forge.compute.records import Compute
@@ -679,7 +678,7 @@ def load_pipeline_document(
         spec.name,
         tuple(steps.values()),
         base_dir=base_dir,
-        executor=LocalExecutor(concurrency=spec.executor.concurrency),
+        concurrency=spec.executor.concurrency,
         registry=registry,
         document=document,
     )

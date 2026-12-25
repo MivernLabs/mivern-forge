@@ -17,8 +17,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from mivern_forge import Evaluation, FileExport, Metric, Pipeline, Score, Step
-from mivern_forge.adapters.base import current_task_context
+from mivern_forge import Evaluation, FileExport, Metric, Pipeline, Score, Step, current_task_context
 
 ACCURACY = Metric("accuracy", version="1", higher_is_better=True)
 ERRORS = Metric("errors", version="1", higher_is_better=False)

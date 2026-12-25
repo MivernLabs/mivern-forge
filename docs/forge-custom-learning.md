@@ -1,8 +1,8 @@
 # Fit and evaluate a custom model
 
-This guide uses `mivern_forge.pipeline.*` and `mivern_forge.resources.learning`. The
-[Python API reference](reference/python-api.md) does not list these modules, so Forge
-makes no compatibility promise for them. To train with your own code through the public
+This guide describes internal modules in `mivern_forge.pipeline` and
+`mivern_forge.resources.learning`. The [Python API reference](reference/python-api.md)
+lists the public API. To train with your own code through the public
 API, return a [`ModelExport` from a step](how-to/publish-step-files.md) and score the model
 in a plain step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) does.
 

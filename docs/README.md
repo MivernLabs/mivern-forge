@@ -3,7 +3,8 @@
 New to Forge? Start with the [introduction](getting-started/introduction.md), then
 follow [installation](getting-started/installation.md) and the quickstarts. The
 [concepts](concepts/pipelines-steps-runs.md) explain how runs, reuse and recovery work,
-and the [reference](reference/python-api.md) lists every class, YAML field and CLI flag.
+and the reference covers the [public Python API](reference/python-api.md),
+[YAML fields](reference/yaml-schema.md) and [CLI flags](reference/cli.md).
 
 ## How-to guides
 
@@ -53,14 +54,7 @@ checkout as their working directory unless stated otherwise.
   parallel branches and the YAML interface.
 - [Dataset bindings](forge-dataset-bindings.md): fields, splits, consumer-side
   preparation, runtime metadata and bounded sharded input access.
-- [Learning bindings](forge-learning.md): independent model, recipe and evaluation
-  resources, training provenance and explicit metric coverage.
-- [Fit and evaluate a custom model](forge-custom-learning.md): a runnable example of
-  the learning bindings with a custom trainer and evaluator.
-- [Typed invocations](forge-invocations.md): submission ownership, reconciliation,
-  cancellation, logs and the explicitly driven local provider.
-- [Registered operation tasks](forge-operation-tasks.md): the lower-level typed
-  bridge between operations and invocation providers.
+See [Learning bindings](forge-learning.md) and [Fit and evaluate a custom model](forge-custom-learning.md) for the internal training modules.
 
 ## Examples
 
@@ -73,8 +67,7 @@ checkout as their working directory unless stated otherwise.
 
 The package also contains lower-level examples for
 [artifact operations](../examples/number_pipeline.py),
-[dataset resources](../examples/dataset_pipeline.py),
-[queued invocations](../examples/dataset_invocation.py) and
+[dataset resources](../examples/dataset_pipeline.py) and
 [learning/report contracts](../examples/learning_pipeline.py).
 
 ## Validation records

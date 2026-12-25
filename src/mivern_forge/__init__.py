@@ -3,8 +3,10 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from mivern_forge.adapters.base import Adapter, ModelExport, current_task_context
     from mivern_forge.comparison import RunComparison, ScoreComparison, StepComparison
     from mivern_forge.compute.checkpoints import complete_checkpoint
+    from mivern_forge.compute.profile import load_profile
     from mivern_forge.compute.records import Compute
     from mivern_forge.evaluation import Evaluation, Metric, Score
     from mivern_forge.pipeline.authoring import Pipeline, PipelineResult, Step
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from mivern_forge.workspace import Workspace
 
 __all__ = [
+    "Adapter",
     "ArtifactLimits",
     "Compute",
     "DatasetBinding",
@@ -26,6 +29,7 @@ __all__ = [
     "Evaluation",
     "FileExport",
     "Metric",
+    "ModelExport",
     "Pipeline",
     "PipelineResult",
     "Preparation",
@@ -44,9 +48,12 @@ __all__ = [
     "UnsettledStep",
     "Workspace",
     "complete_checkpoint",
+    "current_task_context",
+    "load_profile",
 ]
 
 _EXPORT_MODULES = {
+    "Adapter": "mivern_forge.adapters.base",
     "ArtifactLimits": "mivern_forge.pipeline.files",
     "Compute": "mivern_forge.compute.records",
     "DatasetBinding": "mivern_forge.pipeline.bindings",
@@ -55,6 +62,7 @@ _EXPORT_MODULES = {
     "Evaluation": "mivern_forge.evaluation",
     "FileExport": "mivern_forge.pipeline.files",
     "Metric": "mivern_forge.evaluation",
+    "ModelExport": "mivern_forge.adapters.base",
     "Pipeline": "mivern_forge.pipeline.authoring",
     "PipelineResult": "mivern_forge.pipeline.authoring",
     "Preparation": "mivern_forge.pipeline.bindings",
@@ -73,6 +81,8 @@ _EXPORT_MODULES = {
     "UnsettledStep": "mivern_forge.pipeline.runner",
     "Workspace": "mivern_forge.workspace",
     "complete_checkpoint": "mivern_forge.compute.checkpoints",
+    "current_task_context": "mivern_forge.adapters.base",
+    "load_profile": "mivern_forge.compute.profile",
 }
 
 

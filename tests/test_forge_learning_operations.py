@@ -1,4 +1,4 @@
-"""Authored byte fixtures exercise learning through the existing operation task bridge."""
+"""Authored byte fixtures exercise learning through the local pipeline runner."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from typing import Literal
 import pytest
 from pydantic import JsonValue, ValidationError
 
-from mivern_forge.execution.invocations import InvocationCancelled, InvocationContext
-from mivern_forge.execution.tasks import OperationTaskAdapter, TaskInvocation
 from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactIdentity,
@@ -38,7 +36,14 @@ from mivern_forge.pipeline.learning import (
     register_learning_contracts,
 )
 from mivern_forge.pipeline.operations import Operation, OperationRegistry, Port, TaskContext
-from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.planning import (
+    CompiledPlan,
+    PipelineSpec,
+    StepSpec,
+    compile_pipeline_spec,
+)
+from mivern_forge.pipeline.runner import LocalRunner, PipelineCancelled
+from mivern_forge.pipeline.verification import StepCompletion
 from mivern_forge.resources.learning import (
     BoundResource,
     EvaluationProtocol,
@@ -154,18 +159,6 @@ class Harness:
         self.registry.register(self.training)
         self.registry.register(self.evaluation)
         self.runner = LocalRunner(root / "pipeline", self.registry)
-        self.training_adapter = OperationTaskAdapter(
-            operation_name=self.training.name,
-            parameters_model=TrainingParameters,
-            registry=self.registry,
-            runner=self.runner,
-        )
-        self.evaluation_adapter = OperationTaskAdapter(
-            operation_name=self.evaluation.name,
-            parameters_model=EvaluationParameters,
-            registry=self.registry,
-            runner=self.runner,
-        )
         self.dataset = self.publish("dataset", DATASET_CONTRACT)
         self.external_model = self.publish("model", MODEL_CONTRACT)
 
@@ -260,35 +253,52 @@ class Harness:
             raise RuntimeError("Authored operational failure")
         return self.report_transform(self.report(protocol))
 
-    def training_request(self, *, resume: bool = False) -> TaskInvocation[TrainingParameters]:
-        return self.training_adapter.prepare(
-            TrainingParameters(model="model.json", recipe="recipe.json"),
-            job_id="a" * 32,
-            invocation_id="b" * 32,
-            run_id="training",
-            base_dir=self.base,
-            inputs={"dataset": self.dataset},
-            resume=resume,
+    def spec(self, *, training: bool) -> PipelineSpec:
+        inputs: dict[str, str | ArtifactRef]
+        if training:
+            operation = self.training
+            params = TrainingParameters(model="model.json", recipe="recipe.json").model_dump()
+            inputs = {"dataset": self.dataset}
+        else:
+            operation = self.evaluation
+            params = EvaluationParameters(protocol="protocol.json").model_dump()
+            inputs = {"model": self.external_model, "benchmark": self.dataset}
+        return PipelineSpec(
+            apiVersion="mivern.pipeline/v1",
+            kind="Pipeline",
+            name="learning",
+            steps={"operation": StepSpec(operation=operation.name, params=params, inputs=inputs)},
         )
 
-    def evaluation_request(self) -> TaskInvocation[EvaluationParameters]:
-        return self.evaluation_adapter.prepare(
-            EvaluationParameters(protocol="protocol.json"),
-            job_id="c" * 32,
-            invocation_id="d" * 32,
-            run_id="evaluation",
-            base_dir=self.base,
-            inputs={"model": self.external_model, "benchmark": self.dataset},
+    def plan(self, *, training: bool) -> CompiledPlan:
+        return compile_pipeline_spec(
+            self.spec(training=training), self.base, self.registry, self.runner.store
         )
+
+    def run(
+        self,
+        *,
+        training: bool,
+        resume: bool = False,
+        expected_plan_key: str | None = None,
+        check_cancelled: Callable[[], None] | None = None,
+    ) -> dict[str, ArtifactRef]:
+        completed: list[StepCompletion] = []
+        self.runner.run_spec(
+            self.spec(training=training),
+            base_dir=self.base,
+            run_id="training" if training else "evaluation",
+            resume=resume,
+            expected_plan_key=expected_plan_key,
+            check_cancelled=check_cancelled,
+            on_step_completed=completed.append,
+        )
+        return completed[0].outputs if completed else {}
 
 
 @pytest.fixture
 def harness(tmp_path: Path) -> Harness:
     return Harness(tmp_path)
-
-
-def invocation_context(check: Callable[[], None] | None = None) -> InvocationContext:
-    return InvocationContext(log=lambda message: None, check_cancelled=check or (lambda: None))
 
 
 def assert_unpublished(harness: Harness, run: str, output: str) -> None:
@@ -300,10 +310,8 @@ def assert_unpublished(harness: Harness, run: str, output: str) -> None:
 def test_training_preserves_callback_metadata_and_injects_typed_provenance(
     harness: Harness,
 ) -> None:
-    request = harness.training_request()
-    result = harness.training_adapter.worker(request, invocation_context())
-    assert harness.training_adapter.verify_result(request, result) == result.outputs
-    _, manifest = harness.runner.store.read(result.outputs["model"])
+    outputs = harness.run(training=True)
+    _, manifest = harness.runner.store.read(outputs["model"])
     provenance = TrainingProvenance.model_validate_json(
         canonical_bytes(manifest.provenance[TRAINING_PROVENANCE_KEY])
     )
@@ -317,14 +325,14 @@ def test_training_preserves_callback_metadata_and_injects_typed_provenance(
     assert manifest.licences == (LICENCE,)
     assert manifest.metadata == {"authored": True}
     assert manifest.lineage == (harness.dataset.identity(),)
-    assert request.spec.cache == "never"
+    assert harness.plan(training=True).steps[0].cache == "never"
     assert not harness.training.replay_safe
 
 
 def test_trainer_cannot_supply_reserved_provenance(harness: Harness) -> None:
     harness.forge_provenance = True
     with pytest.raises(ValueError, match="reserved training provenance"):
-        harness.training_adapter.worker(harness.training_request(), invocation_context())
+        harness.run(training=True)
     assert harness.runner.state.status("training")["status"] == "failed"
     assert_unpublished(harness, "training", "model")
 
@@ -334,10 +342,8 @@ def test_external_model_evaluation_accepts_explicit_omission_and_validates_repor
 ) -> None:
     _, external = harness.runner.store.read(harness.external_model)
     assert TRAINING_PROVENANCE_KEY not in external.provenance
-    request = harness.evaluation_request()
-    result = harness.evaluation_adapter.worker(request, invocation_context())
-    assert harness.evaluation_adapter.verify_result(request, result) == result.outputs
-    root, manifest = harness.runner.store.read(result.outputs["report"])
+    outputs = harness.run(training=False)
+    root, manifest = harness.runner.store.read(outputs["report"])
     report = EvaluationReport.model_validate_json((root / "report.json").read_bytes())
     assert report.model == harness.external_model.identity()
     assert report.benchmark == harness.dataset.identity()
@@ -366,38 +372,20 @@ def test_binding_rejects_incompatible_resources_without_callback(
     specification[field] = value
     harness.write_resources()
     with pytest.raises(ValueError, match=message):
-        if resource == "protocol":
-            harness.evaluation_request()
-        else:
-            harness.training_request()
+        harness.plan(training=resource != "protocol")
     assert not harness.callback_started
     assert not harness.runner.state.path.exists()
 
 
 @pytest.mark.parametrize("resource", ["model", "recipe", "protocol"])
-def test_task_bridge_rejects_semantic_drift_before_callback(
-    harness: Harness, resource: str
-) -> None:
+def test_runner_rejects_semantic_drift_before_callback(harness: Harness, resource: str) -> None:
     training = resource != "protocol"
-    request = harness.training_request() if training else harness.evaluation_request()
+    accepted = harness.plan(training=training)
     specification: dict[str, JsonValue] = getattr(harness, resource + "_spec")
     specification["config"] = {"changed": True}
     harness.write_resources()
-    with pytest.raises(ValueError, match="bindings changed"):
-        if training:
-            harness.training_adapter.worker(
-                harness.training_adapter.request_model.model_validate_json(
-                    request.model_dump_json()
-                ),
-                invocation_context(),
-            )
-        else:
-            harness.evaluation_adapter.worker(
-                harness.evaluation_adapter.request_model.model_validate_json(
-                    request.model_dump_json()
-                ),
-                invocation_context(),
-            )
+    with pytest.raises(ValueError, match="expected plan key"):
+        harness.run(training=training, expected_plan_key=accepted.key)
     assert not harness.callback_started
     assert not harness.runner.state.path.exists()
 
@@ -433,19 +421,18 @@ def test_execute_rebinds_and_checks_exact_semantics_before_callback(
 
 @pytest.mark.parametrize("training", [True, False])
 def test_display_names_do_not_change_operation_semantics(harness: Harness, training: bool) -> None:
-    first = harness.training_request() if training else harness.evaluation_request()
+    first = harness.plan(training=training)
     for specification in (harness.model_spec, harness.recipe_spec, harness.protocol_spec):
         specification["name"] = "another display name"
     harness.write_resources()
-    second = harness.training_request() if training else harness.evaluation_request()
-    assert first.spec.key == second.spec.key
+    second = harness.plan(training=training)
+    assert first.key == second.key
 
 
 def test_modified_model_input_is_rejected_before_callback(harness: Harness) -> None:
-    request = harness.training_request()
     (harness.base / "initial.txt").write_bytes(b"changed fixture\n")
     with pytest.raises(ValueError, match="digest mismatch"):
-        harness.training_adapter.worker(request, invocation_context())
+        harness.run(training=True)
     assert not harness.callback_started
     assert not harness.runner.state.path.exists()
 
@@ -537,7 +524,7 @@ def test_factory_revalidates_callback_report_and_exact_bindings(
 
     harness.report_transform = forge
     with pytest.raises(ValueError):
-        harness.evaluation_adapter.worker(harness.evaluation_request(), invocation_context())
+        harness.run(training=False)
     assert harness.runner.state.status("evaluation")["status"] == "failed"
     assert not list(harness.runner.store.root.glob("attempts/*/report/artifact.json"))
 
@@ -546,15 +533,9 @@ def test_factory_revalidates_callback_report_and_exact_bindings(
 def test_cooperative_cancellation_never_publishes_success(harness: Harness, training: bool) -> None:
     def check() -> None:
         if harness.callback_started:
-            raise InvocationCancelled("Authored cancellation")
+            raise PipelineCancelled("Authored cancellation")
 
-    with pytest.raises(InvocationCancelled, match="Authored cancellation"):
-        if training:
-            harness.training_adapter.worker(harness.training_request(), invocation_context(check))
-        else:
-            harness.evaluation_adapter.worker(
-                harness.evaluation_request(), invocation_context(check)
-            )
+    assert harness.run(training=training, check_cancelled=check) == {}
     run = "training" if training else "evaluation"
     assert harness.runner.state.status(run)["status"] == "cancelled"
     assert harness.training_calls + harness.evaluation_calls == 1
@@ -583,7 +564,7 @@ def test_nonfinite_forged_callback_values_reject_before_json_serialization(
 
     harness.report_transform = forge
     with pytest.raises(ValidationError, match="finite"):
-        harness.evaluation_adapter.worker(harness.evaluation_request(), invocation_context())
+        harness.run(training=False)
     assert harness.evaluation_calls == 1
     assert harness.runner.state.status("evaluation")["status"] == "failed"
     assert_unpublished(harness, "evaluation", "report")
@@ -594,14 +575,13 @@ def test_nonfinite_forged_callback_values_reject_before_json_serialization(
 def test_partial_publication_cannot_succeed_or_replay(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    request = harness.training_request()
 
     def fail_commit(directory: Path) -> None:
         raise OSError("Authored publication interruption")
 
     monkeypatch.setattr(harness.runner.store, "_commit", fail_commit)
     with pytest.raises(OSError, match="publication interruption"):
-        harness.training_adapter.worker(request, invocation_context())
+        harness.run(training=True)
     assert harness.runner.state.status("training")["status"] == "failed"
     assert_unpublished(harness, "training", "model")
     task = harness.runner.state.task("training", "operation")
@@ -609,7 +589,7 @@ def test_partial_publication_cannot_succeed_or_replay(
     with pytest.raises(ValueError, match="not committed"):
         harness.runner.store.recover(task["attempt_id"], "model")
     with pytest.raises(ValueError, match="does not permit replay"):
-        harness.training_adapter.worker(harness.training_request(resume=True), invocation_context())
+        harness.run(training=True, resume=True)
     assert harness.training_calls == 1
 
 
@@ -619,10 +599,7 @@ def test_operational_exceptions_fail_task_instead_of_becoming_scope_results(
 ) -> None:
     harness.fail_callback = True
     with pytest.raises(RuntimeError, match="operational failure"):
-        if training:
-            harness.training_adapter.worker(harness.training_request(), invocation_context())
-        else:
-            harness.evaluation_adapter.worker(harness.evaluation_request(), invocation_context())
+        harness.run(training=training)
     assert (
         harness.runner.state.status("training" if training else "evaluation")["status"] == "failed"
     )
@@ -636,9 +613,8 @@ def test_explicit_contract_registration_rejects_duplicate_registration() -> None
 
 
 def test_generic_report_contract_rejects_forged_lineage(harness: Harness) -> None:
-    request = harness.evaluation_request()
-    result = harness.evaluation_adapter.worker(request, invocation_context())
-    root, manifest = harness.runner.store.read(result.outputs["report"])
+    outputs = harness.run(training=False)
+    root, manifest = harness.runner.store.read(outputs["report"])
     with pytest.raises(ValueError, match="identities.*lineage"):
         harness.registry.contracts.validate(root, manifest.model_copy(update={"lineage": ()}))
 
@@ -650,7 +626,7 @@ def test_report_byte_limit_prevents_output_write(
 
     monkeypatch.setattr(learning, "MAX_REPORT_BYTES", 64)
     with pytest.raises(ValueError, match="exceeds byte limit"):
-        harness.evaluation_adapter.worker(harness.evaluation_request(), invocation_context())
+        harness.run(training=False)
     assert_unpublished(harness, "evaluation", "report")
     task = harness.runner.state.task("evaluation", "operation")
     assert not (harness.runner.workspace / "work" / task["attempt_id"] / "report").exists()

@@ -19,7 +19,6 @@ from mivern_forge.adapters.base import (
     ModelExport,
     current_task_context,
 )
-from mivern_forge.adapters.execution import LocalExecutor
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.values import MAX_VALUE_BYTES, register_value_contracts
@@ -62,7 +61,7 @@ def test_plain_functions_values_needs_and_result_access(tmp_path: Path) -> None:
     two = Step("two", double, inputs={"value": one.output}, needs=[wait])
     report = Step("report", explain, inputs={"value": two.output})
     pipeline = Pipeline("numbers", [report, two, wait, one])
-    result = pipeline.run(tmp_path, executor=LocalExecutor(concurrency=3), run_id="first")
+    result = pipeline.run(tmp_path, concurrency=3, run_id="first")
     assert result.status == "succeeded"
     assert result[one].value == 3 and result["two"].value == 6
     assert result[wait].value is None and result[report].value == {"value": 6}
@@ -80,9 +79,37 @@ def test_python_run_propagates_keyboard_interrupt(tmp_path: Path, concurrency: i
 
     pipeline = Pipeline("interrupt", [Step("stop", stop)], base_dir=tmp_path)
     with pytest.raises(KeyboardInterrupt) as raised:
-        pipeline.run(tmp_path / "runs", executor=LocalExecutor(concurrency=concurrency))
+        pipeline.run(tmp_path / "runs", concurrency=concurrency)
     assert type(raised.value) is KeyboardInterrupt
     assert raised.value.args == ("stop from Python",)
+
+
+class IntSubclass(int):
+    pass
+
+
+@pytest.mark.parametrize("invalid", [0, 65, False, True, 2.0, "2", IntSubclass(2)])
+def test_python_concurrency_requires_exact_bounded_integers(tmp_path: Path, invalid: int) -> None:
+    step = Step("sum", add, {"left": 2})
+    workspace = tmp_path / "runs"
+    with pytest.raises(ValueError, match="integer between 1 and 64"):
+        Pipeline("numbers", [step], concurrency=invalid)
+    pipeline = Pipeline("numbers", [step])
+    with pytest.raises(ValueError, match="integer between 1 and 64"):
+        pipeline.run(workspace, concurrency=invalid)
+    with pytest.raises(ValueError, match="integer between 1 and 64"):
+        pipeline.retry(step, workspace, concurrency=invalid)
+    assert not workspace.exists()
+
+
+@pytest.mark.parametrize("concurrency", [1, 64])
+def test_pipeline_default_concurrency_preserves_identity(tmp_path: Path, concurrency: int) -> None:
+    step = Step("sum", add, {"left": 2})
+    serial = Pipeline("numbers", [step])
+    pipeline = Pipeline("numbers", [step], concurrency=concurrency)
+    workspace = tmp_path / "runs"
+    assert pipeline.plan(workspace).key == serial.plan(workspace).key
+    assert pipeline.run(workspace, concurrency=None)[step].value == 3
 
 
 def test_planning_has_no_filesystem_side_effects(tmp_path: Path) -> None:
@@ -307,7 +334,7 @@ def test_dataframe_codec_preserves_named_index_and_bound_methods(tmp_path: Path)
     right = Step("right", tables.read_parquet, {"path": "source.parquet"})
     merged = Step("merged", tables.concat, {"left": left.output, "right": right.output})
     pipeline = Pipeline("frames", [left, right, merged], base_dir=tmp_path)
-    result = pipeline.run(tmp_path / "state", executor=LocalExecutor(2), run_id="first")
+    result = pipeline.run(tmp_path / "state", concurrency=2, run_id="first")
     pd.testing.assert_frame_equal(result[left].value, frame)
     pd.testing.assert_frame_equal(
         result[merged].value, pd.concat([frame, frame], ignore_index=True)

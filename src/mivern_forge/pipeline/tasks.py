@@ -1,18 +1,15 @@
-"""Typed semantic envelopes for individually registered pipeline operations."""
+"""Identity for registered pipeline operations."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import ConfigDict, Field, field_validator
 
 from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
 from mivern_forge.pipeline.identity_keys import ComputeIdentity
 from mivern_forge.pipeline.operations import Operation, Port
-
-ParametersT = TypeVar("ParametersT", bound=BaseModel)
 
 
 class OperationIdentity(Record):
@@ -51,23 +48,3 @@ def semantic_task_key(
     if compute is not None:
         parts["compute"] = compute
     return digest(parts)
-
-
-class TaskSpec(Record, Generic[ParametersT]):
-    """Original validated parameters and their accepted operation-bound semantics.
-
-    Parameters are rebound against the invocation's base directory at execution;
-    a binder's normalized value need not be valid input to that same binder.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-    operation: OperationIdentity
-    parameters: ParametersT
-    semantic_parameters: dict[str, JsonValue]
-    inputs: dict[str, ArtifactRef]
-    cache: Literal["reuse", "never"]
-
-    @property
-    def key(self) -> str:
-        return semantic_task_key(self.operation, self.semantic_parameters, self.inputs)

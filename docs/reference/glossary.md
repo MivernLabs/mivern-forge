@@ -23,7 +23,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Declaring base (`base_dir`) | Directory that anchors adapter resource binding and YAML file references. Relative paths opened directly by ordinary Python code follow the process working directory. |
 | Dependency | Upstream artifact reference (`inputs`) or ordering prerequisite (`needs`) that must finish before a step is ready. |
 | Environment digest (`environment_sha256`) | For a callable step, SHA-256 digest over the Python implementation, version and `-O` level, the operating system, the machine type, and every installed package with its version and origin. |
-| Executor | Component implementing `ExecutionAdapter` that places, runs, and verifies a compiled pipeline. |
+| Local runner | Forge component that schedules ready steps and verifies their outputs. |
 | Failed | Local run state when a step raises an unhandled exception, or Forge stops the run on a replay refusal or validation error. Resumable with `--resume` or `resume=True`. |
 | File or directory export (`FileExport`, `DirectoryExport`) | One closed file or directory that a step publishes and a downstream step receives as a path. |
 | Group | Mapped or default `group` column of nonblank strings or integers checked by `disjoint_groups` so no group appears in more than one split. |
