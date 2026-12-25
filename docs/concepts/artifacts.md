@@ -32,7 +32,7 @@ Because Forge writes the completion manifest last, it can distinguish a partial 
 
 ### Why the store copies files
 
-Forge renames a file, directory or model export inside the step's work directory, where both paths are private scratch. It then copies the bytes into the store in 1 MiB chunks, so memory use does not grow with file size. The work directory keeps its own copy, so a published output takes about twice its size on disk.
+Forge renames a file, directory or model export inside the step's work directory, where both paths are private scratch. It then copies the bytes into the store in 1 MiB chunks, so memory use does not grow with file size. The work directory keeps its own copy, so a published output takes about twice its size on disk. After the attempt has ended, [`forge prune`](../reference/cli.md#forge-prune) can delete the work directory.
 
 The store does not use a hard link or a rename in place of that copy, because either one would weaken immutability:
 

@@ -20,6 +20,7 @@ Import these classes from `mivern_forge`.
 - `RunComparison`, `StepComparison`, `ScoreComparison`
 - `ReleaseBundle`
 - `PublishPreview`, `PublishReceipt`
+- `PrunePreview`, `PruneReport`
 - `Compute`
 - `Workspace`
 - `complete_checkpoint`
@@ -42,6 +43,8 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | `preview_publish(release_id, *, to, public=False)` | A `PublishPreview` of what a publish to the repository `to` would change. |
 | `publish(preview)` | A `PublishReceipt`. Sends exactly what the preview shows, and raises `ValueError` if a fact in it changed. |
 | `publishes(release_id=None)` | A tuple of `PublishRecord` records, oldest first. Pass a full release ID to read the publishes of one release. |
+| `preview_prune(runs=(), *, profile=None, allow_modal=False)` | A `PrunePreview` of the working copies and checkpoints that nothing needs. Without `runs` it covers every run. |
+| `prune(preview)` | A `PruneReport`. Deletes exactly what the preview lists, and raises `ValueError` if the list changed. |
 | `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. `store` is the full path of the artifact store that holds the files, or `None` for the workspace's own `artifacts/` folder. It is also `None` for a result from state version 1, which did not save the store. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 
@@ -137,6 +140,36 @@ The names in `added`, `replaced`, `deleted` and `files` are the real ones. The
 command line hides recognized secrets in them, and these records do not.
 `PublishRecord` and `PublishOverride` are importable from
 `mivern_forge.publishing`.
+
+#### Delete files that nothing needs
+
+```python
+from mivern_forge import Workspace
+
+workspace = Workspace(".forge")
+preview = workspace.preview_prune()
+for item in preview.items:
+    print(item.run_id, item.step, item.path, item.size_bytes)
+
+report = workspace.prune(preview)
+print(report.size_bytes, report.failed)
+```
+
+The rules are those of [`forge prune`](cli.md#forge-prune). Check the preview
+before you pass it to `prune`, because `prune` does not ask again. To include a
+Volume, pass `profile` and `allow_modal=True` to `preview_prune`. `prune` then
+contacts Modal too. Ctrl-C during the deletion raises `PruneInterrupted`, a
+`KeyboardInterrupt` with the `report` so far.
+
+| Type | Fields |
+| --- | --- |
+| `PrunePreview` | `runs`, `volume`, `environment`, `items`, `kept`, `remote_runs`. `remote_runs` names the runs that can have files on Modal if the preview did not look there. The properties `code` and `size_bytes` are those of the command line. |
+| `PruneItem` | `run_id`, `step`, `attempt_id`, `kind`, `path`, `root`, `location`, `files`, `size_bytes`. `kind` is `"work"` or `"checkpoints"`. `path` starts at the folder `root`, or at the storage in `location`. |
+| `KeptFiles` | `run_id`, `step`, `attempt_id`, `kind`, `reason`, `size_bytes`. The size is `None` if Forge did not look at the files. |
+| `PruneReport` | `deleted`, a tuple of items, and `failed`, a tuple of records with an `item` and a `reason`. The property `size_bytes` adds up the deleted items. |
+
+`PruneItem` and `KeptFiles` are importable from `mivern_forge.pruning`, and
+`PruneInterrupted` from `mivern_forge.pruning_delete`.
 
 ### Evaluation results
 

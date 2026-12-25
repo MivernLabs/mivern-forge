@@ -745,6 +745,50 @@ def test_volume_identity_and_listing(transport: Transport, tmp_path: Path) -> No
         volume.list("outputs")
 
 
+def test_remove_from_a_volume(transport: Transport) -> None:
+    """One request takes a whole folder, and a path that is gone already is no error."""
+    from google.protobuf.empty_pb2 import Empty
+    from modal.exception import ExecutionError, InvalidError, NotFoundError
+
+    volume = ModalProvider(PROFILE).files
+    requests = []
+
+    def remove(request: api.VolumeRemoveFile2Request) -> Empty:
+        requests.append((request.volume_id, request.path, request.recursive))
+        if request.path == "absent":
+            raise NotFoundError("no such file")
+        return Empty()
+
+    transport.bind("VolumeRemoveFile2", remove)
+    volume.remove("a/checkpoint.json")
+    volume.remove("a", recursive=True)
+    volume.remove("absent", recursive=True)
+    assert requests == [
+        (VOLUME, "a/checkpoint.json", False),
+        (VOLUME, "a", True),
+        (VOLUME, "absent", True),
+    ]
+    for path in ("", "/", "/a", "../a", "a/../b"):
+        with pytest.raises(ValueError, match="normalized relative"):
+            volume.remove(path, recursive=True)
+    assert len(requests) == 3
+
+    def failing(problem: Exception) -> Callable[[api.VolumeRemoveFile2Request], Empty]:
+        def fail(request: api.VolumeRemoveFile2Request) -> Empty:
+            raise problem
+
+        return fail
+
+    for problem, raised in (
+        (ConnectionError("lost"), ProviderUnavailable),
+        (ExecutionError("refused"), ProviderRefused),
+        (InvalidError("not a file"), ValueError),
+    ):
+        transport.bind("VolumeRemoveFile2", failing(problem))
+        with pytest.raises(raised):
+            volume.remove("a")
+
+
 def test_download_stays_in_its_folder(
     transport: Transport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

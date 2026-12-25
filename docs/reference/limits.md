@@ -164,7 +164,9 @@ requests, time limits and how to read outputs.
 
 - The `FORGE_CHECKPOINT_DIR` protocol applies to steps with a compute request, locally or with a profile.
 - Your trainer loads its own checkpoint from `FORGE_RESUME_DIR`. Forge checks the bytes of the files and knows nothing about their content.
-- Forge deletes no checkpoint. Checkpoints use disk or Volume storage until you remove them.
+- Checkpoints use disk or Volume storage until you delete them with [`forge prune`](cli.md#forge-prune). It deletes them only for a step with a whole result in the same run.
+- `forge prune` leaves the partial outputs of failed attempts, and the inputs that Forge uploaded to `copies/` on a Volume.
+- `forge prune` deletes working copies in `work/`. If a step returned the text of a path in its work directory, that path then leads nowhere. Return a [`FileExport` or `DirectoryExport`](../concepts/artifacts.md#files-and-directories) to keep the files.
 - A local checkpoint takes its size twice while your trainer keeps its own copy.
 - At the start of a save, Forge makes hard links to the files of the checkpoint. If your trainer deletes the checkpoint after that, the save still works, and the files take disk space until it ends. A checkpoint that is deleted earlier, or on a file system without hard links, can be lost.
 - If your trainer completes several checkpoints during one upload, Forge saves only the newest of them.

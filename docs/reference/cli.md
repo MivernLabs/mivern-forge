@@ -19,6 +19,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`.
 | `forge release` | Build a checked local release bundle for a model or dataset. |
 | `forge publish` | Preview a release for a Hugging Face Hub repository, and send it after you confirm. |
 | `forge releases` | List saved release bundles and where they were published. |
+| `forge prune` | List the working copies and checkpoints that nothing needs, and delete them after you confirm. |
 | `forge cancel` | Cancel a local run and wait until it has ended. |
 | `forge retry` | Approve one more attempt of a step and resume its local run. |
 
@@ -26,7 +27,7 @@ Run `forge <command> --help` for the options of a command. Running `forge` on it
 
 ## Terminal output
 
-Forge formats `runs`, `show`, `status`, `compare` and `releases` for a
+Forge formats `runs`, `show`, `status`, `compare`, `releases` and `prune` for a
 terminal. Times in these views use the local time zone. Tables drop optional
 columns when space is tight. Below 60 columns, each field gets its own line.
 Forge uses plain symbols if the output encoding is outside UTF-8.
@@ -255,6 +256,96 @@ the rules changed in a newer Forge, build the release again.
 See [Publish limits](limits.md#publish-limits) for the limits, and
 [Post-train a model and publish it](../how-to/post-train-and-publish.md) for a
 full walkthrough.
+
+## `forge prune`
+
+```bash
+forge prune [RUN ...] [--workspace DIR] [--json]
+forge prune [RUN ...] [--workspace DIR] [--json] --confirm CODE
+```
+
+A workspace keeps files that Forge needs only while a step runs or can resume.
+This command lists them and deletes that list after you confirm it.
+
+| Files | When Forge can delete them |
+| --- | --- |
+| Working copy, `work/<attempt>/` | The attempt has ended, with or without success. The published outputs and saved checkpoints have their own copy in the artifact store. |
+| Saved checkpoints of a step, with unfinished uploads | The step has a valid result in the same run, and the files of that result are whole. A resume only uses checkpoints of its own run and step. |
+
+Before Forge offers the checkpoints of a step, it checks the result, because
+the checkpoints are the fallback if the result is damaged later. On this
+machine Forge reads every byte of the result, which takes a while for a large
+model. For a result on Modal it compares the manifest, and the names and sizes
+of the files. If the check fails or cannot run, the checkpoints stay.
+
+A working copy of a failed step can hold files that the step never saved with
+Forge, such as a trainer's own checkpoints. No Forge command can use them, but
+copy them first if you want them.
+
+Everything else stays: results, `copies/`, `code-snapshots/`, releases,
+receipts, logs, the state and the Hub cache. The checkpoints of a step without
+a result stay for a resume. All files of an attempt stay if it has not ended or
+if Forge does not know how it ended. Forge ignores every file that this
+workspace did not save, so workspaces can share an artifact store or a Volume.
+It does not follow links. If `work`, or a folder of an attempt, is a link, the
+files stay.
+
+### Preview and confirm
+
+Without `--confirm`, the command changes nothing. It prints the files that it
+can delete for each run and step with their sizes, and the files that it keeps
+with the reason. The last line is the command with the code.
+
+`--confirm CODE` deletes exactly that list. The code stands for the selected
+runs, the Volume, and each folder with its number of files and its size. If one
+of them is different now, Forge deletes nothing and you preview again. Forge
+asks no question.
+
+Both commands take the workspace lock, so they stop if another Forge process
+works in the workspace. A run that a stopped Forge left does not block the
+others.
+
+After Ctrl-C or an error, the command prints what it deleted and what is left.
+Preview again to go on. Forge deletes the `checkpoint.json` of a checkpoint
+before its files, so no step resumes from a checkpoint that is partly deleted.
+
+Each deletion adds an event to `forge logs`, `work-deleted` or
+`checkpoints-deleted`. `forge show --all` says if the checkpoint that a result
+resumed from is deleted. `forge show --json` prints the saved receipt, which
+still has the path.
+
+### Files on Modal
+
+The preview does not contact Modal on its own. It names the runs that can have
+checkpoints there, and prints the command that includes them:
+
+```bash
+forge prune --profile modal.yaml --allow-modal
+```
+
+Forge looks only at the Volume that the profile names, and only if its ID is
+the saved one. For runs on several Volumes, repeat the command with a profile
+for each. If the result of a step is on another Volume than its checkpoints,
+the checkpoints stay.
+
+Modal can bill deleted files for up to four more days, and a container that has
+the Volume mounted sees the deletion after a reload
+([Modal Volumes](https://modal.com/docs/guide/volumes)).
+
+| Argument or flag | Effect |
+| --- | --- |
+| `RUN ...` | Look only at these runs. By default Forge looks at every run. |
+| `--workspace DIR` | Use a saved workspace other than `.forge`. |
+| `--confirm CODE` | Delete what the preview with this code showed. |
+| `--json` | Print the preview with its `code`, or the lists `deleted` and `failed`, as JSON. `code` is `null` if there is nothing to delete. |
+| `--profile FILE` | Profile that names the Volume to look at. Needs `--allow-modal`. |
+| `--allow-modal` | Allow Forge to read files on Modal, and to delete them with `--confirm`. |
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Forge printed the preview, or deleted the whole list. |
+| `1` | Forge refused, or could not delete a part of the list. |
+| `130` | You pressed Ctrl-C. |
 
 ## `forge cancel`
 

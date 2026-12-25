@@ -46,7 +46,7 @@ Inside a local workspace, Forge creates these top-level locations:
 - `controller.lock` holds a nonblocking exclusive POSIX file lock so only one local controller manages the workspace at a time.
 - `active-run` names the run that a controller drives. The controller keeps it locked, so `forge status` can tell a live run from an interrupted one.
 - `code-snapshots/<tree>-<sha256>.tar` stores the tracked files of the Git repository that a run started from. See [What Forge records about a run](#what-forge-records-about-a-run).
-- `work/<attempt-id>/` gives each fresh step attempt a private working directory.
+- `work/<attempt-id>/` gives each fresh step attempt a private working directory. Forge does not read it after the attempt has ended, and [`forge prune`](../reference/cli.md#forge-prune) can delete it.
 - `artifacts/attempts/<attempt-id>/<port>/` stores each verified output's `artifact.json` manifest and `payload/` directory.
 
 Each step inside a run maps to a task record keyed by its semantic task key. If Forge executes the step, it creates a new attempt with a unique attempt ID and a private work directory.

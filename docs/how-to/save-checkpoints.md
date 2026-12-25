@@ -148,6 +148,18 @@ if rank == 0:
 
 When Forge sets `FORGE_RESUME_DIR`, read it into `resume` and load each rank's file with `torch.load(Path(resume, f"rank-{rank}.pt"))`. The retry must use the same number of processes.
 
+## Free the disk space
+
+Checkpoints stay after the step has its result. List what Forge no longer needs:
+
+```bash
+forge prune --workspace runs
+```
+
+The list has the checkpoints of finished steps and the working copies in `runs/work/`. To delete exactly that list, run the command that the last line prints. The checkpoints of a step without a result stay, so you can still retry it.
+
+For checkpoints on a Volume, add `--profile FILE --allow-modal`. See [`forge prune`](../reference/cli.md#forge-prune) for the rules.
+
 ## Common errors
 
 ### Reusing a checkpoint folder name
@@ -166,7 +178,7 @@ Calling `complete_checkpoint` on a folder that already has a completed checkpoin
 
 ## Limits
 
-Forge deletes no checkpoint. Local checkpoints stay under `runs/artifacts/attempts/*/gen-*/checkpoints/` until you remove them. See [Limits](../reference/limits.md#checkpoints) for upload timeouts, storage duplication, verification timing, and adapter rules.
+Forge keeps every checkpoint until you delete it. See [Limits](../reference/limits.md#checkpoints) for upload timeouts, storage duplication, verification timing, and adapter rules.
 
 ## Related pages
 
