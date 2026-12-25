@@ -1517,8 +1517,6 @@ def test_logs_reads_only_the_ended_attempt_volume_log(
     transport.bind("VolumeGetFile2", read)
     assert main(command[:-3]) == 1
     assert "add --profile FILE --allow-modal" in capsys.readouterr().err
-    assert main(command[:-1]) == 1
-    assert "needs both a profile and allow_modal" in capsys.readouterr().err
     profile = Path(command[-2])
     good = profile.read_text()
     profile.write_text(good.replace("volume: files", "volume: other"))
@@ -1714,6 +1712,24 @@ def test_logs_read_only_the_accepted_generation(
     volume_logs[f"attempts/{KEY}/gen-second/log.txt"] = b"second\n"
     assert main(command) == 0
     assert capsys.readouterr().out == "second\n"
+
+
+def test_logs_say_when_the_step_started_another_attempt(
+    tmp_path: Path, call_log: _CallLog, volume_logs: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state, command = _saved_log_attempt(tmp_path)
+
+    def start_again() -> None:
+        state.fail_attempt("run", "train", KEY, "the machine is gone")
+        state.start_attempt(
+            "run", "train", "task", "train-2", inputs={}, store=Location("local", '{"path":"."}')
+        )
+
+    call_log.on_first_read = start_again
+    call_log.pages = [[(0, "a\n")], [(0, "a\n")]]
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 0
+    assert "The step started a new attempt." in capsys.readouterr().err
 
 
 def test_ctrl_c_during_a_log_request_ends_the_view(

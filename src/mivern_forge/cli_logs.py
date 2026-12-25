@@ -70,11 +70,6 @@ def write_log_commands(terminal: Terminal, run: RunRecord, workspace: str) -> No
 
 def inspect_logs(args: argparse.Namespace, output: Terminal, errors: Terminal) -> int:
     workspace = Workspace(args.workspace)
-    if (args.profile is not None) != args.allow_modal:
-        raise ValueError(
-            "Reading step output on Modal needs both a profile and allow_modal. "
-            "On the command line, add --profile FILE --allow-modal"
-        )
     if args.output:
         return _step_output(workspace, args, output, errors)
     after = 0 if args.after is None else args.after
@@ -180,6 +175,11 @@ class _View:
         self._names = (run, step)
         self.run, self.attempt, self.receipt = workspace._step_output(run, step)
 
+    def newer_attempt(self) -> bool:
+        """Say whether the step has started another attempt since this view began."""
+        _, newest, _ = self._workspace._step_output(*self._names)
+        return newest.attempt_id != self.attempt.attempt_id
+
     def refresh(self) -> None:
         self.run, self.attempt, self.receipt = self._workspace._step_output(
             *self._names, attempt_id=self.attempt.attempt_id
@@ -232,6 +232,8 @@ def _step_output(
                 errors.write(_NO_CONTROLLER)
             else:
                 notes.insert(0, f"This attempt of step {attempt.step} ended: {view.attempt.status}")
+                if view.newer_attempt():
+                    notes.append("The step started a new attempt. Run the command again to see it")
         for note in notes:
             errors.write(clean_text(f"forge: {note}."))
     except KeyboardInterrupt:
