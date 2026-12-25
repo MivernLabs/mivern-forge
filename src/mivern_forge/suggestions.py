@@ -21,22 +21,25 @@ def _distance(left: str, right: str) -> int:
 
 
 def suggest(name: str, choices: Iterable[str]) -> str | None:
-    if not name:
-        return None
-    matches: list[tuple[int, str]] = []
-    for choice in choices:
-        if not choice or choice == name:
-            continue
+    """Return the closest choice, or nothing if several are equally close."""
+    matches: list[tuple[int, bool, str]] = []
+    longer = 0
+    for choice in set(choices) - {name, ""}:
+        shortest = min(len(name), len(choice))
         difference = abs(len(choice) - len(name))
-        if choice.startswith(name) or name.startswith(choice):
-            matches.append((difference, choice))
+        if shortest >= 3 and (choice.startswith(name) or name.startswith(choice)):
+            longer += choice.startswith(name)
+            matches.append((difference, False, choice))
             continue
-        limit = 1 if min(len(name), len(choice)) <= 3 else 2
-        if difference <= limit:
+        limit = 1 if shortest <= 3 else 2
+        if name and difference <= limit:
             distance = _distance(name, choice)
             if distance <= limit:
-                matches.append((distance, choice))
-    return min(matches)[1] if matches else None
+                matches.append((distance, True, choice))
+    matches.sort()
+    if not matches or longer > 1 or [item[:2] for item in matches[:2]] == [matches[0][:2]] * 2:
+        return None
+    return matches[0][2]
 
 
 class UnknownRun(ValueError):

@@ -24,8 +24,24 @@ from mivern_forge.pipeline.state_schema import prepare_state
 from mivern_forge.suggestions import suggest
 from mivern_forge.terminal import Terminal
 
-RUN = "-odd:sp ace'\"$(touch injected);\t\n\x1b[31m"
-STEP = "step: '$(touch injected);\t\nnext"
+RUN = "p01_long-1.2"
+STEP = "train.a-1_b"
+# Forge refuses these names, but a workspace from somebody else can hold them.
+HOSTILE = (
+    "a${x:=`>injected`}",
+    "a`touch injected`b",
+    "a$(touch injected)b",
+    "a;touch injected;",
+    "-odd",
+    "~root",
+    "a b",
+    "a'b",
+    "a\tb",
+    "a\nb",
+    "a\x1b[31m",
+    "a/b",
+    "",
+)
 
 
 @pytest.fixture
@@ -44,34 +60,57 @@ def catalog(tmp_path: Path) -> Path:
             "INSERT INTO tasks (run_id, name, status, result_id) VALUES (?, 'done', 'succeeded', 1)",
             (RUN,),
         )
+        for name in HOSTILE:
+            conn.execute(
+                "INSERT INTO runs VALUES (?, 'key', '{}', 'failed', 0, '', NULL, 1)", (name,)
+            )
+            conn.execute(
+                "INSERT INTO tasks (run_id, name, status) VALUES (?, ?, 'failed')", (RUN, name)
+            )
     return workspace
 
 
-def test_callback_uses_command_table(catalog: Path) -> None:
-    assert candidates(["sh"]) == [("show", COMMANDS["show"].description)]
-    assert candidates(["run", "--allow"]) == [
-        ("--allow-modal", "Allow steps on Modal. They cost money")
-    ]
-    assert candidates(["show", "--allow"]) == []
-    assert candidates(["runs", "--status=succ"])[0][0] == "--status=succeeded"
-    assert candidates(["completion", "f"])[0][0] == "fish"
-    assert candidates(["publish", "--confirm", ""]) == []
-    assert candidates(["publish", "--confirm=abc"]) == []
-    assert candidates(["prune", "--confirm", ""]) == []
-    assert candidates(["prune", f"--workspace={catalog}", "--", "other", "-odd"])[0][0] == RUN
-    assert candidates(["show", f"--workspace={catalog}", "--", "-odd"])[0][0] == RUN
-    assert candidates(["logs", "--workspace", str(catalog), "--step=ste", "--", RUN, ""]) == []
-    assert candidates(["retry", "--workspace", str(catalog), "--", RUN, ""]) == [(STEP, "failed")]
-    assert {
-        name for name, _ in candidates(["explain", "--workspace", str(catalog), "--", RUN, ""])
-    } == {"done", STEP}
-    assert candidates(["logs", "--workspace", str(catalog), f"--step={STEP}", "--", RUN, ""]) == []
+def _values(*words: str) -> list[str]:
+    return [item.value for item in candidates(words)]
+
+
+def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert candidates(["sh"]) == [("show", COMMANDS["show"].description, "value")]
+    assert _values("run", "--allow") == ["--allow-modal"]
+    assert _values("show", "--allow") == []
+    assert _values("runs", "--status=succ") == ["--status=succeeded"]
+    assert _values("completion", "f") == ["fish"]
+    for command in ("publish", "prune"):
+        assert _values(command, "--confirm", "") == []
+        assert _values(command, "--confirm=abc") == []
+    assert candidates(["plan", "x"]) == [("", "", "file")]
+    assert candidates(["plan", "--profile=x"]) == [("--profile=", "", "file")]
+    assert candidates(["runs", "--workspace", "x"]) == [("", "", "directory")]
+    workspace = f"--workspace={catalog}"
+    assert _values("prune", workspace, "other", "p01") == [RUN]
+    assert _values("show", workspace, "--", "p01") == [RUN]
+    assert _values("logs", workspace, "--step=tr", RUN, "") == []
+    assert _values("retry", workspace, RUN, "") == [STEP]
+    assert _values("explain", workspace, RUN, "") == ["done", STEP]
     release_id = "a" * 64
     (catalog / "releases" / release_id).mkdir(parents=True)
     (catalog / "releases" / "another-folder").mkdir()
-    assert candidates(["publish", "--workspace", str(catalog), ""]) == [
-        (release_id, "Saved release")
-    ]
+    assert _values("publish", workspace, "") == [release_id]
+    monkeypatch.setenv("HOME", str(catalog.parent))
+    assert _values("show", "--workspace", f"~/{catalog.name}", "") == [RUN]
+
+
+def test_names_that_forge_cannot_create_are_not_offered(catalog: Path) -> None:
+    assert _values("show", "--workspace", str(catalog), "") == [RUN]
+    assert _values("show", "--workspace", str(catalog), "--", "-") == []
+    assert _values("retry", "--workspace", str(catalog), RUN, "") == [STEP]
+    old = catalog.parent / "old"
+    old.mkdir()
+    with sqlite3.connect(old / "control.sqlite") as conn:
+        conn.execute("PRAGMA user_version=1")
+        conn.execute("CREATE TABLE runs (run_id TEXT, status TEXT)")
+        conn.executemany("INSERT INTO runs VALUES (?, 'failed')", ((n,) for n in (*HOSTILE, RUN)))
+    assert _values("show", "--workspace", str(old), "") == [RUN]
 
 
 def test_callback_opens_existing_catalog_read_only(
@@ -115,8 +154,8 @@ def test_callback_keeps_missing_damaged_and_v1_workspaces_untouched(tmp_path: Pa
             "INSERT INTO tasks VALUES ('saved', 'done', 'succeeded', '{}');"
         )
     before = db.read_bytes()
-    assert candidates(["show", "--workspace", str(old), ""]) == [("saved", "failed")]
-    assert candidates(["retry", "saved", "--workspace", str(old), ""]) == [("waiting", "failed")]
+    assert candidates(["show", "--workspace", str(old), ""]) == [("saved", "failed", "value")]
+    assert _values("retry", "saved", "--workspace", str(old), "") == ["waiting"]
     assert db.read_bytes() == before
     assert list(old.iterdir()) == [db]
 
@@ -127,8 +166,9 @@ def test_callback_limits_runs_to_latest_100(catalog: Path) -> None:
             "INSERT INTO runs VALUES (?, 'key', '{}', 'pending', 0, '', NULL, 1)",
             ((f"new-{i}",) for i in range(105)),
         )
-    values = candidates(["show", "--workspace", str(catalog), ""])
-    assert [name for name, _ in values] == [f"new-{i}" for i in range(104, 4, -1)]
+    assert _values("show", "--workspace", str(catalog), "") == [
+        f"new-{i}" for i in range(104, 4, -1)
+    ]
 
 
 def test_lightweight_import_and_callback(catalog: Path) -> None:
@@ -157,7 +197,7 @@ def test_lightweight_import_and_callback(catalog: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == b""
-    assert result.stdout.endswith("pipe · failed\n".encode())
+    assert result.stdout == f"value\0{RUN}\0pipe · failed\0".encode()
 
 
 def test_public_names_keep_identity_and_surface_late_import_errors() -> None:
@@ -206,7 +246,8 @@ def test_help_layout(columns: int, stacked: bool) -> None:
     ("words", "guess"),
     [
         (["rn"], "run"),
-        (["run", "never.yaml", "--allow"], "--allow-modal"),
+        (["rune"], "run"),
+        (["run", "never.yaml", "--resum"], "--resume"),
         (["runs", "--status", "succeded"], "succeeded"),
         (["publish", "id", "--too", "acme/help"], "--to"),
     ],
@@ -221,6 +262,43 @@ def test_parser_suggests_without_running(
     assert out == ""
     assert err.startswith("forge: ")
     assert f"\n  Did you mean {guess}?\n" in err
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["c"],
+        ["re"],
+        ["run", "never.yaml", "--allow"],
+        ["run", "never.yaml", "--allow-modl"],
+        ["prune", "--all"],
+        ["prune", "--confrm=x"],
+        ["publish", "id", "--to", "acme/help", "--p"],
+        ["publish", "id", "--to", "acme/help", "--pubic"],
+        ["publish", "id", "--to", "acme/help", "--overide"],
+        ["retry", "id", "step", "--res"],
+        ["runs", "--limt", "5", "--status", "nothing-close"],
+    ],
+)
+def test_parser_makes_no_risky_or_unclear_guess(
+    words: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit:
+        main(words)
+    assert exit.value.code == 2
+    assert "Did you mean" not in capsys.readouterr().err
+
+
+def test_help_and_scripts_accept_a_reader_that_stops() -> None:
+    program = str(Path(sys.executable).with_name("forge"))
+    for words in (["--help"], ["run", "--help"], ["--version"], ["completion", "bash"]):
+        read, write = os.pipe()
+        os.close(read)
+        with os.fdopen(write, "wb") as closed:
+            result = subprocess.run(
+                [program, *words], stdout=closed, stderr=subprocess.PIPE, timeout=15, check=False
+            )
+        assert (result.returncode, result.stderr) == (0, b""), words
 
 
 def test_run_step_and_yaml_suggestions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -244,6 +322,15 @@ def test_run_step_and_yaml_suggestions(tmp_path: Path, capsys: pytest.CaptureFix
 
     (tmp_path / "missing.py").write_text("def source() -> int:\n    return 1\n", encoding="utf-8")
     path.write_text(path.read_text().replace("concurency", "concurrency"))
+    valid = path.read_text()
+    for unknown, guess in (
+        ("compute: {gpuss: T4}", "gpus"),
+        ("limits: {max_filez: 1}", "max_files"),
+    ):
+        path.write_text(valid.replace("source: {", f"source: {{{unknown}, "))
+        assert main(["plan", str(path)]) == 1
+        assert f"  Did you mean {guess}?\n  Valid keys: " in capsys.readouterr().err
+    path.write_text(valid)
     workspace = ["--workspace", str(tmp_path / "workspace")]
     assert main(["run", str(path), "--run-id", "first", *workspace]) == 0
     capsys.readouterr()
@@ -263,7 +350,11 @@ def test_suggestion_distance() -> None:
     assert suggest("started", ["start"]) == "start"
     assert suggest("abcd", ["axyd"]) == "axyd"
     assert suggest("abcd", ["axyy"]) is None
-    assert suggest("", ["anything"]) is None
+    assert suggest("", ["anything", "a"]) is None
+    assert suggest("st", ["start"]) is None
+    assert suggest("sta", ["start"]) == "start"
+    assert suggest("sta", ["start", "status"]) is None
+    assert suggest("run-10", ["run-11", "run-12"]) is None
 
 
 def _read_until(fd: int, marker: bytes, *, seconds: float = 8) -> bytes:
@@ -314,7 +405,7 @@ def test_real_shell_tab_preserves_arguments(
     preamble = {
         # Bash can be built to read a system file that sets its own prompt.
         "bash": "PS1='FORGE_READY> '\n",
-        "zsh": "autoload -Uz compinit && compinit -D\n",
+        "zsh": "autoload -Uz compinit && compinit -u -D\n",
         "fish": "function fish_prompt; printf 'FORGE_READY> '; end\n",
     }[shell]
     setup.write_text(preamble + SCRIPTS[shell], encoding="utf-8")
@@ -331,31 +422,41 @@ def test_real_shell_tab_preserves_arguments(
         if shell == "zsh":
             os.write(fd, f"source {setup}\n".encode())
             _read_until(fd, b"FORGE_READY> ")
-        (shell_environment / "unique-file.yaml").touch()
+        odd = "odd$(touch injected) 'n.yaml"
+        for name in ("unique-file.yaml", odd):
+            (shell_environment / name).touch()
+        # A folder with the name of a command or a run must not change the completed word.
+        for name in ("runs", RUN, "folder one"):
+            (shell_environment / name).mkdir()
         if shell == "fish":
             quote = "'" + str(catalog).replace("'", "\\'") + "'"
         else:
             quote = shlex.quote(str(catalog))
-        workspace = f"--workspace {quote}"
+        option = f"--workspace {quote}"
+        workspace = ["--workspace", str(catalog)]
         for command, expected in (
-            (
-                f"forge show {workspace} -- -odd:\t",
-                ["show", "--workspace", str(catalog), "--", RUN],
-            ),
-            (
-                f"forge retry {workspace} -- -odd:\tstep:\t",
-                ["retry", "--workspace", str(catalog), "--", RUN, STEP],
-            ),
+            (f"forge show {option} \t", ["show", *workspace, RUN]),
+            (f"forge show {option} p01\t", ["show", *workspace, RUN]),
+            (f'forge show {option} "p01\t', ["show", *workspace, RUN]),
+            (f"forge show {option} a\t\x15forge x", ["x"]),
+            (f"forge retry {option} p\ttr\t", ["retry", *workspace, RUN, STEP]),
+            (f"forge logs {option} --step=\t", ["logs", *workspace, "--step="]),
+            ("forge runs\t", ["runs"]),
+            ("forge runs --status=succ\t", ["runs", "--status=succeeded"]),
             ("forge plan unique-\t", ["plan", "unique-file.yaml"]),
             ("forge plan --profile=unique-\t", ["plan", "--profile=unique-file.yaml"]),
+            ("forge plan odd\t", ["plan", odd]),
+            ("forge plan --profile=odd\t", ["plan", f"--profile={odd}"]),
+            ("forge runs --workspace fol\t", ["runs", "--workspace", "folder one"]),
         ):
             os.write(fd, command.encode() + b"\r")
             output = _read_until(fd, b"CAPTURED")
             if b"FORGE_READY> " not in output.split(b"CAPTURED", 1)[-1]:
                 _read_until(fd, b"FORGE_READY> ")
-            received = (shell_environment / "received").read_bytes()
-            assert received.split(b"\0") == [value.encode() for value in [*expected, ""]]
-            assert not (shell_environment / "injected").exists()
+            received = (shell_environment / "received").read_text(encoding="utf-8").split("\0")
+            # Zsh drops the slash after a completed folder when the line ends there.
+            assert [word.removesuffix("/") for word in received] == [*expected, ""], command
+            assert not (shell_environment / "injected").exists(), command
     finally:
         os.close(fd)
         os.kill(pid, signal.SIGKILL)

@@ -18,6 +18,8 @@ RUN_STATUSES = (
     "succeeded",
 )
 SHELLS = ("bash", "zsh", "fish")
+# These options allow costs, deletions or public files. Forge never guesses them.
+APPROVALS = frozenset({"--allow-modal", "--confirm", "--override", "--public", "--yes"})
 
 
 class Argument(NamedTuple):
@@ -72,7 +74,7 @@ VERSION = Argument("--version", "Show the version", alias="-V", action="version"
 GENERAL = (
     HELP,
     Argument("--no-input", "Never ask a question", action="store_true"),
-    Argument("--color", "Use color, also in a pipe", action="store_true"),
+    Argument("--color", "Use color, also for error messages in a pipe", action="store_true"),
     Argument(
         "--no-color",
         "Use no color",
@@ -105,7 +107,9 @@ DATASET = Argument(
 INCLUDE = Argument(
     "--include", "Keep files that match GLOB. Repeat for more patterns", "GLOB", action="append"
 )
-CARD_ONLY = Argument("--card-only", "Build a bundle with just the card", action="store_true")
+CARD_ONLY = Argument(
+    "--card-only", "Build a bundle with just the card. Not with --include", action="store_true"
+)
 
 
 COMMANDS = {
@@ -120,7 +124,14 @@ COMMANDS = {
                 default=None,
             ),
         ),
-        MODAL,
+        (
+            PROFILE,
+            Argument(
+                "--allow-modal",
+                "Changes nothing here, because a plan starts no step. forge run needs it",
+                action="store_true",
+            ),
+        ),
     ),
     "run": Command(
         "Run",
@@ -146,7 +157,7 @@ COMMANDS = {
     ),
     "retry": Command(
         "Run",
-        "Run one step of a stopped run again",
+        "Approve one more attempt of a step, and continue its run",
         ("forge retry first train",),
         (RUN, Argument("step", "Step to run again", value="step")),
         (
@@ -290,7 +301,7 @@ COMMANDS = {
             Argument("--to", "Hub repository", "OWNER/NAME", required=True),
             WORKSPACE,
             Argument("--confirm", "Send exactly what the preview with this code showed", "CODE"),
-            Argument("--public", "Allow a public repository", action="store_true"),
+            Argument("--public", "Allow a repository that is public already", action="store_true"),
             Argument(
                 "--files", "List the files that the publish adds and replaces", action="store_true"
             ),

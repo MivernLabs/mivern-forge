@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any, NoReturn
 
-from mivern_forge.cli_table import COMMANDS, GENERAL, ROOT_FLAGS, Argument
+from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument
 from mivern_forge.suggestions import suggest
 from mivern_forge.terminal import BOLD, Terminal, clean_text
+
+
+@contextmanager
+def output_may_close() -> Iterator[None]:
+    """Write to stdout, and accept a reader such as head that stops early."""
+    try:
+        yield
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Python flushes stdout again at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def _usage(name: str | None) -> str:
@@ -129,7 +142,8 @@ class _HelpAction(argparse.Action):
         option_string: str | None = None,
     ) -> NoReturn:
         assert isinstance(parser, _ForgeParser)
-        print_help(parser.command_name, Terminal(sys.stdout, parser.help_color))
+        with output_may_close():
+            print_help(parser.command_name, Terminal(sys.stdout, parser.help_color))
         parser.exit()
 
 
@@ -143,7 +157,8 @@ class _VersionAction(argparse.Action):
     ) -> NoReturn:
         from importlib.metadata import version
 
-        print(f"forge {version('mivern-forge')}")
+        with output_may_close():
+            print(f"forge {version('mivern-forge')}")
         parser.exit()
 
 
@@ -176,7 +191,10 @@ class _ForgeParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         print(f"forge: {clean_text(message)}", file=sys.stderr)
         flags = ROOT_FLAGS if self.command_name is None else COMMANDS[self.command_name].flags
-        guess = self.guess or _option_suggestion(self.words, flags)
+        guess = self.guess
+        if guess is None and message.startswith("the following arguments are required"):
+            # A misspelled option can be the reason why a required one is missing.
+            guess = _option_suggestion(self.words, flags)
         if guess:
             print(f"  Did you mean {clean_text(guess)}?", file=sys.stderr)
         print(f"Usage  {_usage(self.command_name)}", file=sys.stderr)
@@ -185,6 +203,7 @@ class _ForgeParser(argparse.ArgumentParser):
 
 def _option_suggestion(words: Sequence[str], options: Sequence[Argument]) -> str | None:
     long_names = {item.name.removeprefix("--") for item in options}
+    guesses = long_names - {name.removeprefix("--") for name in APPROVALS}
     for word in words:
         if word == "--":
             break
@@ -192,7 +211,7 @@ def _option_suggestion(words: Sequence[str], options: Sequence[Argument]) -> str
             continue
         name = word.partition("=")[0].removeprefix("--")
         if name not in long_names:
-            guess = suggest(name, long_names)
+            guess = suggest(name, guesses)
             if guess is not None:
                 return f"--{guess}"
     return None
@@ -206,9 +225,9 @@ def _add(
 ) -> None:
     spec: dict[str, Any] = {}
     if item.action == "help":
-        spec.update(action=_HelpAction, nargs=0)
+        spec.update(action=_HelpAction, nargs=0, default=argparse.SUPPRESS)
     elif item.action == "version":
-        spec.update(action=_VersionAction, nargs=0)
+        spec.update(action=_VersionAction, nargs=0, default=argparse.SUPPRESS)
     else:
         spec["action"] = item.action
     if item.metavar:

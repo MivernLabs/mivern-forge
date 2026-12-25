@@ -32,9 +32,10 @@ Enable completion in your shell using the
 [installation instructions](../getting-started/installation.md#enable-shell-completion).
 Tab completes commands, options, statuses, saved run IDs, steps and release IDs.
 For saved runs, Forge reads the newest 100 records from `.forge` or the directory
-you already typed after `--workspace`. The shell completes file paths.
-Use `--` before a positional ID that starts with a hyphen, or use `--option=VALUE`
-for an option value that starts with one.
+you already typed after `--workspace`. It skips saved names that Forge could not
+have created, because a shell could run a command inside such a name. The shell
+completes file paths. Bash 3, the version that macOS includes, also offers file
+names where Forge has no match.
 
 Completion reads local state without creating or upgrading a workspace. It loads
 no pipeline code and contacts no provider. It offers no value for `--confirm`.
@@ -598,7 +599,9 @@ handles Ctrl-C while Python loads Forge's entry point.
 
 When Forge recognizes a likely spelling for an unknown command, option, run ID,
 step name, status or pipeline key, it prints a suggestion on stderr. The original
-command still fails with its usual exit code.
+command still fails with its usual exit code. Forge does not suggest a shortened
+name that fits several choices or has fewer than three letters. It never suggests
+`--allow-modal`, `--confirm`, `--override`, `--public` or `--yes`.
 
 ## Common local error messages
 

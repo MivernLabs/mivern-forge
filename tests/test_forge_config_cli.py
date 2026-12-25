@@ -506,6 +506,7 @@ _COMMAND_ARGUMENTS = {
     "retry": ("demo", "source"),
     "cancel": ("demo",),
     "publish": ("demo", "--to", "acme/support"),
+    "prune": (),
     "completion": ("bash",),
 }
 

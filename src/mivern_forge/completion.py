@@ -5,15 +5,30 @@ from __future__ import annotations
 import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import closing
 from pathlib import Path
+from typing import NamedTuple
 
 from mivern_forge.cli_table import COMMANDS, ROOT_FLAGS, WORKSPACE, WORKSPACE_DIR, Argument
 from mivern_forge.terminal import clean_text
-from mivern_forge.workspace_paths import CONTROL_DB, RELEASES
+from mivern_forge.workspace_paths import CONTROL_DB, RELEASES, RUN_ID
 
-Candidate = tuple[str, str]
+
+class Candidate(NamedTuple):
+    value: str
+    description: str
+    # The shell completes a path itself. Then the value is only the option before it.
+    kind: str = "value"
+
+
+def _saved(rows: Iterable[tuple[object, str]]) -> list[Candidate]:
+    """Drop names that Forge cannot create, because a shell could run a command in them."""
+    return [
+        Candidate(name, description)
+        for name, description in rows
+        if isinstance(name, str) and re.fullmatch(RUN_ID, name)
+    ]
 
 
 def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> list[Candidate]:
@@ -33,11 +48,10 @@ def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> 
                     query += (
                         " AND outputs_json IS NULL" if version == 1 else " AND result_id IS NULL"
                     )
-                return [
+                return _saved(
                     (name, str(status))
                     for name, status in db.execute(query + " ORDER BY name", (run,))
-                    if isinstance(name, str)
-                ]
+                )
             has_details = db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_details'"
             ).fetchone()
@@ -46,30 +60,28 @@ def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> 
                     "SELECT runs.run_id, pipeline, status FROM runs "
                     "LEFT JOIN run_details USING (run_id) ORDER BY runs.rowid DESC LIMIT 100"
                 )
-                return [
+                return _saved(
                     (run_id, f"{pipeline} · {status}" if pipeline else str(status))
                     for run_id, pipeline, status in rows
-                    if isinstance(run_id, str)
-                ]
-            return [
+                )
+            return _saved(
                 (run_id, str(status))
                 for run_id, status in db.execute(
                     "SELECT run_id, status FROM runs ORDER BY rowid DESC LIMIT 100"
                 )
-                if isinstance(run_id, str)
-            ]
+            )
     except (OSError, sqlite3.Error, ValueError):
         return []
 
 
 def run_ids(workspace: str) -> list[str]:
-    return [name for name, _ in _catalog(workspace)]
+    return [run.value for run in _catalog(workspace)]
 
 
 def _releases(workspace: str) -> list[Candidate]:
     try:
         return [
-            (entry.name, "Saved release")
+            Candidate(entry.name, "Saved release")
             for entry in sorted(Path(workspace, RELEASES).iterdir())
             if re.fullmatch(r"[0-9a-f]{64}", entry.name) and entry.is_dir()
         ]
@@ -77,11 +89,11 @@ def _releases(workspace: str) -> list[Candidate]:
         return []
 
 
-def _matching(candidates: Sequence[Candidate], prefix: str, attach: str = "") -> list[Candidate]:
+def _matching(choices: Iterable[tuple[str, str]], prefix: str, attach: str = "") -> list[Candidate]:
     return [
-        (attach + value, clean_text(description))
-        for value, description in candidates
-        if value.startswith(prefix) and value and "\0" not in value
+        Candidate(attach + value, clean_text(description))
+        for value, description in choices
+        if value.startswith(prefix)
     ]
 
 
@@ -146,20 +158,18 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
     if pending is None:
         return []
     if pending.value in {"file", "directory"}:
-        # A completion script handles the path using the shell's own file completion.
-        return [(attached, pending.value + "\0" + prefix)]
+        return [Candidate(attached, "", pending.value)]
+    workspace = os.path.expanduser(workspace)
+    saved: Iterable[Candidate] = ()
     if pending.value == "run":
-        matches = _catalog(workspace)
+        saved = _catalog(workspace)
     elif pending.value == "step" and operands:
-        matches = _catalog(workspace, run=operands[0], retry=command_name == "retry")
+        saved = _catalog(workspace, run=operands[0], retry=command_name == "retry")
     elif pending.value == "release":
-        matches = _releases(workspace)
-    else:
-        matches = [(choice, pending.description) for choice in pending.choices]
-    if not attached and (not positional_only or pending.name.startswith("-")):
-        # Use -- for positional IDs starting with a hyphen and --option=VALUE for option values.
-        matches = [(value, detail) for value, detail in matches if not value.startswith("-")]
-    return _matching(matches, prefix, attached)
+        saved = _releases(workspace)
+    choices = [(item.value, item.description) for item in saved]
+    choices += [(choice, pending.description) for choice in pending.choices]
+    return _matching(choices, prefix, attached)
 
 
 def _bash_words(line: str) -> list[str]:
@@ -180,81 +190,59 @@ def _bash_words(line: str) -> list[str]:
 
 
 def respond(words: Sequence[str]) -> None:
-    shell = os.environ.get("_FORGE_COMPLETE_SHELL")
-    trim = ""
-    if shell == "bash":
-        if len(words) != 2:
-            return
-        line, fragment = words
-        words = _bash_words(line)
-        prefix = words[-1] if words else ""
-        # Readline replaces only the text after its last unquoted word-break character.
-        suffix = _bash_words("forge " + fragment)[-1] if fragment else ""
-        if prefix.endswith(suffix) and len(prefix) > len(suffix):
-            before_suffix = prefix[: len(prefix) - len(suffix)]
-            if before_suffix.endswith((":", "=")):
-                trim = before_suffix
-    for value, description in candidates(words):
-        kind, separator, path = description.partition("\0")
-        if shell in {"bash", "zsh", "fish"}:
-            if separator:
-                if trim and path.startswith(trim):
-                    path = path[len(trim) :]
-                fields = (kind, value.removeprefix(trim), path)
-            else:
-                fields = ("value", value.removeprefix(trim), description)
-            sys.stdout.write("\0".join(fields) + "\0")
-        elif not separator:
-            # A line-oriented form for direct calls. The shells use NUL-separated fields.
-            escapes = {"\\": r"\\", "\t": r"\t", "\n": r"\n", "\r": r"\r"}
-            escaped = "".join(
-                escapes.get(
-                    char,
-                    rf"\x{ord(char):02x}" if ord(char) < 32 or 127 <= ord(char) < 160 else char,
-                )
-                for char in value
-            )
-            print(f"{escaped}\t{description}")
+    """Write the kind, value and description of each candidate, each with a NUL at its end."""
+    if os.environ.get("_FORGE_COMPLETE_SHELL") == "bash":
+        # Bash splits its own list of words at = and :, so it sends the line.
+        words = _bash_words(words[0]) if words else []
+    encoding = sys.getfilesystemencoding()
+    for value, description, kind in candidates(words):
+        for field in (kind, value, description):
+            sys.stdout.buffer.write(field.encode(encoding, "replace") + b"\0")
+    sys.stdout.buffer.flush()
 
 
+# Values hold only letters, digits and . _ - = so they need no quoting. Each shell completes and
+# quotes file names itself.
 SCRIPTS = {
     "bash": r"""_forge_complete() {
-    local kind value detail path
+    local kind value description
     COMPREPLY=()
     while IFS= read -r -d '' kind &&
           IFS= read -r -d '' value &&
-          IFS= read -r -d '' detail; do
+          IFS= read -r -d '' description; do
         case $kind in
-            value) COMPREPLY+=("$value") ;;
-            file|directory)
-                while IFS= read -r -d '' path; do
-                    COMPREPLY+=("$value$path")
-                done < <(
-                    shopt -s nullglob
-                    for path in "$detail"*; do
-                        [[ $kind == file || -d $path ]] && printf '%s\0' "$path"
-                    done
-                ) ;;
+            value)
+                # Bash completes only the part after = in --option=value.
+                [[ $2 == *=* || $value != *=* ]] || value=${value#*=}
+                COMPREPLY+=("$value") ;;
+            file) compopt -o default 2>/dev/null ;;
+            directory) compopt -o dirnames 2>/dev/null ;;
         esac
     done < <(_FORGE_COMPLETE_SHELL=bash command forge __complete -- \
-                "${COMP_LINE:0:COMP_POINT}" "$2" 2>/dev/null)
+                "${COMP_LINE:0:COMP_POINT}" 2>/dev/null)
 }
-complete -o filenames -F _forge_complete forge
+if type compopt >/dev/null 2>&1; then
+    complete -F _forge_complete forge
+else
+    # Bash 3 cannot ask for file names from inside the function.
+    complete -o default -F _forge_complete forge
+fi
 """,
     "zsh": r"""#compdef forge
 _forge_complete() {
-    local kind value detail word
+    local kind value description word
     local -a input found descriptions
-    for word in "${(@)words[2,CURRENT]}"; do
+    for word in "${(@)words[2,CURRENT-1]}"; do
         input+=("${(Q)word}")
     done
+    input+=("${(Q)PREFIX}")
     while IFS= read -r -d '' kind &&
           IFS= read -r -d '' value &&
-          IFS= read -r -d '' detail; do
+          IFS= read -r -d '' description; do
         case $kind in
             value)
                 found+=("$value")
-                descriptions+=("${(V)value}  $detail") ;;
+                descriptions+=("$value  $description") ;;
             file|directory)
                 [[ -z $value ]] || compset -P "$value"
                 if [[ $kind == directory ]]; then _files -/; else _files; fi
@@ -266,51 +254,27 @@ _forge_complete() {
 compdef _forge_complete forge
 """,
     "fish": r"""function __forge_complete
-    set -l line (commandline -pc | string collect -a)
-    set -l prefix (commandline -ct | string collect -a)
-    set -l previous_length (math (string length -- "$line") - (string length -- "$prefix"))
-    # Tokenize without expanding substitutions, and preserve newlines in earlier values.
-    set -l words
-    if test "$previous_length" -gt 0
-        string sub -l $previous_length -- "$line" | string collect -a | string join0 |
-            read --null --tokenize --array words
-    end
-    set -l decoded (string unescape -- "$prefix" | string collect -a)
-    if not set -q decoded[1]
-        set decoded "$prefix"
-    end
-    set -l fields (_FORGE_COMPLETE_SHELL=fish command forge __complete -- $words[2..] "$decoded" 2>/dev/null | string split0)
-    if test (count $fields) = 3; and test "$fields[1]" = value
-        if string match -q -- "*"(printf '\t')"*" "$fields[2]"
-            # Fish reserves a literal tab as the delimiter before a description.
-            set -l escaped (string escape -- "$fields[2]")
-            if commandline -t -r -- "$escaped " 2>/dev/null
-                commandline -f repaint
-            end
-            return
-        end
-    end
-    for offset in (seq 1 3 (count $fields))
-        set -l value_index (math $offset + 1)
-        set -l detail_index (math $offset + 2)
-        switch $fields[$offset]
+    set -l words (commandline -opc)
+    set -l typed (commandline -ct)
+    set -l prefix (string unescape -- "$typed"; or string trim -l -c "\"'" -- "$typed")
+    set -l fields (_FORGE_COMPLETE_SHELL=fish command forge __complete -- $words[2..] "$prefix" 2>/dev/null | string split0)
+    while set -q fields[3]
+        switch $fields[1]
             case value
-                if not string match -q -- "*"(printf '\t')"*" "$fields[$value_index]"
-                    printf '%s\t%s\0' "$fields[$value_index]" "$fields[$detail_index]"
-                end
+                printf '%s\t%s\n' $fields[2] "$fields[3]"
             case file directory
-                set -l paths
-                if test "$fields[$offset]" = file
-                    set paths (__fish_complete_path "$fields[$detail_index]")
-                else
-                    set paths (__fish_complete_directories "$fields[$detail_index]")
+                set -l path (string replace -- "$fields[2]" '' "$typed")
+                set -l found (complete -C"a-command-without-completions $path")
+                if test $fields[1] = directory
+                    set found (string match -- '*/' $found)
                 end
-                for path in $paths
-                    printf '%s%s\0' "$fields[$value_index]" "$path"
+                for item in $found
+                    printf '%s%s\n' "$fields[2]" "$item"
                 end
         end
+        set -e fields[1..3]
     end
 end
-complete -c forge -f -a '(__forge_complete | string split0)'
+complete -c forge -f -a '(__forge_complete)'
 """,
 }

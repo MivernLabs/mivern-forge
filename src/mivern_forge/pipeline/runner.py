@@ -105,6 +105,7 @@ from mivern_forge.pipeline.verification import (
     verify_task_outputs,
 )
 from mivern_forge.suggestions import UnknownStep
+from mivern_forge.workspace_paths import RUN_ID
 
 # How often one run starts a replay-safe step again by itself after an infrastructure failure.
 MAX_INFRASTRUCTURE_RETRIES = 2
@@ -1802,7 +1803,7 @@ class LocalRunner:
         if expected_plan_key is not None and plan.key != expected_plan_key:
             raise ValueError("Pipeline plan does not match the expected plan key")
         run_id = run_id or plan.default_run_id
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id):
+        if not re.fullmatch(RUN_ID, run_id):
             raise ValueError("Invalid pipeline run ID")
         if resume and not self.state.path.exists():
             raise ValueError("Cannot resume a run without existing local state")

@@ -27,7 +27,7 @@ def main(
 
                 respond(words[2:])
             return 0
-        from mivern_forge.cli_help import parse
+        from mivern_forge.cli_help import output_may_close, parse
 
         arguments = parse(words)
         if arguments.command is None:
@@ -35,7 +35,8 @@ def main(
         if arguments.command == "completion":
             from mivern_forge.completion import SCRIPTS
 
-            print(SCRIPTS[arguments.shell], end="")
+            with output_may_close():
+                print(SCRIPTS[arguments.shell], end="")
             return 0
 
         from mivern_forge.cli import _dispatch, _unexpected_error

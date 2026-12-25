@@ -295,11 +295,14 @@ def pipeline_key_errors(error: ValidationError) -> list[tuple[str, tuple[str, ..
     if model is None:
         return []
     schema = model.model_json_schema()
-    definitions = schema.get("$defs", {})
+    definitions: dict[str, dict[str, Any]] = schema.get("$defs", {})
 
     def resolve(node: dict[str, Any]) -> dict[str, Any]:
-        reference = node.get("$ref")
-        return definitions.get(reference.rsplit("/", 1)[-1], {}) if reference else node
+        if reference := node.get("$ref"):
+            return definitions.get(reference.rsplit("/", 1)[-1], {})
+        # An optional value has no location of its own in a validation error.
+        values = [item for item in node.get("anyOf", ()) if item.get("type") != "null"]
+        return resolve(values[0]) if len(values) == 1 else node
 
     found = []
     for detail in error.errors(include_url=False, include_input=False):
