@@ -38,6 +38,8 @@ class Port(Record):
 class BoundParameters:
     value: BaseModel
     semantic: dict[str, Any]
+    # Where the adapter finds its files on this machine. It is no part of the identity.
+    placement: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

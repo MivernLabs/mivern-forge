@@ -93,13 +93,16 @@ def _run_until_checkpoint(
     root: Path,
     env: dict[str, str],
     act: Callable[[subprocess.Popen[str]], None],
+    step: int = 8,
 ) -> tuple[int, str]:
-    """Start a run, wait until Forge has saved the checkpoint of step 8, and act."""
+    """Start a run, wait until Forge has saved the checkpoint of a step, and act."""
     with subprocess.Popen(
         command, cwd=root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     ) as process:
         try:
-            until(lambda: process.poll() is not None or bool(_saved(root, "checkpoint-8")), 60)
+            until(
+                lambda: process.poll() is not None or bool(_saved(root, f"checkpoint-{step}")), 60
+            )
             act(process)
             out, _ = process.communicate(timeout=60)
         finally:
@@ -125,7 +128,9 @@ def _attempt_log(folder: Path) -> str:
     return (folder / "log.txt").read_text(encoding="utf-8")
 
 
-def test_resumed_training_equals_one_that_did_not_stop(tmp_path: Path) -> None:
+# Step 10 is the last one, in the middle of an epoch.
+@pytest.mark.parametrize("stop", [8, 10])
+def test_resumed_training_equals_one_that_did_not_stop(tmp_path: Path, stop: int) -> None:
     with serve_hub() as hub:
         repository = hub.add(MODEL, private=False)
         _project(tmp_path, repository.commit("main", _tiny_model(tmp_path / "source")))
@@ -136,8 +141,9 @@ def test_resumed_training_equals_one_that_did_not_stop(tmp_path: Path) -> None:
         code, out = _run_until_checkpoint(
             command,
             tmp_path,
-            {**env, "PAUSE_AFTER": "checkpoint-8"},
+            {**env, "PAUSE_AFTER": f"checkpoint-{stop}"},
             lambda process: process.send_signal(signal.SIGINT),
+            stop,
         )
         assert code == 130, out
         _forge(tmp_path, env, "run", "train.yaml", "--run-id", "resumed", "--resume")
@@ -147,10 +153,12 @@ def test_resumed_training_equals_one_that_did_not_stop(tmp_path: Path) -> None:
     resumed, whole = (runs.run(name).steps["train"] for name in ("resumed", "whole"))
     assert len(resumed.attempts) == 2 and len(whole.attempts) == 1
     assert resumed.result is not None and resumed.result.receipt is not None
-    assert "/checkpoints/checkpoint-8'" in str(resumed.result.receipt["resumed_from"])
-    for step, start in ((resumed, 8), (whole, 0)):
+    assert f"/checkpoints/checkpoint-{stop}'" in str(resumed.result.receipt["resumed_from"])
+    line = "Training starts after step 8" if stop == 8 else "Training was complete at the last"
+    for step, start in ((resumed, line), (whole, "Training starts after step 0\n")):
         log = (tmp_path / "runs" / str(step.attempts[-1].log_path)).read_text(encoding="utf-8")
-        assert f"Training starts after step {start}\n" in log
+        assert start in log
+    assert not _saved(tmp_path, "checkpoint-11")
 
     base, first, second = (
         _weights(tmp_path, *place)
@@ -235,8 +243,19 @@ def test_local_model_directory_does_not_go_to_a_provider(
         **_environment(tmp_path, "http://127.0.0.1:1"),
         "FORGE_PROVIDERS": str(tmp_path / "providers"),
     }
+    command = _provider_command(tmp_path)
+    planned = subprocess.run(
+        [str(FORGE), "plan", "train.yaml", "--profile", "modal.yaml"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert planned.returncode == 0
+    assert "Note for step train. It reads files of this machine" in planned.stderr
     done = subprocess.run(
-        _provider_command(tmp_path),
+        command,
         cwd=tmp_path,
         env=env,
         capture_output=True,

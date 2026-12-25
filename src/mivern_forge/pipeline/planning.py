@@ -292,6 +292,12 @@ def compile_pipeline_spec(
             )
             if compute.request.preemptible and not operation.replay_safe:
                 notes = ("A Modal preemption may end this step with replay-refused.",)
+            if bound.placement:
+                notes = (
+                    *notes,
+                    "It reads files of this machine, and Forge does not send them. "
+                    "The image must have them at the same path.",
+                )
         needs = tuple(sorted(dependencies[name]))
         steps.append(PlannedStep(name, step, operation, bound, needs, compute=compute, notes=notes))
         snapshots[name] = {
