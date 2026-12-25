@@ -19,6 +19,7 @@ Import these classes from `mivern_forge`.
 - `Evaluation`, `Metric`, `Score`
 - `RunComparison`, `StepComparison`, `ScoreComparison`
 - `ReleaseBundle`
+- `PublishPreview`, `PublishReceipt`
 - `Compute`
 - `Workspace`
 - `complete_checkpoint`
@@ -37,6 +38,10 @@ pipeline state raises `ValueError` and Forge creates nothing.
 | `release(run_id, *, card, model=None, dataset=None, evaluation=None, include=(), card_only=False, profile=None, allow_modal=False)` | A checked `ReleaseBundle` from a successful run. Supply exactly one of `model` and `dataset` as a step name. |
 | `open_release(release_id)` | A saved `ReleaseBundle` with its record, card and artifact verified. Accepts a full ID or an unambiguous prefix. |
 | `releases(*, on_damage=None)` | Saved release bundles in reverse creation order. Checks the records and cards. Raises on damage unless `on_damage` handles each error. |
+| `override_finding(release_id, finding_id, *, to, reason, public=False)` | A `PublishOverride`. Accepts one finding of a release for the Hub repository `to`, with the visibility that it has now. |
+| `preview_publish(release_id, *, to, public=False)` | A `PublishPreview` of what a publish to the repository `to` would change. |
+| `publish(preview)` | A `PublishReceipt`. Sends exactly what the preview shows, and raises `ValueError` if a fact in it changed. |
+| `publishes(release_id=None)` | A tuple of `PublishRecord` records, oldest first. Pass a full release ID to read the publishes of one release. |
 | `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. `store` is the full path of the artifact store that holds the files, or `None` for the workspace's own `artifacts/` folder. It is also `None` for a result from state version 1, which did not save the store. |
 | `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
 
@@ -96,6 +101,42 @@ patterns or set `card_only=True` for an empty payload selection. Supply both
 selection, files, lineage, evaluation and findings about licences, secrets and
 files that the scan could not read. See [Release bundles](cli.md#release-bundles)
 for the input rules.
+
+#### Publish a release
+
+```python
+from mivern_forge import Workspace
+
+workspace = Workspace(".forge")
+[release, *_] = workspace.releases()
+preview = workspace.preview_publish(release.id, to="acme/support")
+print(preview.deleted, preview.findings)
+
+receipt = workspace.publish(preview)
+print(receipt.revision)
+```
+
+`preview_publish` changes nothing on the Hub. Check the preview before you pass
+it to `publish`, because `publish` does not ask again. The rules are those of
+[`forge publish`](cli.md#forge-publish). Pass `public=True` to
+`preview_publish` for a repository that is public already.
+
+After an interruption, call `preview_publish` with the same release and pass the
+result to `publish`. Forge goes on with the unfinished publish if nothing else
+changed. If the earlier publish had reached `main`, the new preview has no
+changes, and `publishes()` returns its receipt.
+
+| Type | Fields |
+| --- | --- |
+| `PublishPreview` | `release_id`, `readme_sha256`, `selection`, `repo_type`, `endpoint`, `repo_id`, `url`, `new`, `visibility`, `base_revision`, `added`, `replaced`, `deleted`, `unchanged`, `upload_bytes`, `findings`, `overrides`, `notices`. `findings` holds only those that still block the publish. `base_revision` is the commit on `main`, or `None` for a new repository. The property `code` is the code of the command line, and `changes` counts the changed files. |
+| `PublishReceipt` | `api_version`, `publish_id`, `release_id`, `endpoint`, `repo_type`, `repo_id`, `visibility`, `previous_revision`, `staging_revision`, `revision`, `files`, `deleted`, `overrides`, `started_at`, `finished_at`. `revision` is the commit on `main` that Forge compared with the release. Pin it to fetch these files again. |
+| `PublishRecord` | `publish_id`, `release_id`, `endpoint`, `repo_type`, `repo_id`, `visibility`, `status`, `code`, `staging_branch`, `revision`, `receipt`, `error`, `created_at`, `updated_at`. [`status`](../design/state-format.md#publishes) says how far the publish came. |
+| `PublishOverride` | `finding_id`, `rule`, `message`, `reason`. |
+
+The names in `added`, `replaced`, `deleted` and `files` are the real ones. The
+command line hides recognized secrets in them, and these records do not.
+`PublishRecord` and `PublishOverride` are importable from
+`mivern_forge.publishing`.
 
 ### Evaluation results
 

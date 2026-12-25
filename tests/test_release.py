@@ -218,6 +218,7 @@ def test_release_selection_and_cli(
     assert "Release " in capsys.readouterr().out
     assert main(["releases", "--json", *args]) == 0
     [raw] = json.loads(capsys.readouterr().out)
+    assert raw.pop("publishes") == []
     release = ReleaseBundle.model_validate(raw)
     assert release.body.type == "dataset"
     assert [item.path for item in release.body.payload] == ["rows.txt"]
