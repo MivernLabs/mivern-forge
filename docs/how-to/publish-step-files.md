@@ -118,6 +118,7 @@ See [Limits](../reference/limits.md) for all model export, artifact, and codec b
 
 ## Related pages
 
+- [Post-train a model and publish it](post-train-and-publish.md)
 - [Pass files between steps](pass-files-between-steps.md)
 - [Artifacts](../concepts/artifacts.md)
 - [Python API reference](../reference/python-api.md)
