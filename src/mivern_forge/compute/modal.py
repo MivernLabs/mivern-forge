@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
-from datetime import UTC, datetime
+from collections import Counter
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
+from contextlib import aclosing, contextmanager, suppress
+from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
 from math import floor
@@ -95,6 +97,87 @@ def _provider_call(*also: type[Exception]) -> Iterator[None]:
         if not _connection_closed(error):
             raise
         raise ProviderUnavailable("The connection to Modal closed") from error
+
+
+def read_call_log(
+    call_id: str, write: Callable[[bytes], None], *, watching: Callable[[], bool] | None
+) -> None:
+    """Read one call's log. Following uses the controller's state as its stop signal."""
+    from modal.exception import InvalidError, NotFoundError
+
+    try:
+        asyncio.run(_read_call_log(call_id, write, watching=watching))
+    except (InvalidError, NotFoundError) as error:
+        raise ValueError(f"Cannot read the log of Modal call {call_id}. {error}") from error
+
+
+async def _read_call_log(
+    call_id: str, write: Callable[[bytes], None], *, watching: Callable[[], bool] | None
+) -> None:
+    import modal
+
+    logs = modal.FunctionCall.from_id(call_id).logs
+
+    async def fetch(since: datetime | None = None) -> AsyncGenerator[modal.types.LogEntry, None]:
+        with _provider_call():
+            async with aclosing(logs.fetch.aio(since=since)) as records:
+                async for entry in records:
+                    yield entry
+
+    if watching is None:
+        async with aclosing(fetch()) as records:
+            async for entry in records:
+                write(entry.message.encode("utf-8"))
+        return
+
+    # SDK 1.7.0 can leave an in-flight iterator behind when cancelling logs.stream().
+    # Poll this same call with the public fetch cursor so an idle RPC can be cancelled.
+    closing = asyncio.Event()
+
+    async def snapshots() -> None:
+        cursor: datetime | None = None
+        seen: Counter[tuple[str, str, tuple[str, ...]]] = Counter()
+        while True:
+            final = closing.is_set()
+            remaining = seen.copy()
+            # Ask for a small overlap so the rounded timestamp of the last entry is included.
+            since = cursor - timedelta(microseconds=1) if cursor is not None else None
+            async with aclosing(fetch(since)) as records:
+                async for entry in records:
+                    if cursor is not None and entry.timestamp < cursor:
+                        continue
+                    if cursor != entry.timestamp:
+                        cursor = entry.timestamp
+                        seen.clear()
+                        remaining.clear()
+                    key = (entry.message, entry.source, tuple(entry.context_ids))
+                    if remaining[key]:
+                        remaining[key] -= 1
+                    else:
+                        seen[key] += 1
+                        write(entry.message.encode("utf-8"))
+            if final:
+                return
+            with suppress(TimeoutError):
+                await asyncio.wait_for(closing.wait(), timeout=1)
+
+    reader = asyncio.create_task(snapshots())
+    try:
+        while True:
+            done, _ = await asyncio.wait({reader}, timeout=1)
+            if done:
+                await reader
+                return
+            if not watching():
+                closing.set()
+                # Allow the in-flight fetch and a final read to deliver the remaining entries.
+                done, _ = await asyncio.wait({reader}, timeout=1.5)
+                if done:
+                    await reader
+                return
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
 
 
 class ModalVolume:

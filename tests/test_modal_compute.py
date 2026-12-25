@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from test_remote_steps import Forge, remote, until, waiting
 from test_remote_steps import Project as Runs
 from test_remote_worker import IMAGE, Project
 
+from mivern_forge.cli import main
 from mivern_forge.compute.modal import APP_KIND, CALL_KIND, ModalProvider, ModalVolume
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile
 from mivern_forge.compute.records import StartMarker
@@ -35,6 +37,7 @@ from mivern_forge.compute.remote import (
     StartMarkers,
     WorkerFiles,
 )
+from mivern_forge.pipeline.state import Location, StateStore, controller_lock
 
 if TYPE_CHECKING:
     from modal_proto import api_pb2 as api
@@ -843,7 +846,7 @@ def test_g13_worker_bootstrap_filters_step_environment(
     monkeypatch.setenv("MODAL_ALLOW_PICKLE", "0")
     first = _marker()
     second = first.model_copy(update={"generation": "second"})
-    seen = []
+    seen: list[str] = []
 
     def capture(
         task: str,
@@ -1069,7 +1072,10 @@ def test_cli_reports_queued_and_reattaches_to_running_modal_job(
     assert queued.index("A new image can take minutes") < queued.index("fit  sent      on Modal\n")
     assert "fit  queued    on Modal" in queued
     assert "fit  running" not in queued
-    command = f"modal app logs {APP} -f --function-call {CALL}"
+    command = (
+        f"forge logs one --step fit --output --follow --workspace {runs.workspace} "
+        f"--profile {runs.root / 'profile.yaml'} --allow-modal"
+    )
     assert queued.count(command) == 1
     assert "does not permit replay" not in queued
 
@@ -1345,3 +1351,171 @@ def test_g12_checkpoint_needs_completion_manifest(
     assert body["resumed_from"]["location"]["kind"] == project.files.kind
     (output,) = volume.glob("attempts/*/gen-*/outputs/*/payload/*")
     assert json.loads(output.read_text()) == [str(volume / saved / "files"), "weights 0"]
+
+
+def _saved_log_attempt(tmp_path: Path) -> tuple[StateStore, list[str]]:
+    profile = tmp_path / "modal.yaml"
+    profile.write_text("provider: modal\nvolume: files\nenvironment: training\n")
+    state = StateStore(tmp_path)
+    state.initialize()
+    state.register("run", "key", {}, ["train"], pipeline="test", source={"profile": str(profile)})
+    state.begin_run("run")
+    state.start_attempt(
+        "run",
+        "train",
+        "task",
+        KEY,
+        inputs={},
+        store=Location("local", None),
+        location=Location(
+            "modal-volume",
+            json.dumps(
+                {
+                    "environment": "training",
+                    "id": VOLUME,
+                    "root": "/",
+                    "volume": "files",
+                },
+                sort_keys=True,
+            ),
+        ),
+        adapter="modal",
+    )
+    state.save_provider_id(KEY, APP_KIND, APP)
+    state.save_provider_id(KEY, CALL_KIND, CALL)
+    return state, [
+        "logs",
+        "run",
+        "--workspace",
+        str(tmp_path),
+        "--step",
+        "train",
+        "--output",
+        "--profile",
+        str(profile),
+        "--allow-modal",
+    ]
+
+
+@pytest.mark.parametrize("stall", [False, True])
+def test_logs_follow_modal_call_until_saved_attempt_ends(
+    transport: Transport,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stall: bool,
+) -> None:
+    from modal_proto import api_pb2 as a
+
+    state, command = _saved_log_attempt(tmp_path)
+    path = f"attempts/{KEY}/gen-first/log.txt"
+    seen: list[str] = []
+
+    def call_from_id(request: api.FunctionCallFromIdRequest) -> api.FunctionCallFromIdResponse:
+        assert request.function_call_id == CALL
+        return a.FunctionCallFromIdResponse(
+            function_call_id=CALL,
+            num_inputs=1,
+            metadata=a.FunctionCallHandleMetadata(app_id=APP, function_id="fu-1"),
+        )
+
+    timestamp = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=2)
+
+    def info(request: api.FunctionCallGetInfoRequest) -> api.FunctionCallGetInfoResponse:
+        assert request.function_call_id == CALL and request.function_id == "fu-1"
+        return a.FunctionCallGetInfoResponse(
+            info=a.FunctionCallInfo(total_inputs=1, created_at=timestamp.timestamp() - 1)
+        )
+
+    async def count(request: api.AppCountLogsRequest) -> api.AppCountLogsResponse:
+        assert request.app_id == APP and request.function_call_id == CALL
+        if stall and seen:
+            # A log request that never returns cannot keep the ended view open.
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=8)
+        response = a.AppCountLogsResponse()
+        bucket = response.buckets.add(stdout_logs=3)
+        bucket.bucket_start_at.FromDatetime(timestamp)
+        return response
+
+    def logs(request: api.AppFetchLogsRequest) -> api.AppFetchLogsResponse:
+        assert request.app_id == APP and request.function_call_id == CALL
+        first = not seen
+        seen.append("fetch")
+        line = a.TaskLogs(data="started\n", function_call_id=CALL, timestamp=timestamp.timestamp())
+        items = [line]
+        if first:
+            state.fail_attempt("run", "train", KEY, "failed")
+            assert state.finish_run("run", error="failed") == "failed"
+        if not first or stall:
+            # Identical log entries can share a timestamp. They are distinct from a replay
+            # of the initial entry that was already shown on an earlier poll.
+            items.extend(
+                [
+                    line,
+                    a.TaskLogs(
+                        data="last line\n", function_call_id=CALL, timestamp=timestamp.timestamp()
+                    ),
+                ]
+            )
+        return a.AppFetchLogsResponse(batches=[a.TaskLogsBatch(items=items)])
+
+    async def files(
+        request: api.VolumeListFiles2Request,
+    ) -> AsyncIterator[api.VolumeListFiles2Response]:
+        assert request.volume_id == VOLUME and request.path == f"attempts/{KEY}"
+        yield a.VolumeListFiles2Response(
+            entries=[a.FileEntry(path=f"/{path}", type=a.FileEntry.FILE)]
+        )
+
+    transport.bind("FunctionCallFromId", call_from_id)
+    transport.bind("FunctionCallGetInfo", info)
+    transport.stub.AppCountLogs = count
+    transport.bind("AppFetchLogs", logs)
+    transport.stub.VolumeListFiles2 = SimpleNamespace(unary_stream=files)
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "started\nstarted\nlast line\n"
+    assert path in captured.err
+    assert len(seen) == 1 if stall else len(seen) >= 2
+    assert "VolumeGetFile2" not in transport.events
+
+
+def test_logs_reads_only_the_ended_attempt_volume_log(
+    transport: Transport,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from modal_proto import api_pb2 as a
+
+    state, command = _saved_log_attempt(tmp_path)
+    state.fail_attempt("run", "train", KEY, "failed")
+    state.finish_run("run", error="failed")
+    path = f"attempts/{KEY}/gen-first/log.txt"
+
+    async def files(
+        request: api.VolumeListFiles2Request,
+    ) -> AsyncIterator[api.VolumeListFiles2Response]:
+        assert request.volume_id == VOLUME and request.path == f"attempts/{KEY}"
+        yield a.VolumeListFiles2Response(
+            entries=[a.FileEntry(path=f"/{path}", type=a.FileEntry.FILE)]
+        )
+
+    def read(request: api.VolumeGetFile2Request) -> api.VolumeGetFile2Response:
+        assert request.volume_id == VOLUME and request.path == path
+        return a.VolumeGetFile2Response(len=0)
+
+    transport.stub.VolumeListFiles2 = SimpleNamespace(unary_stream=files)
+    transport.bind("VolumeGetFile2", read)
+    assert main(command[:-3]) == 1
+    assert "add --profile FILE --allow-modal" in capsys.readouterr().err
+    assert main(command[:-1]) == 1
+    assert "needs both a profile and allow_modal" in capsys.readouterr().err
+    profile = Path(command[-2])
+    good = profile.read_text()
+    profile.write_text(good.replace("volume: files", "volume: other"))
+    assert main(command) == 1
+    assert "the profile names the Volume 'other'" in capsys.readouterr().err
+    assert transport.events == []
+    profile.write_text(good)
+    assert main(command) == 0
+    assert transport.events == ["VolumeGetOrCreate", "VolumeGetFile2"]

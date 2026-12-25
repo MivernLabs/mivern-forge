@@ -677,7 +677,8 @@ def test_cli_reports_failed_step(
         assert result.stderr == f"{heading}\n"
         assert not (workspace / "control.sqlite").exists()
         return
-    assert "  1 step has results\n  → forge show bad --workspace 'my runs'\n" in result.stderr
+    hint = "forge logs bad --step last --output" if compute else "forge show bad"
+    assert f"  1 step has results\n  → {hint} --workspace 'my runs'\n" in result.stderr
     if not compute:
         assert "  operations.py:5 in fail\n    " + source in result.stderr
         assert "Traceback" not in result.stderr and "/mivern_forge/" not in result.stderr

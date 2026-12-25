@@ -282,6 +282,15 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
         failed = commands.get(selected, parser)
         failed.guess = _option_suggestion(extras, flags)
         failed.error(message)
+    if selected == "logs":
+        if arguments.output and arguments.step is None:
+            commands[selected].error("--output requires --step STEP")
+        if arguments.json and (arguments.output or arguments.follow):
+            commands[selected].error("--json cannot be used with --output or --follow")
+        if arguments.output and (arguments.after is not None or arguments.limit is not None):
+            commands[selected].error("--output cannot be used with --after or --limit")
+        if arguments.follow and arguments.limit is not None:
+            commands[selected].error("--follow cannot be used with --limit")
     if selected is None:
         print_help(None, Terminal(sys.stderr, help_color))
     return arguments

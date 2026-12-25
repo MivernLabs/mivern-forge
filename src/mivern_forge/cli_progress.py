@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 from threading import Lock
 
+from mivern_forge.cli_logs import log_command
 from mivern_forge.compute.modal import APP_KIND, CALL_KIND
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
 from mivern_forge.pipeline.authoring import PipelineResult
@@ -23,6 +24,8 @@ _ENDS = {"failed", "cancelled", "unknown", "unresolved"}
 class RunProgress:
     def __init__(self, terminal: Terminal) -> None:
         self._terminal = terminal
+        self.workspace = ".forge"
+        self.profile: str | None = None
         self._descriptor: int | None = None
         with suppress(OSError):
             self._descriptor = terminal.stream.fileno()
@@ -169,28 +172,33 @@ class RunProgress:
         line = f"{self._prefix(event)}{symbol} {padded}  {label}"
         if text:
             line += f"{' ' * max(2, 10 - len(word))}{clean_text(text)}"
-        self._write("\n".join([line, *self._modal_logs(event)]))
+        self._write("\n".join([line, *self._log_hint(event)]))
 
-    def _modal_logs(self, event: RunEvent) -> list[str]:
+    def _log_hint(self, event: RunEvent) -> list[str]:
+        assert event.step is not None
         ids = event.provider_ids or {}
-        if event.adapter != "modal" or APP_KIND not in ids:
+        options = ""
+        if event.adapter == "modal" and CALL_KIND in ids and event.event in {"sent", "following"}:
+            base = log_command(event.run_id, event.step, self.workspace, follow=True)
+            options = shlex.join(["--profile", self.profile or "FILE", "--allow-modal"])
+        elif (
+            event.adapter == "modal"
+            and APP_KIND in ids
+            and CALL_KIND not in ids
+            and event.event in _ENDS | {"following"}
+        ):
+            # A failed start may have saved only the app.
+            base = shlex.join(["modal", "app", "logs", ids[APP_KIND], "-f"])
+        else:
             return []
-        # Without a call, Modal did not take the job, and only the app's log can say why.
-        shown = {"sent", "following"} if CALL_KIND in ids else _ENDS | {"following"}
-        if event.event not in shown:
-            return []
-        args = ["modal", "app", "logs", clean_text(ids[APP_KIND]), "-f"]
-        base = shlex.join(args)
-        call = (
-            shlex.join(["--function-call", clean_text(ids[CALL_KIND])]) if CALL_KIND in ids else ""
-        )
-        command = f"{base} {call}" if call else base
+
         terminal = self._terminal
         indent = " " * 18
-        if call and terminal.interactive and width(indent + command) > terminal.columns:
+        command = clean_text(f"{base} {options}" if options else base)
+        if options and terminal.interactive and width(indent + command) > terminal.columns:
             return [
-                indent + terminal.paint(base + " \\", DIM),
-                indent + "  " + terminal.paint(call, DIM),
+                indent + terminal.paint(clean_text(base) + " \\", DIM),
+                indent + "  " + terminal.paint(clean_text(options), DIM),
             ]
         return [indent + terminal.paint(command, DIM)]
 

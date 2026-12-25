@@ -177,11 +177,17 @@ What Forge does during the run:
 
 ## Watch a step while it runs
 
-Forge copies the output of a step to the log of its Modal app every half second. Copy the command beneath the `sent` line of `forge run` to follow logs for the function call:
+Forge copies step output to the Modal log while the worker runs. Copy the
+command beneath the `sent` line of `forge run` to follow that function call:
 
 ```bash
-modal app logs <app-id> -f --function-call <call-id>
+forge logs first --step model --output --follow --workspace modal-runs --profile modal.yaml --allow-modal
 ```
+
+Live viewing on Modal is unverified. When the attempt ends, Forge prints the
+path of the complete `log.txt` on the Volume. Run the command without
+`--follow` to read that file. If Forge saved the app ID and failed before it
+saved a call ID, it prints a `modal app logs` command for the app.
 
 Forge adds its own lines, which start with `forge:`. The first one names the run, the step and the attempt:
 
