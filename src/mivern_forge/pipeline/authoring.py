@@ -30,6 +30,7 @@ from mivern_forge.pipeline.artifacts import (
     canonical_bytes,
     digest,
 )
+from mivern_forge.pipeline.diagnostics import StepFailure, mark_step_failure
 from mivern_forge.pipeline.evaluation import INPUT_CHECKS, dump_evaluation
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.identity_callable import callable_state
@@ -197,7 +198,12 @@ def _call_operation(
             f"Step {step.name} sets limits, which apply only to file, directory and model outputs"
         )
     auxiliary = set(step._dataset_checks.values())
-    signature.bind(**{name: value for name, value in step.inputs.items() if name not in auxiliary})
+    arguments = {name: value for name, value in step.inputs.items() if name not in auxiliary}
+    try:
+        signature.bind(**arguments)
+    except TypeError as error:
+        mark_step_failure(error, StepFailure(step.name))
+        raise
     traced = step._traced or function
     listed = tuple(step.code_dependencies)
 
@@ -546,7 +552,11 @@ class Pipeline:
                 elif isinstance(value, ArtifactRef):
                     references[name] = value
                 else:
-                    literal[name] = _json_argument(value, hints.get(name, object))
+                    try:
+                        literal[name] = _json_argument(value, hints.get(name, object))
+                    except Exception as error:
+                        mark_step_failure(error, StepFailure(step.name, input=name))
+                        raise
             if isinstance(step.operation, Operation):
                 if literal:
                     raise ValueError("Registered operations take literal values through params")

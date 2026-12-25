@@ -184,7 +184,7 @@ Try each edit below in a fresh copy of `examples/how-to/bind-a-dataset`, or undo
 Changing `beta  ,test,b` to `beta  ,train,b` removes the `test` split and prints on stderr:
 
 ```text
-forge: Dataset is missing required splits: test
+forge: Step counts.dataset.validate failed. ValueError: Dataset is missing required splits: test
 ```
 
 Ensure every split named in `required_splits` has at least one row, or adjust `required_splits`.
@@ -194,7 +194,7 @@ Ensure every split named in `required_splits` has at least one row, or adjust `r
 Changing `beta  ,test,b` to `beta  ,test,a` puts group `a` in both `train` and `test` and prints on stderr:
 
 ```text
-forge: Dataset group occurs in multiple splits
+forge: Step counts.dataset.validate failed. ValueError: Dataset group occurs in multiple splits
 ```
 
 Assign each group identifier to a single split before validating with `disjoint_groups=True`.
@@ -204,7 +204,7 @@ Assign each group identifier to a single split before validating with `disjoint_
 Replacing `  alpha,train,a` with `   ,train,a` leaves the `text` role empty after `clean_text` runs and prints on stderr:
 
 ```text
-forge: Invalid dataset role 'text' at row 1
+forge: Step counts.dataset.validate failed. ValueError: Invalid dataset role 'text' at row 1
 ```
 
 Remove or repair blank text rows during preparation before validation runs.

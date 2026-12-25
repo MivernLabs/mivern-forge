@@ -6,12 +6,16 @@ import argparse
 import contextlib
 import json
 import os
+import platform
 import re
 import shlex
 import sqlite3
 import sys
-from collections.abc import Iterator, Sequence
+import traceback
+from collections.abc import Callable, Iterator, Sequence
+from importlib.metadata import version
 from pathlib import Path
+from typing import Any, NoReturn
 
 from pydantic import JsonValue
 
@@ -21,6 +25,8 @@ from mivern_forge.config import _DocumentPipeline, load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
+from mivern_forge.pipeline.diagnostics import exception_message, interrupt_wait, step_failure
+from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
@@ -35,6 +41,28 @@ from mivern_forge.preview import preview_reuse
 from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
 from mivern_forge.release_card import HubSource
 from mivern_forge.workspace import RunRecord, Workspace
+
+_RUN_STATUSES = (
+    "cancelled",
+    "cancelling",
+    "failed",
+    "interrupted",
+    "invalid",
+    "pending",
+    "running",
+    "succeeded",
+)
+
+
+class _ForgeParser(argparse.ArgumentParser):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(allow_abbrev=False, **kwargs)
+        self.add_argument(
+            "--no-input",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Never ask a question",
+        )
 
 
 def _show_provenance(details: ProvenanceDetails) -> None:
@@ -337,6 +365,14 @@ def _inspect(arguments: argparse.Namespace) -> None:
             return
         result = [summary.model_dump(mode="json") for summary in runs]
     elif arguments.command == "logs":
+        if arguments.step is not None:
+            valid_steps = workspace.run(arguments.run).steps
+            if arguments.step not in valid_steps:
+                valid = ", ".join(valid_steps) or "none"
+                raise ValueError(
+                    f"Unknown pipeline step: {arguments.step} in run {arguments.run}. "
+                    f"Valid steps: {valid}"
+                )
         events = workspace.logs(
             arguments.run, step=arguments.step, after=arguments.after, limit=arguments.limit
         )
@@ -388,6 +424,7 @@ def _cancel(workspace: str, run_id: str) -> int:
         return 130
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"forge: {error}", file=sys.stderr)
+        _debug_error(error)
         return 1
     return 0
 
@@ -454,7 +491,12 @@ def _retry(
             "with it. Undo the change, or start a new run"
         ) from error
     except ConfirmationNeeded as error:
-        if not sys.stdin.isatty():
+        if (
+            not sys.stdin.isatty()
+            or not sys.stderr.isatty()
+            or getattr(arguments, "no_input", False)
+            or os.environ.get("CI")
+        ):
             raise ValueError(f"{error}. Add --yes to confirm it") from error
         print(f"forge: {error}.", file=sys.stderr)
         print("Run the step again? [y/N] ", end="", file=sys.stderr, flush=True)
@@ -474,13 +516,21 @@ def _retry_command(refused: ApprovalNeeded, workspace: str, profile_path: Path |
     return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="forge", description="Plan, run and inspect Forge pipelines"
+def _main(argv: Sequence[str] | None, force_exit: Callable[[int], NoReturn] | None) -> int:
+    parser = _ForgeParser(prog="forge", description="Plan, run and inspect Forge pipelines")
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"forge {version('mivern-forge')}",
+        help="Show the Forge version and exit",
     )
-    commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "plan"):
-        command = commands.add_parser(name)
+    commands = parser.add_subparsers(dest="command")
+    for name, help_text in (
+        ("run", "Run a pipeline and reuse matching results"),
+        ("plan", "Check a pipeline file and show what Forge would run"),
+    ):
+        command = commands.add_parser(name, help=help_text, description=help_text)
         command.add_argument("pipeline", help="Path to a mivern.forge/v1 YAML pipeline")
         command.add_argument(
             "--workspace",
@@ -502,29 +552,53 @@ def main(argv: Sequence[str] | None = None) -> int:
             help="YAML profile of the provider that runs the steps with a compute request",
         )
         if name == "run":
-            command.add_argument("--run-id")
-            command.add_argument("--resume", action="store_true")
-    for name in ("runs", "show", "status", "logs", "explain"):
-        command = commands.add_parser(name)
-        command.add_argument("--workspace", default=".forge")
-        command.add_argument("--json", action="store_true")
+            command.add_argument("--run-id", help="Run ID (default: generated by Forge)")
+            command.add_argument(
+                "--resume", action="store_true", help="Continue an existing run with --run-id"
+            )
+    for name, help_text in (
+        ("runs", "List saved runs"),
+        ("show", "Show a saved run, its steps and their attempts and results"),
+        ("status", "Show the state of each step in a run"),
+        ("logs", "Show saved events for a run"),
+        ("explain", "Explain why a step ran or was reused"),
+    ):
+        command = commands.add_parser(name, help=help_text, description=help_text)
+        command.add_argument(
+            "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+        )
+        command.add_argument("--json", action="store_true", help="Print JSON")
         if name == "runs":
-            command.add_argument("--limit", type=int, default=50)
-            command.add_argument("--before", metavar="RUN")
-            command.add_argument("--pipeline")
-            command.add_argument("--status")
+            command.add_argument(
+                "--limit", type=int, default=50, help="Maximum runs to list (default: 50)"
+            )
+            command.add_argument("--before", metavar="RUN", help="List runs registered before RUN")
+            command.add_argument("--pipeline", help="List only runs of this pipeline")
+            command.add_argument(
+                "--status", choices=_RUN_STATUSES, help="List only runs in this state"
+            )
         else:
-            command.add_argument("run")
+            command.add_argument("run", help="Saved run ID")
         if name == "logs":
-            command.add_argument("--step")
-            command.add_argument("--after", type=int, default=0, metavar="SEQUENCE")
-            command.add_argument("--limit", type=int, default=100)
+            command.add_argument("--step", help="List only events for this step")
+            command.add_argument(
+                "--after",
+                type=int,
+                default=0,
+                metavar="SEQUENCE",
+                help="Start after this sequence number (default: 0)",
+            )
+            command.add_argument(
+                "--limit", type=int, default=100, help="Maximum events to list (default: 100)"
+            )
         if name == "explain":
-            command.add_argument("step")
-            command.add_argument("--against", metavar="RUN")
+            command.add_argument("step", help="Step to explain")
+            command.add_argument("--against", metavar="RUN", help="Compare with this earlier run")
     command = commands.add_parser("release", help="Build a local release bundle from a saved run")
-    command.add_argument("run")
-    command.add_argument("--workspace", default=".forge")
+    command.add_argument("run", help="Saved run ID")
+    command.add_argument(
+        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+    )
     kind = command.add_mutually_exclusive_group(required=True)
     kind.add_argument("--model", metavar="STEP", help="Step with the model to release")
     kind.add_argument("--dataset", metavar="STEP", help="Step with the dataset to release")
@@ -549,14 +623,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-modal", action="store_true", help="Authorize reading artifacts on Modal"
     )
     command = commands.add_parser("releases", help="List saved release bundles")
-    command.add_argument("--workspace", default=".forge")
-    command.add_argument("--json", action="store_true")
+    command.add_argument(
+        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+    )
+    command.add_argument("--json", action="store_true", help="Print JSON")
     command = commands.add_parser("compare", help="Compare evaluations from two saved runs")
-    command.add_argument("run_a")
-    command.add_argument("run_b")
-    command.add_argument("--workspace", default=".forge")
+    command.add_argument("run_a", help="First run ID")
+    command.add_argument("run_b", help="Second run ID")
+    command.add_argument(
+        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+    )
     command.add_argument("--step", help="Compare only this evaluation step")
-    command.add_argument("--json", action="store_true")
+    command.add_argument("--json", action="store_true", help="Print JSON")
     command.add_argument("--profile", metavar="FILE", help="YAML profile of the evaluation storage")
     command.add_argument(
         "--allow-modal", action="store_true", help="Authorize reading evaluations on Modal"
@@ -564,9 +642,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     command = commands.add_parser(
         "retry", help="Approve one more attempt of a step, and resume its local run"
     )
-    command.add_argument("run")
-    command.add_argument("step")
-    command.add_argument("--workspace", default=".forge")
+    command.add_argument("run", help="Saved run ID")
+    command.add_argument("step", help="Step to run again")
+    command.add_argument(
+        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+    )
     command.add_argument(
         "--pipeline", help="Path to the YAML pipeline (default: the file that the run started from)"
     )
@@ -590,9 +670,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-modal", action="store_true", help="Authorize steps on Modal, which cost money"
     )
     command = commands.add_parser("cancel", help="Cancel a run and wait until it has ended")
-    command.add_argument("run")
-    command.add_argument("--workspace", default=".forge")
+    command.add_argument("run", help="Saved run ID")
+    command.add_argument(
+        "--workspace", default=".forge", help="Workspace directory (default: .forge)"
+    )
     arguments = parser.parse_args(argv)
+    if arguments.command is None:
+        parser.print_help(file=sys.stderr)
+        return 2
     if arguments.command == "cancel":
         return _cancel(arguments.workspace, arguments.run)
     if arguments.command in {
@@ -621,11 +706,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(show_release_value(message), file=sys.stderr)
             else:
                 print(message, file=sys.stderr)
+            _debug_error(error, release=arguments.command in {"release", "releases"})
             return 1
+        except Exception as error:
+            if arguments.command in {"release", "releases"}:
+                return _unexpected_error(error, release=True)
+            raise
         return status
     exit_code = 0
     workspace = ".forge" if arguments.workspace is None else arguments.workspace
     profile_path: Path | None = None
+    pipeline_path: Path | None = None
     try:
         profile_path = _profile_path(arguments)
         profile: ModalProfile | None = None if profile_path is None else load_profile(profile_path)
@@ -668,8 +759,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return exit_code
     except KeyboardInterrupt as error:
-        if arguments.command == "plan":
-            raise
         interruption = getattr(error, "forge_run", None)
         if isinstance(interruption, LocalRunInterruption):
             resume_command = shlex.join(
@@ -718,8 +807,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         else:
             print("forge: Interrupted", file=sys.stderr)
+        if force_exit is not None and getattr(error, "forge_force_exit", False):
+            # Python's shutdown can join the same worker the second Ctrl-C interrupted.
+            try:
+                sys.stderr.flush()
+            finally:
+                force_exit(130)
         return 130
-    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+    except BaseException as error:
+        if pipeline_path is not None and _show_step_errors(error, workspace, pipeline_path):
+            return 1
+        if not isinstance(error, (OSError, ValueError, RuntimeError, sqlite3.Error)):
+            raise
         print(f"forge: {error}", file=sys.stderr)
         if isinstance(error, ApprovalNeeded):
             print(
@@ -727,8 +826,113 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{_retry_command(error, workspace, profile_path)}",
                 file=sys.stderr,
             )
+        _debug_error(error)
         return 1
 
 
+def _debug_error(error: BaseException, *, release: bool = False) -> None:
+    if os.environ.get("FORGE_DEBUG") == "1":
+        detail = "".join(traceback.format_exception(error))
+        print(show_release_value(detail) if release else detail, file=sys.stderr, end="")
+
+
+def _show_step_errors(error: BaseException, workspace: str, pipeline: Path) -> bool:
+    related: list[BaseException] = getattr(error, "forge_step_errors", [])
+    failures = [(item, info) for item in (error, *related) if (info := step_failure(item))]
+    if not failures:
+        return False
+    base_dir = pipeline.parent.resolve()
+    inventory = SourceInventory(base_dir)
+    forge_source = Path(__file__).resolve().parent
+    options = [] if workspace == ".forge" else ["--workspace", workspace]
+    counts: dict[str, int | None] = {}
+    reported: set[str] = set()
+    for item, info in failures:
+        if info.step in reported:
+            continue
+        reported.add(info.step)
+        message = str(item) if info.worker else exception_message(item)
+        if info.run_id is None:
+            problem = "run" if info.input is None else f"use input {info.input}"
+            subject = f"Step {info.step} cannot {problem}"
+        else:
+            subject = f"Step {info.step} failed"
+        print(f"forge: {subject}. {message}", file=sys.stderr)
+        if not info.worker:
+            for frame in traceback.extract_tb(item.__traceback__):
+                path = Path(frame.filename)
+                if not path.is_absolute():
+                    continue
+                path = path.resolve()
+                if path.is_relative_to(forge_source):
+                    continue
+                if not inventory.is_user_source(path):
+                    continue
+                display = path.relative_to(base_dir) if path.is_relative_to(base_dir) else path
+                print(f"  {display}:{frame.lineno} in {frame.name}", file=sys.stderr)
+                if frame.line:
+                    print(f"    {frame.line}", file=sys.stderr)
+        if info.run_id is not None:
+            if info.run_id not in counts:
+                counts[info.run_id] = None
+                with contextlib.suppress(OSError, ValueError, sqlite3.Error):
+                    run = Workspace(workspace).run(info.run_id)
+                    counts[info.run_id] = sum(
+                        step.result is not None for step in run.steps.values()
+                    )
+            count = counts[info.run_id]
+            if count == 1:
+                print("  1 step has results", file=sys.stderr)
+            elif count is not None:
+                print(f"  {count} steps have results", file=sys.stderr)
+            show_command = shlex.join(["forge", "show", info.run_id, *options])
+            print(f"  → {show_command}", file=sys.stderr)
+        _debug_error(item)
+    return True
+
+
+def _waiting_for_steps(steps: tuple[str, ...]) -> None:
+    names = ", ".join(steps)
+    subject = f"step {names}" if len(steps) == 1 else f"steps {names}"
+    with contextlib.suppress(OSError):
+        print(
+            f"forge: Waiting for {subject} to end. Press Ctrl-C again to stop now", file=sys.stderr
+        )
+
+
+def _unexpected_error(error: Exception, *, release: bool = False) -> int:
+    message = exception_message(error)
+    print(
+        f"forge: Unexpected error. {show_release_value(message) if release else message}",
+        file=sys.stderr,
+    )
+    system = "macOS" if sys.platform == "darwin" else platform.system()
+    print(
+        f"  This is Forge {version('mivern-forge')} on Python {platform.python_version()}, "
+        f"{system}\n"
+        "  Run the command again with FORGE_DEBUG=1, and report the output at\n"
+        "  https://github.com/MivernLabs/mivern-forge/issues\n"
+        "  The output can contain paths and values of your code",
+        file=sys.stderr,
+    )
+    _debug_error(error, release=release)
+    return 1
+
+
+def main(
+    argv: Sequence[str] | None = None, *, force_exit: Callable[[int], NoReturn] | None = None
+) -> int:
+    token = interrupt_wait.set(_waiting_for_steps)
+    try:
+        return _main(argv, force_exit)
+    except KeyboardInterrupt:
+        print("forge: Interrupted", file=sys.stderr)
+        return 130
+    except Exception as error:  # noqa: BLE001 - report unexpected failures at the CLI boundary
+        return _unexpected_error(error)
+    finally:
+        interrupt_wait.reset(token)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(force_exit=os._exit))

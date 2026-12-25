@@ -1,3 +1,3 @@
-from mivern_forge.cli import main
+from mivern_forge_start import main
 
 raise SystemExit(main())

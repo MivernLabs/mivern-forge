@@ -290,8 +290,8 @@ def test_plan_holds_the_compute_part_and_replay_safe(project: Project) -> None:
 @pytest.mark.parametrize(
     ("operation", "compute", "outcome", "message"),
     [
-        ("fail", {}, "code-failure", "The loss is not a number"),
-        ("leave", {}, "code-failure", "SystemExit(0)"),
+        ("fail", {}, "code-failure", "ValueError: The loss is not a number"),
+        ("leave", {}, "code-failure", "SystemExit: 0"),
         ("wait", {"max_duration": "8s"}, "timed-out", "The local step reached max_duration"),
     ],
 )

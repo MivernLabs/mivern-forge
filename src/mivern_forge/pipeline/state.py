@@ -242,6 +242,7 @@ class FailedAttempt:
 
     attempt_id: str
     run_id: str
+    step: str
     location: Location
     error: str
 
@@ -1060,6 +1061,7 @@ class StateStore:
             FailedAttempt(
                 row["attempt_id"],
                 row["run_id"],
+                row["step"],
                 Location(row["kind"], row["identity_json"]),
                 row["error"],
             )
@@ -1113,6 +1115,7 @@ class StateStore:
         error: str,
         *,
         cancelled: bool = False,
+        event_detail: str | None = None,
         outcome_class: str | None = None,
         outcome: Mapping[str, JsonValue] | None = None,
     ) -> None:
@@ -1136,7 +1139,14 @@ class StateStore:
             )
             if ended.rowcount and not cancelled:
                 # The run can end for another reason, and its last event then has another text.
-                _add_event(db, run_id, step, "failed", error, attempt_id)
+                _add_event(
+                    db,
+                    run_id,
+                    step,
+                    "failed",
+                    error if event_detail is None else event_detail,
+                    attempt_id,
+                )
             db.execute(
                 "UPDATE tasks SET status=? WHERE run_id=? AND name=? AND attempt_id=? "
                 "AND result_id IS NULL",

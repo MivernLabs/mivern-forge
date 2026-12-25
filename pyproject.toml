@@ -23,7 +23,7 @@ sentence-transformers = [
 ]
 
 [project.scripts]
-forge = "mivern_forge.cli:main"
+forge = "mivern_forge_start:main"
 
 [project.urls]
 Source = "https://github.com/MivernLabs/mivern-forge"
@@ -35,7 +35,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mivern_forge"]
+packages = ["src/mivern_forge", "src/mivern_forge_start"]
 
 [tool.hatch.build.targets.sdist]
 include = [

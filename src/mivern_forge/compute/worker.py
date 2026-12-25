@@ -30,6 +30,7 @@ from mivern_forge.pipeline.artifacts import (
     file_digest,
 )
 from mivern_forge.pipeline.authoring import loading_step
+from mivern_forge.pipeline.diagnostics import exception_message
 from mivern_forge.pipeline.identity_code import CodeTrace
 from mivern_forge.pipeline.identity_environment import (
     LocalEnvironment,
@@ -291,9 +292,8 @@ def main(task_file: Path, report_file: Path) -> int:
         report = run_step(task)
     except BaseException as error:  # noqa: BLE001 - this process ends here and reports the reason
         traceback.print_exc()
-        detail = str(error)
         failure = StepReport(
-            message=detail if isinstance(error, ValueError) and detail else repr(error),
+            message=exception_message(error),
             input=error.name if isinstance(error, _InputFailed) else None,
             input_unavailable=isinstance(error, _InputFailed) and error.unavailable,
         )

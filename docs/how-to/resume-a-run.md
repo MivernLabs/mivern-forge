@@ -72,11 +72,11 @@ Start in a fresh directory without `ready.txt` and run `retry.yaml`:
 forge run retry.yaml --workspace retry-runs --run-id first
 ```
 
-The command exits with status `1` and writes to stderr:
+The command exits with status `1`. Its stderr includes:
 
 ```text
 Preparing input
-forge: Waiting for ready.txt
+forge: Step double failed. ValueError: Waiting for ready.txt
 ```
 
 Create `ready.txt`:
@@ -124,7 +124,7 @@ rm -f ready.txt
 forge run blocked.yaml --workspace blocked-runs --run-id first
 ```
 
-The command exits with status `1` and prints `forge: Waiting for ready.txt` on stderr. Create `ready.txt` and attempt `--resume`:
+The command exits with status `1` and prints `forge: Step double failed. ValueError: Waiting for ready.txt` on stderr. Create `ready.txt` and attempt `--resume`:
 
 ```bash
 printf 'ready\n' > ready.txt

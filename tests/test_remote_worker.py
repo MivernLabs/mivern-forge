@@ -846,7 +846,7 @@ def test_step_that_fails(project: Project) -> None:
     assert not project.provider.wait(project.submit(launch)).succeeded
     (outcome,) = project.outcomes(launch)
     assert (outcome.outcome_class, outcome.exit_code) == ("code-failure", 1)
-    assert outcome.message == "The loss is not a number"
+    assert outcome.message == "ValueError: The loss is not a number"
     log = f"attempts/{launch.attempt.execution_key}/gen-{outcome.generation}/log.txt"
     assert b"Traceback" in (project.files.read(log) or b"")
 

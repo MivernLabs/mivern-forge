@@ -76,7 +76,7 @@ Run the pipeline:
 forge run train.yaml --workspace runs --run-id first
 ```
 
-The command exits with code `1`. On stderr, Forge prints `Training starts after step 0`, a traceback ending with `RuntimeError: Waiting for ready.txt`, a line `forge: Saved checkpoint attempts/c642732a.../gen-72373d75e22b/checkpoints/step-50`, and `forge: RuntimeError('Waiting for ready.txt'). The step printed to <path>/log.txt`.
+The command exits with code `1`. On stderr, Forge prints `Training starts after step 0`, a traceback ending with `RuntimeError: Waiting for ready.txt`, a line `forge: Saved checkpoint attempts/c642732a.../gen-72373d75e22b/checkpoints/step-50`, and `forge: Step model failed. Waiting for ready.txt. The step printed to <path>/log.txt`.
 
 Do not edit `train.py` or change `steps` between attempts. Forge then refuses `forge retry`, and a new run does not use the old checkpoints.
 

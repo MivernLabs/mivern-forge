@@ -131,7 +131,7 @@ Pass an integer from `0` through `8` in `adapters.averages.config`.
 Changing `values: [1, 1, 5]` to `values: []` in `wrap.yaml` and running `forge run wrap.yaml --workspace empty-runs` exits with status `1` and prints on stderr:
 
 ```text
-forge: mean requires at least one value
+forge: Step mean failed. ValueError: mean requires at least one value
 ```
 
 Provide at least one numeric value in `inputs.values`.
