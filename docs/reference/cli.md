@@ -155,9 +155,9 @@ this machine whose token can write to the repository.
 ### Preview
 
 Without `--confirm`, the command shows what it would change and sends nothing.
-It names the repository, its visibility, the upload size, the counts of added
-and replaced files, and each file that it would delete. The last line has the
-code for `--confirm`.
+It names the repository, its visibility, the commit on `main`, the upload size,
+the counts of added and replaced files, and each file that it would delete. The
+last line has the code for `--confirm`.
 
 A release of all files makes the repository equal to the release, so it deletes
 every other file on `main`. `.gitattributes` always stays. A release that you
@@ -198,7 +198,8 @@ If `main`, the name or the visibility of the repository changed during a
 publish, Forge stops that publish. If the history cannot show whether the last
 step reached `main`, Forge says so and writes no receipt. Preview the release
 again to compare it with what is on `main` now. Confirming that preview ends the
-earlier publish.
+earlier publish. If `main` already has exactly the files of the release, the
+preview itself ends it.
 
 Publish a release with the same version of the check rules that built it. If
 the rules changed in a newer Forge, build the release again.

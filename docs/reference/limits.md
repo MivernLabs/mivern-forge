@@ -118,6 +118,9 @@ Use `--include` for several smaller releases.
   still moves data has no limit in total.
 - If the history of `main` was rewritten during a publish, Forge cannot tell
   whether that publish reached `main`. It writes no receipt for it.
+- If a file name of the release looks like a secret, Forge hides the progress
+  bars of the Hub client. It refuses to upload while
+  `HF_HUB_DISABLE_PROGRESS_BARS=0` is set, because the client then shows them.
 - An older Forge or another program can change the repository between two
   publishes. The next preview shows the result.
 
