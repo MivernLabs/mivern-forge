@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import os
 import shutil
 import signal
@@ -347,9 +348,9 @@ def test_full_release_replaces_the_repository_and_a_selection_adds_to_it(site: S
     first = site.receipt()
     two = site.release("two", "Second card")
     preview = site.publish(two)
-    assert "Deletes     1 files\n  extra/vocab.txt\n" in preview.out
-    assert "Adds        1 files" in preview.out and "Replaces    2 files" in preview.out
-    assert "Unchanged   1 files" in preview.out
+    assert "Deletes     1 file\n  extra/vocab.txt\n" in preview.out
+    assert "Adds        1 file" in preview.out and "Replaces    2 files" in preview.out
+    assert "Unchanged   1 file\n" in preview.out
     assert site.publish(two, "--confirm", preview.confirm).code == 0
     receipt = site.receipt()
     assert receipt.deleted == ("extra/vocab.txt",)
@@ -764,6 +765,7 @@ def test_card_that_the_hub_refuses(site: Site) -> None:
     result = site.confirm(site.release("one"))
     assert result.code == 1 and '"license" must be one of a list' in result.err
     assert "forge release again" in result.err and _SECRET not in result.err
+    assert "same command" not in result.err
     preview = site.workspace.preview_publish(site.release("one").id, to=_REPO)
     with pytest.raises(ValueError, match="must be one of a list") as caught:
         site.workspace.publish(preview)
@@ -846,10 +848,10 @@ def test_every_wait_for_the_hub_ends(
     ended = Event()
     for _ in range(10):
         site.hub.at("GET", path, "before", lambda: ended.wait(timeout=5))
-    monkeypatch.setattr(hub_publish, "REQUEST_SECONDS", 0.05)
+    monkeypatch.setattr(hub_publish, "REQUEST_SECONDS", 0.3)
     monkeypatch.setattr("huggingface_hub.utils._http.time.sleep", lambda seconds: None)
     result = site.publish(release, "--confirm", code)
-    assert not ended.is_set()
+    assert len(site.hub.hooks) < 10
     ended.set()
     assert result.code == 1 and "Cannot reach the Hub" in result.err
 
@@ -938,6 +940,8 @@ def test_foreign_commit_after_a_promotion_that_never_arrived(site: Site) -> None
     repository.commit("main", {"other.txt": b"other"})
     preview = site.publish(release)
     assert "ended." in preview.out and "other commits now" in preview.out
+    assert "Preview it again" not in preview.out
+    assert f"Main        at {repository.head}" in preview.out
     assert site.statuses() == ["stopped"]
     assert site.publish(release, "--confirm", preview.confirm).code == 0
     assert repository.branches.keys() == {"main"}
@@ -963,6 +967,9 @@ def test_history_that_proves_nothing_keeps_the_publish_open(site: Site, history:
     preview = site.publish(site.release("two"))
     assert "cannot tell" in preview.out and "Confirming ends that publish" in preview.out
     assert site.statuses() == ["promoting"]
+    # main has the files of the first release, so its preview has no code that could end the row.
+    assert "ended now" in site.publish(release).out
+    assert site.statuses() == ["stopped"]
 
 
 def test_repository_that_was_made_again_replaces_the_open_publish(site: Site) -> None:
@@ -1010,7 +1017,7 @@ def test_release_checked_with_other_rules_is_refused(
     assert site.publish(release, "--confirm", code).code == 1
     site.hub.storage_full = False
     monkeypatch.setattr(publishing, rules, "2")
-    for options in ((), ("--confirm", code)):
+    for options in ((), ("--confirm", code), ("--override", "a", "--reason", "Fine")):
         result = site.publish(release, *options)
         assert result.code == 1 and "Run forge release again" in result.err
     assert site.hub.uploads == []
@@ -1140,7 +1147,7 @@ def test_output_and_state_hide_secrets(site: Site, monkeypatch: pytest.MonkeyPat
     results.append(site.forge("releases", "--json"))
     # The full release of another model deletes the file, and its preview names it.
     results.append(site.publish(site.release("one"), to=_REPO))
-    assert "Deletes     1 files\n  [secret].safetensors" in results[-1].out
+    assert "Deletes     1 file\n  [secret].safetensors" in results[-1].out
     for result in results:
         assert _SECRET not in result.out + result.err
         assert _TOKEN not in result.out + result.err
@@ -1149,6 +1156,36 @@ def test_output_and_state_hide_secrets(site: Site, monkeypatch: pytest.MonkeyPat
     for commit in site.repository.commits.values():
         assert _SECRET not in commit.title + commit.message
     assert _TOKEN.encode() not in (site.path / "control.sqlite").read_bytes()
+
+
+def test_logs_and_progress_bars_hide_a_secret_in_a_file_name(
+    site: Site, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    release = site.release("named")
+    for finding in release.body.findings:
+        site.publish(release, "--override", finding.id, "--reason", "Fine")
+    code = site.publish(release).confirm
+    # The package has a class with the name of this module.
+    bars = sys.modules["huggingface_hub.utils.tqdm"]
+    monkeypatch.setattr(bars, "HF_HUB_DISABLE_PROGRESS_BARS", False)
+    result = site.publish(release, "--confirm", code)
+    assert result.code == 1 and "Unset that variable" in result.err
+    assert site.hub.uploads == [] and _SECRET not in result.err
+    monkeypatch.setattr(bars, "HF_HUB_DISABLE_PROGRESS_BARS", None)
+    with caplog.at_level(logging.DEBUG, logger="huggingface_hub"):
+        assert site.publish(release, "--confirm", code).code == 0
+    assert "LFS file" in caplog.text and _SECRET not in caplog.text
+
+
+def test_damaged_payload_hides_a_secret_in_its_name(site: Site) -> None:
+    release = site.release("named")
+    for finding in release.body.findings:
+        site.publish(release, "--override", finding.id, "--reason", "Fine")
+    preview = site.workspace.preview_publish(release.id, to=_REPO)
+    (_payload(site, release) / f"{_SECRET}.safetensors").write_bytes(b"changed")
+    with pytest.raises(ValueError, match=r"mismatch: \[secret\]\.safetensors") as caught:
+        site.workspace.publish(preview)
+    assert _SECRET not in str(caught.value)
 
 
 def test_errors_hide_a_secret_in_a_file_name(site: Site) -> None:

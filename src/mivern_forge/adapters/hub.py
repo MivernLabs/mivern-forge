@@ -17,6 +17,7 @@ from pydantic import JsonValue
 from mivern_forge.adapters.base import Adapter, CallBinding, ModelExport, current_task_context
 from mivern_forge.pipeline.artifacts import relative_path
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport
+from mivern_forge.secret_rules import shown_paths
 
 if TYPE_CHECKING:
     from huggingface_hub import HfApi
@@ -25,7 +26,10 @@ if TYPE_CHECKING:
 
 _INSTALL = "HubAdapter requires mivern-forge[hub]. Install the hub extra."
 _HUB_LOGGERS = (
+    "huggingface_hub._commit_api",
     "huggingface_hub.file_download",
+    "huggingface_hub.hf_api",
+    "huggingface_hub.lfs",
     "huggingface_hub.utils._http",
     "httpx2",
     "httpcore2.http11",
@@ -116,10 +120,13 @@ def _valid_pattern(pattern: str) -> bool:
     )
 
 
-def _omit_signed_urls(record: logging.LogRecord) -> bool:
+def _omit_secrets(record: logging.LogRecord) -> bool:
     # The Hub client logs the address of a download that it repeats. That address can hold a
-    # signature. Its notes about waiting have none, and the user needs them.
-    return re.search(r"://\S*\?", record.getMessage()) is None
+    # signature, and a file name can hold a secret. Its notes about waiting have neither, and the
+    # user needs them.
+    message = record.getMessage()
+    signed = re.search(r"://\S*\?", message) is not None
+    return not signed and shown_paths((message,))[message] == message
 
 
 @contextmanager
@@ -131,7 +138,7 @@ def _hub_request(*, remote: bool, write: bool = False) -> Iterator[None]:
     # The filter stays, because another fetch in this process can still be busy. Adding it again
     # changes nothing. A parent logger does not filter for its children, so each one has it.
     for name in _HUB_LOGGERS:
-        logging.getLogger(name).addFilter(_omit_signed_urls)
+        logging.getLogger(name).addFilter(_omit_secrets)
     try:
         yield
     except (OSError, HTTPError, RuntimeError, ValueError) as error:

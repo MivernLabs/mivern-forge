@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from mivern_forge.adapters.hub_publish import (
+    CardRefused,
     HubFile,
     HubRepository,
     RepositoryState,
@@ -161,6 +162,10 @@ class _Plan(Record):
 class _Stopped(ValueError):
     """A publish ended for good, because the repository is not as the user confirmed it."""
 
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"{reason}. Forge stopped this publish. Preview it again")
+        self.reason = reason
+
 
 class _Unproven(ValueError):
     """The history of main shows neither the promotion nor its parent.
@@ -217,11 +222,15 @@ class _Publish:
         """End the publish, and return the error to raise."""
         self.state.save_publish(self.publish_id, "stopped", error=reason)
         self.status = "stopped"
-        return _Stopped(f"{reason}. Forge stopped this publish. Preview it again")
+        return _Stopped(reason)
 
 
 def _branch(publish_id: str) -> str:
     return f"forge-{publish_id}"
+
+
+def file_count(number: int) -> str:
+    return f"{number} file" if number == 1 else f"{number} files"
 
 
 def _shown(text: str) -> str:
@@ -491,7 +500,7 @@ def preview_release(
     hub = HubRepository(bundle.body.type, to)
     publishes = _publishes(workspace, state, hub)
     unfinished = next((item for item in publishes if item.open), None)
-    notices, unproven = [], None
+    notices, lost, unproven = [], None, None
     if unfinished is not None and unfinished.status == "promoting":
         with controller_lock(state.workspace):
             # Another process can have ended the publish before this one got the lock.
@@ -501,13 +510,19 @@ def preview_release(
                 try:
                     notices.extend(_settle_for_preview(unfinished))
                 except _Unproven as error:
-                    unfinished, unproven = None, error
+                    unfinished, lost, unproven = None, unfinished, error
         if unfinished is not None and not unfinished.open:
             unfinished = None
     preview = _preview(workspace, bundle, card, hub, public=public, unfinished=unfinished)
-    if unproven is not None:
-        ends = ". Confirming ends that publish" if preview.changes else ""
-        notices.append(f"{unproven}{ends}")
+    if unproven is not None and preview.changes:
+        notices.append(f"{unproven}. Confirming ends that publish")
+    elif unproven is not None and lost is not None:
+        # main has the files of this release, so there is nothing to confirm.
+        with controller_lock(state.workspace):
+            for item in _publishes(workspace, state, hub):
+                if item.publish_id == lost.publish_id and item.open:
+                    item.stop(str(unproven))
+        notices.append(f"{unproven}. That publish is ended now")
     if unfinished is not None:
         name = f"publish {unfinished.publish_id[:12]} of release {unfinished.release_id[:12]}"
         if unfinished.confirmed_by(bundle, preview.code):
@@ -530,7 +545,7 @@ def _settle_for_preview(publish: _Publish) -> list[str]:
     try:
         receipt = _settle(publish)
     except _Stopped as error:
-        return [f"{name} ended. {error}"]
+        return [f"{name} ended. {error.reason}"]
     if receipt is None:
         return []
     return [
@@ -561,6 +576,7 @@ def override_finding(
 ) -> tuple[PublishOverride, Visibility]:
     """Accept one finding for one repository with the visibility that it has now."""
     bundle, _ = read_bundle(state.workspace, release_id)
+    _check_rules(bundle)
     reason = reason.strip()
     if not reason:
         raise ValueError("An override needs a reason with text")
@@ -802,13 +818,16 @@ def _stage(
         head = publish.base
     if head == publish.base:
         changed = (*preview.added, *preview.replaced)
-        root = verify_bundle_payload(workspace, publish.state, bundle)
+        try:
+            root = verify_bundle_payload(workspace, publish.state, bundle)
+        except ValueError as error:
+            raise ValueError(_shown(str(error))) from None
         # Reading a large release takes time, and the repository can change meanwhile.
         _check_repository(publish)
         contents: dict[str, Path | bytes] = {
             path: card if path == CARD_PATH else root / path for path in changed
         }
-        log(f"Uploading {len(changed)} files, {preview.upload_bytes:,} bytes")
+        log(f"Uploading {file_count(len(changed))}, {preview.upload_bytes:,} bytes")
         failure = None
         try:
             hub.upload(
@@ -818,6 +837,8 @@ def _stage(
                 delete=preview.deleted,
                 title="Files of a release that Forge checks",
             )
+        except CardRefused:
+            raise
         except ValueError as error:
             failure = error
         head = hub.branches().get(publish.branch, publish.base)
@@ -890,7 +911,7 @@ def _settle(publish: _Publish) -> PublishReceipt | None:
             f"The Hub does not show the repository {hub.repo_id}, and publish "
             f"{publish.publish_id[:12]} is unfinished there. Sign in on this machine with an "
             "account that has access. If you deleted the repository, create a private one with "
-            "that name on the Hub"
+            "that name on the Hub, and preview the release again"
         ) from None
     marker = f"{_MARKER}: {publish.plan.marker}"
     marked = [item.revision for item in history if marker in item.message.splitlines()]

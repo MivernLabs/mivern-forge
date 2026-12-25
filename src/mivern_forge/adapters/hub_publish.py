@@ -25,6 +25,10 @@ PUBLIC_HUB = "https://huggingface.co"
 REQUEST_SECONDS = 300.0
 
 
+class CardRefused(ValueError):
+    """The Hub does not accept the front matter of the card. Another try cannot change that."""
+
+
 @dataclass(frozen=True)
 class HubFile:
     """The content of a file. A listing has the SHA-256 of a large file or the Git ID of a small one."""
@@ -38,7 +42,7 @@ class HubFile:
             return False
         if listed.sha256 is not None:
             return self.sha256 == listed.sha256
-        return self.git_blob_id == listed.git_blob_id
+        return listed.git_blob_id is not None and self.git_blob_id == listed.git_blob_id
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,11 @@ def _without_names(paths: Iterable[str]) -> Iterator[None]:
         warnings.simplefilter("ignore")
         if hide:
             disable_progress_bars()
+            if not are_progress_bars_disabled():
+                raise ValueError(
+                    "A file name looks like a secret, and HF_HUB_DISABLE_PROGRESS_BARS=0 makes the "
+                    "Hub client show it. Unset that variable, and run the same command again"
+                )
         try:
             yield
         finally:
@@ -263,7 +272,7 @@ class HubRepository:
                 problem = str(error)
         if problem is not None:
             problem = shown_paths((problem,))[problem]
-            raise ValueError(
+            raise CardRefused(
                 f"The Hub refused the card. {problem}\nCorrect the card file, run forge release "
                 "again and publish the new release"
             )

@@ -33,7 +33,13 @@ from mivern_forge.pipeline.runner import (
 )
 from mivern_forge.pipeline.state import PlanChanged
 from mivern_forge.preview import preview_reuse
-from mivern_forge.publishing import PublishPreview, PublishRecord, override_finding, publish_release
+from mivern_forge.publishing import (
+    PublishPreview,
+    PublishRecord,
+    file_count,
+    override_finding,
+    publish_release,
+)
 from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
 from mivern_forge.release_card import HubSource
 from mivern_forge.secret_rules import shown_paths
@@ -342,15 +348,17 @@ def _show_preview(preview: PublishPreview, *, list_files: bool) -> None:
         show(f"main already has exactly these files, at {preview.base_revision}.")
         show("There is nothing to publish.")
         return
+    if preview.base_revision is not None:
+        show(f"Main        at {preview.base_revision}")
     hint = "" if list_files else " (list them with --files)"
     show(f"Uploads     {preview.upload_bytes:,} bytes")
     for label, paths in (("Adds", preview.added), ("Replaces", preview.replaced)):
-        show(f"{label:<12}{len(paths)} files{hint if paths else ''}")
+        show(f"{label:<12}{file_count(len(paths))}{hint if paths else ''}")
         if list_files:
             show_files(paths)
-    show(f"Deletes     {len(preview.deleted)} files")
+    show(f"Deletes     {file_count(len(preview.deleted))}")
     show_files(preview.deleted)
-    show(f"Unchanged   {preview.unchanged} files")
+    show(f"Unchanged   {file_count(preview.unchanged)}")
     show(
         "Scan        finds secrets with known prefixes. It cannot find passwords or personal data."
     )
@@ -406,7 +414,8 @@ def _publish(arguments: argparse.Namespace) -> int:
             log=log,
         )
         print(f"Published {receipt.repo_id} at {receipt.revision}  ({receipt.visibility})")
-        print(f"Receipt   publish {receipt.publish_id[:12]}, verified {len(receipt.files)} files")
+        verified = file_count(len(receipt.files))
+        print(f"Receipt   publish {receipt.publish_id[:12]}, verified {verified}")
     except KeyboardInterrupt:
         log("Interrupted. Run the same command again to go on")
         return 130
