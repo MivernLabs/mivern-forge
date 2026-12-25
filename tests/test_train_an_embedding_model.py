@@ -111,7 +111,13 @@ def _run_until_checkpoint(
 
 
 def _saved(root: Path, name: str) -> list[Path]:
-    return list(root.glob(f"*/**/gen-*/checkpoints/{name}/checkpoint.json"))
+    # Forge removes temporary folders during a run, so a search of the whole tree can fail.
+    stores = (root / "runs/artifacts/attempts", root / "providers/data/volume/attempts")
+    return [
+        path
+        for store in stores
+        for path in store.glob(f"*/gen-*/checkpoints/{name}/checkpoint.json")
+    ]
 
 
 def _weights(root: Path, run: str, step: str) -> dict[str, NDArray[np.float32]]:
