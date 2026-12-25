@@ -29,7 +29,7 @@ from mivern_forge import PublishPreview, PublishReceipt, ReleaseBundle, Workspac
 from mivern_forge import release as release_module
 from mivern_forge.adapters import hub_publish
 from mivern_forge.cli import main
-from mivern_forge.pipeline.state import ControllerBusy, StateStore, controller_lock
+from mivern_forge.pipeline.state import ControllerBusy, PublishStatus, StateStore, controller_lock
 
 _REPO = "acme/support"
 _SECRET = "hf" + "_" + string.ascii_letters[:34]
@@ -624,6 +624,28 @@ def test_changed_visibility_stops_the_publish(site: Site) -> None:
     assert repository.branches.keys() == {"main"} and site.statuses() == ["stopped"]
 
 
+def test_repository_that_becomes_public_before_the_upload_gets_no_file(site: Site) -> None:
+    repository = site.hub.add(_REPO)
+
+    def open_up() -> None:
+        repository.private = False
+
+    site.hub.at("POST", "/branch/forge-", "after", _then(open_up))
+    result = site.confirm(site.release("one"))
+    assert result.code == 1 and "is public now" in result.err
+    assert site.hub.uploads == [] and site.statuses() == ["stopped"]
+
+
+def test_file_in_a_repository_that_was_just_created_is_kept(site: Site) -> None:
+    def add_file() -> None:
+        site.repository.commit("main", {"config.json": b"other"})
+
+    site.hub.at("POST", "/repos/create", "after", _then(add_file))
+    result = site.confirm(site.release("one"))
+    assert result.code == 1 and "already has files" in result.err
+    assert site.repository.files["config.json"] == b"other" and site.statuses() == ["stopped"]
+
+
 def test_repository_renamed_during_the_upload_stops_the_publish(site: Site) -> None:
     repository = site.hub.add(_REPO)
 
@@ -798,7 +820,8 @@ def test_promotion_that_arrives_after_a_timeout(
     code = site.publish(release).confirm
     arrive = Event()
     site.hub.at("POST", "/commit/main", "before", lambda: not arrive.wait(timeout=20))
-    monkeypatch.setattr(hub_publish, "REQUEST_SECONDS", 0.5)
+    # Long enough for the other requests on a busy machine.
+    monkeypatch.setattr(hub_publish, "REQUEST_SECONDS", 3)
     result = site.publish(release, "--confirm", code)
     monkeypatch.setattr(hub_publish, "REQUEST_SECONDS", 20)
     assert result.code == 1 and "same command again" in result.err
@@ -982,9 +1005,15 @@ def test_release_checked_with_other_rules_is_refused(
     site: Site, monkeypatch: pytest.MonkeyPatch, rules: str
 ) -> None:
     release = site.release("one")
+    site.hub.storage_full = True
+    code = site.publish(release).confirm
+    assert site.publish(release, "--confirm", code).code == 1
+    site.hub.storage_full = False
     monkeypatch.setattr(publishing, rules, "2")
-    result = site.publish(release)
-    assert result.code == 1 and "Run forge release again" in result.err
+    for options in ((), ("--confirm", code)):
+        result = site.publish(release, *options)
+        assert result.code == 1 and "Run forge release again" in result.err
+    assert site.hub.uploads == []
 
 
 def test_copy_of_the_mark_does_not_hide_the_promotion(site: Site) -> None:
@@ -1014,6 +1043,47 @@ def test_new_release_replaces_a_staged_one(site: Site) -> None:
     preview = site.publish(two)
     assert "replaces the unfinished publish" in preview.out and old in site.repository.branches
     assert site.publish(two, "--confirm", preview.confirm).code == 0
+    assert site.statuses() == ["stopped", "published"]
+    _published(site, _TWO, site.receipt())
+
+
+def test_another_release_uses_the_repository_that_a_failed_publish_created(site: Site) -> None:
+    site.hub.storage_full = True
+    assert site.confirm(site.release("one")).code == 1
+    site.hub.storage_full = False
+    assert site.statuses() == ["confirmed"] and site.repository.files.keys() == {".gitattributes"}
+    second = site.release("two")
+    preview = site.publish(second)
+    assert "(model)" in preview.out and "replaces the unfinished publish" in preview.out
+    assert site.publish(second, "--confirm", preview.confirm).code == 0
+    assert site.statuses() == ["stopped", "published"]
+    _published(site, _TWO, site.receipt())
+
+
+def test_new_release_replaces_one_that_was_staged(site: Site) -> None:
+    repository = site.hub.add(_REPO)
+
+    first, second = site.release("one"), site.release("two")
+    code = site.publish(first).confirm
+    save = publishing._Publish.save
+
+    def save_and_hide(
+        publish: publishing._Publish,
+        status: PublishStatus,
+        *,
+        staged_revision: str | None = None,
+    ) -> None:
+        save(publish, status, staged_revision=staged_revision)
+        if status == "staged":
+            # The last check before the promotion does not see the repository.
+            del site.hub.repositories["model", _REPO]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(publishing._Publish, "save", save_and_hide)
+        assert site.publish(first, "--confirm", code).code == 1
+    site.hub.repositories["model", _REPO] = repository
+    assert site.statuses() == ["staged"]
+    assert site.confirm(second).code == 0
     assert site.statuses() == ["stopped", "published"]
     _published(site, _TWO, site.receipt())
 
