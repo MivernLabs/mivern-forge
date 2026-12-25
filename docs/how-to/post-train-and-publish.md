@@ -79,6 +79,16 @@ Run `baseline.yaml` first to score the untouched model:
 forge run baseline.yaml --run-id baseline
 ```
 
+Its last step scores the fetched model:
+
+```yaml title="examples/how-to/post-train-and-publish/baseline.yaml (excerpt)"
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs: {model: step://base/result, benchmark: step://benchmark/result}
+    packages: [torch, transformers, pyarrow]
+    compute: {max_duration: 10m}
+```
+
 Forge fetches the pinned model and test split, verifies their checksums, and runs `evaluate`. It
 writes one JSON line to stdout with `"status": "succeeded"` and the output references under
 `.forge`. On an Apple silicon Mac on CPU with no Hub token, `baseline` measured a
@@ -95,6 +105,55 @@ Run `train.yaml` in the same workspace:
 forge run train.yaml --run-id first
 ```
 
+The pipeline fetches three inputs, trains and scores the result:
+
+```yaml title="examples/how-to/post-train-and-publish/train.yaml"
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: post-train-on-cpu
+adapters:
+  hub: {type: hub}
+steps:
+  base:
+    operation: hub.fetch_model
+    inputs:
+      repo_id: HuggingFaceTB/SmolLM2-135M
+      revision: 93efa2f097d58c2a74874c7e644dbc9b0cee75a2
+      exclude: [README.md, .gitattributes]
+    limits: {max_bytes: 300000000, max_files: 16}
+  training_data:
+    operation: hub.fetch_dataset
+    inputs:
+      repo_id: openai/gsm8k
+      revision: 740312add88f781978c0658806c59bc2815b9866
+      include: [main/train-00000-of-00001.parquet]
+    limits: {max_bytes: 5000000, max_files: 1}
+  benchmark:
+    operation: hub.fetch_dataset
+    inputs:
+      repo_id: openai/gsm8k
+      revision: 740312add88f781978c0658806c59bc2815b9866
+      include: [main/test-00000-of-00001.parquet]
+    limits: {max_bytes: 1000000, max_files: 1}
+  train:
+    operation: {python: ./steps.py:train}
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    inputs:
+      base: step://base/result
+      training_data: step://training_data/result
+      steps: 8
+      save_steps: 4
+    packages: [torch, transformers, accelerate, pyarrow]
+    limits: {max_bytes: 300000000, max_files: 16}
+    compute: {max_duration: 30m}
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs: {model: step://train/result, benchmark: step://benchmark/result}
+    packages: [torch, transformers, pyarrow]
+    compute: {max_duration: 10m}
+```
+
 `HubAdapter` reuses the verified `base` model and `benchmark` test split from `baseline` and
 downloads only the GSM8K train split. During training, stderr prints the start line and each saved
 checkpoint path:
@@ -108,6 +167,25 @@ forge: Saved checkpoint attempts/<attempt>/gen-<start>/checkpoints/checkpoint-8
 `train` sets `compute: {max_duration: 30m}` so Forge provides `FORGE_CHECKPOINT_DIR`. Inside
 `steps.py`, a Hugging Face `TrainerCallback` calls `complete_checkpoint` after each save. See
 [Save and resume checkpoints](save-checkpoints.md) for the checkpoint protocol.
+
+The callback marks each checkpoint as complete, and the trainer starts from `FORGE_RESUME_DIR` when
+Forge sets it:
+
+```python title="examples/how-to/post-train-and-publish/steps.py (excerpt)"
+        def on_save(
+            self,
+            args: TrainingArguments,
+            state: TrainerState,
+            control: TrainerControl,
+            **kwargs: object,
+        ) -> None:
+            complete_checkpoint(checkpoint_dir / f"checkpoint-{state.global_step}")
+```
+
+```python title="examples/how-to/post-train-and-publish/steps.py (excerpt)"
+    trainer = Trainer(model, arguments, train_dataset=examples, callbacks=[Checkpoints()])
+    trainer.train(resume_from_checkpoint=os.environ.get("FORGE_RESUME_DIR"))
+```
 
 On the same Apple silicon Mac on CPU with no Hub token, `first` measured a `mean_answer_loss` of
 `1.344228819012642`.
@@ -268,6 +346,28 @@ unverified points.
 `7ae557604adf67be50417f59c2c2f167def9a775` for 40 steps (`save_steps: 20`) on a Modal T4 GPU.
 `modal.yaml` configures the Modal provider, the `my-forge-files` version 2 Volume, the
 digest-pinned `huggingface/trl` image, and a `15m` queue limit.
+
+```yaml title="examples/how-to/post-train-and-publish/train-qwen.yaml (excerpt)"
+  train:
+    operation: {python: ./steps.py:train}
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    inputs:
+      base: step://base/result
+      training_data: step://training_data/result
+      steps: 40
+      save_steps: 20
+    packages: [torch, transformers, accelerate, pyarrow]
+    limits: {max_bytes: 1100000000, max_files: 16}
+    compute: {gpus: 1, device_type: t4, cpu: 4, memory: 24576, max_duration: 30m}
+```
+
+```yaml title="examples/how-to/post-train-and-publish/modal.yaml"
+provider: modal
+volume: my-forge-files
+image: huggingface/trl@sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90
+max_queue_time: 15m
+```
 
 Install the `modal` extra, sign in to Modal, and create the version 2 Volume named in `modal.yaml`
 (or edit `volume` to name your own Volume). Follow
