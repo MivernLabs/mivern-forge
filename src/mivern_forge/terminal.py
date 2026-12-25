@@ -20,11 +20,14 @@ CYAN = "36"
 
 _STATES = {
     "succeeded": GREEN,
+    "done": GREEN,
+    "reused": GREEN,
     "published": GREEN,
     "failed": RED,
     "invalid": RED,
     "stopped": RED,
     "interrupted": YELLOW,
+    "retrying": YELLOW,
     "cancelled": YELLOW,
     "cancelling": YELLOW,
     "unresolved": YELLOW,
@@ -105,7 +108,13 @@ class Terminal:
         return self.mark(name, _STATES.get(name, ""))
 
     def write(self, line: str = "") -> None:
-        print(line, file=self.stream)
+        self.stream.write(line + "\n")
+
+    def clock(self, value: str) -> str:
+        instant = _timestamp(value)
+        if self.interactive:
+            return f"{instant.astimezone():%H:%M:%S}"
+        return f"{instant.astimezone(UTC):%H:%M:%S}Z"
 
     def stamp(self, value: str | None) -> str:
         if value is None:

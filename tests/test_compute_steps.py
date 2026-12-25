@@ -366,6 +366,7 @@ def test_a_stopped_forge_stops_the_step(
         assert [attempt.status for attempt in attempts] == ["failed", "succeeded"]
     else:
         assert "does not permit replay" in error and len(attempts) == 1
+        assert "skipped" not in error and "Run one failed" in error
 
 
 def test_next_forge_ends_a_step_whose_wrapper_died_too(project: Project) -> None:
@@ -456,7 +457,10 @@ def test_receipt_that_forge_did_not_accept_completes_the_step(
 ) -> None:
     _kill_forge_before_it_reads_the_end(project, operation="numbers")
     if command == "run":
-        project.run("one")
+        header, step, end = project.run("one").splitlines()
+        assert "Run one of pipeline x, 1 step" in header
+        assert "step  reused    verified result of this run" in step
+        assert end.endswith("1 step reused")
     else:
         # The step finished before the request, so the request comes too late.
         workspace = ("--workspace", str(project.workspace))

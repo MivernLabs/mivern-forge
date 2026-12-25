@@ -87,7 +87,7 @@ printf 'ready\n' > ready.txt
 forge retry first model --workspace runs
 ```
 
-The command exits with code `0`. Forge prints `Training starts after step 50` on stderr and writes the result JSON on stdout. Forge can also print `forge: Saved checkpoint .../checkpoints/step-100` on stderr. That line is not certain because a step that succeeds does not wait for its last save.
+The command exits with code `0`. Forge prints `Training starts after step 50` on stderr and shows the result path on stdout at a terminal. Pass `--json` for a JSON reference. Forge can also print `forge: Saved checkpoint .../checkpoints/step-100` on stderr. That line is not certain because a step that succeeds does not wait for its last save.
 
 Inspect the run with `forge show --all`:
 

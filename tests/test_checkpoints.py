@@ -667,7 +667,7 @@ def test_step_in_another_location_starts_without_a_checkpoint(remote_training: T
     output = training.forge.retry(*profile, code=1)
     message = "Step fit starts without a checkpoint. Its earlier attempts used fake-volume ("
     # Forge says so before it submits the job.
-    assert output.index(message) < output.index("sent to fake")
+    assert output.index(message) < output.index("fit  sent      on fake")
     assert any(message in detail for detail in training.project.events("warning"))
     training.project.profile(volume="data")
     output = training.forge.retry(*profile)

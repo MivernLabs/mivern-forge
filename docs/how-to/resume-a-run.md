@@ -103,7 +103,7 @@ Pass `--resume` to continue run `first`:
 forge run retry.yaml --workspace retry-runs --run-id first --resume
 ```
 
-Forge writes `Doubling input` on stderr and prints JSON on stdout with `"status": "succeeded"` and the output reference at `outputs.double.result.path`. Set `RESULT_PATH` to that reference path and read `retry-runs/artifacts/<path>/payload/value.json` to see `12`:
+Forge writes `Doubling input` on stderr and shows the result path in the terminal summary. To get the path relative to the artifact store, pass `--json` and set `RESULT_PATH` to `outputs.double.result.path` and read `retry-runs/artifacts/<path>/payload/value.json` to see `12`:
 
 ```bash
 cat "retry-runs/artifacts/$RESULT_PATH/payload/value.json"
@@ -111,7 +111,7 @@ cat "retry-runs/artifacts/$RESULT_PATH/payload/value.json"
 
 Forge reuses the verified `prepare` output owned by `first` even though `prepare` defaults to `cache: never`.
 
-Running `forge run retry.yaml --workspace retry-runs --run-id first` again succeeds with empty stderr because Forge reattaches to the completed run.
+Running `forge run retry.yaml --workspace retry-runs --run-id first` again reports both steps as reused.
 
 In Python, call `Pipeline.run(workspace, run_id="first", resume=True)` and mark steps that can safely retry with `Step(..., replay_safe=True)`. Use `replay_safe=True` only when repeating work after a partial or failed attempt is safe. `replay_safe` allows replacement attempts when verified owned outputs are missing, while `cache="reuse"` controls cross-run shared hits in the same workspace. The default local pipeline provides no checkpoint publisher, and `resume=True` does not restore optimizer state.
 
@@ -134,7 +134,7 @@ forge run blocked.yaml --workspace blocked-runs --run-id first --resume
 Forge exits with status `1` and prints on stderr:
 
 ```text
-forge: Step double: No verified output/checkpoint; operation does not permit replay
+forge: Step double: No verified output. This step does not permit replay without explicit approval
 forge: If it is safe to run the step again, approve one more attempt with: forge retry first double --workspace blocked-runs
 ```
 
@@ -144,7 +144,7 @@ If you check that running `double` again is safe, approve one more attempt and f
 forge retry first double --workspace blocked-runs
 ```
 
-Forge finds `blocked.yaml` from the saved run, keeps the verified `prepare` output, and runs `double` once more. It writes `Doubling input` on stderr, prints result JSON on stdout with `"status": "succeeded"`, and writes `12` to `blocked-runs/artifacts/<path>/payload/value.json`. In Python, call `Pipeline.retry("double", "blocked-runs", run_id="first")`.
+Forge finds `blocked.yaml` from the saved run, keeps the verified `prepare` output, and runs `double` once more. It writes `Doubling input` on stderr, reports success, and writes `12` to `blocked-runs/artifacts/<path>/payload/value.json`. In Python, call `Pipeline.retry("double", "blocked-runs", run_id="first")`.
 
 To start over instead of continuing run `first`, run under a new run ID without `--resume`:
 
@@ -174,7 +174,7 @@ forge run retry.yaml --workspace interrupt-runs --run-id first --resume
 
 Forge replays the replay-safe `double` step, writes `Doubling input` on stderr, and writes `12` to `interrupt-runs/artifacts/<path>/payload/value.json`.
 
-If an interrupted step is not replay-safe, Forge names it in the interruption message, warns that resume will refuse to replay it without verified outputs or a checkpoint, and notes that `forge retry` approves one more attempt of a step. Run `forge retry RUN STEP` to continue the interrupted run when repeating the step is safe, or use a new run ID to start over.
+If an interrupted step is not replay-safe and needs to run again, Forge names it in the interruption message. Use `forge retry` to approve another attempt even if the step saved a checkpoint. Run `forge retry RUN STEP` to continue the interrupted run when repeating the step is safe, or use a new run ID to start over.
 
 ## Common errors
 

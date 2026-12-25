@@ -163,24 +163,24 @@ Replace the placeholder `image` in `modal.yaml` with your real digest-pinned ima
 forge run train.yaml --profile modal.yaml --workspace modal-runs --run-id first --allow-modal
 ```
 
-Passing `--run-id` gives you a short ID to use with `forge show`, `--resume`, `forge cancel`, and `forge retry`. If you omit `--run-id`, Forge chooses an ID and prints it in the result line.
+Passing `--run-id` gives you a short ID to use with `forge show`, `--resume`, `forge cancel`, and `forge retry`. If you omit `--run-id`, Forge chooses an ID and prints it at the start of the run.
 
 What Forge does during the run:
 
 1. Forge runs `data` locally on this machine and verifies its output.
 2. Forge uploads a copy of `values` to `copies/<artifact_id>/` in the Volume unless a matching copy is already there.
-3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge prints `sending to modal` before the import and `sent to modal` after it, and `forge show --all` has no app ID until it ends. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
+3. Forge writes the attempt row to local SQLite state before submitting. It creates a detached Modal app named `forge-<execution-key>` with the Volume mounted read-only, and saves the Modal app ID and function call ID as soon as Modal returns them. Modal imports a new image first. Forge reports `started` before the import, `sent` when it saves the function call ID, and `queued` or `running` when Modal reports those states. In the test run, an 8 GB image took 2.5 minutes. Later steps with the same image started without that wait.
 4. Forge polls the Volume and Modal for completion, starting every 0.5 seconds and backing off up to 15 seconds.
 5. On the worker, Forge checks the GPU model and count with `nvidia-smi` and verifies the sent code and input digests. It then runs `fit` and uploads the outputs, `log.txt`, and `receipt.json` to the attempt directory in the Volume.
 6. Forge accepts `model` from the receipt and file list without downloading it yet, then asks Modal to stop the app.
-7. Forge downloads `model` into `modal-runs/artifacts/copies/<artifact_id>/` and verifies its digests. It runs `summary` locally and prints one sorted JSON line to stdout with `"status": "succeeded"` and the output references.
+7. Forge downloads `model` into `modal-runs/artifacts/copies/<artifact_id>/` and verifies its digests. It runs `summary` locally and shows its output path at a terminal. Pass `--json` to get the same output references that Forge writes to a pipe.
 
 ## Watch a step while it runs
 
-Forge copies the output of a step to the log of its Modal app every half second. Copy the app ID from the `sent to modal` line of `forge run` or from `forge show --all`, and follow the log:
+Forge copies the output of a step to the log of its Modal app every half second. Copy the command beneath the `sent` line of `forge run` to follow logs for the function call:
 
 ```bash
-modal app logs <app-id> --follow
+modal app logs <app-id> -f --function-call <call-id>
 ```
 
 Forge adds its own lines, which start with `forge:`. The first one names the run, the step and the attempt:

@@ -192,12 +192,13 @@ def test_external_logs_are_forwarded_and_original_events_retained(tmp_path: Path
     runner = make_runner(tmp_path, action)
     result = runner.run(FIXTURES / "pipeline.json", log=messages.append)
     events = runner.state.logs(result["run_id"])
-    assert [event["event"] for event in events] == [
-        "started",
-        "log",
-        "log",
-        "succeeded",
-        "succeeded",
+    assert [(event["step"], event["event"]) for event in events] == [
+        (None, "run-started"),
+        ("number", "started"),
+        ("number", "log"),
+        ("number", "log"),
+        ("number", "succeeded"),
+        (None, "succeeded"),
     ]
     assert [(event["step"], event["detail"]) for event in events if event["event"] == "log"] == [
         ("number", "first message"),
@@ -319,10 +320,13 @@ def test_run_spec_shares_callbacks_cancellation_resume_and_reuse(tmp_path: Path)
     assert not result["tasks"][0]["outputs"]
     assert not list(runner.store.root.rglob("artifact.json"))
     assert messages == ["operation running"]
-    assert [event["event"] for event in runner.state.logs(result["run_id"])] == [
-        "started",
-        "log",
-        "cancelled",
+    events = runner.state.logs(result["run_id"])
+    assert [(event["step"], event["event"]) for event in events] == [
+        (None, "run-started"),
+        ("number", "started"),
+        ("number", "log"),
+        ("number", "cancelled"),
+        (None, "cancelled"),
     ]
     with pytest.raises(ValueError, match="explicit pipeline resume"):
         runner.run_spec(spec, base_dir=tmp_path)

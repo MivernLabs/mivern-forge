@@ -97,7 +97,7 @@ Run the pipeline:
 forge run fit.yaml
 ```
 
-`forge run` prints `Fitting 4 values, GPUs: none` live on stderr and prints the result JSON line on stdout.
+`forge run` prints `Fitting 4 values, GPUs: none` alongside the step progress on stderr. It shows the result path on stdout at a terminal. Pass `--json` for a JSON reference.
 
 ## Step 3. Request an NVIDIA GPU
 
@@ -137,7 +137,7 @@ See [Python API reference](../reference/python-api.md#compute) and [YAML schema 
 
 ## Inspect logs and failures
 
-Forge streams step output live to the terminal and saves it in `log.txt`. If the step fails, the error from `forge run` ends with `The step printed to <path of log.txt>`.
+Forge streams step output live to the terminal and saves it in `log.txt`. If the step fails, the step error from `forge run` includes `The step printed to <path of log.txt>`.
 
 Run `forge show RUN` to see the log path, the failure reason and an outcome class
 (`code-failure`, `timed-out`, `infrastructure-failure`, `cancelled`, `input-corrupt` or

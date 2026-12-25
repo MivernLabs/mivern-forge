@@ -243,7 +243,9 @@ class LocalRunner:
         self.registry = registry
         self.store = store or FileArtifactStore(self.workspace / "artifacts", registry.contracts)
         self.store.validate_control_workspace(self.workspace)
-        self.state = StateStore(self.workspace)
+        self.state = StateStore(
+            self.workspace, on_event=diagnostics.on_event if diagnostics is not None else None
+        )
         self._compute = LocalCompute(self.workspace)
         self._targets = Targets()
         # Where the steps with a compute request run, if the plan has a profile.
@@ -851,12 +853,23 @@ class LocalRunner:
             if log is not None:
                 log(f"Step {attempt.step}: {message}")
 
+        target = target or self._targets.saved(attempt.location)
+        announced: set[str] = set()
+
+        def observe(status: str) -> None:
+            announce = status in {"queued", "running"} and status not in announced
+            self.state.save_observed(key, status, announce=announce)
+            if announce:
+                announced.add(status)
+
         return JobFollower(
-            target or self._targets.saved(attempt.location),
+            target,
             attempt,
-            save_id=lambda kind, value: self.state.save_provider_id(key, kind, value),
+            save_id=lambda kind, value: self.state.save_provider_id(
+                key, kind, value, sent=kind == target.provider.job_kind
+            ),
             save_cancel_reason=lambda reason: self.state.save_cancel_reason(key, reason),
-            observe=lambda status: self.state.save_observed(key, status),
+            observe=observe,
             notify=notify,
         )
 
@@ -927,7 +940,8 @@ class LocalRunner:
             return result
 
         for attempt in attempts:
-            if log is not None:
+            self.state.event(run_id, attempt.step, "following", attempt_id=attempt.attempt_id)
+            if log is not None and self.state.on_event is None:
                 log(f"Step {attempt.step}: Forge looks for the job of an earlier process")
         return follow_jobs(
             [self._follower(attempt, log) for attempt in attempts],
@@ -1126,9 +1140,7 @@ class LocalRunner:
             )
             return accepted, {}
         if own.started and not step.operation.replay_safe and not approved:
-            message = (
-                f"Step {step.name}: No verified output/checkpoint; operation does not permit replay"
-            )
+            message = f"Step {step.name}: No verified output. This step does not permit replay without explicit approval"
             raise ReplayRefused(run_id, step.name, message)
 
         # A step without an own result takes one of another run now, or runs.
@@ -1307,7 +1319,7 @@ class LocalRunner:
             raise failure
         message = f"Retry {retries + 1} of {MAX_INFRASTRUCTURE_RETRIES}. {failure}"
         self.state.event(run_id, step.name, "retrying", message)
-        if log is not None:
+        if log is not None and self.state.on_event is None:
             log(message)
 
     def _checkpoints(
@@ -1507,7 +1519,7 @@ class LocalRunner:
             item for item in self.state.open_attempts("remote") if item.attempt_id == attempt_id
         )
         follower = self._follower(attempt, log, target)
-        if log is not None:
+        if log is not None and self.state.on_event is None:
             name = target.provider.name
             log(f"Step {step.name}: sending to {name}. A new image can take {name} some minutes")
         try:
@@ -1519,7 +1531,7 @@ class LocalRunner:
             if isinstance(error, OSError):
                 raise _InfrastructureFailure(str(error)) from error
             raise
-        if log is not None:
+        if log is not None and self.state.on_event is None:
             log(f"Step {step.name}: sent to {target.provider.name} ({follower.names})")
         result: dict[str, ArtifactRef] | Exception = {}
 
@@ -1640,7 +1652,8 @@ class LocalRunner:
             def log_message(message: str) -> None:
                 self.state.event(run_id, step.name, "log", message, attempt_id=attempt)
                 if log is not None:
-                    log(message)
+                    step_log = self._diagnostics.step_log if self._diagnostics is not None else None
+                    (step_log or log)(message)
 
             context = TaskContext(
                 workdir=workdir,
@@ -1794,6 +1807,11 @@ class LocalRunner:
             raise ValueError("Cannot resume a run without existing local state")
         assert plan.pipeline is not None  # Local compilation always names the pipeline.
         self._target = None if plan.profile is None else self._targets.open(plan.profile)
+        if self._diagnostics is not None:
+            dependencies = {name for step in plan.steps for name in step.dependencies}
+            self._diagnostics.last_steps = tuple(
+                step.name for step in plan.steps if step.name not in dependencies
+            )
 
         def check_requests() -> None:
             self._check_requests(run_id, check_cancelled)
@@ -1808,6 +1826,8 @@ class LocalRunner:
                 # A receipt that the recovery finds completes the step, and the run goes on.
                 self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
+            # What an earlier process left is no news of this run. The events are in its log.
+            self.state.event_run = run_id
             if requested and run_id in self.state.pending_cancels():
                 # The run ends as cancelled before it goes on.
                 self._cancel_jobs(run_id, log, PipelineCancelled(CANCEL_REQUESTED))
@@ -1956,7 +1976,12 @@ class LocalRunner:
                     # The request stays open until the processes of every step have ended.
                     self._refuse_live(run_id)
                 # A cancel request decides the outcome. The error stays in the events.
-                final = self.state.finish_run(run_id, error=str(error), unchecked=unchecked)
+                final = self.state.finish_run(
+                    run_id,
+                    error=str(error),
+                    unchecked=unchecked,
+                    refused=error.step if isinstance(error, ApprovalNeeded) else None,
+                )
                 if final != "cancelled":
                     raise
             else:
