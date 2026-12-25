@@ -652,12 +652,12 @@ class Workspace:
 
     def _step_output(
         self, run_id: str, step: str, *, attempt_id: str | None = None
-    ) -> tuple[RunSummary, AttemptRecord | None, dict[str, JsonValue] | None]:
-        """Resolve the producer once, then poll that attempt even if the step retries."""
+    ) -> tuple[RunSummary, AttemptRecord, dict[str, JsonValue] | None]:
+        """Find the attempt that printed the output of a step, or read a known one again."""
 
         def query(
             db: sqlite3.Connection, projection: str, active: str | None
-        ) -> tuple[RunSummary, AttemptRecord | None, dict[str, JsonValue] | None, str | None]:
+        ) -> tuple[RunSummary, AttemptRecord, dict[str, JsonValue] | None, str | None]:
             run = _log_run(db, projection, active, run_id)
             version = state_version(db)
             selected = attempt_id
@@ -685,10 +685,17 @@ class Workspace:
                         (run_id, step),
                     ).fetchone()
                     selected = last[0] if last else None
+                    if selected is None and task["status"] == "pending":
+                        raise ValueError(
+                            f"Step {step!r} has not started. To see when it starts, use: "
+                            f"forge logs {run_id} --follow"
+                        )
 
             row = db.execute("SELECT * FROM attempts WHERE attempt_id=?", (selected,)).fetchone()
             if row is None:
-                return run, None, None, None
+                raise ValueError(
+                    f"Forge did not record the attempt that printed output for step {step!r}"
+                )
             attempt = _attempt(row)
             if attempt.run_id != run_id:
                 run = _log_run(db, projection, active, attempt.run_id)
@@ -714,17 +721,18 @@ class Workspace:
             return run, attempt, receipt, local
 
         run, attempt, receipt, local = self._read_runs(query)
-        if attempt is not None and local is not None:
+        if local is not None:
             # File reads must not extend the SQLite snapshot.
             path = _log_path(self._state.workspace, attempt, {attempt.location_id: local})
             attempt = attempt.model_copy(update={"log_path": path})
         return run, attempt, receipt
 
-    def _follow_events(
-        self, run_id: str, step: str | None, after: int
+    def _log_page(
+        self, run_id: str, step: str | None, after: int, limit: int | None
     ) -> tuple[RunSummary, tuple[LogRecord, ...]]:
-        """Read the events after a sequence number together with the state of the run."""
-        _validate_log_page(after, _SQLITE_MAX_INT)
+        """Read events together with the state of the run. A misspelled step is an error."""
+        limit = _SQLITE_MAX_INT if limit is None else limit
+        _validate_log_page(after, limit)
 
         def query(
             db: sqlite3.Connection, projection: str, active: str | None
@@ -732,7 +740,7 @@ class Workspace:
             run = _log_run(db, projection, active, run_id)
             if step is not None:
                 _check_log_step(db, run_id, step)
-            return run, _log_events(db, run_id, step, after, _SQLITE_MAX_INT)
+            return run, _log_events(db, run_id, step, after, limit)
 
         return self._read_runs(query)
 

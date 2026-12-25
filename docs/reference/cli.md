@@ -153,13 +153,17 @@ followed a saved job, Forge names the run that supplied the output. If the
 producer is unknown or the file is missing, Forge explains the problem and exits
 with code 1.
 
-For a running Modal step, Forge polls the saved function call's log. For an
-ended step, Forge reads `log.txt` on the Volume. If the attempt ends while you
-watch the call, Forge prints the path of the complete log. Reading starts no
-job. Live viewing on Modal is unverified.
+For a running Modal step, Forge asks Modal for the log of the saved function
+call every 2 seconds. If Modal does not answer, Forge says so once and keeps
+trying. Lines that Modal delivers late can appear out of order. For an ended
+step, Forge reads `log.txt` on the Volume. If the attempt ends while you watch
+the call, Forge prints the path of the complete log. A killed worker can leave no
+`log.txt`. Forge then names the `modal app logs` command for that call. Reading
+starts no job. Live viewing on Modal is unverified.
 
 Following exits with code 0 when the run or attempt ends, regardless of its
-result. Forge also stops following when it detects that the controller is gone.
+result. With `--output`, the view ends with the attempt that you watch. If Forge
+starts another attempt, run the command again. Forge also stops following when it detects that the controller is gone.
 Ctrl-C stops the view with code 130. The job keeps running.
 
 The inspection commands use existing local SQLite state. A missing workspace,

@@ -289,6 +289,8 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
             commands[selected].error("--json cannot be used with --output or --follow")
         if arguments.output and (arguments.after is not None or arguments.limit is not None):
             commands[selected].error("--output cannot be used with --after or --limit")
+        if not arguments.output and (arguments.profile is not None or arguments.allow_modal):
+            commands[selected].error("--profile and --allow-modal need --output")
         if arguments.follow and arguments.limit is not None:
             commands[selected].error("--follow cannot be used with --limit")
     if selected is None:

@@ -152,7 +152,8 @@ def test_follow_exits_when_controller_is_gone(tmp_path: Path) -> None:
     assert result.err == b"forge: No Forge process follows this run.\n"
     waiting = forge(tmp_path, "logs", "run", "--step", "train", "--output")
     assert waiting.code == 1
-    assert waiting.err == b"forge: Step 'train' has not started in run 'run'\n"
+    assert waiting.err.startswith(b"forge: Step 'train' has not started. ")
+    assert b"use: forge logs run --follow" in waiting.err
 
 
 def test_attempt_selection_retry_reuse_and_missing_log(tmp_path: Path) -> None:
@@ -234,6 +235,16 @@ def test_terminal_keeps_text_across_split_sequences_and_pipe_keeps_bytes(tmp_pat
         viewer.wait(timeout=_TIMEOUT)
         assert viewer.returncode == 0
 
+    # One stray or unfinished sequence must not hide what follows it.
+    log.write_bytes(
+        "say \u009dhi\n\x1b]0;title\x07plain\n\x1b]0;open title\nnext\n\x1b]0;title\x1b\x07after\n"
+        "\x1b]0;title\x1b[31mred\n\x1b\nend 100%".encode()
+    )
+    at_terminal = forge(workspace, *words, "--follow", tty="stdout")
+    assert at_terminal.code == 0
+    assert at_terminal.out == b"say hi\nplain\n\nnext\nafter\nred\n\nend 100%\n"
+    assert at_terminal.err == b"forge: This attempt of step train ended: failed.\n"
+
 
 def test_version_one_logs_stay_read_only(tmp_path: Path) -> None:
     tmp_path = version_1_workspace(tmp_path / "old")
@@ -260,6 +271,7 @@ def test_version_one_logs_stay_read_only(tmp_path: Path) -> None:
         ("--step", "train", "--output", "--after=0"),
         ("--step", "train", "--output", "--limit=100"),
         ("--follow", "--limit=1"),
+        ("--step", "train", "--profile", "modal.yaml", "--allow-modal"),
     ],
 )
 def test_incompatible_logs_options_exit_two(options: tuple[str, ...]) -> None:

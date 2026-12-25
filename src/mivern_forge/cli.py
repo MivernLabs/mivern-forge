@@ -21,7 +21,7 @@ from pydantic import JsonValue, ValidationError
 
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
 from mivern_forge.cli_entry import main as main
-from mivern_forge.cli_logs import inspect_logs, log_command, saved_log_commands
+from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
     describe_location,
     release_text,
@@ -549,9 +549,7 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
                 else:
                     pruned = pruned_checkpoints(workspace._state, run.run_id)
                     _show_run_details(run, output, pruned=pruned)
-                    for command in saved_log_commands(run, arguments.workspace):
-                        hint = output.mark(clean_text(command), CYAN)
-                        output.write(output.paint(hint.text, CYAN))
+                    write_log_commands(output, run, arguments.workspace)
                 return
             result = run.model_dump(mode="json")
         else:
