@@ -83,6 +83,31 @@ _SCHEMA = (
     """,
 )
 
+# The first override or publish adds these tables to version 2. An older Forge ignores them, so they
+# need no new version. The index allows one unfinished publish for each repository.
+PUBLISH_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS publishes (
+        publish_id TEXT PRIMARY KEY, release_sha256 TEXT NOT NULL, endpoint TEXT NOT NULL,
+        repo_type TEXT NOT NULL, repo_id TEXT NOT NULL, status TEXT NOT NULL,
+        plan_json TEXT NOT NULL, staged_revision TEXT, revision TEXT, receipt_json TEXT,
+        error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS one_open_publish ON publishes (endpoint, repo_type, repo_id)
+    WHERE status NOT IN ('published', 'stopped')
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS publish_overrides (
+        finding_id TEXT NOT NULL, endpoint TEXT NOT NULL, repo_type TEXT NOT NULL,
+        repo_id TEXT NOT NULL, visibility TEXT NOT NULL, reason TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (finding_id, endpoint, repo_type, repo_id, visibility)
+    )
+    """,
+)
+
 # The tables that reference others come first, so that they can also be dropped in this order.
 _VERSION_1_TABLES = ("run_details", "events", "cache", "tasks", "attempts", "runs")
 

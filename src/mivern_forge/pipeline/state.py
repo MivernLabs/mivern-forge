@@ -16,6 +16,7 @@ from urllib.parse import quote
 from pydantic import JsonValue
 
 from mivern_forge.pipeline.state_schema import (
+    PUBLISH_SCHEMA,
     STATE_VERSION,
     forge_version,
     has_callable_steps,
@@ -32,6 +33,8 @@ AttemptCause = Literal["automatic", "approved"]
 CancelReason = Literal["user", "deadline", "run-failed"]
 
 FINAL_STATUSES = ("succeeded", "failed", "cancelled")
+
+PublishStatus = Literal["confirmed", "staged", "promoting", "published", "stopped"]
 
 # An attempt that can still have a process on this machine or a job at a provider.
 _LIVE = """
@@ -111,6 +114,32 @@ def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
     else:
         row = next(reusable_rows(db, task_key), None)
     return str(row["outputs_json"]) if row else None
+
+
+def _has_publishes(db: sqlite3.Connection) -> bool:
+    query = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='publishes'"
+    return db.execute(query).fetchone() is not None
+
+
+def publish_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Read every publish, oldest first. A workspace that never published has none."""
+    if not _has_publishes(db):
+        return []
+    return db.execute("SELECT * FROM publishes ORDER BY rowid").fetchall()
+
+
+def publish_overrides(
+    db: sqlite3.Connection, *, endpoint: str, repo_type: str, repo_id: str, visibility: str
+) -> dict[str, str]:
+    """Return the reason of each finding that is overridden for one repository and visibility."""
+    if not _has_publishes(db):
+        return {}
+    rows = db.execute(
+        "SELECT finding_id, reason FROM publish_overrides "
+        "WHERE endpoint=? AND repo_type=? AND repo_id=? AND visibility=?",
+        (endpoint, repo_type, repo_id, visibility),
+    )
+    return {row["finding_id"]: row["reason"] for row in rows}
 
 
 @dataclass(frozen=True)
@@ -1141,4 +1170,77 @@ class StateStore:
                 "UPDATE tasks SET status=? WHERE run_id=? AND name=? AND attempt_id=? "
                 "AND result_id IS NULL",
                 (status, run_id, step, attempt_id),
+            )
+
+    def prepare_publishes(self) -> None:
+        """Add the tables for publishes if they are missing. The caller holds the workspace lock."""
+        self.initialize()
+        with self.connection(write=True) as db:
+            for statement in PUBLISH_SCHEMA:
+                db.execute(statement)
+
+    def save_override(
+        self,
+        finding_id: str,
+        reason: str,
+        *,
+        endpoint: str,
+        repo_type: str,
+        repo_id: str,
+        visibility: str,
+    ) -> None:
+        with self.connection(write=True) as db:
+            db.execute(
+                "INSERT OR REPLACE INTO publish_overrides "
+                "(finding_id, endpoint, repo_type, repo_id, visibility, reason, created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (finding_id, endpoint, repo_type, repo_id, visibility, reason, now()),
+            )
+
+    def add_publish(
+        self,
+        publish_id: str,
+        *,
+        release_id: str,
+        endpoint: str,
+        repo_type: str,
+        repo_id: str,
+        plan_json: str,
+    ) -> None:
+        time = now()
+        with self.connection(write=True) as db:
+            db.execute(
+                "INSERT INTO publishes (publish_id, release_sha256, endpoint, repo_type, repo_id, "
+                "status, plan_json, created_at, updated_at) VALUES (?,?,?,?,?,'confirmed',?,?,?)",
+                (publish_id, release_id, endpoint, repo_type, repo_id, plan_json, time, time),
+            )
+
+    def save_publish(
+        self,
+        publish_id: str,
+        status: PublishStatus,
+        *,
+        plan_json: str | None = None,
+        staged_revision: str | None = None,
+        revision: str | None = None,
+        receipt_json: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Save the status of a publish, and each other value that is given."""
+        with self.connection(write=True) as db:
+            db.execute(
+                "UPDATE publishes SET status=?, plan_json=COALESCE(?, plan_json), "
+                "staged_revision=COALESCE(?, staged_revision), revision=COALESCE(?, revision), "
+                "receipt_json=COALESCE(?, receipt_json), error=COALESCE(?, error), updated_at=? "
+                "WHERE publish_id=?",
+                (
+                    status,
+                    plan_json,
+                    staged_revision,
+                    revision,
+                    receipt_json,
+                    error,
+                    now(),
+                    publish_id,
+                ),
             )

@@ -27,6 +27,12 @@ from mivern_forge.pipeline.state import (
 )
 
 if TYPE_CHECKING:
+    from mivern_forge.publishing import (
+        PublishOverride,
+        PublishPreview,
+        PublishReceipt,
+        PublishRecord,
+    )
     from mivern_forge.release import ReleaseBundle
 
 _T = TypeVar("_T")
@@ -486,6 +492,42 @@ class Workspace:
         from mivern_forge.release import list_bundles
 
         return list_bundles(self._state.workspace, on_damage=on_damage)
+
+    def override_finding(
+        self, release_id: str, finding_id: str, *, to: str, reason: str, public: bool = False
+    ) -> PublishOverride:
+        """Accept one finding of a release for one Hub repository, with a reason."""
+        from mivern_forge.publishing import override_finding
+
+        override, _ = override_finding(
+            self, self._state, release_id, finding_id, to=to, reason=reason, public=public
+        )
+        return override
+
+    def preview_publish(self, release_id: str, *, to: str, public: bool = False) -> PublishPreview:
+        """Show what a publish to a Hub repository would change, without a change on the Hub."""
+        from mivern_forge.publishing import preview_release
+
+        return preview_release(self, self._state, release_id, to=to, public=public)
+
+    def publish(self, preview: PublishPreview) -> PublishReceipt:
+        """Send exactly what the preview shows. Raise if a fact in it changed."""
+        from mivern_forge.publishing import publish_release
+
+        return publish_release(
+            self,
+            self._state,
+            preview.release_id,
+            to=preview.repo_id,
+            public=preview.visibility == "public",
+            confirm=preview.code,
+        )
+
+    def publishes(self, release_id: str | None = None) -> tuple[PublishRecord, ...]:
+        """List the saved publishes of all releases or of one full release ID, oldest first."""
+        from mivern_forge.publishing import list_publishes
+
+        return list_publishes(self, release_id)
 
     def reusable(self, result_key: str) -> ResultRecord | None:
         """Read the result that a new run would try to reuse, before it verifies the files."""
