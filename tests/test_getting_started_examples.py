@@ -85,7 +85,10 @@ def test_python_quickstart(tmp_path: Path) -> None:
     assert run("second") == ["Result 10"]
     steps = tmp_path / "quickstart_steps.py"
     source = steps.read_text(encoding="utf-8")
+    written = steps.stat().st_mtime
     steps.write_text(source.replace("value * 2", "value * 3"), encoding="utf-8")
+    # Python takes old bytecode for a file of the same size that changed within the same second.
+    os.utime(steps, (written + 2, written + 2))
     assert run("third") == ["Running double", "Result 15"]
 
 
