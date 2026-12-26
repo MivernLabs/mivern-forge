@@ -139,7 +139,7 @@ def test_a_search_sends_the_query_and_returns_the_offers(
         ("dph_total", True),
         ("dph_total", "0.1"),
         ("gpu_ram", None),
-        ("gpu_total_ram", False),
+        ("gpu_ram", False),
         ("num_gpus", True),
         ("inet_up_cost", None),
         ("inet_down_cost", None),
@@ -173,6 +173,30 @@ def test_a_new_instance_gets_the_whole_request(vast: VastStandIn, client: VastCl
         "cancel_unavail": True,
     }
     assert "private-job" not in repr(REQUEST)
+
+
+def test_an_offer_that_is_gone_comes_with_a_general_code(
+    vast: VastStandIn, client: VastClient
+) -> None:
+    vast.offers = []
+    with pytest.raises(OfferGone, match=r"\(HTTP 400, no_such_ask\)$"):
+        client.create_instance(5, REQUEST)
+    for message in (
+        "error 400/1: private_text  no_such_ask",
+        "error 404/3603: no_such_ask-private_text",
+        "no_such_ask",
+        5,
+    ):
+        body = json.dumps({"error": "invalid_args", "msg": message}).encode()
+        vast.faults = [Fault("create", status=400, body=body)]
+        with pytest.raises(VastRefused, match=r"\(HTTP 400, invalid_args\)$") as caught:
+            client.create_instance(5, REQUEST)
+        assert type(caught.value) is VastRefused
+    # Only HTTP 400 is known to come with this code. After another one a machine can exist.
+    body = json.dumps({"error": "no_such_ask"}).encode()
+    vast.faults = [Fault("create", status=422, body=body)]
+    with pytest.raises(ProviderUnavailable, match="does not know whether an instance exists"):
+        client.create_instance(5, REQUEST)
 
 
 @pytest.mark.parametrize(
@@ -346,6 +370,7 @@ def test_a_used_up_quota_at_a_create_request_means_that_nothing_was_rented(
         {"instances": [{"id": 5}], "total_instances": 2},
         {"instances": [{"id": 5}, {"id": 5}], "total_instances": 2, "next_token": None},
         {"instances": [], "total_instances": 1, "next_token": ""},
+        {"instances": [], "instances_found": 1},
         {"success": False, "instances": []},
     ],
 )
@@ -373,7 +398,7 @@ def test_a_list_has_every_page_and_no_environment(vast: VastStandIn, client: Vas
     assert [item.id for item in found] == numbers
     assert vast.count("list") == 3
     assert PRIVATE not in repr(found)
-    columns = {"id", "label", "actual_status", "dph_total"}
+    columns = {"id", "label", "actual_status", "status_msg", "dph_total"}
     assert all(set(json.loads(item.query["select_cols"])) == columns for item in vast.requests)
 
 
@@ -401,6 +426,8 @@ def test_an_instance_that_is_gone_shows_as_none(vast: VastStandIn, client: VastC
     )
     assert PRIVATE not in repr(shown)
     assert client.show_instance(number + 1) is None
+    vast.faults = [Fault("show", status=404)]
+    assert client.show_instance(number) is None
 
 
 @pytest.mark.parametrize(
@@ -454,7 +481,7 @@ def test_a_schedule_asks_for_a_deletion_every_hour(vast: VastStandIn, client: Va
     number = client.schedule_destroy(7, start=START, end=END)
     assert vast.schedules[number] == {
         "id": number,
-        "min_of_the_hour": None,
+        "min_of_the_hour": 0,
         "start_time": START.timestamp(),
         "end_time": END.timestamp(),
         "api_endpoint": "/api/v0/instances/7/",
@@ -465,6 +492,13 @@ def test_a_schedule_asks_for_a_deletion_every_hour(vast: VastStandIn, client: Va
         "frequency": "HOURLY",
         "instance_id": 7,
     }
+
+
+def test_a_schedule_starts_at_a_whole_second(vast: VastStandIn, client: VastClient) -> None:
+    fraction = timedelta(milliseconds=250)
+    number = client.schedule_destroy(7, start=START + fraction, end=END + fraction)
+    assert vast.schedules[number]["end_time"] == END.timestamp()
+    assert client.schedule_destroy(7, start=START + fraction, end=END + fraction) == number
 
 
 def test_a_schedule_with_a_lost_answer_is_found_again(

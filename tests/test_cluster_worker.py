@@ -432,7 +432,7 @@ def test_failure_on_another_node_ends_the_step_on_node_0(cluster: Cluster) -> No
 @pytest.mark.parametrize("asked", [True, False])
 def test_failure_on_node_0_ends_the_step_on_the_others(cluster: Cluster, asked: bool) -> None:
     """A healthy node says that it stopped. One that does not get the request changes no class."""
-    cluster.script(n0=["fail"], n1=["until never"])
+    cluster.script(n0=["until ready", "fail"], n1=["touch ready", "until never"])
     if asked:
         cluster.provider.change(failure_wait=60)  # The report ends the wait.
     else:

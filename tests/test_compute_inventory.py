@@ -58,7 +58,11 @@ def test_visible_gpu_inventory(tmp_path: Path) -> None:
         ("NVIDIA A100-SXM4-40GB", "a100-40gb"),
         ("NVIDIA H100-SXM5-80GB", "h100"),
         ("NVIDIA A100-PG509-200", None),
-        ("NVIDIA GeForce RTX 4090", None),
+        ("NVIDIA GeForce RTX 4090", "rtx-4090"),
+        ("GeForce RTX 3090", "rtx-3090"),
+        ("NVIDIA GeForce RTX 4090 D", None),
+        ("NVIDIA GeForce RTX 3090 Ti", None),
+        ("NVIDIA GeForce RTX 5090", None),
         ("cpu", None),
     ],
 )

@@ -313,6 +313,7 @@ class OpenAttempt:
     created_at: datetime
     # For a remote attempt.
     adapter: str
+    start_by: datetime | None
     deadline: datetime | None
     provider_ids: dict[str, str]
     settle_seconds: float | None
@@ -382,7 +383,7 @@ def _open_attempts(db: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[
 def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
     entries = json.loads(row["provider_ids_json"] or "[]")
     request = json.loads(row["request_json"])
-    ended_at, deadline = row["ended_at"], row["deadline"]
+    ended_at, start_by, deadline = row["ended_at"], row["start_by"], row["deadline"]
     return OpenAttempt(
         attempt_id=row["attempt_id"],
         run_id=row["run_id"],
@@ -400,6 +401,7 @@ def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
         ended_at=None if ended_at is None else datetime.fromisoformat(ended_at),
         created_at=datetime.fromisoformat(row["created_at"]),
         adapter=row["adapter"],
+        start_by=None if start_by is None else datetime.fromisoformat(start_by),
         deadline=None if deadline is None else datetime.fromisoformat(deadline),
         provider_ids={item["kind"]: str(item["id"]) for item in entries},
         settle_seconds=request.get("settle_seconds"),

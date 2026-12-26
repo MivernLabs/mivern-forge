@@ -26,7 +26,7 @@ from mivern_forge import (
 )
 from mivern_forge.adapters.base import ModelExport, current_task_context
 from mivern_forge.adapters.training import TrainingRequest
-from mivern_forge.compute.remote import ProviderUnavailable, RemoteJob, SaveId
+from mivern_forge.compute.remote import Note, ProviderUnavailable, RemoteJob, SaveId
 from mivern_forge.compute.steps import LocalCompute, StepLaunch
 from mivern_forge.config import load_pipeline, load_pipeline_document
 from mivern_forge.datasets.table import DatasetInput
@@ -727,13 +727,13 @@ def test_input_that_is_invalid_already_names_its_step(
     (project.shared / "ready").touch()
     submit = FakeProvider.submit
 
-    def invalidate(self: FakeProvider, job: RemoteJob, save_id: SaveId) -> None:
+    def invalidate(self: FakeProvider, job: RemoteJob, save_id: SaveId, note: Note) -> None:
         """Do what another run does that finds the bad file first."""
         state = StateStore(project.workspace)
         result_id = state.task("one", "b")["result_id"]
         project.payload("b").write_text("7")
         state.mark_invalid(result_id, "corrupt", run_id="one", step="b", detail="Another run")
-        submit(self, job, save_id)
+        submit(self, job, save_id, note)
 
     with monkeypatch.context() as patch:
         patch.setattr(FakeProvider, "submit", invalidate)

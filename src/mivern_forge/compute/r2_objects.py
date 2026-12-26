@@ -271,7 +271,11 @@ class R2Objects:
 
     def __init__(self, bucket: R2Bucket, key: ParentKey | SignedKey) -> None:
         self._bucket = bucket
-        self._no_right = _NOT_SIGNED if isinstance(key, SignedKey) else _NO_RIGHT
+        self._no_right, self._reasons = _NO_RIGHT, _REASONS
+        if isinstance(key, SignedKey):
+            self._no_right = _NOT_SIGNED
+            # R2 also says this when a temporary key has expired.
+            self._reasons = {**_REASONS, "SignatureDoesNotMatch": _NOT_SIGNED}
         self._client = _open_client(bucket, key)
 
     def check_bucket(self) -> None:
@@ -566,7 +570,7 @@ class R2Objects:
         if code in _BAD_FILE:
             return ValueError(f"R2 cannot save {key}. Its name is too long or it is too large")
         answer = code if code.isalnum() else f"status {status}"
-        reason = _REASONS.get(code, self._no_right if status in (401, 403) else None)
+        reason = self._reasons.get(code, self._no_right if status in (401, 403) else None)
         message = f"R2 refused {place}. It answered {answer}"
         return ProviderRefused(message if reason is None else f"{message}. {reason}")
 

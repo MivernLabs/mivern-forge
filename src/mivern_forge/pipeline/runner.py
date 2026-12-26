@@ -41,7 +41,12 @@ from mivern_forge.compute.records import (
     Receipt,
 )
 from mivern_forge.compute.recovery import Recovery
-from mivern_forge.compute.remote import AttemptLimits, ProviderRefused, RemoteTarget
+from mivern_forge.compute.remote import (
+    AttemptLimits,
+    JobNotStarted,
+    ProviderRefused,
+    RemoteTarget,
+)
 from mivern_forge.compute.remote_follow import (
     SLICE_SECONDS,
     JobFollower,
@@ -1791,10 +1796,11 @@ class LocalRunner:
         try:
             follower.submit(job)
         except Exception as error:
-            # Without any ID the provider has nothing that could run.
+            # The follower raises only if the provider has nothing that could run.
             end = AttemptEnd(None, "infrastructure-failure", str(error))
             self._fail_compute(run_id, step.name, attempt_id, end)
-            if isinstance(error, OSError):
+            again = error.again if isinstance(error, JobNotStarted) else isinstance(error, OSError)
+            if again:
                 raise _InfrastructureFailure(str(error)) from error
             raise
         if log is not None and self.state.on_event is None:

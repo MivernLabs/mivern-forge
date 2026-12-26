@@ -8,7 +8,7 @@ import re
 import socket
 import ssl
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -37,6 +37,8 @@ _PAGE_SIZE = 25
 # With these answers to a create request, Vast.ai has not rented anything. 429 is a used-up quota.
 _NOTHING_RENTED = (400, 401, 403, 404, 410, 429)
 _OFFER_GONE = (404, 410)
+# Vast.ai says this with HTTP 400 when somebody else rented the offer first.
+_NO_OFFER = "no_such_ask"
 
 Clock = Callable[[], float]
 Wait = Callable[[float], None]
@@ -48,9 +50,9 @@ Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 class VastRefused(ProviderRefused):
     """Vast.ai answered with a refusal. For a create request, it has rented nothing."""
 
-    def __init__(self, message: str, *, status: int) -> None:
+    def __init__(self, message: str, *, status: int, code: str = "") -> None:
         super().__init__(message)
-        self.status = status
+        self.status, self.code = status, code
 
 
 class OfferGone(VastRefused):
@@ -89,21 +91,11 @@ class VastKey:
 
         Raise RuntimeError that names the places without a value.
         """
-        home = Path.home() if home is None else home
-        config = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
-        files = (config / "vastai" / "vast_api_key", home / ".vast_api_key")
-        if value := environment.get(API_KEY_ENV, "").strip():
-            return cls._found(value, API_KEY_ENV)
-        for path in files:
-            try:
-                value = path.read_text(encoding="ascii", errors="replace").strip()
-            except FileNotFoundError:
-                continue
-            if value:
-                return cls._found(value, str(path))
+        for place, value in saved_keys(environment, home):
+            return cls._found(value, place)
         raise RuntimeError(
             f"Vast.ai needs an API key. Set {API_KEY_ENV}, or save the key with "
-            f"'vastai set api-key', which writes {files[0]}"
+            f"'vastai set api-key', which writes {_key_files(environment, home)[0]}"
         )
 
     @classmethod
@@ -112,6 +104,27 @@ class VastKey:
             return cls(value)
         except ValueError as error:
             raise RuntimeError(f"{place} does not hold a Vast.ai API key. {error}") from error
+
+
+def saved_keys(
+    environment: Mapping[str, str] = os.environ, home: Path | None = None
+) -> Iterator[tuple[str, str]]:
+    """Return each place that holds an API key, with its value. The first one counts."""
+    if value := environment.get(API_KEY_ENV, "").strip():
+        yield API_KEY_ENV, value
+    for path in _key_files(environment, home):
+        try:
+            value = path.read_text(encoding="ascii", errors="replace").strip()
+        except FileNotFoundError:
+            continue
+        if value:
+            yield str(path), value
+
+
+def _key_files(environment: Mapping[str, str], home: Path | None) -> tuple[Path, Path]:
+    home = Path.home() if home is None else home
+    config = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
+    return config / "vastai" / "vast_api_key", home / ".vast_api_key"
 
 
 class _Answer(BaseModel):
@@ -126,14 +139,17 @@ class VastOffer(_Answer):
     id: Id
     gpu_name: str
     num_gpus: int = Field(strict=True)
-    # In MB, for one GPU and for all of them.
+    # In MB, for one GPU.
     gpu_ram: Number
-    gpu_total_ram: Number
     dph_total: Number
     inet_up_cost: Number
     inet_down_cost: Number
     # How many seconds the machine can still be rented.
     duration: Number
+    # "verified", "unverified" or "deverified".
+    verification: str | None = None
+    # 1 for a datacenter.
+    hosting_type: JsonValue = None
     geolocation: str | None = None
 
 
@@ -144,6 +160,8 @@ class VastInstance(_Answer):
     label: str | None = None
     # None until the machine has reported for the first time.
     actual_status: str | None = None
+    # What Docker says on the machine. It can hold an address with a signature, so never show it.
+    status_msg: str | None = Field(default=None, repr=False, exclude=True)
     dph_total: Number | None = None
 
 
@@ -175,6 +193,8 @@ class _Shown(_Answer):
 class _Listed(_Answer):
     instances: tuple[VastInstance, ...]
     next_token: str | None = None
+    # How many instances this page has.
+    instances_found: int | None = None
     # How many instances match on all pages.
     total_instances: int | None = None
 
@@ -326,7 +346,8 @@ class VastClient:
         try:
             answer = self._call("PUT", f"/api/v0/asks/{offer_id}/", action, body)
         except VastRefused as error:
-            if error.status in _OFFER_GONE:
+            offer_taken = error.status == 400 and error.code == _NO_OFFER
+            if error.status in _OFFER_GONE or offer_taken:
                 raise OfferGone(str(error), status=error.status) from error
             if error.status in _NOTHING_RENTED:
                 raise
@@ -338,9 +359,17 @@ class VastClient:
         return _decode(_Created, answer, action).new_contract
 
     def show_instance(self, instance_id: int) -> VastInstance | None:
-        """Return an instance, or None if Vast.ai says that there is none."""
+        """Return an instance, or None if Vast.ai says that there is none.
+
+        Its documentation does not say how it answers then, so null and "not found" count.
+        """
         action = f"show instance {instance_id}"
-        answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
+        try:
+            answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
+        except VastRefused as error:
+            if error.status != 404:
+                raise
+            return None
         shown = _decode(_Shown, answer, action).instances
         if shown is not None and shown.id != instance_id:
             raise ProviderUnavailable(
@@ -367,6 +396,10 @@ class VastClient:
         while True:
             path = f"/api/v1/instances/?{urlencode(query)}"
             page = _decode(_Listed, self._call("GET", path, action), action)
+            if page.instances_found not in (None, len(page.instances)):
+                raise ProviderUnavailable(
+                    "Vast.ai sent an incomplete page of the list of instances"
+                )
             found.update((item.id, item) for item in page.instances)
             token = page.next_token
             if not token:
@@ -396,8 +429,8 @@ class VastClient:
         action = f"schedule the end of instance {instance_id}"
         endpoint = f"/api/v0/instances/{instance_id}/"
         body: dict[str, JsonValue] = {
-            "start_time": start.timestamp(),
-            "end_time": end.timestamp(),
+            "start_time": int(start.timestamp()),  # Vast.ai refuses a fraction.
+            "end_time": int(end.timestamp()),
             "api_endpoint": endpoint,
             "request_method": "DELETE",
             # As the calls that Vast.ai's command line schedules.
@@ -544,13 +577,19 @@ def _read_json(content: bytes) -> object:
 def _error_code(content: bytes) -> str:
     """Return Vast.ai's short code for an error. Its message can repeat parts of the request."""
     answer = _read_json(content)
-    code = answer.get("error") if isinstance(answer, dict) else None
+    if not isinstance(answer, dict):
+        return ""
+    code = answer.get("error")
+    # A general code can have this one in its message, as "error 404/3603: no_such_ask  ...".
+    exact = re.match(rf"error \d+/\d+: {_NO_OFFER}(\s|$)", str(answer.get("msg")))
+    if code == "invalid_args" and exact is not None:
+        return _NO_OFFER
     return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code) else ""
 
 
 def _problem(action: str, status: int, code: str) -> VastRefused | ProviderUnavailable:
     if 400 <= status < 500:
-        return VastRefused(_refusal(action, status, code), status=status)
+        return VastRefused(_refusal(action, status, code), status=status, code=code)
     return ProviderUnavailable(f"Vast.ai did not {action} (HTTP {status})")
 
 

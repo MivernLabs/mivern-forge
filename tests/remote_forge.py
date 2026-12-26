@@ -18,17 +18,17 @@ from mivern_forge.cli import main
 from mivern_forge.compute import remote_follow, targets
 from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.remote import RemoteJob, RemoteTarget, SaveId
+from mivern_forge.compute.remote import Note, RemoteJob, RemoteTarget, SaveId
 
 
 class _MortalProvider(FakeProvider):
-    def submit(self, job: RemoteJob, save_id: SaveId) -> None:
+    def submit(self, job: RemoteJob, save_id: SaveId, note: Note) -> None:
         def save(kind: str, value: str) -> None:
             save_id(kind, value)
             _die(kind)
 
         _die("submit")
-        super().submit(job, save)
+        super().submit(job, save, note)
 
 
 def _die(point: str) -> None:
