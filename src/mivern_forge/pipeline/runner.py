@@ -133,7 +133,7 @@ class ReplayRefused(ApprovalNeeded):
 
 
 class UnsettledStep(ApprovalNeeded):
-    """The last attempt of a step ended, and Forge cannot tell whether the step finished."""
+    """The last attempt of a step has no usable files, or Forge cannot tell whether it finished."""
 
 
 class ConfirmationNeeded(UnsettledStep):

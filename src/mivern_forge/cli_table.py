@@ -92,23 +92,40 @@ JSON = Argument("--json", "Print the result as JSON, also at a terminal", action
 PROFILE = Argument(
     "--profile", "Profile that says where steps with a compute request run", "FILE", value="file"
 )
-READ_PROFILE = PROFILE._replace(description="YAML profile of the remote artifact store")
-REMOTE_READ = Argument("--allow-modal", "Allow reads from Modal", action="store_true")
+READ_PROFILE = PROFILE._replace(
+    description="YAML profile of the remote artifact store, needs --allow-modal"
+)
+REMOTE_READ = Argument(
+    "--allow-modal", "Allow reads from Modal, needs --profile", action="store_true"
+)
 MODAL = (
     PROFILE,
     Argument("--allow-modal", "Allow steps on Modal. They cost money", action="store_true"),
 )
 RETRY_PROFILE = PROFILE._replace(description="YAML profile (default: the file of the first start)")
 
-MODEL = Argument("--model", "Step with the model to release", "STEP", value="step", required=True)
+MODEL = Argument(
+    "--model",
+    "Step with the model to release, not with --dataset",
+    "STEP",
+    value="step",
+    required=True,
+)
 DATASET = Argument(
-    "--dataset", "Step with the dataset to release", "STEP", value="step", required=True
+    "--dataset",
+    "Step with the dataset to release, not with --model",
+    "STEP",
+    value="step",
+    required=True,
 )
 INCLUDE = Argument(
-    "--include", "Keep files that match GLOB. Repeat for more patterns", "GLOB", action="append"
+    "--include",
+    "Keep files matching GLOB, repeatable and not with --card-only",
+    "GLOB",
+    action="append",
 )
 CARD_ONLY = Argument(
-    "--card-only", "Build a bundle with just the card. Not with --include", action="store_true"
+    "--card-only", "Build a bundle with just the card, not with --include", action="store_true"
 )
 
 
@@ -211,7 +228,9 @@ COMMANDS = {
         (RUN,),
         (
             WORKSPACE,
-            JSON,
+            JSON._replace(
+                description="Print the full run record as JSON, including everything --all shows"
+            ),
             Argument(
                 "--all",
                 "Show every attempt, output path, plan key and recorded source detail",
@@ -233,20 +252,38 @@ COMMANDS = {
         (RUN,),
         (
             WORKSPACE,
-            JSON,
+            JSON._replace(description="Print events as JSON, not with --output or --follow"),
             Argument("--step", "Select one step", "STEP", value="step"),
             Argument(
                 "--output",
-                "Show what the newest attempt printed. Needs --step",
+                "Show what the newest attempt printed, needs --step and not --after, --limit or "
+                "--json",
                 action="store_true",
             ),
             Argument(
-                "--follow", "Keep watching until the run or attempt ends", action="store_true"
+                "--follow",
+                "Keep watching until the run or attempt ends, not with --limit or --json",
+                action="store_true",
             ),
-            Argument("--after", "Start after this event sequence number", "SEQUENCE", type=int),
-            Argument("--limit", "Maximum events to list. Default: 100", "LIMIT", type=int),
+            Argument(
+                "--after",
+                "Start after this event sequence number, not with --output",
+                "SEQUENCE",
+                type=int,
+            ),
+            Argument(
+                "--limit",
+                "Maximum events to list (100 by default), not with --output or --follow",
+                "LIMIT",
+                type=int,
+            ),
         ),
-        (READ_PROFILE, REMOTE_READ),
+        (
+            READ_PROFILE._replace(
+                description="YAML profile of the remote store, needs --allow-modal and --output"
+            ),
+            REMOTE_READ._replace(description="Allow Modal log reads, needs --profile and --output"),
+        ),
     ),
     "explain": Command(
         "Look",
@@ -282,7 +319,12 @@ COMMANDS = {
         (
             MODEL,
             DATASET,
-            Argument("--evaluation", "Step with scores for the model", "STEP", value="step"),
+            Argument(
+                "--evaluation",
+                "Step with scores for the model, needs --model",
+                "STEP",
+                value="step",
+            ),
             Argument(
                 "--card", "Markdown card for the release", "FILE", value="file", required=True
             ),
@@ -307,13 +349,25 @@ COMMANDS = {
         (
             Argument("--to", "Hub repository", "OWNER/NAME", required=True),
             WORKSPACE,
-            Argument("--confirm", "Send exactly what the preview with this code showed", "CODE"),
+            Argument(
+                "--confirm",
+                "Send what the preview with this code showed, not with --override",
+                "CODE",
+            ),
             Argument("--public", "Allow a repository that is public already", action="store_true"),
             Argument(
                 "--files", "List the files that the publish adds and replaces", action="store_true"
             ),
-            Argument("--override", "Accept one finding for this repository", "FINDING"),
-            Argument("--reason", "Why the finding is acceptable", "TEXT"),
+            Argument(
+                "--override",
+                "Accept one finding for this repository, needs --reason and not --confirm",
+                "FINDING",
+            ),
+            Argument(
+                "--reason",
+                "Explain why the finding is acceptable, needs --override",
+                "TEXT",
+            ),
         ),
     ),
     "prune": Command(
@@ -336,11 +390,11 @@ COMMANDS = {
         ),
         (
             READ_PROFILE._replace(
-                description="YAML profile of the Volume with checkpoints of the runs"
+                description="YAML profile of the Volume with checkpoints, needs --allow-modal"
             ),
             Argument(
                 "--allow-modal",
-                "Allow reads from Modal, and with --confirm the deletion there",
+                "Allow Modal reads and with --confirm deletions, needs --profile",
                 action="store_true",
             ),
         ),

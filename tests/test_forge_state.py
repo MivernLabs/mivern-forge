@@ -11,6 +11,7 @@ import sys
 from collections.abc import Iterator
 from concurrent.futures import Future
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
@@ -25,11 +26,12 @@ from forge_state_fixture import (
     run_numbers,
     version_1_workspace,
 )
+from pydantic import BaseModel
 
 from mivern_forge import Pipeline, Step, Workspace
 from mivern_forge.cli import main
 from mivern_forge.explanation import explain_step
-from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
+from mivern_forge.pipeline.artifacts import ArtifactDraft, ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import TaskContext
 from mivern_forge.pipeline.planning import PipelineSpec, compile_pipeline_spec
@@ -66,11 +68,18 @@ def _result(path: Path, run_id: str, step: str) -> ResultRecord:
     return result
 
 
-def _damage(path: Path, run_id: str, step: str, *, store: str = "artifacts") -> Path:
+def _damage(
+    path: Path,
+    run_id: str,
+    step: str,
+    *,
+    store: str = "artifacts",
+    file: str = "payload/number.json",
+) -> Path:
     """Change one byte of a saved file, without a change of its size."""
-    file = path / store / _result(path, run_id, step).outputs["number"].path / "payload/number.json"
-    file.write_bytes(file.read_bytes().replace(b":", b";"))
-    return file
+    target = path / store / _result(path, run_id, step).outputs["number"].path / file
+    target.write_bytes(target.read_bytes().replace(b":", b";", 1))
+    return target
 
 
 def _runner(
@@ -686,7 +695,144 @@ def test_g2_one_accepted_result(tmp_path: Path) -> None:
         run_numbers(runner, never, "three")
 
 
-def test_g3_verify_and_reuse(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop", ["before-commit", "before-accept", "partial-output-set"])
+def test_resume_requires_a_complete_artifact_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: str
+) -> None:
+    class ProcessLost(BaseException):
+        pass
+
+    def no_selection(*args: object, **kwargs: object) -> None:
+        raise ProcessLost
+
+    steps = Numbers()
+    spec = numbers(a=number(1))
+    if stop == "partial-output-set":
+        original = steps.registry.require("example.number@1")
+
+        def execute(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
+            drafts = original.execute(context, raw)
+            shutil.copytree(context.workdir / "number", context.workdir / "second")
+            return drafts | {"second": drafts["number"]}
+
+        steps.registry.register(
+            replace(
+                original,
+                name="example.two@1",
+                execute=execute,
+                outputs=original.outputs | {"second": original.outputs["number"]},
+            )
+        )
+        spec.steps["a"] = spec.steps["a"].model_copy(update={"operation": "example.two@1"})
+
+    runner = _runner(tmp_path, steps)
+    commit = runner.store._commit
+
+    def interrupted_commit(path: Path) -> None:
+        if stop == "before-commit" or path.name == "second":
+            raise ProcessLost
+        commit(path)
+
+    with monkeypatch.context() as patch:
+        if stop == "before-accept":
+            patch.setattr(runner.state, "accept_attempt", no_selection)
+        else:
+            patch.setattr(runner.store, "_commit", interrupted_commit)
+        with pytest.raises(ProcessLost):
+            run_numbers(runner, spec, "owned")
+
+    run = Workspace(tmp_path).run("owned")
+    assert run.status == "failed"
+    interrupted = run.steps["a"]
+    assert interrupted.result is None
+    task_key = runner.state.task("owned", "a")["task_key"]
+    assert runner.state.reusable_results(task_key) == []
+    manifests = {path.parent.name for path in runner.store.root.rglob("artifact.json")}
+    assert manifests == (set() if stop == "before-commit" else {"number"})
+
+    assert run_numbers(_runner(tmp_path, steps), spec, "owned", resume=True) == "succeeded"
+    result = _result(tmp_path, "owned", "a")
+    assert (result.attempt_id == interrupted.attempt_id) is (stop == "before-accept")
+    assert steps.calls == {1: 1 if stop == "before-accept" else 2}
+    assert result.outputs.keys() == (
+        {"number", "second"} if stop == "partial-output-set" else {"number"}
+    )
+
+
+def test_workdir_creation_failure_records_a_failed_attempt_without_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps = Numbers()
+    runner = _runner(tmp_path, steps)
+    spec = numbers(a=number(1))
+    mkdir = Path.mkdir
+
+    def fail_workdir(
+        path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        if path.parent == tmp_path / "work":
+            raise OSError("work storage is unavailable")
+        mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", fail_workdir)
+        with pytest.raises(OSError, match="work storage is unavailable"):
+            run_numbers(runner, spec, "owned")
+    attempt = Workspace(tmp_path).run("owned").steps["a"].attempts[0]
+    assert attempt.status == "failed" and steps.calls == {}
+    assert run_numbers(runner, spec, "owned", resume=True) == "succeeded"
+    assert steps.calls == {1: 1}
+
+
+def test_changed_shard_rebuilds_only_its_consumers(tmp_path: Path) -> None:
+    steps = Numbers()
+    operation = steps.registry.require("example.next@1")
+    port = operation.inputs["source"]
+    steps.registry.register(
+        replace(operation, name="example.join@1", inputs={"left": port, "right": port})
+    )
+    joined = number(5).model_copy(
+        update={
+            "operation": "example.join@1",
+            "inputs": {"left": "step://left/number", "right": "step://right/number"},
+        }
+    )
+    spec = numbers(
+        a=number(1),
+        b=number(2),
+        left=after("a", 3, cache="reuse"),
+        right=after("b", 4, cache="reuse"),
+        joined=joined,
+    )
+    runner = _runner(tmp_path, steps)
+    assert run_numbers(runner, spec, "first") == "succeeded"
+    spec.steps["a"] = number(6)
+    assert run_numbers(runner, spec, "second") == "succeeded"
+    assert steps.calls == {1: 1, 2: 1, 3: 2, 4: 1, 5: 2, 6: 1}
+    for name in ("b", "right"):
+        assert _result(tmp_path, "first", name).outputs == _result(tmp_path, "second", name).outputs
+
+
+def test_two_uncached_consumers_share_one_input_and_reattach(tmp_path: Path) -> None:
+    steps = Numbers()
+    runner = _runner(tmp_path, steps)
+    spec = numbers(source=number(1), left=after("source", 2), right=after("source", 3))
+    assert run_numbers(runner, spec, "first") == "succeeded"
+    ref = _result(tmp_path, "first", "source").outputs["number"]
+    for name in ("left", "right"):
+        output = _result(tmp_path, "first", name).outputs["number"]
+        assert runner.store.read(output)[1].lineage == (ref.identity(),)
+
+    assert run_numbers(runner, spec, "first") == "succeeded"
+    assert steps.calls == {1: 1, 2: 1, 3: 1}
+    assert run_numbers(runner, spec, "second") == "succeeded"
+    assert steps.calls == {1: 1, 2: 2, 3: 2}
+    assert _result(tmp_path, "second", "source").outputs["number"] == ref
+    assert json.loads((runner.store.read(ref)[0] / "number.json").read_bytes()) == {"value": 1}
+
+
+@pytest.mark.parametrize("file", ["payload/number.json", "artifact.json"])
+def test_g3_verify_and_reuse(tmp_path: Path, file: str) -> None:
     steps = Numbers()
     runner = _runner(tmp_path, steps)
     spec = numbers(a=number(1))
@@ -695,7 +841,7 @@ def test_g3_verify_and_reuse(tmp_path: Path) -> None:
     assert steps.calls == {1: 1}
     assert _result(tmp_path, "reused", "a").origin_id == _result(tmp_path, "made", "a").result_id
 
-    _damage(tmp_path, "made", "a")
+    _damage(tmp_path, "made", "a", file=file)
     run_numbers(runner, spec, "fresh")
     assert steps.calls == {1: 2}
     workspace = Workspace(tmp_path)

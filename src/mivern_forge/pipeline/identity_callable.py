@@ -15,6 +15,7 @@ from pydantic_core import PydanticSerializationError
 from mivern_forge.adapters.base import Adapter
 from mivern_forge.pipeline.identity_code import (
     callable_index,
+    closure_values,
     declared_modules,
     definition_index,
     plain_step,
@@ -75,7 +76,7 @@ def _json_closure(function: FunctionType) -> dict[str, JsonValue] | None:
             name: {"class": value.__qualname__}
             if name == "__class__" and isinstance(value, type)
             else json_value(value)
-            for name, value in inspect.getclosurevars(function).nonlocals.items()
+            for name, value in closure_values(function).items()
         }
     except _NOT_JSON:
         return None
@@ -184,7 +185,7 @@ class _Description:
         }
         closure: dict[str, JsonValue] = {
             name: self._encode(repr(name), value)
-            for name, value in inspect.getclosurevars(function).nonlocals.items()
+            for name, value in closure_values(function).items()
         }
         return {
             "origin": self.inventory.origin(source, str(function.__globals__.get("__name__"))),
