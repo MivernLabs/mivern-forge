@@ -1965,6 +1965,25 @@ def test_logs_name_the_logs_of_the_other_nodes(
     assert (captured.out, captured.err) == ("main\n", f"forge: {note}")
 
 
+def test_followed_logs_do_not_call_the_log_of_node_0_complete(
+    tmp_path: Path,
+    call_log: _CallLog,
+    volume_logs: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state, command = _saved_log_attempt(tmp_path)
+    call_log.on_first_read = lambda: state.fail_attempt("run", "train", KEY, "failed")
+    call_log.pages = [[(0, "a\n")], [(0, "a\n")]]
+    folder = f"attempts/{KEY}/gen-first"
+    volume_logs.update({f"{folder}/{name}": b"a\n" for name in ("log.txt", "nodes/1/log.txt")})
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 0
+    errors = capsys.readouterr().err
+    assert f"The log of node 0 is in the Modal Volume at {folder}/log.txt" in errors
+    assert f"The log of node 1 is in the Modal Volume at {folder}/nodes/1/log.txt" in errors
+    assert "The complete log" not in errors
+
+
 def test_logs_say_when_the_step_started_another_attempt(
     tmp_path: Path, call_log: _CallLog, volume_logs: object, capsys: pytest.CaptureFixture[str]
 ) -> None:

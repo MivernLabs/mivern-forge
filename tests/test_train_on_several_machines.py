@@ -3,16 +3,40 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 import yaml
-from test_remote_steps import Forge, Project
+from test_remote_steps import Forge, Project, until
 from test_remote_steps import forge as forge
 from test_remote_steps import project as project
 
 _EXAMPLE = Path(__file__).parents[1] / "examples/how-to/train-on-several-machines"
+_GPU = """    device = torch.device("cuda", local_rank)
+    torch.cuda.set_device(device)
+    dist.init_process_group("nccl", device_id=device)
+"""
+_CPU = """    device = torch.device("cpu")
+    dist.init_process_group("gloo")
+"""
+
+
+def _example(project: Project, changes: dict[str, str], max_duration: str) -> Path:
+    """Copy the example. The nodes have no GPU for torch, so its loop uses the CPU."""
+    folder = shutil.copytree(_EXAMPLE, project.root / "example")
+    text = (folder / "loop.py").read_text()
+    for old, new in {_GPU: _CPU, **changes}.items():
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    (folder / "loop.py").write_text(text)
+    project.provider.gpus(*["A10"] * 4)
+    pipeline = folder / "train.yaml"
+    document = yaml.safe_load(pipeline.read_text())
+    document["steps"]["model"]["compute"]["max_duration"] = max_duration
+    pipeline.write_text(yaml.safe_dump(document))
+    return pipeline
 
 
 def test_plan_of_the_example(project: Project, forge: Forge) -> None:
@@ -29,19 +53,9 @@ def test_plan_of_the_example(project: Project, forge: Forge) -> None:
 
 def test_train_and_resume_on_two_nodes(project: Project, forge: Forge) -> None:
     torch = pytest.importorskip("torch")
-    folder = shutil.copytree(_EXAMPLE, project.root / "example")
-    loop = folder / "loop.py"
     start = "        optimizer.zero_grad()\n"
     failure = '        if start == 0 and step == 60:\n            raise ValueError("Stop here")\n'
-    text = loop.read_text()
-    assert text.count(start) == 1
-    loop.write_text(text.replace(start, failure + start))
-    # The nodes have no GPU for torch, so the loop uses the CPU.
-    project.provider.gpus(*["A10"] * 4)
-    pipeline = folder / "train.yaml"
-    document = yaml.safe_load(pipeline.read_text())
-    document["steps"]["model"]["compute"]["max_duration"] = "2m"
-    pipeline.write_text(yaml.safe_dump(document))
+    pipeline = _example(project, {start: failure + start}, "2m")
 
     place = ("--workspace", str(project.workspace))
     profile = ("--profile", str(project.root / "profile.yaml"), "--allow-modal")
@@ -59,3 +73,29 @@ def test_train_and_resume_on_two_nodes(project: Project, forge: Forge) -> None:
     output = project.provider.output(call.name)
     assert "Process 0 of 8 starts after step 50" in output
     assert "[node 1] Process 7 of 8 starts after step 50" in output
+
+
+def test_a_time_limit_ends_every_process_of_torchrun(project: Project, forge: Forge) -> None:
+    pytest.importorskip("torch")
+    pids = project.root / "pids"
+    pids.mkdir()
+    start = "    values = json.loads("
+    sleep = (
+        f"    Path({str(pids)!r}, str(os.getpid())).touch()\n    __import__('time').sleep(300)\n"
+    )
+    pipeline = _example(project, {start: sleep + start}, "50s")
+    profile = ("--profile", str(project.root / "profile.yaml"), "--allow-modal")
+    place = ("--workspace", str(project.workspace))
+    forge("run", str(pipeline), "--run-id", "one", *place, *profile, code=1)
+    assert project.causes("model") == [("first", "failed")]
+    started = [int(path.name) for path in pids.iterdir()]
+    assert len(started) == 8
+    until(lambda: not any(map(_alive, started)))
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True

@@ -73,7 +73,8 @@ def read_modal_output(
         except (ProviderUnavailable, ProviderRefused) as error:
             return [f"Forge could not look for the complete log. {error}"]
         if paths:
-            complete = f"The complete log is in the Modal Volume at {' or '.join(paths)}"
+            which = "log of node 0" if others else "complete log"
+            complete = f"The {which} is in the Modal Volume at {' or '.join(paths)}"
             return [complete, *_other_nodes(others)]
         return [_missing_remote_log(view), *_other_nodes(others)]
 

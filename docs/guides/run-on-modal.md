@@ -202,6 +202,7 @@ def fit(values: list[float], steps: int) -> FileExport:
         f"--nproc-per-node={env['FORGE_PROCS_PER_NODE']}",
         f"--master-addr={env['FORGE_MAIN_ADDR']}",
         f"--master-port={env['FORGE_MAIN_PORT']}",
+        "--run-path",  # Keeps the processes in the group that Forge stops.
     ]
     loop = str(Path(__file__).with_name("loop.py"))
     subprocess.run([*launcher, loop, str(data), str(model), str(steps)], check=True)
@@ -227,13 +228,9 @@ from mivern_forge import complete_checkpoint
 
 def main(data: Path, model_file: Path, steps: int) -> None:
     local_rank = int(os.environ["LOCAL_RANK"])
-    if torch.cuda.is_available():
-        device = torch.device("cuda", local_rank)
-        torch.cuda.set_device(device)
-        dist.init_process_group("nccl", device_id=device)
-    else:
-        device = torch.device("cpu")
-        dist.init_process_group("gloo")
+    device = torch.device("cuda", local_rank)
+    torch.cuda.set_device(device)
+    dist.init_process_group("nccl", device_id=device)
     rank, world_size = dist.get_rank(), dist.get_world_size()
     values = json.loads(data.read_text(encoding="utf-8"))
     target = torch.tensor([values[rank % len(values)]], device=device)
@@ -302,7 +299,7 @@ image: example.invalid/train@sha256:00000000000000000000000000000000000000000000
 max_queue_time: 1h
 ```
 
-Put an image with PyTorch in `modal.yaml`, then plan the pipeline:
+Put an image in `modal.yaml` that has PyTorch with CUDA. With a CPU build of PyTorch, the example fails when it starts. Then plan the pipeline:
 
 ```bash
 forge plan train.yaml --profile modal.yaml

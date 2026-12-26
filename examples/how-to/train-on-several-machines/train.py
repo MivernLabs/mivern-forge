@@ -24,6 +24,7 @@ def fit(values: list[float], steps: int) -> FileExport:
         f"--nproc-per-node={env['FORGE_PROCS_PER_NODE']}",
         f"--master-addr={env['FORGE_MAIN_ADDR']}",
         f"--master-port={env['FORGE_MAIN_PORT']}",
+        "--run-path",  # Keeps the processes in the group that Forge stops.
     ]
     loop = str(Path(__file__).with_name("loop.py"))
     subprocess.run([*launcher, loop, str(data), str(model), str(steps)], check=True)
