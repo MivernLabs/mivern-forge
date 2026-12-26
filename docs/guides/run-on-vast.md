@@ -17,7 +17,7 @@ uv pip install "mivern-forge[vast] @ git+https://github.com/MivernLabs/mivern-fo
 
 ### Set up Vast.ai
 
-1. Fund your Vast.ai account with prepaid credit and turn automatic billing off. Your prepaid balance then acts as the final spending cap.
+1. Add prepaid credit to your Vast.ai account and turn automatic billing off. Vast.ai stops the GPU when the credit is used up. The credit is no hard spending cap, because the disk of a stopped machine still costs money until the machine is destroyed. Vast.ai can charge a saved card for a negative balance ([billing FAQ](https://docs.vast.ai/guides/reference/faq/billing)).
 2. Create a Vast.ai API key with the permissions `misc`, `instance_read`, and `instance_write`.
 3. Provide the key in the `VAST_API_KEY` environment variable, or save it with `vastai set api-key`.
 
@@ -38,7 +38,9 @@ Forge ignores AWS credential files and `AWS_*` environment variables when it tal
 
 Never delete and recreate an R2 bucket under the same name while runs refer to it. Forge identifies an R2 location by account, jurisdiction, bucket, and root folder, so recreating the bucket drops earlier files without changing the location name.
 
-Your Vast.ai API key and `FORGE_R2_SECRET_ACCESS_KEY` stay on your local machine. Forge signs temporary R2 credentials for each attempt that cover only the attempt folder and its declared inputs and checkpoints. Those credentials expire 10 minutes after the step deadline, and never last longer than 7 days. Forge also refuses to submit a job if step inputs or bundled files contain `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or your Vast.ai API key.
+Your Vast.ai API key and `FORGE_R2_SECRET_ACCESS_KEY` stay on your local machine. Forge signs temporary R2 credentials for each attempt that cover only the attempt folder and its declared inputs and checkpoints. Those credentials expire 10 minutes after the step deadline, and never last longer than 7 days. Forge also refuses to submit a job if an input value in the pipeline or a bundled code file contains the value of `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or your Vast.ai API key. It does not search the files that earlier steps made, so keep keys out of them.
+
+The owner of a rented machine can technically read the files on it ([Vast.ai on security](https://docs.vast.ai/guides/instances/manage-instances#security)). That covers your code, your data, your checkpoints, and the temporary R2 credentials of the attempt. Do not send data that this person must not see.
 
 ### Prepare a container image
 
@@ -210,14 +212,15 @@ Four mechanisms stop a rented machine:
 1. The container supervisor. It starts as the first process in the container. At `max_duration` plus 2 minutes of grace, it sends `SIGTERM` to the worker and waits up to 30 seconds before `SIGKILL`. It then calls Vast.ai to destroy the instance. Normally the machine destroys itself about 3 minutes after its deadline. If Vast.ai refuses deletion with HTTP 401 or 403, the supervisor stops the instance instead so only disk bills.
 2. The Forge process following the run. It destroys the machine when the step finishes (waiting up to 60 seconds for confirmation), when `max_queue_time` plus 60 seconds passes without a start, or when the deadline passes. It also destroys the machine if the actual hourly rate exceeds `max_price_per_hour`, if the container exits, or if you run `forge cancel`. The next `forge run` or `forge retry` also destroys ended or overdue machines from the same workspace.
 3. A deletion scheduled at Vast.ai. Right after renting a machine, Forge schedules an hourly `DELETE` job at Vast.ai starting 10 minutes after the deadline and running for 24 hours. If creating that schedule fails 3 times, Forge destroys the machine instead of letting it run without that backup.
-4. Your prepaid Vast.ai credit. With automatic billing off, spending stops when your balance runs out.
+4. Your prepaid Vast.ai credit. When it is used up, Vast.ai stops the machine but does not destroy it at once. The GPU then costs nothing more, and the disk still does.
 
 Watch for these cost cases:
 
 - If the container supervisor cannot destroy the machine and Forge is off, the Vast.ai hourly schedule ends it. That can happen up to 1 hour later than planned, adding up to 1 hour of extra runtime beyond the printed estimate.
+- After an error or an interrupted run, look at the instance list of Vast.ai to see that no machine is left.
 - Pressing Ctrl-C leaves the machine billing until it finishes, hits its deadline, or you run `forge cancel`.
 - A `replay_safe: true` step can rent 1 replacement machine after a machine failure. A step with `each` can rent a separate machine for each value.
-- Vast.ai bills network transfer per GB on top of the hourly estimate, up to `max_price_per_gb` in each direction. Large inputs, outputs, and frequent checkpoints add transfer and R2 storage costs.
+- Vast.ai bills network transfer per GB on top of the hourly estimate, up to `max_price_per_gb` in each direction. Large inputs, outputs, and frequent checkpoints add transfer costs. Cloudflare bills R2 storage and requests separately.
 - If a machine loses or changes its Forge label, Forge refuses to touch it and prints `vastai destroy instance <id>` so you can destroy it yourself.
 - Uploaded inputs, outputs, `log.txt`, and saved checkpoints stay in your R2 bucket after a run ends. Run `forge prune --profile vast.yaml --allow-vast` to list removable checkpoints of finished steps, then repeat with the printed `--confirm` code to delete them.
 

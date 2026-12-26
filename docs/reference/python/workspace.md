@@ -168,7 +168,7 @@ Workspace.releases(
 | `on_damage` | `Callable[[ValueError], None] \| None` | `None` | Optional error callback for `releases`; when `None`, damaged bundles raise `ValueError`. |
 | Returns | `ReleaseBundle` or `tuple[ReleaseBundle, ...]` | | `ReleaseBundle` exposes `id` (full SHA-256 digest), `body`, `sha256`, `readme_sha256` and `created_at`. `body` records source, selection, files, lineage, evaluation and findings. |
 
-Raises `ValueError` for invalid step selections, non-succeeded runs, unreadable or invalid cards, corrupt artifacts, oversized folders, ambiguous prefixes or missing Modal authorization. Raises `RuntimeError` if Modal download is needed without the `modal` extra. See [`forge release`](https://docs.mivern.ai/forge/reference/cli/release).
+Raises `ValueError` for invalid step selections, non-succeeded runs, unreadable or invalid cards, corrupt artifacts, oversized folders, ambiguous prefixes or a profile without the option for its provider. Raises `RuntimeError` if a download needs the `modal` or `vast` extra, or the keys for Vast.ai and R2, and they are missing. See [`forge release`](https://docs.mivern.ai/forge/reference/cli/release).
 
 ### Publish a release
 
@@ -255,7 +255,7 @@ Workspace.prune(preview: PrunePreview) -> PruneReport
 | `preview_prune(runs, *, profile, allow_modal, allow_vast)` | `Sequence[str]`, `str \| Path \| None`, `bool`, `bool` | `()`, `None`, `False`, `False` | Returns `PrunePreview` of removable work directories and unneeded checkpoints. Empty `runs` covers all runs. Pass `profile` with `allow_modal=True` to include a Modal Volume, or with `allow_vast=True` to include an R2 bucket. |
 | `prune(preview)` | `PrunePreview` | Required | Returns `PruneReport`. Deletes exactly what `preview` lists without prompting again. |
 
-Raises `ValueError` if the profile and the option for its provider are not paired, if an unknown run ID is given or if the removable list changed since the preview. Raises `RuntimeError` if a profile is passed without the `modal` or `vast` extra, or without the keys for Vast.ai and R2. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
+Raises `ValueError` if the profile and the option for its provider are not paired, if an unknown run ID is given or if the removable list changed since the preview. If Forge cannot open the storage of the profile, for example because an extra or a key is missing, `preview_prune` keeps those checkpoints and gives the reason in `kept`. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
 
 | Type | Public fields and properties |
 | --- | --- |
@@ -327,4 +327,4 @@ Workspace.compare(
 | `StepComparison` | `step: str`, `code_sha256_a: str \| None`, `code_sha256_b: str \| None`, `code_changed: bool`, `scores: tuple[ScoreComparison, ...]` | | Per-step score comparisons and evaluation code comparison. |
 | `ScoreComparison` | `metric: str`, `scope: str`, `a: Score \| None`, `b: Score \| None`, `difference: float \| None`, `better: Literal["a", "b", "tie"] \| None`, `reasons: tuple[str, ...]` | | `difference` is `B - A`, or `None` when unrankable or out of float range. |
 
-Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or unpaired Modal flags, and `RuntimeError` if Modal access is requested without the `modal` extra. See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.
+Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or a profile without the option for its provider. It raises `RuntimeError` if a download needs the `modal` or `vast` extra, or the keys for Vast.ai and R2, and they are missing. See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.

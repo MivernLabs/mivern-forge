@@ -112,7 +112,7 @@ forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
 forge: <place> holds the value of HF_TOKEN. Forge does not send a token to a remote worker. Remove it from the step
 ```
 
-Step inputs or bundled source files contain the value of `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or a saved Vast.ai API key, which Forge refuses to send to a remote worker. Fetch private or gated Hub repositories in a local step without `compute`, remove the secret from step inputs or files, and run again. `forge plan` does not find this problem, because Forge looks for tokens when it prepares the job:
+An input value in the pipeline or a bundled source file contains the value of `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or a saved Vast.ai API key, which Forge refuses to send to a remote worker. Fetch private or gated Hub repositories in a local step without `compute`, remove the secret from step inputs or files, and run again. `forge plan` does not find this problem, because Forge looks for tokens when it prepares the job:
 
 ```bash
 forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
@@ -186,10 +186,10 @@ forge run pipeline.yaml
 forge: No Vast.ai offer fits: 1 t4 GPU, at most $0.15/h with 32 GiB disk, at most $0.02 per GB, verified datacenter, free for 1h. Raise a price limit or set datacenter: false. Nothing was rented
 ```
 
-No verified Vast.ai offer met all price, GPU, disk, duration, region, CUDA, and datacenter filters at once. Forge rented nothing. Raise `max_price_per_hour` or `max_price_per_gb`, set `datacenter: false` to allow verified machines outside datacenters, remove `placement.region`, or lower `min_cuda`, then run again:
+No verified Vast.ai offer met all price, GPU, disk, duration, region, CUDA, and datacenter filters at once. Forge rented nothing. Raise `max_price_per_hour` or `max_price_per_gb`, set `datacenter: false` to allow verified machines outside datacenters, remove `placement.region`, or lower `min_cuda`. Then approve one more attempt of the step:
 
 ```bash
-forge run pipeline.yaml --run-id <run> --resume --profile vast.yaml --allow-vast
+forge retry <run> <step> --profile vast.yaml --allow-vast
 ```
 
 ## Planning or step startup is slow
