@@ -23,8 +23,12 @@ from mivern_forge.compute.copies import fetch_copy, holds_copy, upload_copy
 from mivern_forge.compute.r2 import R2Location
 from mivern_forge.compute.r2_credentials import ParentKey
 from mivern_forge.compute.r2_objects import R2Bucket
-from mivern_forge.compute.remote import ComputeProvider, ProviderRefused, ProviderUnavailable
-from mivern_forge.compute.targets import RemoteTarget
+from mivern_forge.compute.remote import (
+    ComputeProvider,
+    ProviderRefused,
+    ProviderUnavailable,
+    RemoteTarget,
+)
 from mivern_forge.pipeline.artifacts import ArtifactDraft, ContractRegistry, Producer
 from mivern_forge.pipeline.storage import FileArtifactStore
 
@@ -673,7 +677,7 @@ def test_an_artifact_makes_the_round_trip(r2: R2StandIn, tmp_path: Path) -> None
 def test_saved_location_has_no_secret(r2: R2StandIn) -> None:
     files = location()
     # A location needs no provider.
-    saved = RemoteTarget(cast(ComputeProvider, None), files).location
+    saved = RemoteTarget(cast(ComputeProvider, None), files, 0).location
     assert (saved.kind, saved.fields) == ("r2-bucket", files.identity)
     for private in (KEY_ID, SECRET):
         assert private not in f"{saved!r} {files!r} {vars(files)} {ParentKey(KEY_ID, SECRET)!r}"
