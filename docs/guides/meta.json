@@ -10,6 +10,7 @@
     "bind-a-dataset",
     "clean-text-with-datatrove",
     "resume-and-retry",
+    "carry-a-result",
     "inspect-a-run",
     "compare-runs",
     "post-train-and-publish",

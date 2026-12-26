@@ -5,7 +5,7 @@ description: Recover failed or interrupted runs with --resume and approve replac
 
 When a late step fails or stops on Ctrl-C, you want to recover without repeating the finished steps before it. Forge keeps every verified upstream result in the run. Use `--resume` for steps marked safe to replay, or `forge retry` to approve one more attempt when replay is blocked.
 
-If you change code to fix the failure, start a new run. It takes over only the finished steps that have `cache="reuse"`.
+If you change code to fix the failure, start a new run. It takes over only the finished steps that have `cache="reuse"`. To keep a finished step whose code also changed, see [Carry a finished result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
 
 ## Set up the example
 

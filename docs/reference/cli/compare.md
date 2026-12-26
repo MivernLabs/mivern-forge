@@ -56,4 +56,5 @@ In a pipe without `--json`, Forge prints plain text lines labeling the runs `A` 
 - `--profile FILE` and `--allow-modal` must be passed together when reading evaluation artifacts stored on Modal without verified local copies. The profile must match the saved Volume and environment of both evaluations. Two evaluations on different Modal Volumes cannot be compared without local copies.
 - Forge verifies both evaluation artifacts before comparing them without loading pipeline code or changing run state. If the evaluation step's code changed between the two runs, Forge prints a note.
 - Forge ranks two scores only when their benchmark content and fields, protocol settings, metric definition, and coverage agree. Otherwise it prints every reason ranking was refused and still exits `0`.
+- If either run carried a step, Forge prints each carried step and its source run above the scores, and includes a `carried` list in `--json` output.
 - See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for the full list of ranking checks and Python access through `Workspace.compare()`.
