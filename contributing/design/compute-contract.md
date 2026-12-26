@@ -43,7 +43,7 @@ This section is Done.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L442-L475).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L805-L825)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L819-L839)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L172-L189).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
@@ -91,7 +91,7 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L590) or
+through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L650) or
 [`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L239). The
 [profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
@@ -233,7 +233,7 @@ settings are Planned. Durations are written like `30m` or `4h`.
 | `placement` | Region for Modal. SkyPilot plans also support a cloud provider and instance type. | From the profile | No (Q3). |
 | `max_queue_time` | How long the attempt may wait before its first start, set in the profile. | `1h` | No. |
 | `max_duration` | How long the attempt may run after its first start, restarts included. | Required for a remote step | No. |
-| `inputs` | Exact artifact references the step reads. | From the step | Yes, through the input identities. |
+| `inputs` | Exact artifact references the step reads. A list of step outputs has one for each entry, for example `all.0`. | From the step | Yes, through the input identities. |
 | `resume_checkpoint` | One verified checkpoint to resume from (G12). `forge retry --checkpoint` sets it. | None. The step then uses the newest good one. | No. It is execution state for the same result. |
 
 Placement also sets the file location of the step's outputs. `forge plan` reports each input that

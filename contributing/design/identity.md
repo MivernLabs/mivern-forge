@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 164 to 334](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L164-L334)). The
+([authoring.py, lines 200 to 394](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L200-L394)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -60,6 +60,10 @@ shows what version 2 puts in each part.
 | Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. | As in version 1. |
 | `compute` | Only with a compute request. A fourth field next to `operation`, `params` and `inputs`, with `world_size`, `device_type` and `precision`. A precision that is not set is `null`. | Same. |
 
+- An input that is a list of step outputs has one port for each entry. The ports of the parameter
+  `all` are `all.0`, `all.1` and so on, in the order of the list. The order and the number of
+  entries therefore count for the key. A list of plain values stays one value in `binding`, as in
+  version 1.
 - `callable` no longer holds the bytecode fingerprint, because the code digest covers the function.
   The fingerprint held line numbers, so a line added above a function changed it. It also differed
   between Python versions.
@@ -89,7 +93,7 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  253](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L253)).
+  303](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L303)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
   lines 127 to 133](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L127-L133)).

@@ -34,6 +34,11 @@ class Port(Record):
     contract: str = Field(pattern=CONTRACT)
 
 
+def entry_port(name: str, index: int) -> str:
+    """Name the input port of one entry of a list. No Python parameter has such a name."""
+    return f"{name}.{index}"
+
+
 @dataclass(frozen=True)
 class BoundParameters:
     value: BaseModel
