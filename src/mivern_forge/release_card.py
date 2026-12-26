@@ -391,6 +391,7 @@ def render_card(
     bases: tuple[HubSource, ...],
     benchmark: str | None,
     scores: tuple[Score, ...],
+    earlier_version: bool = False,
 ) -> bytes:
     parts = [card.text.rstrip("\r\n"), "## How this was made"]
     provenance = []
@@ -411,6 +412,12 @@ def render_card(
         provenance.append(f"- {label} `{source.repo_id}` at `{source.revision}`")
     if benchmark is not None:
         provenance.append(f"- Benchmark digest `{benchmark}`")
+    if earlier_version:
+        # The card is public, so it does not say which run, which code or why.
+        provenance.append(
+            f"- The {release_type} was made by an earlier version of the pipeline code or its "
+            "packages than the rest of this run."
+        )
     parts.append("\n".join(provenance))
     if scores:
         table = [

@@ -1,0 +1,10 @@
+{
+  "title": "Concepts",
+  "pages": [
+    "pipelines-steps-runs",
+    "artifacts",
+    "identity",
+    "reuse-and-recovery",
+    "datasets"
+  ]
+}

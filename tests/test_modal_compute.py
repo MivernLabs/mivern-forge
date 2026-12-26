@@ -697,6 +697,70 @@ def test_g13_worker_access_confined(transport: Transport) -> None:
     assert seen == ["attempts/key/gen-first/log.txt"] * 6
 
 
+def test_checkpoint_upload_keeps_the_worker_mount_loaded(
+    transport: Transport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from modal_proto import api_pb2 as a
+
+    from mivern_forge.compute.modal import _ModalWorkerFiles
+
+    transport.bind(
+        "VolumeGetById",
+        lambda request: a.VolumeGetByIdResponse(
+            volume_id=VOLUME, metadata=a.VolumeMetadata(version=a.VOLUME_FS_VERSION_V2)
+        ),
+    )
+    transport.bind("VolumeReload", lambda request: None)
+    monkeypatch.setattr(_ModalWorkerFiles, "mount", tmp_path)
+    monkeypatch.setattr("mivern_forge.compute.modal.upload_in_process", lambda *args: None)
+    monkeypatch.setattr("mivern_forge.compute.modal.upload_files", lambda *args: None)
+    (tmp_path / "file").write_bytes(b"data")
+    files = _ModalWorkerFiles(VOLUME)
+    files.fetch(("file",))
+    files.upload({"checkpoint": b"checkpoint"}, check=lambda: None)
+    files.fetch(("file",))
+    assert transport.events.count("VolumeReload") == 1
+    files.upload({"output": b"output"})
+    files.fetch(("file",))
+    assert transport.events.count("VolumeReload") == 2
+
+
+@pytest.mark.parametrize("mount_loop", [True, False])
+def test_worker_fetch_reports_a_symlink_loop_as_a_file_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mount_loop: bool
+) -> None:
+    from mivern_forge.compute.modal import _ModalWorkerFiles
+
+    files = object.__new__(_ModalWorkerFiles)
+    files._loaded = True
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop.name)
+    monkeypatch.setattr(_ModalWorkerFiles, "mount", loop if mount_loop else tmp_path)
+    with pytest.raises(OSError, match="[Ll]oop"):
+        files.fetch(("loop",))
+
+
+def test_worker_fetch_preserves_a_lost_reload_response(transport: Transport) -> None:
+    from modal.exception import ConnectionError
+    from modal_proto import api_pb2 as a
+
+    from mivern_forge.compute.modal import _ModalWorkerFiles
+
+    def lost_reload(request: api.VolumeReloadRequest) -> None:
+        raise ConnectionError("The reload had no answer")
+
+    transport.bind(
+        "VolumeGetById",
+        lambda request: a.VolumeGetByIdResponse(
+            volume_id=VOLUME, metadata=a.VolumeMetadata(version=a.VOLUME_FS_VERSION_V2)
+        ),
+    )
+    transport.bind("VolumeReload", lost_reload)
+    with pytest.raises(ProviderUnavailable, match="Modal did not confirm"):
+        _ModalWorkerFiles(VOLUME).fetch(("file",))
+    assert transport.events[-1] == "VolumeReload"
+
+
 def test_volume_identity_and_listing(transport: Transport, tmp_path: Path) -> None:
     from modal.exception import ExecutionError, NotFoundError
     from modal_proto import api_pb2 as a

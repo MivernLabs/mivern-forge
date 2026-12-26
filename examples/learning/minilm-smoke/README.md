@@ -6,7 +6,7 @@ Harmonics data, Resonance configuration, existing experiment or developing model
 It measures whether the pipeline trains and publishes a usable model, not model
 quality. It has no benchmark or release gate.
 
-The workflow is entirely in [pipeline.yaml](pipeline.yaml):
+The workflow is entirely in [pipeline.yaml](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/pipeline.yaml):
 
 ```text
 data/train.csv → tables.read_csv → trainer.train → verified model artifact
@@ -34,7 +34,7 @@ python \
 
 This explicitly permits a public download even though `uv --offline` prevents
 dependency resolution from using the network. The helper fetches only the 11 files
-in [model.lock.json](model.lock.json), totaling 91,578,415 bytes (87.3 MiB), into
+in [model.lock.json](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/model.lock.json), totaling 91,578,415 bytes (87.3 MiB), into
 this sample's ignored `model/`. It checks each size and SHA-256. Initialization is
 [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41),
 revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, whose model card declares
@@ -93,9 +93,9 @@ without launch permission returned identical references and started no new apps.
 All owned apps were confirmed stopped with zero tasks; sample Volume payloads and
 the temporary registry Secret were removed. The references are historical after
 that cleanup. See the
-[completion record](../../../docs/validation/forge-minilm-modal-completion.md) for exact
+[completion record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-completion.md) for exact
 identities, fixes, allocation and qualifications, and the
-[initial record](../../../docs/validation/forge-minilm-modal-validation.md) for earlier
+[initial record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-validation.md) for earlier
 failures.
 
 The pinned MiniLM test passed locally with network connections

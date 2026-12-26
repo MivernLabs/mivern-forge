@@ -1,0 +1,10 @@
+{
+  "title": "Python API",
+  "pages": [
+    "index",
+    "pipelines",
+    "workspace",
+    "datasets",
+    "adapters"
+  ]
+}

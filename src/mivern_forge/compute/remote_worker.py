@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from typing import TypeVar
 
 import mivern_forge
 from mivern_forge.compute.acceptance import accept_receipt
@@ -55,12 +56,17 @@ from mivern_forge.compute.remote import (
     StartMarkers,
     WorkerFiles,
 )
-from mivern_forge.compute.steps import LogReader, generations
-from mivern_forge.pipeline.artifacts import file_digest
+from mivern_forge.compute.steps import LogReader
+from mivern_forge.pipeline.artifacts import ContractRegistry, file_digest
+from mivern_forge.pipeline.storage import FileArtifactStore
 
 Clock = Callable[[], datetime]
 # The seconds before each try to save files and to confirm that they are there.
 _SAVE_WAITS = (0, 1, 5)
+# Keep time for the receipt when output confirmation runs into the finish margin.
+_RECEIPT_RESERVE = 10
+_RECEIPT_SEARCH_SECONDS = 10
+_OUTPUT_UNCONFIRMED = "Cannot confirm that the output files were saved"
 # The part of the finish margin that the newest checkpoint can use. The outcome needs the rest.
 _LAST_SAVE_SHARE = 0.5
 # How long the wrapper saves the newest checkpoint after the provider told it to stop. Modal gives
@@ -71,10 +77,68 @@ _INTERRUPTED_SAVE_TIMEOUT = 10
 _LOG_POLL_SECONDS = 0.5
 _LOG_END_SECONDS = 5.0
 _STDOUT = 1
+_T = TypeVar("_T")
 
 
 class AttemptFailed(RuntimeError):
     """This start left no receipt. Its outcome record says why, if the worker could save one."""
+
+
+class _RetryWindow:
+    """Bound storage retries by the caller's deadline."""
+
+    def __init__(
+        self,
+        seconds_left: Callable[[], float],
+        expired: Callable[[], Exception],
+    ) -> None:
+        self._seconds_left = seconds_left
+        self._expired = expired
+
+    def check(self) -> None:
+        if self._seconds_left() <= 0:
+            raise self._expired()
+
+    def wait(self, seconds: float) -> None:
+        self.check()
+        if seconds:
+            time.sleep(min(seconds, max(0, self._seconds_left())))
+            self.check()
+
+    def read(self, operation: Callable[[str], _T], path: str, *, check_deadline: bool) -> _T:
+        last_error = None
+        for wait in _SAVE_WAITS:
+            if wait or check_deadline:
+                self.wait(wait)
+            try:
+                found = operation(path)
+            except ProviderUnavailable as error:
+                last_error = error
+                continue
+            if check_deadline:
+                self.check()
+            return found
+        self.check()
+        raise ProviderUnavailable(f"Cannot read storage at {path}") from last_error
+
+
+class _WorkerFileReads:
+    """Read and list storage within a shared retry window."""
+
+    def __init__(
+        self, files: WorkerFiles, window: _RetryWindow, *, check_deadline: bool = True
+    ) -> None:
+        self.mount = files.mount
+        self.fetch = files.fetch
+        self._files = files
+        self._window = window
+        self._check_deadline = check_deadline
+
+    def read(self, path: str) -> bytes | None:
+        return self._window.read(self._files.read, path, check_deadline=self._check_deadline)
+
+    def list(self, path: str) -> dict[str, int]:
+        return self._window.read(self._files.list, path, check_deadline=self._check_deadline)
 
 
 def run_attempt(
@@ -164,6 +228,9 @@ class _Start:
         self.store = scratch / "store"
         self.workdir = scratch / "step"
         self.started = clock()
+        # Receipt discovery precedes the claim that supplies the original start time.
+        self.stop_time = task.limits.stop_time(self.started)
+        self.reads = _WorkerFileReads(files, _RetryWindow(self._seconds_left, SearchStopped))
         self.attempt = task.attempt.model_copy(update={"generation": uuid.uuid4().hex[:12]})
         request = task.request
         self.device = Device(
@@ -217,13 +284,16 @@ class _Start:
     def _run(self) -> None:
         receipt = None
         try:
-            self.files.reload()
+            self.files.fetch(())
             if self._has_receipt():
                 return
             ending = self._claim() or self._run_step()
             if ending.outcome is None:
                 self.saver.pause()
                 ending, receipt = self._save_outputs(ending)
+        except SearchStopped:
+            message = "The worker reached its time limit while checking files. Raise max_duration"
+            ending = StepEnding("timed-out", message)
         except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
             ending = StepEnding(
                 "infrastructure-failure", f"The worker failed. {type(error).__name__}: {error}"
@@ -247,15 +317,26 @@ class _Start:
 
     def _has_receipt(self) -> bool:
         """Say whether another start left a receipt that Forge would accept."""
-        mount, key = self.files.mount, self.attempt.execution_key
-        for directory in generations(mount, key):
-            generation = directory.name.removeprefix("gen-")
+        base = f"attempts/{self.attempt.execution_key}"
+        # A restart can confirm a previous receipt after the step's time limit.
+        deadline = time.monotonic() + _RECEIPT_SEARCH_SECONDS
+        window = _RetryWindow(
+            lambda: deadline - time.monotonic(),
+            lambda: ProviderUnavailable("Cannot confirm an earlier receipt within the search time"),
+        )
+        reads = _WorkerFileReads(self.files, window, check_deadline=False)
+        for path in sorted(reads.list(base)):
+            directory, _, name = path.removeprefix(f"{base}/").partition("/")
+            if not directory.startswith("gen-") or name != "receipt.json":
+                continue
+            attempt = self.attempt.model_copy(update={"generation": directory.removeprefix("gen-")})
             found = accept_receipt(
-                mount,
-                self.attempt.model_copy(update={"generation": generation}),
+                reads,
+                attempt,
                 self.task.request,
                 outputs=self.task.outputs,
                 producer=self.task.producer,
+                raise_on_unavailable=True,
             )
             if found.state == "accepted":
                 return True
@@ -293,6 +374,10 @@ class _Start:
     def _seconds_left(self) -> float:
         return (self.stop_time - self.clock()).total_seconds()
 
+    def _check_time(self) -> None:
+        if self._seconds_left() <= 0:
+            raise SearchStopped
+
     def _last_save_time(self) -> Callable[[], float]:
         """Return how much time a last save has left."""
         end, margin = time.monotonic() + LAST_SAVE_TIMEOUT, self.task.limits.finish_margin
@@ -325,6 +410,8 @@ class _Start:
             return StepEnding("code-failure", str(error))
         if self.resumed_from is not None:
             self.note(f"The step resumes from {self.resumed_from.path}")
+        if (input_failure := self._fetch_inputs()) is not None:
+            return input_failure
         self.workdir.mkdir()
         self.launch.checkpoint_dir.mkdir()
         self._write_task()
@@ -343,17 +430,35 @@ class _Start:
                 raise
         return ending
 
-    def _find_checkpoint(self) -> CheckpointRef | None:
-        def check() -> None:
-            if self._seconds_left() <= 0:
-                raise SearchStopped
+    def _fetch_inputs(self) -> StepEnding | None:
+        store = FileArtifactStore(self.files.mount, ContractRegistry())
+        for name, ref in self.task.inputs.items():
+            payload = f"{ref.path}/payload"
+            try:
+                try:
+                    self.files.fetch((f"{ref.path}/artifact.json",), check=self._check_time)
+                    manifest = store.read_manifest(ref)
+                except (OSError, ValueError):
+                    continue  # The step process reports a missing or invalid manifest.
+                # Include extra files so that the step can check the whole input contract.
+                paths = set(self.reads.list(payload))
+                paths.update(f"{payload}/{item.path}" for item in manifest.payloads)
+                with suppress(OSError):
+                    self.files.fetch(sorted(paths), check=self._check_time)
+            except ProviderUnavailable as error:
+                message = (
+                    f"Input {name} failed its check. Unverified artifact at {ref.path}: {error}"
+                )
+                return StepEnding("infrastructure-failure", message)
+        return None
 
+    def _find_checkpoint(self) -> CheckpointRef | None:
         return find_checkpoint(
-            self.files.mount,
+            self.reads,
             self.attempt,
             self.task.checkpoints,
             self.task.request.resume_checkpoint,
-            check=check,
+            check=self._check_time,
             note=self.note,
         )
 
@@ -438,6 +543,8 @@ class _Start:
                 outputs[path] = self.store / path
         try:
             self._upload_outputs(outputs)
+        except ProviderUnavailable as error:
+            return StepEnding("infrastructure-failure", str(error)), None
         except ValueError as error:
             message = f"The provider refused the output files. {error}"
             return StepEnding("code-failure", message), None
@@ -446,24 +553,42 @@ class _Start:
 
     def _upload_outputs(self, outputs: Mapping[str, Path]) -> None:
         """Upload the output files. An upload without an answer can have saved some of them."""
+        margin = self.task.limits.finish_margin
+        reserve = min(_RECEIPT_RESERVE, margin / 2)
+        window = _RetryWindow(
+            lambda: self._seconds_left() + margin - reserve,
+            lambda: ProviderUnavailable(_OUTPUT_UNCONFIRMED),
+        )
         missing = dict(outputs)
         for wait in _SAVE_WAITS:
-            time.sleep(wait)
+            # Always give the first upload answer a chance to be confirmed.
+            check = window.check if wait else None
+            if check is not None:
+                window.wait(wait)
             try:
                 self.files.upload(missing)
                 return
             except (ProviderUnavailable, FileExistsError):
                 with suppress(ProviderUnavailable):
-                    self.files.reload()
-                missing = {path: file for path, file in missing.items() if not self._saved(path)}
+                    if check is not None:
+                        check()
+                    listed = self.files.list(self.attempt.directory)
+                    if check is not None:
+                        check()
+                    missing = {
+                        path: file
+                        for path, file in missing.items()
+                        if path not in listed or not self._saved(path, check)
+                    }
             if not missing:
                 return
-        raise ProviderUnavailable("Cannot confirm that the output files were saved")
+        raise ProviderUnavailable(_OUTPUT_UNCONFIRMED)
 
-    def _saved(self, path: str) -> bool:
+    def _saved(self, path: str, check: Callable[[], None] | None) -> bool:
         saved = self.files.mount / path
         try:
-            return file_digest(saved) == file_digest(self.store / path)
+            self.files.fetch((path,), check=check)
+            return file_digest(saved, check) == file_digest(self.store / path, check)
         except OSError:
             return False
 

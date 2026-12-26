@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import JsonValue
+from pydantic import Field, JsonValue
 
 from mivern_forge.compute.copies import copy_ref, holds_copy
 from mivern_forge.compute.profile import ModalProfile
@@ -51,10 +51,21 @@ class StepComparison(Record):
     scores: tuple[ScoreComparison, ...]
 
 
+class CarriedInto(Record):
+    """A step that got its result by a carry, and the run and step that made the result."""
+
+    run: Literal["a", "b"]
+    step: str
+    run_id: str
+    made_by_step: str
+
+
 class RunComparison(Record):
     run_a: str
     run_b: str
     steps: tuple[StepComparison, ...]
+    # Every such step of the two runs, also one without an evaluation.
+    carried: tuple[CarriedInto, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
 @dataclass(frozen=True)
@@ -220,6 +231,14 @@ def _compare_step(name: str, a: _Saved | None, b: _Saved | None) -> StepComparis
     )
 
 
+def _carried_steps(label: Literal["a", "b"], run: RunRecord) -> list[CarriedInto]:
+    return [
+        CarriedInto(run=label, step=step.name, run_id=carried.run_id, made_by_step=carried.step)
+        for step in run.steps_in_plan_order()
+        if (carried := run.carried(step.name)) is not None
+    ]
+
+
 def compare_runs(
     workspace: Path, a: RunRecord, b: RunRecord, *, step: str | None, profile: ModalProfile | None
 ) -> RunComparison:
@@ -235,4 +254,5 @@ def compare_runs(
             _compare_step(name, scores_a.get(name), scores_b.get(name))
             for name in sorted(scores_a.keys() | scores_b.keys())
         ),
+        carried=(*_carried_steps("a", a), *_carried_steps("b", b)),
     )

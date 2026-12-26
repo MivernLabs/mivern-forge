@@ -6,13 +6,20 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Literal
 
-from pydantic import JsonValue
+from pydantic import Field, JsonValue
 
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes
-from mivern_forge.pipeline.planning import NoReuse, step_reference, steps_without_reuse
+from mivern_forge.pipeline.planning import (
+    CarriedResult,
+    NoReuse,
+    step_reference,
+    steps_without_reuse,
+)
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace import LogRecord, RunRecord, StepRecord, Workspace
+
+Decision = Literal["ran", "reused", "carried", "unknown"]
 
 
 class DetailChange(Record):
@@ -35,13 +42,23 @@ class StepExplanation(Record):
     packages: tuple[DetailChange, ...] | None
     python: DetailChange | None
     system: DetailChange | None
-    decision: Literal["ran", "reused", "unknown"]
+    decision: Decision
     reason: str
+    # The result that the user chose for the step, with the run that made it and the user's reason.
+    carried: CarriedResult | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The same for the step in the run ``against``. Its result key is then that of the result.
+    previous_carried: CarriedResult | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Why Forge could not know the code of the step, and what it did not follow in it.
     problems: tuple[str, ...]
     warnings: tuple[str, ...]
     identity_version: int | None
     previous_identity_version: int | None
+
+
+# The parts that say which artifacts a step read.
+_INPUT_PARTS = {"inputs", "upstream", "upstream_artifacts"}
 
 
 def _saved_step(run: RunRecord, step: str) -> StepRecord:
@@ -51,12 +68,11 @@ def _saved_step(run: RunRecord, step: str) -> StepRecord:
 
 
 def _saved_parts(run: RunRecord, step: str) -> dict[str, JsonValue]:
-    steps = run.plan.get("steps")
-    entry = steps.get(step) if isinstance(steps, dict) else None
-    if not isinstance(entry, dict):
+    entry = run.plan_entry(step)
+    if entry is None:
         raise ValueError(f"Missing saved plan for step {step} in run {run.run_id}")
 
-    parts = {name: value for name, value in entry.items() if name != "needs"}
+    parts = {name: value for name, value in entry.items() if name not in {"needs", "carried"}}
     operation = parts.get("operation")
     if isinstance(operation, dict):
         parts["operation"] = {
@@ -179,12 +195,28 @@ def _code_notes(events: Iterable[LogRecord]) -> tuple[tuple[str, ...], tuple[str
     return tuple(problems), tuple(warnings)
 
 
+def _carry_outcome(step: StepRecord, choice: CarriedResult) -> tuple[Decision, str]:
+    # Another run can find that the result is invalid, and this run then has no event about it.
+    # So only the saved result decides.
+    made = f"run {choice.run_id}"
+    if choice.step != step.name:
+        made += f", where step {choice.step} made it"
+    if step.result is None:
+        return "unknown", (
+            f"The user chose to carry the result from {made}. The step does not have it."
+        )
+    reason = f"The result was carried from {made}."
+    if step.result.invalid_at is not None:
+        reason += " Forge later found that the result is invalid."
+    return "carried", reason
+
+
 def _execution(
     step: StepRecord,
     cache: JsonValue,
     no_reuse: NoReuse | None,
     events: Iterable[LogRecord],
-) -> tuple[Literal["ran", "reused", "unknown"], str]:
+) -> tuple[Decision, str]:
     # A skipped result failed its check too, but its files can still be intact.
     rejected = False
     failed_check = False
@@ -245,10 +277,17 @@ def compare_step(
 ) -> StepExplanation:
     """Compare saved records without consulting current code, packages or files."""
     current = _saved_step(run, step)
-    baseline = _saved_step(previous, step) if previous is not None else None
+    choice = run.carry_choice(step)
+    made_it = choice is not None and previous is not None and previous.run_id == choice.run_id
+    before_step = choice.step if choice is not None and made_it else step
+    baseline = _saved_step(previous, before_step) if previous is not None else None
     parts = _saved_parts(run, step)
-    previous_parts = _saved_parts(previous, step) if previous is not None else None
+    previous_parts = _saved_parts(previous, before_step) if previous is not None else None
     changed = _differences(previous_parts, parts) if previous_parts is not None else ()
+    if made_it:
+        # Forge carries a result only to a step that reads the artifacts it was made from. An equal
+        # step can have made it, and read them from steps with other names.
+        changed = tuple(name for name in changed if name not in _INPUT_PARTS)
     files = packages = python = system = None
     if previous is not None and {"code_sha256", "environment_sha256"}.intersection(changed):
         before = read_provenance(previous.details)
@@ -257,7 +296,7 @@ def compare_step(
         traced = 1 not in {previous.identity_version, run.identity_version}
         if "code_sha256" in changed:
             files = _detail_changes(
-                _files(before, step, code=traced), _files(after, step, code=traced)
+                _files(before, before_step, code=traced), _files(after, step, code=traced)
             )
         if "environment_sha256" in changed:
             packages = _detail_changes(
@@ -268,7 +307,11 @@ def compare_step(
     step_events = [event for event in events if (event.run_id, event.step) == (run.run_id, step)]
     problems, warnings = _code_notes(step_events)
     no_reuse = "code_uncertain" if problems else _no_reuse(run, current)
-    decision, reason = _execution(current, parts.get("cache"), no_reuse, step_events)
+    decision, reason = (
+        _execution(current, parts.get("cache"), no_reuse, step_events)
+        if choice is None
+        else _carry_outcome(current, choice)
+    )
     return StepExplanation(
         run_id=run.run_id,
         step=step,
@@ -285,6 +328,8 @@ def compare_step(
         system=system,
         decision=decision,
         reason=reason,
+        carried=choice,
+        previous_carried=previous.carried(before_step) if previous is not None else None,
         problems=problems,
         warnings=warnings,
         identity_version=run.identity_version,
@@ -315,8 +360,14 @@ def _step_events(workspace: Workspace, run_id: str, step: str) -> Iterable[LogRe
 def explain_step(
     workspace: Workspace, run_id: str, step: str, *, against: str | None = None
 ) -> StepExplanation:
+    """Compare a step with the run ``against``.
+
+    The default is the run that made a carried result, or else the run before this one.
+    """
     run = workspace.run(run_id)
     _saved_step(run, step)
+    if against is None and (choice := run.carry_choice(step)) is not None:
+        against = choice.run_id
     previous = (
         workspace.run(against) if against is not None else _previous_run(workspace, run, step)
     )

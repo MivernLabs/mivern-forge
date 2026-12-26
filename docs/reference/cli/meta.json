@@ -1,0 +1,21 @@
+{
+  "title": "CLI commands",
+  "pages": [
+    "index",
+    "plan",
+    "run",
+    "retry",
+    "cancel",
+    "runs",
+    "show",
+    "status",
+    "logs",
+    "explain",
+    "compare",
+    "release",
+    "releases",
+    "publish",
+    "prune",
+    "completion"
+  ]
+}

@@ -141,11 +141,17 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
                 Cell(str(len(step.attempts)) if last else ""),
             )
         )
+
+    def show_origin(index: int) -> None:
+        if (carried := run.carried(steps[index].name)) is not None:
+            terminal.paragraph(f"carried from run {carried.run_id}", indent="    ")
+
     terminal.table(
         ("STEP", "STATUS", "TIME", "WHERE", "LAST ATTEMPT", "TRIES"),
         rows,
         optional={2: 80, 3: 80, 4: 100, 5: 100},
         indent="  ",
+        after_row=show_origin,
     )
     for step in steps:
         states = [attempt.status for attempt in step.attempts]
@@ -227,6 +233,9 @@ def _score(value: float) -> str:
 
 
 def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
+    for item in comparison.carried:
+        run = comparison.run_a if item.run == "a" else comparison.run_b
+        terminal.paragraph(f"{run} took {item.step} from run {item.run_id}")
     for step in comparison.steps:
         terminal.paragraph(step.step, style=BOLD)
         if step.code_changed:

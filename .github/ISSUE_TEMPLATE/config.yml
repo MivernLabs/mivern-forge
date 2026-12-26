@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Mivern Forge documentation
+    url: https://docs.mivern.ai/forge
+    about: Read guides, CLI reference and troubleshooting before opening a bug report.
+  - name: Security advisories
+    url: https://github.com/MivernLabs/mivern-forge/security/advisories/new
+    about: Report security vulnerabilities privately instead of opening a public issue.

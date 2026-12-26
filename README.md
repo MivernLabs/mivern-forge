@@ -1,35 +1,25 @@
 # Mivern Forge
 
-Build dataset and machine-learning workflows from Python functions, reusable
-adapters, or YAML. Forge connects dependent tasks, stores their outputs as verified
-artifacts, and records execution so you can inspect results and reuse completed work.
+Forge runs machine-learning pipelines. You write each step as a Python function, with PyTorch, Transformers, datatrove or any other library. Forge runs the steps in order, on your machine or on a cloud GPU, and saves what each one returns. Mark a step with `cache="reuse"`, and later runs take its saved result until its code, inputs, parameters or packages change.
 
-Run a pipeline locally or place individual CPU or GPU steps on Modal. Your
-application supplies its data rules, model behavior and evaluation criteria.
-Forge runs the graph and manages its artifacts.
+Forge does not train models or process data itself. Your code and your libraries do that.
 
 ## Install
 
-Forge requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/). From a
-checkout of this repository:
+Forge needs Python 3.11 or later on macOS or Linux. The base package depends only on Pydantic and PyYAML. The commands use [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --exclude-newer '7 days' --python .venv/bin/python .
 source .venv/bin/activate
-forge --help
+uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
+forge --version
 ```
 
-The base installation depends directly on only Pydantic and PyYAML. Add the
-`hub`, `pandas`, `sentence-transformers` or `modal` extra when you need it, for example
-`'.[pandas]'`. The [installation guide](docs/getting-started/installation.md) covers
-the extras and supported platforms, and the
-[getting started docs](docs/getting-started/introduction.md) walk through a first
-pipeline, a YAML pipeline and a small training run.
+The extras `hub`, `pandas`, `sentence-transformers` and `modal` add the integrations. The [installation guide](https://docs.mivern.ai/forge/getting-started/install) says what each one brings.
 
-## A complete Python pipeline
+## A first pipeline
 
-Save this as `core.py` in your working directory:
+Save this as `core.py` and run `python core.py`:
 
 ```python
 from pathlib import Path
@@ -45,39 +35,25 @@ def double(value: int) -> int:
     return value * 2
 
 
-def make_pipeline() -> Pipeline:
-    summed = Step(
-        "sum", add, inputs={"left": 2, "right": 3}, cache="reuse", replay_safe=True
-    )
-    doubled = Step(
-        "doubled",
-        double,
-        inputs={"value": summed.output},
-        cache="reuse",
-        replay_safe=True,
-    )
-    return Pipeline("standalone-core", [summed, doubled], base_dir=Path(__file__).parent)
-
-
 if __name__ == "__main__":
-    result = make_pipeline().run("./core-runs", run_id="first")
-    print(result["doubled"].value)  # 10
+    summed = Step("sum", add, inputs={"left": 2, "right": 3}, cache="reuse", replay_safe=True)
+    doubled = Step(
+        "doubled", double, inputs={"value": summed.output}, cache="reuse", replay_safe=True
+    )
+    result = Pipeline("standalone-core", [summed, doubled], base_dir=Path(__file__).parent).run(
+        "./core-runs", run_id="first"
+    )
+    print(result["doubled"].value)
     print(result["doubled"].path)
 ```
 
-Run `python core.py`. Forge saves the intermediate and final outputs under
-`core-runs`. Repeating the unchanged run verifies and reuses its completed outputs.
-Functions need an inspectable source file, so save the example rather than pasting
-it into an interactive shell.
+The first run prints `10` and the folder of the saved result. Run it again and Forge checks the saved files and prints the same, without calling `add` or `double`.
 
-Steps point directly to functions or adapter methods. Output references establish
-dependencies; `needs` adds ordering dependencies. Independent local branches can
-run concurrently when you set `concurrency` on `Pipeline`, `Pipeline.run` or
-`Pipeline.retry`.
+In a real project, keep the steps in their own file. Forge counts all of the script that you start, so an edit to `double` here also runs `add` again. The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python) shows the layout.
 
 ## The same pipeline in YAML
 
-Keep `core.py` and save this beside it as `core.yaml`:
+Save `core.yaml` beside `core.py`:
 
 ```yaml
 apiVersion: mivern.forge/v1
@@ -101,61 +77,20 @@ forge plan core.yaml --workspace ./yaml-runs
 forge run core.yaml --workspace ./yaml-runs --run-id first
 ```
 
-The CLI imports the declared functions without running their Python main block.
-Python and YAML use the same execution engine. YAML loads explicit Python
-references, so treat pipeline files as trusted code. A YAML-only project is possible
-when installed adapters already provide the behavior you need.
+`forge plan` shows what would run, and runs nothing. Forge imports the Python files that a pipeline names, so run only files that you trust.
 
-## Datasets, training and execution
+## What you can do with it
 
-- `HubAdapter` fetches pinned model and dataset files as verified
-  artifacts. See [Fetch files from Hugging Face Hub](docs/how-to/fetch-from-the-hub.md).
-- **Datasets:** `PandasAdapter` provides tabular operations; sharded Parquet access
-  supports bounded batches. `DatasetBinding` declares fields, splits and optional
-  preparation at a consumer boundary. Applications retain control of labels,
-  leakage checks, filtering and eligibility rules.
-- **Training:** `SentenceTransformersAdapter` consumes a dataset binding and a
-  `TrainingRequest`. The model is a pinned local directory or the output of an earlier
-  step, such as a Hub fetch. Training can save checkpoints and resume from them. Other
-  trainers can be ordinary functions or application-owned adapters.
-- **Execution:** Forge runs pipelines locally by default. To place steps with
-  `compute` on Modal, run with `--profile FILE --allow-modal`. See
-  [Run a step on a Modal GPU](docs/how-to/run-a-step-on-modal.md).
+- [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) after a crash or an interruption, without repeating the steps that finished.
+- Train on a [local NVIDIA GPU](https://docs.mivern.ai/forge/guides/local-compute) or [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), with the same pipeline file.
+- [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
+- [Fetch models and datasets](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) from the Hugging Face Hub at a fixed commit.
+- [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts.
+- [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) on the same benchmark.
+- [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) with its sources, licenses and scores on the card.
 
-See the [documentation index](docs/README.md), the
-[complete standalone examples](examples/standalone/), and the
-[dataset → MiniLM → evaluation example](examples/learning/minilm-composed/README.md).
+## Documentation
 
-## Outputs, reuse and recovery
+The documentation is at [docs.mivern.ai/forge](https://docs.mivern.ai/forge). The [roadmap](https://docs.mivern.ai/forge/roadmap) says what is in progress and what is planned.
 
-Artifacts contain manifests, content digests, contracts, producer identities and
-lineage. Forge checks their files before reuse; a saved path alone is not evidence
-of a successful task. Mark deterministic work `replay_safe=True` and opt into reuse
-only when its behavior supports that policy. Training normally uses `cache="never"`
-and remains non-replay-safe.
-
-Keep the same workspace, source, configuration and run ID to reattach to a run.
-Changed code or plan identity requires a new run ID. `resume=True` does not restore
-a trainer's optimizer state: native checkpoint decoding and explicit recovery belong
-to the training integration.
-
-Forge keeps control state in the local workspace on Linux or macOS using POSIX
-files, locks and SQLite. Modal steps keep their output files on a version 2 Volume.
-When Python code reads a remote output through `.path` or `.value`, Forge downloads
-and verifies the files. A cancellation request records the intent to stop. Forge
-checks that the job has ended before it reports the final status.
-
-Bounded local and live Modal exercises are recorded under
-[validation](docs/validation/). They establish the behaviors tested, not production
-capacity, exactly-once execution, numerical checkpoint equivalence or model quality.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for package-local development, testing and
-installed-wheel acceptance checks.
-
-## License
-
-Mivern Forge is licensed under the [Apache License 2.0](LICENSE). Third-party
-dependencies and separately supplied datasets and model weights retain their own
-licenses.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to work on Forge, [CHANGELOG.md](CHANGELOG.md) for changes and [SECURITY.md](SECURITY.md) to report a vulnerability. Forge is licensed under the [Apache License 2.0](LICENSE).

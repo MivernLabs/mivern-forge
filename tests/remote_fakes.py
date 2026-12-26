@@ -12,6 +12,7 @@ runs the real wrapper with the Forge package that the job brought along.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -19,14 +20,17 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
+from unittest.mock import patch
 
 from pydantic import JsonValue
+from remote_file_guard import FileGuard
 
+from mivern_forge.compute.local import LocalLaunch, ProcessGroup, process_group
 from mivern_forge.compute.records import (
     ComputeRecord,
     StartMarker,
@@ -43,6 +47,7 @@ from mivern_forge.compute.remote import (
     RemoteJob,
     SaveId,
 )
+from mivern_forge.pipeline.artifacts import relative_path
 
 APP_KIND = "fake-app"
 CALL_KIND = "fake-call"
@@ -72,6 +77,12 @@ class Control(ComputeRecord):
     hold_upload: str | None = None
     # A file in the mount of a worker that gives an error to its reader, by the end of its path.
     unreadable: str | None = None
+    unmounted_files: bool = False
+    worker_list_failures: dict[str, int] = {}
+    worker_list_delays: dict[str, float] = {}
+    worker_read_failures: dict[str, int] = {}
+    hold_fetch: str | None = None
+    hidden_from_mount: str | None = None
     # Refuse to upload each file whose path ends like this.
     refuse: str | None = None
     settle_seconds: float | None = 0
@@ -372,6 +383,8 @@ class FakeProvider:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        for violation in (self.root / "jobs").glob("fc-*/containers/*-unfetched.txt"):
+            raise AssertionError(violation.read_text())
 
 
 class _WorkerFiles:
@@ -381,13 +394,41 @@ class _WorkerFiles:
         self._root = root
         self.mount = mount
         mount.mkdir()
+        self._loaded = False
+        self._written: set[str] = set()
+        self._lists: dict[str, int] = {}
+        self._reads: dict[str, int] = {}
 
-    def reload(self) -> None:
-        control = _answer(self._root, "reload")
+    def fetch(self, paths: Sequence[str], check: Callable[[], None] | None = None) -> None:
+        self._wait_to_fetch(paths, check)
+        if paths:
+            _answer(self._root, "fetch")
+        if not self._loaded:
+            control = _answer(self._root, "reload")
+            visible = self._visible_files(control)
+            self._copy(
+                {name: file for name, file in visible.items() if name != control.hidden_from_mount},
+                control,
+            )
+            self._loaded = True
+        self._check_readable(paths, check)
+
+    def _wait_to_fetch(self, paths: Sequence[str], check: Callable[[], None] | None) -> None:
+        control = _control(self._root)
+        while control.hold_fetch is not None and any(control.hold_fetch in path for path in paths):
+            (self._root / "fetch-held").touch()
+            if check is not None:
+                check()
+            time.sleep(_POLL)
+            control = _control(self._root)
+        if check is not None:
+            check()
+
+    def _copy(self, files: Mapping[str, Path], control: Control) -> None:
         for folder in (self.mount, *self.mount.rglob("*")):
             if folder.is_dir():
                 folder.chmod(0o755)
-        for name, file in _visible(self._root, control).items():
+        for name, file in files.items():
             target = self.mount / name
             target.parent.mkdir(parents=True, exist_ok=True)
             if not target.exists():
@@ -397,7 +438,16 @@ class _WorkerFiles:
             if control.unreadable is not None and path.name.endswith(control.unreadable):
                 path.chmod(0)
 
+    def _check_readable(self, paths: Sequence[str], check: Callable[[], None] | None) -> None:
+        for path in paths:
+            with (self.mount / relative_path(path)).open("rb"):
+                pass
+            if check is not None:
+                check()
+
     def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
+        if check is None:
+            self._loaded = False
         control = _answer(self._root, "worker-upload")
         while control.hold_upload is not None and any(control.hold_upload in p for p in files):
             (self._root / "held").touch()
@@ -413,25 +463,70 @@ class _WorkerFiles:
         if control.lose_upload_answer == "half":
             files = dict(list(files.items())[: (len(files) + 1) // 2])
         _upload(self._root, control, files, False)
+        self._written.update(files)
         if control.lose_upload_answer is not None:
             raise ProviderUnavailable("The answer to the upload is lost")
 
     def read(self, path: str) -> bytes | None:
-        # A worker sees its own uploads at once. The delays are for other machines.
-        _answer(self._root, "worker-read")
+        control = _answer(self._root, "worker-read")
+        count = self._reads.get(path, 0)
+        self._reads[path] = count + 1
+        if count < control.worker_read_failures.get(path, 0):
+            raise ProviderUnavailable(f"The fake provider does not answer the read of {path}")
+        file = self._visible_files(control).get(path)
+        if file is None:
+            return None
         try:
-            return (self._root / "volume" / path).read_bytes()
+            return file.read_bytes()
         except FileNotFoundError:
             return None
 
     def list(self, path: str) -> dict[str, int]:
-        _answer(self._root, "worker-list")
-        volume = self._root / "volume"
+        control = _answer(self._root, "worker-list")
+        if path in control.worker_list_delays:
+            time.sleep(control.worker_list_delays[path])
+        count = self._lists.get(path, 0)
+        self._lists[path] = count + 1
+        if count < control.worker_list_failures.get(path, 0):
+            raise ProviderUnavailable(f"The fake provider does not answer the listing of {path}")
         return {
-            file.relative_to(volume).as_posix(): file.stat().st_size
-            for file in (volume / path).rglob("*")
-            if file.is_file() and not file.name.startswith(_UNFINISHED)
+            name: file.stat().st_size
+            for name, file in self._visible_files(control).items()
+            if name.startswith(f"{path}/")
         }
+
+    def _visible_files(self, control: Control) -> dict[str, Path]:
+        # The delays are for other machines, so upload confirmation also sees our own files.
+        volume = self._root / "volume"
+        return _visible(self._root, control) | {name: volume / name for name in self._written}
+
+
+class _UnmountedWorkerFiles(_WorkerFiles):
+    """Keep only the files requested by a worker and reject bypasses of the file store."""
+
+    def __init__(self, root: Path, local_root: Path) -> None:
+        super().__init__(root, local_root)
+        self.guard = FileGuard(self.mount)
+        self._requested: set[str] = set()
+        self.guard.requested.write_text("[]")
+        self.guard.install()
+
+    def fetch(self, paths: Sequence[str], check: Callable[[], None] | None = None) -> None:
+        self._wait_to_fetch(paths, check)
+        if not paths:
+            return
+        control = _answer(self._root, "fetch")
+        names = tuple(relative_path(path) for path in paths)
+        self.guard.permit(names)
+        self._requested.update(names)
+        self.guard.requested.write_text(json.dumps(sorted(self._requested)))
+        visible = self._visible_files(control)
+        self.guard.copying = True
+        try:
+            self._copy({name: visible[name] for name in names if name in visible}, control)
+        finally:
+            self.guard.copying = False
+        self._check_readable(paths, check)
 
 
 class _Markers:
@@ -451,7 +546,7 @@ class _Markers:
 def _container(job: Path, number: str) -> None:
     """Run the wrapper once, as a function of the provider does."""
     import mivern_forge
-    from mivern_forge.compute.remote_worker import run_attempt
+    from mivern_forge.compute import remote_worker
 
     # A process that a shell started in the background ignores this signal, and so do its children.
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -462,10 +557,33 @@ def _container(job: Path, number: str) -> None:
     def clock() -> datetime:
         return datetime.now(UTC) + timedelta(seconds=_control(root).clock_offset)
 
+    mount = job / "containers" / f"{number}-mount"
+    files: _WorkerFiles
+    if _control(root).unmounted_files:
+        files = _UnmountedWorkerFiles(root, mount)
+        guard_script = Path(__file__).with_name("remote_file_guard.py")
+
+        def guarded_group(
+            launch: LocalLaunch, directory: Path, environment: Mapping[str, str] | None = None
+        ) -> AbstractContextManager[ProcessGroup]:
+            index = launch.command.index("-m")
+            command = (
+                *launch.command[:index],
+                str(guard_script),
+                str(mount),
+                *launch.command[index + 1 :],
+            )
+            return process_group(
+                launch.model_copy(update={"command": command}), directory, environment
+            )
+
+        patch.object(remote_worker, "process_group", guarded_group).start()
+    else:
+        files = _WorkerFiles(root, mount)
     try:
-        run_attempt(
+        remote_worker.run_attempt(
             (job / "task.json").read_text(encoding="utf-8"),
-            _WorkerFiles(root, job / "containers" / f"{number}-mount"),
+            files,
             _Markers(root),
             job.name,
             clock=clock,
