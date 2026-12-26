@@ -357,8 +357,8 @@ class R2Objects:
 
     def sign_url(self, method: Literal["GET", "PUT"], path: str, expires: timedelta) -> str:
         """Return an address that gets or replaces one file without a key, until it expires."""
-        if not timedelta(0) < expires <= _LONGEST_URL:
-            raise ValueError(f"An address for a file in R2 works for at most 7 days, not {expires}")
+        if not timedelta(seconds=1) <= expires <= _LONGEST_URL:
+            raise ValueError(f"An address for a file in R2 works for 1 s to 7 days, not {expires}")
         address: str = self._client.generate_presigned_url(
             {"GET": "get_object", "PUT": "put_object"}[method],
             Params={"Bucket": self._bucket.bucket, "Key": self._bucket.key(path)},

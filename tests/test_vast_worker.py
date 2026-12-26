@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Iterator
+from contextlib import suppress
 from threading import Event
 
 import pytest
@@ -12,9 +14,11 @@ from test_remote_worker import until
 from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable
 from mivern_forge.compute.vast_worker import CopiedOutput, LogPieces
 
+LOST = ProviderUnavailable("The answer was lost")
+
 
 class Saved:
-    """What the bucket has, and what the next saves do."""
+    """What the bucket has, and what the next saves do. ``LOST`` saves and then fails."""
 
     def __init__(self, *errors: Exception | None) -> None:
         self.files: dict[str, bytes] = {}
@@ -22,10 +26,27 @@ class Saved:
 
     def __call__(self, path: str, content: bytes) -> None:
         error = self.errors.pop(0) if self.errors else None
+        if error is not None and error is not LOST:
+            raise error
+        if path in self.files:
+            raise FileExistsError(path)
+        self.files[path] = content
         if error is not None:
             raise error
-        assert path not in self.files
-        self.files[path] = content
+
+
+@pytest.fixture
+def full_pipe() -> Iterator[int]:
+    """Return an output that takes nothing, because nobody reads it."""
+    reader, writer = os.pipe()
+    os.set_blocking(writer, False)
+    with suppress(BlockingIOError):
+        while True:
+            os.write(writer, b"x" * 512)
+    os.set_blocking(writer, True)
+    yield writer
+    os.close(reader)
+    os.close(writer)
 
 
 def test_new_output_becomes_the_next_piece() -> None:
@@ -47,7 +68,7 @@ def test_new_output_becomes_the_next_piece() -> None:
 
 
 def test_a_piece_keeps_its_number_and_content_until_it_is_saved() -> None:
-    saved = Saved(ProviderUnavailable(), ProviderRefused(), RuntimeError(), None, FileExistsError())
+    saved = Saved(ProviderUnavailable(), ProviderRefused(), RuntimeError(), None, LOST)
     pieces = LogPieces(saved, "live/one", seconds=0.01)
     pieces.add(b"first\n")
     pieces.start()
@@ -56,8 +77,11 @@ def test_a_piece_keeps_its_number_and_content_until_it_is_saved() -> None:
     until(lambda: not saved.errors)
     pieces.add(b"third\n")
     pieces.end(5)
-    # The answer to the second one was lost, so it is there already.
-    assert saved.files == {"live/one/000001.txt": b"first\n", "live/one/000003.txt": b"third\n"}
+    assert saved.files == {
+        "live/one/000001.txt": b"first\n",
+        "live/one/000002.txt": b"second\n",
+        "live/one/000003.txt": b"third\n",
+    }
 
 
 def test_output_that_is_too_fast_leaves_out_the_oldest() -> None:
@@ -82,7 +106,6 @@ def test_a_save_that_hangs_holds_up_nothing(error: type[BaseException] | None) -
         goes_on.wait(30)
 
     pieces = LogPieces(save, "live/one", seconds=0.01)
-    os.dup2(output := os.dup(1), 1)
     started = time.monotonic()
     try:
         with CopiedOutput(pieces):
@@ -98,7 +121,6 @@ def test_a_save_that_hangs_holds_up_nothing(error: type[BaseException] | None) -
     assert printed < 3
     assert time.monotonic() - started < printed + (6.5 if error is None else 2.5)
     goes_on.set()
-    os.close(output)
 
 
 def test_the_output_still_goes_where_it_went(capfd: pytest.CaptureFixture[str]) -> None:
@@ -108,3 +130,20 @@ def test_the_output_still_goes_where_it_went(capfd: pytest.CaptureFixture[str]) 
     os.write(1, b"after\n")
     assert capfd.readouterr().out == "eins é\nafter\n"
     assert b"".join(saved.files.values()).decode() == "eins é\n"
+
+
+def test_an_output_that_nobody_reads_costs_no_piece(full_pipe: int) -> None:
+    saved = Saved()
+    before = os.dup(1)
+    os.dup2(full_pipe, 1)
+    started = time.monotonic()
+    try:
+        with CopiedOutput(LogPieces(saved, "live/one", seconds=60)):
+            for number in range(5):
+                os.write(1, f"line {number}\n".encode() * 4000)
+    finally:
+        os.dup2(before, 1)
+        os.close(before)
+    assert time.monotonic() - started < 3
+    text = b"".join(saved.files.values()).decode()
+    assert text.count("line ") == 20_000

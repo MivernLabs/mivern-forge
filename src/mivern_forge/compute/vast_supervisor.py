@@ -59,7 +59,8 @@ def on_signal(number: int, _: object) -> None:
     alarm = number == signal.SIGALRM
     State.signals += not alarm
     if State.armed:
-        State.armed = False
+        # The HTTP library can take the first alarm for a failed address and go on.
+        State.armed = alarm
         raise TimeoutError if alarm else Stopped(STOPPED)
 
 
@@ -77,11 +78,10 @@ def request(method: str, url: str, seconds: float, body: Any = None, key: str = 
         headers["Authorization"] = "Bearer " + key
     data = body and json.dumps(body).encode()
     State.armed = True
-    signal.setitimer(signal.ITIMER_REAL, max(0.1, seconds))
     try:
+        signal.setitimer(signal.ITIMER_REAL, max(0.1, seconds), 1)
         with urlopen(Request(url, data, headers, method=method), timeout=seconds) as answer:
-            content: bytes = answer.read()
-            return content
+            return answer.read()  # type: ignore[no-any-return]  # Shorter than a variable.
     finally:
         State.armed = False
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -123,12 +123,12 @@ def fetch(job: Any, path: Path) -> None:
     content = path.read_bytes() if path.exists() else b""
     wait = 0
     while hashlib.sha256(content).hexdigest() != job["bundle_sha256"]:
+        pause(min(wait, end - time.monotonic()))
         if State.signals:  # One that came while nothing could be interrupted.
             raise Stopped(STOPPED)
         left = end - time.monotonic()
         if left <= 0:
             raise Problem(f"It did not get the job. {problem}")
-        pause(min(wait, left))
         wait = job["retry_seconds"]
         try:
             content = request("GET", job["bundle_url"], min(60, left))
@@ -137,7 +137,8 @@ def fetch(job: Any, path: Path) -> None:
             problem = reason(error)
             if getattr(error, "code", 0) in (400, 401, 403, 404):
                 raise Problem(f"R2 refused to send the job. {problem}") from error
-    path.write_bytes(content)
+    if wait:  # A disk that is full now must not cost the bundle of the first start.
+        path.write_bytes(content)
 
 
 def time_left(job: Any, saved: Path) -> float:
@@ -157,11 +158,11 @@ def time_left(job: Any, saved: Path) -> float:
     return float(left + job["grace_seconds"])
 
 
-def start(folder: Path) -> int:
-    """Unpack the bundle and start the worker. Return the ID of its process."""
+def start(folder: Path) -> Any:
+    """Unpack the bundle and start the worker."""
     scratch = folder / "tmp"
     shutil.rmtree(scratch, ignore_errors=True)  # An earlier start can have filled the disk.
-    scratch.mkdir()
+    scratch.mkdir(exist_ok=True)
     shutil.unpack_archive(folder / "job.zip", folder)
     (folder / "access.json").chmod(0o600)
     environment = {name: text for name, text in os.environ.items() if name not in (KEY, JOB, API)}
@@ -182,20 +183,21 @@ def start(folder: Path) -> int:
             stdin=subprocess.DEVNULL,
             stderr=errors,
             start_new_session=True,
-        ).pid
+        )
 
 
-def follow(job: Any, worker: int, seconds: float) -> str:
+def follow(job: Any, worker: Any, seconds: float) -> str:
     """Wait for the worker, and stop it when its time is over. Return what went wrong, if anything.
 
-    Processes that the worker leaves behind do not count. They end with the machine.
+    Processes that the worker leaves behind do not count. They end with the machine. ``worker`` is
+    the object, because without it Python can collect the exit status before this does.
     """
     end = time.monotonic() + seconds
     kill = give_up = float("inf")
     problem = ""
     while time.monotonic() < give_up:
         ended, status = os.waitpid(-1, os.WNOHANG)
-        if ended == worker:
+        if ended == worker.pid:
             code = os.waitstatus_to_exitcode(status)
             if problem or code in RECORDED:
                 return problem
@@ -204,12 +206,12 @@ def follow(job: Any, worker: int, seconds: float) -> str:
         if not problem and (State.signals or now >= end):
             problem = "The worker did not end in time, so the supervisor stopped it"
             kill = now + job["stop_seconds"]
-            os.kill(worker, signal.SIGTERM)
-        if State.signals and now < give_up:
+            os.kill(worker.pid, signal.SIGTERM)
+        if State.signals:
             problem = STOPPED
             kill = min(kill, now + SIGNAL_SECONDS)
         if now >= kill:
-            os.kill(worker, signal.SIGKILL)
+            os.kill(worker.pid, signal.SIGKILL)
             # A process that waits for a broken driver does not end.
             give_up = min(give_up, now + 2)
         if not ended:
@@ -249,13 +251,13 @@ def report(job: Any, problem: str, folder: Path) -> None:
         "message": problem,
         "output": output(folder),
     }
-    for _ in range(3):
+    for more in (2, 1, 0):
         try:
             request("PUT", job["error_url"], 2 if State.signals else 10, body)
             return
         except (OSError, HTTPException) as error:
             say(f"The error file was not saved. {reason(error)}")
-        if State.signals:
+        if State.signals or not more:
             return
         pause(job["retry_seconds"])
 

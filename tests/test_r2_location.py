@@ -722,7 +722,9 @@ def test_a_signed_address_expires(r2: R2StandIn, monkeypatch: pytest.MonkeyPatch
     refused.value.close()
 
 
-@pytest.mark.parametrize("expires", [timedelta(0), timedelta(days=7, seconds=1)])
+@pytest.mark.parametrize(
+    "expires", [timedelta(0), timedelta(milliseconds=500), timedelta(days=7, seconds=1)]
+)
 def test_a_lifetime_that_r2_refuses_is_a_wrong_value(r2: R2StandIn, expires: timedelta) -> None:
-    with pytest.raises(ValueError, match="at most 7 days"):
+    with pytest.raises(ValueError, match="1 s to 7 days"):
         location().sign_url("GET", "one.txt", expires)

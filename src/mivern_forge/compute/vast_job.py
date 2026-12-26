@@ -78,7 +78,7 @@ def pack_bundle(job: RemoteJob, access: WorkerAccess) -> bytes:
 
 @cache
 def supervisor_arguments() -> tuple[str, ...]:
-    """Return the command that runs the supervisor, which has no character that a shell changes."""
+    """Return the command that runs the supervisor, whose code is safe in double quotes of a shell."""
     code = base64.b64encode(zlib.compress(_supervisor_source().encode(), 9)).decode()
     return (
         "python3",
@@ -89,6 +89,13 @@ def supervisor_arguments() -> tuple[str, ...]:
 
 class _Shorter(ast.NodeTransformer):
     """Remove what does nothing at run time. An older Python also cannot read every annotation."""
+
+    def visit_Module(self, node: ast.Module) -> ast.Module:
+        self.generic_visit(node)
+        start = node.body[-1]
+        assert isinstance(start, ast.If)  # It asks whether this is the main program.
+        node.body = [*node.body[1:-1], *start.body]
+        return node
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef:
         node.returns = None
@@ -114,4 +121,5 @@ class _Shorter(ast.NodeTransformer):
 
 def _supervisor_source() -> str:
     code = ast.unparse(_Shorter().visit(ast.parse(inspect.getsource(vast_supervisor))))
+    code = re.sub("\n+", "\n", code)
     return re.sub("^ +", lambda found: " " * (len(found[0]) // 4), code, flags=re.MULTILINE)

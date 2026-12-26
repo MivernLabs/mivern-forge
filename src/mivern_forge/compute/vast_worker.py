@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import signal
 import sys
 import traceback
@@ -26,6 +27,8 @@ PIECE_BYTES = 1024 * 1024
 # How long the end of the worker waits for the last piece.
 _END_SECONDS = 5.0
 _STDOUT = 1
+# A pipe that can be written to takes this much without a wait on every system.
+_PIPE_BYTES = 512
 
 SavePiece = Callable[[str, bytes], None]
 
@@ -112,7 +115,10 @@ class LogPieces:
 
 
 class CopiedOutput:
-    """Give the output of this process to ``pieces`` too, while it goes on to where it went."""
+    """Give the output of this process to ``pieces`` too, while it goes on to where it went.
+
+    If nobody reads it there, that copy has gaps. The step and the pieces do not wait for it.
+    """
 
     def __init__(self, pieces: LogPieces) -> None:
         self._pieces = pieces
@@ -140,13 +146,18 @@ class CopiedOutput:
         self._pieces.end(seconds)
 
     def _run(self) -> None:
+        wait = 1.0
         while content := os.read(self._reader, 64 * 1024):
             self._pieces.add(content)
             while content:
+                if not select.select((), (self._output,), (), wait)[1]:
+                    wait = 0.0  # Until somebody reads again.
+                    break
+                wait = 1.0
                 try:
-                    content = content[os.write(self._output, content) :]
+                    content = content[os.write(self._output, content[:_PIPE_BYTES]) :]
                 except OSError:
-                    break  # Nobody reads the output any more.
+                    break  # Nobody can read the output any more.
 
 
 def _interrupt(number: int, _: object) -> None:

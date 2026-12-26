@@ -13,7 +13,9 @@ import socket
 import subprocess
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
 
@@ -22,6 +24,7 @@ import vast_site
 from r2_standin import KEY_ID, SECRET, Fault, R2StandIn
 from test_r2_worker import LOCATION, PARENT, R2Project, project, r2  # noqa: F401 - two fixtures
 from test_remote_worker import until
+from test_vast_worker import full_pipe as full_pipe
 from vast_standin import Fault as VastFault
 from vast_standin import VastStandIn, serve_vast
 
@@ -444,6 +447,27 @@ def test_a_restarted_container_goes_on_with_its_bundle(
     until(lambda: not alive(child))
 
 
+def test_a_second_start_needs_no_new_copy_and_no_empty_folder(tmp_path: Path) -> None:
+    bundle = tmp_path / "job.zip"
+    with zipfile.ZipFile(bundle, "w") as content:
+        content.writestr("access.json", "{}")
+    # A write would fail here, as on a disk that the first start has filled.
+    bundle.chmod(0o400)
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    job = {"fetch_seconds": 5, "start_by": time.time() + 5, "bundle_sha256": digest}
+    vast_supervisor.fetch(job, bundle)
+
+    # The step can leave a folder that nobody can empty.
+    locked = tmp_path / "tmp" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "file").touch()
+    locked.chmod(0o500)
+    try:
+        vast_supervisor.start(tmp_path).wait()
+    finally:
+        locked.chmod(0o700)
+
+
 def test_a_start_after_the_end_only_destroys_the_machine_again(
     project: R2Project,  # noqa: F811
     machine: Machine,
@@ -643,19 +667,59 @@ def test_a_key_that_may_not_destroy_stops_the_machine(machine: Machine) -> None:
     assert machine.vast.count("stop") == 1
 
 
-def test_an_output_that_nobody_reads_does_not_hold_up_the_end(machine: Machine) -> None:
+def test_an_output_that_nobody_reads_does_not_hold_up_the_end(
+    machine: Machine, full_pipe: int
+) -> None:
     machine.give_fake("os._exit(1)")
-    reader, writer = os.pipe()
-    os.set_blocking(writer, False)
-    with pytest.raises(BlockingIOError):
-        while True:
-            os.write(writer, b"x" * 4096)
-    os.set_blocking(writer, True)
-    machine.start(stdout=writer)
+    machine.start(stdout=full_pipe)
     machine.destroyed()
     assert machine.message == "The worker ended with status 1"
-    os.close(reader)
-    os.close(writer)
+
+
+def test_an_output_that_nobody_reads_costs_no_live_log(
+    project: R2Project,  # noqa: F811
+    machine: Machine,
+    full_pipe: int,
+) -> None:
+    launch = project.launch(project.step("look", inputs={"folder": str(project.shared)}))
+    machine.give_step(project, launch)
+    machine.start(stdout=full_pipe)
+    machine.destroyed()
+    pieces = machine.files.list(live_folder(launch.attempt.execution_key))
+    text = b"".join(machine.files.read(path) or b"" for path in sorted(pieces)).decode()
+    assert "step file loads" in text and "has a saved result" in text
+
+
+def test_a_worker_that_ends_at_once_is_not_missed(tmp_path: Path) -> None:
+    with zipfile.ZipFile(tmp_path / "job.zip", "w") as bundle:
+        bundle.writestr("access.json", "{}")
+    worker = vast_supervisor.start(tmp_path)
+    # A new process makes Python collect those whose object is gone.
+    until(lambda: b"Z" in subprocess.check_output(("ps", "-o", "stat=", "-p", str(worker.pid))))
+    started = time.monotonic()
+    problem = vast_supervisor.follow({"stop_seconds": 1}, worker, 30)
+    assert problem == "The worker ended with status 1"
+    assert time.monotonic() - started < 5
+
+
+def test_a_request_ends_although_the_library_takes_its_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def urlopen(*_: object, timeout: float) -> None:
+        with suppress(OSError):  # As socket.create_connection with the first address.
+            time.sleep(5)
+        time.sleep(5)
+
+    monkeypatch.setattr(vast_supervisor, "urlopen", urlopen)
+    before = signal.signal(signal.SIGALRM, vast_supervisor.on_signal)
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            vast_supervisor.request("GET", "http://127.0.0.1:9", 0.2)
+    finally:
+        signal.signal(signal.SIGALRM, before)
+    assert time.monotonic() - started < 3
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
 
 
 def test_the_messages_of_the_job_hide_its_addresses() -> None:
