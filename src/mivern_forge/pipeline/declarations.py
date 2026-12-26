@@ -349,6 +349,8 @@ class _Exporter:
             "code_dependencies": [self._path(path) for path in step.code_dependencies],
             "packages": list(step.packages),
         }
+        if step.each:
+            entry["each"] = {name: self._value(value) for name, value in step.each.items()}
         if step.params:
             entry["params"] = _object(step.params)
         if step.limits is not None:
@@ -457,9 +459,13 @@ def step_source(
             document["registry"] = declared["registry"]
     else:
         exporter = _StepExporter(pipeline, registry_reference=None)
-        entry, adapters = exporter.step(replace(step, inputs={}, needs=())), exporter.adapters
+        entry, adapters = (
+            exporter.step(replace(step, inputs={}, needs=(), each={})),
+            exporter.adapters,
+        )
         document = {"apiVersion": "mivern.forge/v1", "kind": "Pipeline", "name": pipeline.name}
-    entry = {name: value for name, value in entry.items() if name != "compute"}
+    # A part gets its value of ``each`` as an argument.
+    entry = {name: value for name, value in entry.items() if name not in ("compute", "each")}
     operation = entry["operation"]
     alias = operation.rpartition(".")[0] if isinstance(operation, str) else None
     document["adapters"] = {name: value for name, value in adapters.items() if name == alias}

@@ -75,6 +75,7 @@ Forge enforces these option rules at parse time (exit `2`):
 Behavior details:
 
 - In-process steps print directly to the terminal of `forge run` and save no `log.txt`, so `--output` exits `1` for them.
+- Each part of a step with `each` has its own events and its own output. Name a part by its position in the list, such as `--step clean:17`. Equal values share the part at the first position.
 - For local compute steps, `--output` streams raw bytes in a pipe and strips terminal control sequences at a terminal.
 - For a running Modal step, Forge polls the Modal function call log every 2 seconds. Lines delivered late by Modal can appear out of order. For a finished Modal step, Forge reads `log.txt` from the Modal Volume named in `--profile`. If a killed worker left no `log.txt`, Forge prints the `modal app logs` command for that call.
 - With `--output --follow`, watching ends when the watched attempt ends. If Forge started a newer attempt, stderr tells you to run the command again.

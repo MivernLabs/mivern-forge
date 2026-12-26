@@ -22,6 +22,9 @@ class StepPreview(Record):
     ``unchecked_remote_result`` means that the result is at a provider, which a preview does not ask.
     The run checks that its files still exist, and the step runs if they do not.
 
+    ``parts_not_checked`` means that the step has ``each``. Forge looks for the result of each part
+    in the run, when it knows the list.
+
     ``problems`` say why Forge cannot know the code of the step, and what to do about it. Such a
     step runs. ``warnings`` name what Forge does not follow. They do not stop reuse.
     """
@@ -37,6 +40,7 @@ class StepPreview(Record):
         "upstream_runs",
         "no_saved_result",
         "invalid_result",
+        "parts_not_checked",
         "verified_carried_result",
     ]
     task_key: str | None = None
@@ -121,6 +125,11 @@ def _preview_steps(
                     continue
                 value = outputs[producer][port]
             inputs[name] = value
+
+        if step.spec.each is not None:
+            results[step.name] = StepPreview(status="depends", reason="parts_not_checked")
+            result_of[step.name] = step.name
+            continue
 
         key = step.task_key(inputs)
         task_key = None if upstream else key

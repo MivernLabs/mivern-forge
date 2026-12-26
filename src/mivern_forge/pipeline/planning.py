@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, PrivateAttr, field_validator
+from pydantic import Field, JsonValue, PrivateAttr, field_validator
 
 from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
 from mivern_forge.compute.modal_limits import check_modal_request
@@ -35,6 +35,10 @@ class StepSpec(Record):
     needs: tuple[str, ...] = ()
     cache: Literal["reuse", "never"] | None = None
     executor: Literal["local"] = "local"
+    # The parameter that gets one value for each part, with the reference to the list or the list.
+    each: dict[str, str | list[JsonValue]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class PipelineSpec(Record):
@@ -54,7 +58,13 @@ class PipelineSpec(Record):
 
 
 def step_reference(value: str) -> tuple[str, str]:
-    match = re.fullmatch(r"step://([A-Za-z][A-Za-z0-9_.-]*)/([A-Za-z][A-Za-z0-9_.-]*)", value)
+    """Split a reference into its step and output.
+
+    The runner also refers to one part of a step, such as ``step://clean:0/result``. No plan has a
+    step with that name, so a pipeline that refers to a part fails as for any missing step.
+    """
+    name = r"[A-Za-z][A-Za-z0-9_.-]*"
+    match = re.fullmatch(rf"step://({name}(?::[0-9]+)?)/({name})", value)
     if match is None:
         raise ValueError(f"Invalid step artifact reference: {value}")
     return match.group(1), match.group(2)
@@ -275,6 +285,17 @@ def compile_pipeline_spec(
                 store.read(value)
             if (actual_kind, actual_contract) != (expected.kind, expected.contract):
                 raise ValueError(f"Incompatible artifact contract at {name}/{port_name}")
+        if step.each is not None:
+            if operation.bind_each is None:
+                raise ValueError(
+                    f"Step {name} has each, which only a Python function step can have"
+                )
+            for reference in step.each.values():
+                if isinstance(reference, str):
+                    producer, output = step_reference(reference)
+                    if producer not in operations or output not in operations[producer].outputs:
+                        raise ValueError(f"Missing artifact producer/output: {reference}")
+                    dependencies[name].add(producer)
         if not dependencies[name] <= spec.steps.keys():
             raise ValueError(f"Missing ordering dependency at {name}")
 
@@ -328,6 +349,8 @@ def compile_pipeline_spec(
             "needs": sorted(dependencies[name]),
             "cache": step.cache or operation.default_cache,
         }
+        if step.each is not None:
+            snapshots[name]["each"] = step.each
         if compute is not None:
             snapshots[name]["compute"] = compute_identity(compute.request)
         if operation.trace is not None or compute is not None:

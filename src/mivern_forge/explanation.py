@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field, JsonValue
 
 from mivern_forge.pipeline.artifacts import Record
+from mivern_forge.pipeline.parts import is_part, owning_step
 from mivern_forge.pipeline.planning import (
     CarriedResult,
     NoReuse,
@@ -22,7 +23,7 @@ from mivern_forge.pipeline.provenance_comparison import (
     compare_provenance,
 )
 from mivern_forge.suggestions import UnknownStep
-from mivern_forge.workspace import LogRecord, RunRecord, StepRecord, Workspace
+from mivern_forge.workspace import LogRecord, PartsRecord, RunRecord, StepRecord, Workspace
 
 Decision = Literal["ran", "reused", "carried", "unknown"]
 
@@ -58,9 +59,24 @@ class StepExplanation(Record):
 
 # The parts that say which artifacts a step read.
 _INPUT_PARTS = {"inputs", "upstream", "upstream_artifacts"}
+_NO_REUSE_REASONS: dict[NoReuse, str] = {
+    "cache_never": 'The step uses cache="never".',
+    "equal_cache_never": (
+        'A step with the same operation and parameters uses cache="never", so Forge did not look '
+        "for results of other runs."
+    ),
+    "code_uncertain": (
+        "Forge cannot be sure which code this step runs, so it did not look for results of other "
+        "runs. Other runs do not reuse this result either."
+    ),
+}
 
 
 def _saved_step(run: RunRecord, step: str) -> StepRecord:
+    if is_part(step) and run.find(step) is not None:
+        raise ValueError(
+            f"Forge explains a step with all its parts. Use {owning_step(step)} instead of {step}"
+        )
     if step not in run.steps:
         raise UnknownStep(f"Unknown pipeline step: {step} in run {run.run_id}", step, run.steps)
     return run.steps[step]
@@ -85,9 +101,9 @@ def _saved_parts(run: RunRecord, step: str) -> dict[str, JsonValue]:
 
     upstream_keys: dict[str, JsonValue] = {}
     upstream_artifacts: dict[str, JsonValue] = {}
-    inputs = entry.get("inputs")
-    if isinstance(inputs, dict):
-        for name, value in inputs.items():
+    for field in ("inputs", "each"):
+        references = entry.get(field)
+        for name, value in references.items() if isinstance(references, dict) else ():
             if isinstance(value, str) and value.startswith("step://"):
                 producer, port = step_reference(value)
                 upstream = run.steps.get(producer)
@@ -180,21 +196,36 @@ def _execution(
         return "unknown", "Forge did not record an execution decision for this step."
     if started and failed_check:
         return "ran", "A saved result failed verification."
-    if no_reuse == "cache_never":
-        return "ran", 'The step uses cache="never".'
-    if no_reuse == "equal_cache_never":
-        return "ran", (
-            'A step with the same operation and parameters uses cache="never", so Forge did not '
-            "look for results of other runs."
-        )
-    if no_reuse == "code_uncertain":
-        return "ran", (
-            "Forge cannot be sure which code this step runs, so it did not look for results of "
-            "other runs. Other runs do not reuse this result either."
-        )
+    if no_reuse is not None:
+        return "ran", _NO_REUSE_REASONS[no_reuse]
     if started and cache == "reuse":
         return "ran", "No reusable saved result was available."
     return "ran", "Forge recorded an attempt without recording why it ran."
+
+
+def _part_that_ran(step: StepRecord) -> str | None:
+    """Name a part with an attempt in this run. All parts of a step run the same code."""
+    records = step.parts.records.values() if step.parts is not None else ()
+    return next((part.name for part in records if part.attempts), None)
+
+
+def _parts_execution(parts: PartsRecord, no_reuse: NoReuse | None) -> tuple[Decision, str]:
+    """Say how many parts ran in this run, and how many took a saved result."""
+    values = parts.at_positions()
+    if not values:
+        return "ran", "The list of the step is empty, so no part ran."
+    ran = sum(bool(part.attempts) for part in values)
+    reused = sum(not part.attempts and part.result is not None for part in values)
+    count = "1 part" if len(values) == 1 else f"{len(values)} parts"
+    if not ran:
+        if reused == len(values):
+            return "reused", f"The step has {count}. Forge reused a verified saved result for each."
+        return "unknown", f"The step has {count}. None of them started in this run."
+    counts = f"The step has {count}. {ran} ran in this run"
+    counts += f" and {reused} reused a saved result." if reused else "."
+    if no_reuse is not None:
+        return "ran", f"{counts} {_NO_REUSE_REASONS[no_reuse]}"
+    return "ran", counts
 
 
 def compare_step(
@@ -228,14 +259,17 @@ def compare_step(
             changed=changed,
             traced=1 not in {previous.identity_version, run.identity_version},
         )
-    step_events = [event for event in events if (event.run_id, event.step) == (run.run_id, step)]
-    problems, warnings = _code_notes(step_events)
+    step_events = [event for event in events if event.run_id == run.run_id]
+    ran = _part_that_ran(current)
+    problems, warnings = _code_notes(event for event in step_events if event.step == (ran or step))
     no_reuse = "code_uncertain" if problems else _no_reuse(run, current)
-    decision, reason = (
-        _execution(current, parts.get("cache"), no_reuse, step_events)
-        if choice is None
-        else _carry_outcome(current, choice)
-    )
+    if choice is not None:
+        decision, reason = _carry_outcome(current, choice)
+    elif current.parts is not None:
+        decision, reason = _parts_execution(current.parts, no_reuse)
+    else:
+        own_events = [event for event in step_events if event.step == step]
+        decision, reason = _execution(current, parts.get("cache"), no_reuse, own_events)
     return StepExplanation(
         run_id=run.run_id,
         step=step,
@@ -289,10 +323,11 @@ def explain_step(
     The default is the run that made a carried result, or else the run before this one.
     """
     run = workspace.run(run_id)
-    _saved_step(run, step)
+    ran = _part_that_ran(_saved_step(run, step))
     if against is None and (choice := run.carry_choice(step)) is not None:
         against = choice.run_id
     previous = (
         workspace.run(against) if against is not None else _previous_run(workspace, run, step)
     )
-    return compare_step(run, step, previous, events=_step_events(workspace, run_id, step))
+    events = _step_events(workspace, run_id, ran or step)
+    return compare_step(run, step, previous, events=events)

@@ -14,6 +14,7 @@ import os
 import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
@@ -194,10 +195,15 @@ class _RunPlan:
         self.items: list[PruneItem] = []
         self.kept: list[KeptFiles] = []
         self.needs_profile = False
-        steps = {task["name"]: _result(task) for task in state.status(run_id)["tasks"]}
-        attempts = _attempts(state, run_id)
+        status = state.status(run_id)
+        # A part of a step has its own attempts and its own result, like a step.
+        tasks = chain(status["tasks"], *status.get("parts", {}).values())
+        steps = {task["name"]: _result(task) for task in tasks}
+        attempts: dict[str, list[_Attempt]] = {}
+        for attempt in _attempts(state, run_id):
+            attempts.setdefault(attempt.step, []).append(attempt)
         for step, result in steps.items():
-            own = [attempt for attempt in attempts if attempt.step == step]
+            own = attempts.get(step, [])
             for attempt in own:
                 self._plan_work(attempt)
             self._plan_checkpoints([item for item in own if not item.in_process], result)

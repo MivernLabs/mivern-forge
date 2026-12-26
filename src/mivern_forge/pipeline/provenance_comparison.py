@@ -25,10 +25,16 @@ class ProvenanceChanges:
     system: DetailChange | None = None
 
 
+# A longer list, such as the values of ``each``, prints only as its length.
+_LONG_LIST = 400
+
+
 def short_value(value: JsonValue) -> str:
     if value is None:
         return "(absent)"
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    if isinstance(value, list) and len(text) > _LONG_LIST:
+        return f"(a list of {len(value)} values)"
     return re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28,}\b", r"\1", text)
 
 

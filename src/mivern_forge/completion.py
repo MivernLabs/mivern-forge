@@ -43,7 +43,8 @@ def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> 
             if version not in {1, 2}:
                 return []
             if run is not None:
-                query = "SELECT name, status FROM tasks WHERE run_id = ?"
+                # A run can have 10,000 parts, whose names have a colon.
+                query = "SELECT name, status FROM tasks WHERE run_id = ? AND instr(name, ':') = 0"
                 if retry:
                     query += (
                         " AND outputs_json IS NULL" if version == 1 else " AND result_id IS NULL"

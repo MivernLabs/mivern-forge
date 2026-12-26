@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mivern_forge.cli_output import store_label
 from mivern_forge.compute.profile import ModalProfile, load_profile
+from mivern_forge.pipeline.parts import owning_step
 from mivern_forge.pruning import AttemptFiles, KeptFiles, PruneItem, PrunePreview
 from mivern_forge.pruning_delete import (
     PreviewChanged,
@@ -71,10 +72,10 @@ class _Row:
 
 
 def _rows(entries: Sequence[tuple[PruneItem | KeptFiles, str]]) -> list[_Row]:
-    """Add up the folders of each step in one place with the same reason, in their first order."""
+    """Add up the folders of each step and its parts in one place with the same reason."""
     groups: dict[tuple[str, str, str, str, str], list[PruneItem | KeptFiles]] = {}
     for entry, reason in entries:
-        key = (entry.run_id, entry.step, entry.kind, _place(entry), reason)
+        key = (entry.run_id, owning_step(entry.step), entry.kind, _place(entry), reason)
         groups.setdefault(key, []).append(entry)
     rows = []
     for (run_id, step, kind, place, reason), group in groups.items():
