@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -24,8 +25,9 @@ from vast_standin import KEY, PRIVATE, Fault, VastStandIn, offer
 
 from mivern_forge import Workspace, cli
 from mivern_forge.cli import main
+from mivern_forge.cli_progress import show_run_result
 from mivern_forge.compute import provider_rules, vast_logs
-from mivern_forge.compute.profile import ComputeProfile
+from mivern_forge.compute.profile import ComputeProfile, load_profile
 from mivern_forge.compute.r2 import R2Location
 from mivern_forge.compute.r2_credentials import ACCESS_KEY_ID_ENV, SECRET_ACCESS_KEY_ENV
 from mivern_forge.compute.remote import ProviderUnavailable
@@ -35,8 +37,10 @@ from mivern_forge.compute.vast_cleanup import end_old_machines
 from mivern_forge.compute.vast_client import VastClient, VastKey
 from mivern_forge.compute.vast_job import WorkerError, error_path
 from mivern_forge.compute.vast_worker import live_folder
+from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.state import StateStore
+from mivern_forge.terminal import Terminal
 from mivern_forge.workspace import AttemptRecord
 
 pytest.importorskip("boto3")
@@ -216,6 +220,17 @@ def test_a_run_says_the_cost_before_it_needs_the_permission(
     assert account.vast.requests == [] and not account.workspace.exists()
 
 
+@pytest.mark.parametrize("options", [(), ("--allow-modal",)])
+def test_a_retry_needs_the_permission(account: Account, options: tuple[str, ...]) -> None:
+    account.vast.offers = []
+    account.run("--allow-vast", code=1)
+    account.vast.requests.clear()
+    profile = ("--profile", str(account.profile))
+    _, err = account.forge("retry", "one", "fit", *profile, "--yes", *options, code=1)
+    assert "steps run on Vast.ai and cost money. Add --allow-vast to allow that" in err
+    assert account.vast.requests == []
+
+
 def test_a_retry_uses_the_profile_that_the_user_allowed(
     account: Account, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -319,6 +334,15 @@ def test_a_run_rents_a_machine_and_destroys_it(
     assert f"--profile {account.profile} --allow-vast" in err
     assert "fit  sent      on Vast.ai" in err and "fit  done" in err and "sum  done" in err
     assert rented(vast) == []
+
+    done = load_pipeline(account.pipeline).run(
+        workspace=account.workspace, run_id="one", profile=load_profile(account.profile)
+    )
+    text = io.StringIO()
+    show_run_result(Terminal(text), done, last_steps=["fit"], workspace=str(account.workspace))
+    assert (
+        f"  fit  result  R2 bucket {LOCATION.bucket}/{LOCATION.root}, attempts/" in text.getvalue()
+    )
 
     shown, _ = account.forge("show", "one")
     label, instance = (
@@ -634,7 +658,7 @@ def test_the_live_output_comes_in_order_with_each_new_status(account: Account) -
     }
     notes = reader.read(follow=True)
     assert "".join(reader.lines) == (
-        "<Vast.ai loads the image><The job runs>abcd<Vast.ai destroys the machine>"
+        "<Vast.ai is loading the image><The job is running>abcd<Vast.ai is destroying the machine>"
     )
     assert notes == ["The saved log.txt is gone or was never saved for this attempt"]
 
@@ -644,7 +668,17 @@ def test_the_last_look_finds_a_new_start(account: Account) -> None:
     reader.piece("20270101T0", 1, "a")
     reader.view.looks = {2: lambda: reader.piece("20270102T0", 1, "b")}
     reader.read(follow=True)
-    assert reader.lines == ["<The job runs>", "a", "b"]
+    assert reader.lines == ["<The job is running>", "a", "b"]
+
+
+def test_starts_that_one_list_shows_need_no_other_list(account: Account) -> None:
+    reader = Reader(account, *[RUNNING] * 5, FAILED)
+    for day, text in enumerate("abc", 1):
+        reader.piece(f"2027010{day}T0", 1, text)
+    seen: list[str] = []
+    reader.view.looks = {2: lambda: seen.extend(reader.lines)}
+    reader.read(follow=True)
+    assert seen == ["<The job is running>", "a", "b", "c"] == reader.lines
 
 
 def test_a_new_start_needs_few_lists(account: Account, r2: R2StandIn) -> None:  # noqa: F811
@@ -671,10 +705,22 @@ def test_an_answer_that_is_missing_is_one_note(account: Account) -> None:
     reader.target.files.list = fail_twice  # type: ignore[method-assign]  # Only for this target.
     reader.read(follow=True)
     assert reader.lines == [
-        "<The job runs>",
+        "<The job is running>",
         "<Forge cannot read the output now and tries again. R2 did not answer>",
         "a",
     ]
+
+
+def test_a_missing_answer_after_the_end_is_a_note(account: Account) -> None:
+    def fail(path: str) -> dict[str, int]:
+        raise ProviderUnavailable("R2 did not answer")
+
+    reader = Reader(account, RUNNING, FAILED)
+    reader.piece("20270101T0", 1, "a")
+    reader.view.looks = {1: lambda: setattr(reader.target.files, "list", fail)}
+    notes = reader.read(follow=True)
+    assert notes == ["Forge could not read the rest of the output. R2 did not answer"]
+    assert reader.lines[-1] == "a"
 
 
 def test_a_look_at_a_running_step_shows_what_there_is(account: Account) -> None:

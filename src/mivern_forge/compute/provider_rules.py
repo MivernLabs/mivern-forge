@@ -230,7 +230,7 @@ def _vast_profile_mismatch(fields: _Fields, profile: VastProfile) -> str:
     named = profile.storage.location.model_dump()
     other = [name for name, value in named.items() if fields.get(name) != value]
     return (
-        f"{_bucket(fields)}, and the profile names {_bucket(named)}, "
+        f"{_bucket(fields)}, but the profile names {_bucket(named)}, "
         f"with another {' and '.join(other)}"
     )
 

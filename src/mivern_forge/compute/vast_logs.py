@@ -18,9 +18,9 @@ _POLL_SECONDS = 5.0
 # A list request costs more than a read. It only finds a new start of the machine, which is rare.
 _LOOKS_BETWEEN_LISTS = 12
 _STATUS: Mapping[object, str] = {
-    "queued": "Vast.ai loads the image",
-    "running": "The job runs",
-    "cancelling": "Vast.ai destroys the machine",
+    "queued": "Vast.ai is loading the image",
+    "running": "The job is running",
+    "cancelling": "Vast.ai is destroying the machine",
 }
 
 
@@ -45,8 +45,25 @@ def read_vast_output(
             return []
 
     pieces = _Pieces(files, key)
-    if follow:
-        _follow(view, pieces, write, note)
+    if not follow:
+        return _read_rest(view, target, pieces, write, follow=False)
+    _follow(view, pieces, write, note)
+    try:
+        return _read_rest(view, target, pieces, write, follow=True)
+    except (ProviderUnavailable, ProviderRefused) as error:
+        return [f"Forge could not read the rest of the output. {error}"]
+
+
+def _read_rest(
+    view: LogView,
+    target: RemoteTarget,
+    pieces: _Pieces,
+    write: Callable[[bytes], None],
+    *,
+    follow: bool,
+) -> list[str]:
+    """Write what is new, and say where the complete log is or why there is none."""
+    key, files = view.attempt.attempt_id, target.files
     found = pieces.write_new(write, last=True)
     if view.open:
         # Without a Forge process that follows the job, nobody else says why its machine failed.
@@ -97,6 +114,7 @@ class _Pieces:
         self._folder = live_folder(execution_key)
         # The folder of a start is its time, so the names are in order.
         self._start = ""
+        self._later: list[str] = []
         self._number = 1
         self._looks = 0
 
@@ -115,14 +133,16 @@ class _Pieces:
         return self._files.read(f"{self._folder}/{self._start}/{self._number:06}.txt")
 
     def _next_start(self, last: bool) -> bool:
-        self._looks += 1
-        if self._start and not last and self._looks % _LOOKS_BETWEEN_LISTS:
+        if last or not self._later:
+            self._looks += 1
+            if self._start and not last and self._looks % _LOOKS_BETWEEN_LISTS:
+                return False
+            starts = {path.split("/")[-2] for path in self._files.list(self._folder)}
+            self._later = [start for start in sorted(starts) if start > self._start]
+        if not self._later:
             return False
-        starts = {path.split("/")[-2] for path in self._files.list(self._folder)}
-        later = [start for start in sorted(starts) if start > self._start]
-        if later:
-            self._start, self._number = later[0], 1
-        return bool(later)
+        self._start, self._number = self._later.pop(0), 1
+        return True
 
 
 def _reported_error(files: FileLocation, key: str, write: Callable[[bytes], None]) -> list[str]:

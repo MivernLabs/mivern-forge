@@ -28,10 +28,12 @@ FIELD_ADVICE: Mapping[str, str] = {
     "max_price_per_gb": "Write the most you pay per GB of transfer in USD, such as 0.02",
     "storage": "Write kind: r2 with the account and the bucket for the files of the steps",
     "storage.kind": "Write r2",
-    "storage.account": "Write the ID of the Cloudflare account, which has 32 digits and letters "
-    "a to f",
-    "storage.bucket": "Write the name of the bucket, which has 3 to 63 small letters, digits and -",
+    "storage.account": "Write the ID of your Cloudflare account. It has 32 characters, 0 to 9 "
+    "and lowercase a to f",
+    "storage.bucket": "Write a bucket name of 3 to 63 lowercase letters, digits and hyphens",
+    "storage.root": "Write a folder inside the bucket, such as training, without / at the start",
     "storage.jurisdiction": "Write default, eu, us or fedramp",
+    "placement": "Write a mapping such as {region: US}",
     "datacenter": "Write true or false",
     "min_cuda": "Write a version such as 12.4",
     "preemptible": "Write false or omit this field. Forge does not use interruptible instances",
@@ -90,8 +92,8 @@ def check_vast_request(request: ComputeRequest, profile: VastProfile) -> Request
         reasons.append(
             (
                 "profile.max_queue_time",
-                "Queue time plus the step's duration and 10m must be at most 7d, because the keys "
-                "for its files do not work longer",
+                "The queue time, the step's max_duration and 10m can be at most 7d together, "
+                "because the temporary keys for its files expire then",
             )
         )
 

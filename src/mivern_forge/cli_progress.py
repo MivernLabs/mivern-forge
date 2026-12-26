@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Lock
 
 from mivern_forge.cli_logs import log_command
+from mivern_forge.cli_output import store_label
 from mivern_forge.compute.modal import APP_KIND
 from mivern_forge.compute.provider_rules import MODAL_RULES, PROVIDER_NAMES, provider_rules
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
@@ -20,6 +21,7 @@ from mivern_forge.pipeline.parts import is_part, owning_step, part_position, ste
 from mivern_forge.pipeline.state import IN_PROCESS, RunEvent
 from mivern_forge.terminal import CYAN, DIM, Terminal, duration, width
 from mivern_forge.text import clean_text
+from mivern_forge.workspace import Workspace
 
 # How long the end of a command waits for a step's line that a full pipe holds up.
 _CLOSE_SECONDS = 1.0
@@ -328,10 +330,13 @@ def show_run_result(
         port_width = max(width(clean_text(port)) for _, port, _ in rows)
         terminal.write()
         terminal.write("Results of the last steps")
+        steps = Workspace(workspace).run(result.run_id).steps
         for name, port, value in rows:
             path = value.ref.path
-            location = f"Modal Volume, {path}"
-            if value.fetch is None:
+            saved = steps[name].result
+            if saved is not None and saved.location is not None:
+                location = f"{store_label(saved.location)}, {path}"
+            else:
                 path_on_disk = value.store.root / path
                 location = str(
                     path_on_disk.relative_to(cwd)

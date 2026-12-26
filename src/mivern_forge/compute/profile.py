@@ -104,10 +104,10 @@ def load_profile(path: str | Path) -> ComputeProfile:
                 message = "Remove this unknown field"
             elif field == "provider":
                 message = f"Write {' or '.join(PROVIDER_NAMES)}"
-            elif detail["type"] == "value_error":
-                message = message.removeprefix("Value error, ")
             elif field in rules.field_advice:
                 message = rules.field_advice[field]
+            elif detail["type"] == "value_error":
+                message = message.removeprefix("Value error, ")
             elif detail["type"] == "string_pattern_mismatch":
                 message = "Write the Modal name using up to 64 letters, digits, dots, _ or -"
                 if field == "environment":
@@ -123,7 +123,7 @@ def load_modal_profile(path: str | Path, command: str) -> ModalProfile:
     profile = load_profile(path)
     if not isinstance(profile, ModalProfile):
         raise ValueError(
-            f"{path} is no Modal profile. forge {command} works only with files on this machine "
-            "and on Modal"
+            f"{path} is not a Modal profile. forge {command} works only with files on this "
+            "machine and on Modal"
         )
     return profile
