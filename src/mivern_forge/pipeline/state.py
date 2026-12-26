@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from pydantic import JsonValue
 
+from mivern_forge.pipeline.artifacts import Producer
 from mivern_forge.pipeline.state_schema import (
     PUBLISH_SCHEMA,
     STATE_VERSION,
@@ -222,6 +223,32 @@ def _version_1_result(outputs: str) -> SavedResult:
 
 
 @dataclass(frozen=True)
+class MadeResult:
+    """An executed result with what made it. ``entry`` is the step in the plan of its run."""
+
+    result: SavedResult
+    run_id: str
+    step: str
+    attempt_id: str
+    task_key: str
+    accepted_at: str | None
+    entry: dict[str, Any]
+    # Files that the step loaded and that its key does not cover.
+    untraced_files: tuple[str, ...]
+    valid: bool
+
+    @property
+    def producer(self) -> Producer:
+        operation = self.entry["operation"]
+        return Producer(
+            operation=operation["operation"],
+            code_sha256=operation["code_sha256"],
+            environment_sha256=operation["environment_sha256"],
+            task_key=self.task_key,
+        )
+
+
+@dataclass(frozen=True)
 class SavedAttempt:
     attempt_id: str
     step: str
@@ -298,6 +325,11 @@ class SavedInput:
 
 class PlanChanged(ValueError):
     """The plan of a run differs from the plan that it started with."""
+
+
+def _older_run(run_id: str | None) -> str:
+    made_by = "An older Forge" if run_id is None else f"An older Forge made run {run_id}, and it"
+    return f"{made_by} saved its results with other step keys, so they cannot be carried"
 
 
 def _open_attempt(row: sqlite3.Row) -> OpenAttempt:
@@ -386,7 +418,7 @@ def _add_event(
             )
         )
         return
-    if event == "reused":
+    if event in {"reused", "carried"}:
         origin = db.execute(
             "SELECT COALESCE(origin.run_id, result.run_id) FROM tasks "
             "JOIN results AS result ON result.result_id=tasks.result_id "
@@ -468,6 +500,18 @@ def _replace_results(
             (now(), result_id),
         )
         _add_event(db, run_id, step, "invalidated", problem)
+
+
+def _add_reused(db: sqlite3.Connection, run_id: str, step: str, origin_id: int) -> int:
+    """Add a row for an executed result of another run. It keeps the key of that result."""
+    result = db.execute(
+        "INSERT INTO results (run_id,step,task_key,origin_id,location_id,outputs_json,"
+        "accepted_at) SELECT ?,?,task_key,result_id,location_id,outputs_json,? "
+        "FROM results WHERE result_id=?",
+        (run_id, step, now(), origin_id),
+    )
+    assert result.lastrowid is not None
+    return result.lastrowid
 
 
 def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: int) -> None:
@@ -682,6 +726,11 @@ class StateStore:
             message += f". Or finish the run with that Forge on the copy of the old state in {copy}"
         return message
 
+    def saved_plan(self, run_id: str) -> dict[str, Any]:
+        with self.connection() as db:
+            row = db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return dict(json.loads(row[0]))
+
     def has_run(self, run_id: str) -> bool:
         with self.connection() as db:
             row = db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone()
@@ -870,6 +919,47 @@ class StateStore:
                 (run_id,),
             )
             return [_saved_result(row) for row in rows]
+
+    def origin_attempt(self, run_id: str, step: str) -> str | None:
+        """Return the attempt that made the valid result of a step, in whatever run that was."""
+        with self.connection() as db:
+            if state_version(db) == 1:
+                raise ValueError(_older_run(run_id))
+            row = db.execute(
+                "SELECT made.attempt_id FROM tasks JOIN results USING (result_id) "
+                "JOIN results AS made "
+                "ON made.result_id = COALESCE(results.origin_id, results.result_id) "
+                "WHERE tasks.run_id=? AND tasks.name=? AND results.invalid_at IS NULL "
+                "AND made.invalid_at IS NULL",
+                (run_id, step),
+            ).fetchone()
+        return None if row is None else str(row[0])
+
+    def made_result(self, attempt_id: str) -> MadeResult:
+        """Read the result that an attempt made, with an invalid mark or without one."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT results.*, kind, identity_json, plan_json, identity_version "
+                "FROM results JOIN locations USING (location_id) LEFT JOIN runs USING (run_id) "
+                "WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+        if row is None:
+            raise ValueError(f"The workspace has no result of attempt {attempt_id}")
+        if row["plan_json"] is None or row["identity_version"] < IDENTITY_VERSION:
+            raise ValueError(_older_run(row["run_id"]))
+        receipt = json.loads(row["receipt_json"] or "{}")
+        return MadeResult(
+            result=_saved_result(row),
+            run_id=row["run_id"],
+            step=row["step"],
+            attempt_id=attempt_id,
+            task_key=row["task_key"],
+            accepted_at=row["accepted_at"],
+            entry=json.loads(row["plan_json"])["steps"][row["step"]],
+            untraced_files=tuple(receipt.get("untraced_files", ())),
+            valid=row["invalid_at"] is None,
+        )
 
     def own_work(self, run_id: str, step: str, task_key: str) -> OwnWork:
         """Read the valid results of a run that may complete a step, and its current attempts.
@@ -1078,15 +1168,37 @@ class StateStore:
         """Complete a step with an executed result of another run."""
         with self.connection(write=True) as db:
             _replace_results(db, run_id, step, replaced)
-            result = db.execute(
-                "INSERT INTO results (run_id,step,task_key,origin_id,location_id,outputs_json,"
-                "accepted_at) SELECT ?,?,task_key,result_id,location_id,outputs_json,? "
-                "FROM results WHERE result_id=?",
-                (run_id, step, now(), origin_id),
-            )
-            assert result.lastrowid is not None
-            _complete_task(db, run_id, step, result.lastrowid)
+            _complete_task(db, run_id, step, _add_reused(db, run_id, step, origin_id))
             _add_event(db, run_id, step, "reused", detail)
+
+    def accept_carried(self, run_id: str, step: str, origin_id: int, detail: str) -> int | None:
+        """Complete a step with the executed result that the user chose, and return its row.
+
+        The run can have that row from an earlier start, or from another step that carries the same
+        result. Change nothing and return None if the result has an invalid mark.
+        """
+        with self.connection(write=True) as db:
+            valid = db.execute(
+                "SELECT 1 FROM results WHERE result_id=? AND invalid_at IS NULL", (origin_id,)
+            ).fetchone()
+            if valid is None:
+                return None
+            held = db.execute(
+                "SELECT result_id, origin_id FROM results WHERE run_id=? AND invalid_at IS NULL "
+                "AND task_key=(SELECT task_key FROM results WHERE result_id=?)",
+                (run_id, origin_id),
+            ).fetchone()
+            if held is not None and held["origin_id"] != origin_id:
+                raise ValueError(
+                    f"Step {step}: Run {run_id} already has another result with the key of the "
+                    "carried one"
+                )
+            result_id = (
+                _add_reused(db, run_id, step, origin_id) if held is None else int(held["result_id"])
+            )
+            _complete_task(db, run_id, step, result_id)
+            _add_event(db, run_id, step, "carried", detail)
+            return result_id
 
     def mark_invalid(
         self,
