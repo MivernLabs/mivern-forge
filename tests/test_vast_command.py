@@ -22,13 +22,15 @@ from test_r2_worker import LOCATION, PARENT, r2  # noqa: F401 - a fixture
 from test_vast_supervisor import CONTAINER_KEY, Machine, machine  # noqa: F401 - a fixture
 from vast_standin import KEY, PRIVATE, Fault, VastStandIn, offer
 
-from mivern_forge import Workspace
+from mivern_forge import Workspace, cli
 from mivern_forge.cli import main
 from mivern_forge.compute import provider_rules, vast_logs
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.r2 import R2Location
 from mivern_forge.compute.r2_credentials import ACCESS_KEY_ID_ENV, SECRET_ACCESS_KEY_ENV
 from mivern_forge.compute.remote import ProviderUnavailable
 from mivern_forge.compute.remote_follow import JobFollower, follow_jobs
+from mivern_forge.compute.targets import Targets
 from mivern_forge.compute.vast_cleanup import end_old_machines
 from mivern_forge.compute.vast_client import VastClient, VastKey
 from mivern_forge.compute.vast_job import WorkerError, error_path
@@ -212,6 +214,32 @@ def test_a_run_says_the_cost_before_it_needs_the_permission(
     assert out == "" and err.count(COST) == 1
     assert err.index(COST) < err.index(f"{refusal}-vast to allow that")
     assert account.vast.requests == [] and not account.workspace.exists()
+
+
+def test_a_retry_uses_the_profile_that_the_user_allowed(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file names another provider a moment after Forge checked the permission."""
+    account.vast.offers = []
+    account.run("--allow-vast", code=1)
+    vast_profile = account.profile.read_text()
+    account.profile.write_text(f"provider: modal\nvolume: files\nimage: {IMAGE}\n")
+    account.vast.requests.clear()
+    load, opened = cli._load, list[str]()
+
+    def change_then_load(*arguments: Any) -> Any:
+        account.profile.write_text(vast_profile)
+        return load(*arguments)
+
+    def refuse(self: object, profile: ComputeProfile) -> None:
+        opened.append(profile.provider)
+        raise ValueError("The test ends here")
+
+    monkeypatch.setattr(cli, "_load", change_then_load)
+    monkeypatch.setattr(Targets, "open", refuse)
+    allowed = ("--profile", str(account.profile), "--allow-modal", "--yes")
+    _, err = account.forge("retry", "one", "fit", *allowed, code=1)
+    assert "The test ends here" in err and opened == ["modal"] and account.vast.requests == []
 
 
 def test_a_run_needs_the_keys_before_it_starts(
@@ -668,6 +696,19 @@ def test_a_machine_without_a_log_shows_its_error_file(account: Account, follow: 
     notes = reader.read(follow=follow)
     assert reader.lines[-1] == "No boto3\n"
     assert notes[1:] == ["The worker ended with status 1"]
+
+
+def test_an_error_file_shows_although_no_forge_process_follows_the_job(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After Ctrl-C the attempt stays open until a later command settles it."""
+    reader = Reader(account, RUNNING)
+    error = WorkerError(instance="7", message="The worker ended with status 1", output="No boto3\n")
+    reader.files.upload({error_path(KEY_OF_ATTEMPT): error.model_dump_json().encode()})
+    monkeypatch.setattr(View, "live", False)
+    for follow in (False, True):
+        assert reader.read(follow=follow) == ["The worker ended with status 1"]
+        assert reader.lines.pop() == "No boto3\n"
 
 
 def test_the_end_names_the_complete_log(account: Account) -> None:

@@ -211,7 +211,7 @@ def plan_lines(profile: ComputeProfile | None, folder: Path) -> list[str]:
     remote = Compute(gpus=1, device_type="t4", max_duration="30m")
     steps = [
         Step("one", number, compute=remote, replay_safe=False),
-        Step("three", number, each={"value": [1, 2, 3]}, compute=remote, replay_safe=True),
+        Step("three", number, each={"value": [1, 2, 2, 3]}, compute=remote, replay_safe=True),
         Step("here", number),
     ]
     plan = Pipeline("x", steps, base_dir=folder).plan(folder / "runs", profile=profile)

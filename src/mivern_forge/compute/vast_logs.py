@@ -49,7 +49,9 @@ def read_vast_output(
         _follow(view, pieces, write, note)
     found = pieces.write_new(write, last=True)
     if view.open:
-        return [] if found or follow else ["The step has not saved any output yet"]
+        # Without a Forge process that follows the job, nobody else says why its machine failed.
+        report = [] if view.live else _reported_error(files, key, write)
+        return report or ([] if found or follow else ["The step has not saved any output yet"])
     if paths := _volume_logs(target, view):
         place = bucket_label(view.attempt.location or {})
         return [f"The complete log is in the {place} at {' or '.join(paths)}"]

@@ -741,9 +741,11 @@ def _retry(
     arguments: argparse.Namespace,
     profile_path: Path | None,
     *,
+    profile: ComputeProfile | None,
     confirmed: bool,
     diagnostics: RunDiagnostics,
 ) -> PipelineResult:
+    """Approve one more attempt. ``profile`` is the one whose provider and cost the user saw."""
     try:
         return pipeline.retry(
             arguments.step,
@@ -752,7 +754,7 @@ def _retry(
             confirmed=confirmed,
             checkpoint=arguments.checkpoint,
             part=arguments.part,
-            profile=None if profile_path is None else load_profile(profile_path),
+            profile=profile,
         )
     except PlanChanged as error:
         raise ValueError(
@@ -771,12 +773,13 @@ def _retry(
         print("Run the step again? [y/N] ", end="", file=sys.stderr, flush=True)
         if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
             raise ValueError("Nothing was started") from error
-    # The file and the state can be different after the wait, so this checks everything again.
+    # The pipeline and the state can be different after the wait, so this checks them again.
     return _retry(
         _load(path, profile_path, diagnostics),
         path,
         arguments,
         profile_path,
+        profile=profile,
         confirmed=True,
         diagnostics=diagnostics,
     )
@@ -940,6 +943,7 @@ def _dispatch(
                         pipeline_path,
                         arguments,
                         profile_path,
+                        profile=profile,
                         confirmed=arguments.yes,
                         diagnostics=diagnostics,
                     )
