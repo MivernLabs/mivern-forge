@@ -286,6 +286,26 @@ def test_progress_has_at_most_ten_lines_for_many_parts() -> None:
     assert lines[-1][0] == "done" and lines[-1][1].startswith("1000 parts in 1h")
 
 
+def test_progress_counts_a_step_with_a_new_part_as_done() -> None:
+    """The step can still take an older list of results, because the values are the same."""
+
+    def shown(part: str) -> str:
+        stream = StringIO()
+        progress = RunProgress(Terminal(stream, color=False))
+        time = "2000-01-02T03:04:05+00:00"
+        progress.event(RunEvent("two", None, "run-started", "", time, "p", ("clean",)))
+        progress.event(RunEvent("two", "clean", "parts", "2 parts", time, parts=(0, 1)))
+        progress.event(RunEvent("two", "clean:0", "reused", "", time, origin="one"))
+        progress.event(RunEvent("two", "clean:1", part, "", time, origin="one"))
+        progress.event(RunEvent("two", "clean", "reused", "", time, origin="one"))
+        progress.event(RunEvent("two", None, "succeeded", "", time))
+        progress.close()
+        return stream.getvalue()
+
+    assert "done      2 parts" in shown("succeeded") and "1 step done" in shown("succeeded")
+    assert "reused    from run one" in shown("reused") and "1 step reused" in shown("reused")
+
+
 def test_messages_name_several_parts_of_a_step_together() -> None:
     names = ("clean:3", "train", "clean:4", "tag:7")
     assert step_names(names) == ["clean (2 parts)", "train", "tag:7"]

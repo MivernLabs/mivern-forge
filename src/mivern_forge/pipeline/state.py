@@ -36,6 +36,8 @@ IN_PROCESS = "in-process"
 # Why an attempt that is not the first one or a resume exists.
 AttemptCause = Literal["automatic", "approved"]
 CancelReason = Literal["user", "deadline", "run-failed"]
+# How often one run starts a replay-safe step again by itself after an infrastructure failure.
+MAX_INFRASTRUCTURE_RETRIES = 2
 
 FINAL_STATUSES = ("succeeded", "failed", "cancelled")
 
@@ -49,6 +51,13 @@ _LIVE = """
 
 # The rows of ``tasks`` that are steps of the user, and not parts of a step.
 _NO_PART = "instr(name, ':') = 0"
+
+# A failed part whose failure is not its own, and that has not used up its automatic retries.
+_CAN_START_AGAIN = """
+    outcome_class IS 'input-corrupt' OR (outcome_class IS 'infrastructure-failure' AND (
+        SELECT COUNT(*) FROM attempts AS made WHERE made.run_id = tasks.run_id
+        AND made.step = tasks.name AND made.cause = 'automatic') < :retries)
+"""
 
 
 def now() -> str:
@@ -588,27 +597,36 @@ def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> Non
     """Take the results away from the steps that read a step whose result changed.
 
     A run is only complete with results for its current inputs. The rows stay valid, and the
-    runner gives a step its result back if its input is still the same.
+    runner gives a step its result back if its input is still the same. A step with ``each`` takes
+    its readers along, because they read the results of its parts.
     """
-    if is_part(producer):  # Only the step of the part reads it. The others read that step.
-        consumers = [owning_step(producer)]
-    else:
-        plan = json.loads(
-            db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
+    if is_part(producer):
+        step = owning_step(producer)
+        # The readers have no result without the step. A long list would read the plan too often.
+        if _detach(db, run_id, step):
+            _detach_consumers(db, run_id, step)
+        return
+    plan = json.loads(
+        db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
+    )
+    for name, entry in plan["steps"].items():
+        each = entry.get("each", {})
+        reads = any(
+            str(value).startswith(f"step://{producer}/")
+            for value in (*entry["inputs"].values(), *each.values())
         )
-        consumers = [
-            name
-            for name, step in plan["steps"].items()
-            if any(
-                str(value).startswith(f"step://{producer}/")
-                for value in (*step["inputs"].values(), *step.get("each", {}).values())
-            )
-        ]
-    db.executemany(
+        if reads and _detach(db, run_id, name) and each:
+            _detach_consumers(db, run_id, name)
+
+
+def _detach(db: sqlite3.Connection, run_id: str, step: str) -> bool:
+    """Take the result of a step away. Return whether it had one."""
+    changed = db.execute(
         "UPDATE tasks SET status='pending',result_id=NULL "
         "WHERE run_id=? AND name=? AND result_id IS NOT NULL",
-        [(run_id, name) for name in consumers],
+        (run_id, step),
     )
+    return changed.rowcount > 0
 
 
 def _settle_unknown(
@@ -630,12 +648,16 @@ def _settle_unknown(
 def _failed_parts(
     db: sqlite3.Connection, run_id: str, *, own: bool = False, step: str | None = None
 ) -> dict[str, str]:
-    """Return the error of each failed part in list order. ``own`` leaves out infrastructure."""
+    """Return the error of each failed part in list order.
+
+    ``own`` leaves out a part that can start again by itself. Its input was corrupt, or it has
+    automatic retries left after an infrastructure failure.
+    """
     rows = db.execute(
         "SELECT name, COALESCE(attempts.error, '') FROM tasks JOIN attempts USING (attempt_id) "
-        f"WHERE tasks.run_id=? AND tasks.status='failed' AND NOT {_NO_PART}"
-        + (" AND outcome_class IS NOT 'infrastructure-failure'" if own else ""),
-        (run_id,),
+        f"WHERE tasks.run_id=:run AND tasks.status='failed' AND NOT {_NO_PART}"
+        + (f" AND NOT ({_CAN_START_AGAIN})" if own else ""),
+        {"run": run_id, "retries": MAX_INFRASTRUCTURE_RETRIES},
     )
     found = {name: error for name, error in rows if step in (None, owning_step(name))}
     return dict(sorted(found.items(), key=lambda item: part_position(item[0])))
@@ -852,8 +874,9 @@ class StateStore:
     def begin_run(self, run_id: str, *, resume: bool = True) -> None:
         """Start or continue a run. A request that arrived after its last end has no effect.
 
-        Without ``resume``, a part that failed for its own reason stays failed. Such a failure does
-        not end the run at once, so a stopped Forge process can leave one in an open run.
+        Without ``resume``, a part stays failed if it failed for its own reason or used up its
+        automatic retries. Such a failure does not end the run at once, so a stopped Forge process
+        can leave one in an open run.
         """
         with self.connection(write=True) as db:
             kept = [] if resume else list(_failed_parts(db, run_id, own=True))
@@ -893,8 +916,9 @@ class StateStore:
 
         A run that already has the list keeps it. Its results stand for exactly those values, so
         another list needs another run. ``keys`` has the result key of each part, and ``source``
-        names the artifact that has the list.
+        names the artifact that has the list. Another artifact can have the same values.
         """
+        source_json = None if source is None else json.dumps(source, sort_keys=True)
         with self.connection(write=True) as db:
             db.execute(PARTS_SCHEMA)
             saved = part_lists(db, run_id).get(step)
@@ -905,7 +929,7 @@ class StateStore:
                     (
                         run_id,
                         step,
-                        None if source is None else json.dumps(source, sort_keys=True),
+                        source_json,
                         parts.encoded,
                         json.dumps(parts.first),
                         now(),
@@ -922,6 +946,11 @@ class StateStore:
                     'change. Use a new run ID. With cache="reuse", it takes the result of every '
                     "part that this run already made"
                 )
+            db.execute(
+                "UPDATE part_lists SET source_json=:source "
+                "WHERE run_id=:run AND step=:step AND source_json IS NOT :source",
+                {"source": source_json, "run": run_id, "step": step},
+            )
             db.execute(
                 "UPDATE tasks SET status='running' WHERE run_id=? AND name=? AND result_id IS NULL",
                 (run_id, step),
@@ -954,6 +983,7 @@ class StateStore:
                 "UPDATE tasks SET status='failed',result_id=NULL WHERE run_id=? AND name=?",
                 (run_id, step),
             )
+            _detach_consumers(db, run_id, step)
             _add_event(db, run_id, step, "failed", error)
 
     def mark_cancelling(self, run_id: str) -> None:
@@ -1163,7 +1193,8 @@ class StateStore:
                 "EXISTS (SELECT 1 FROM results "
                 "WHERE results.attempt_id = attempts.attempt_id) AS has_result "
                 "FROM attempts JOIN locations USING (location_id) WHERE attempts.task_key=? "
-                "AND attempt_id IN (SELECT attempt_id FROM tasks WHERE run_id=?) "
+                "AND EXISTS (SELECT 1 FROM tasks WHERE tasks.run_id=? "
+                "AND tasks.name=attempts.step AND tasks.attempt_id=attempts.attempt_id) "
                 "ORDER BY attempts.rowid DESC",
                 (task_key, run_id),
             ).fetchall()

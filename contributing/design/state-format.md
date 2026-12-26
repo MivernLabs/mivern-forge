@@ -44,11 +44,11 @@ This section is Done.
 - Five tables hold runs, tasks, attempts, the shared cache and events
   ([state_schema.py, line 130](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state_schema.py#L130)).
 - Forge refuses a file with any other version, for reads and for writes
-  ([state.py, lines 697 to 705](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L697-L705),
+  ([state.py, lines 719 to 727](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L719-L727),
   [state_schema.py, lines 230 to 231](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state_schema.py#L230-L231)).
 - The outputs of a step are saved on the task row and with
   `cache="reuse"`, copied to the cache row
-  ([state.py, lines 119 to 124](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L119-L124)). A cache row
+  ([state.py, lines 128 to 133](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L128-L133)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
   ([planning.py, line 361](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L361)), so state cannot
@@ -97,7 +97,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 734 to 760](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L734-L760)). Forge marks
+([runner.py, lines 746 to 772](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L746-L772)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -110,7 +110,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1816](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1816)).
+([runner.py, line 1843](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1843)).
 
 | Column | Meaning |
 | --- | --- |
@@ -179,7 +179,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 671 to 681](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L671-L681)). Each local store
+([runner.py, lines 683 to 693](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L683-L693)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -236,14 +236,16 @@ list of a run never changes after that.
 | Column | Meaning |
 | --- | --- |
 | `run_id`, `step` | The run and the step with `each`. |
-| `source_json` | The identity of the artifact that has the list. Empty for a list in the pipeline. |
+| `source_json` | The identity of the artifact that has the list. Empty for a list in the pipeline. If the step before runs again and the new artifact has the same values, Forge saves the new identity here. |
 | `values_json` | The values in order. |
 | `first_json` | For each position, the first position with the same value. Equal values share one part. |
 | `created_at` | When Forge saved the list. |
 
 Each different value has a row in `tasks` with the name `<step>:<position>`, for example `clean:17`.
 Its attempts and results use that name too. The step's own row and result stand for the whole list.
-A user's step cannot have a colon in its name, and the plan has no entry for a part.
+When a part gets another result, the same transaction takes the results of the step and of the steps
+that read it away from their rows. A user's step cannot have a colon in its name, and the plan has
+no entry for a part.
 
 The first run that needs this table adds it to version 2. An older Forge ignores the table, but not
 the attempts of parts. While a part that runs in its own processes or at a provider is open, an
@@ -283,7 +285,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 1046 to 1056](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1046-L1056)).
+  ([state.py, lines 1076 to 1086](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1076-L1086)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
@@ -587,7 +589,7 @@ print(record.steps["train"].result.outputs)
 - One call reads everything in one transaction, so a running Forge cannot change it halfway.
 - The calls never migrate a workspace and never change a record. They open the database read-only,
   as the status call does today
-  ([state.py, lines 808 to 831](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L808-L831)).
+  ([state.py, lines 830 to 853](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L830-L853)).
 - A Forge process killed during a write can leave a journal that SQLite must roll back first. A
   read-only connection cannot do that and fails with `SQLITE_READONLY_ROLLBACK`
   ([SQLite result codes](https://www.sqlite.org/rescode.html)). The reader then takes the

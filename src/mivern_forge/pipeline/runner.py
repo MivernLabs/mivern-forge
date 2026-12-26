@@ -105,12 +105,14 @@ from mivern_forge.pipeline.planning import (
 )
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
+    MAX_INFRASTRUCTURE_RETRIES,
     AttemptCause,
     CancelReason,
     ControllerBusy,
     FailedAttempt,
     Location,
     OpenAttempt,
+    PlanChanged,
     SavedInput,
     SavedResult,
     StateStore,
@@ -127,8 +129,6 @@ from mivern_forge.pipeline.verification import (
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace_paths import RUN_ID
 
-# How often one run starts a replay-safe step again by itself after an infrastructure failure.
-MAX_INFRASTRUCTURE_RETRIES = 2
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 CANCEL_REQUESTED = "Pipeline cancellation requested"
@@ -170,8 +170,20 @@ class _PeerFailed(PipelineCancelled):
     """Another step of the run failed, so this one has to stop."""
 
 
+class CorruptInput(ValueError):
+    """An input of a step failed its check. All parts of a step share it, so none of them goes on."""
+
+
 class _PartFailed(ValueError):
     """A part of a step failed and its failure is saved, so the other parts go on."""
+
+
+class _StepStopped(ValueError):
+    """Too many parts of a step failed. The message has to wait until the running parts ended."""
+
+    def __init__(self, group: PartGroup) -> None:
+        super().__init__(f"Too many parts of step {group.step.name} failed")
+        self.group = group
 
 
 class _SameThread(Executor):
@@ -840,7 +852,7 @@ class LocalRunner:
             raise error
         made_by = self.state.step_label(run_id, source.producer)
         message = f"The result of step {made_by} failed its check. {error}"
-        raise ValueError(message) from error
+        raise CorruptInput(message) from error
 
     def _reject_source(self, run_id: str, source: _InputSource, error: ValueError) -> None:
         if source.result_id is not None:
@@ -999,8 +1011,12 @@ class LocalRunner:
         if end.failure == "cancelled":
             return PipelineCancelled(end.message)
         message = end.message
+        failure: type[ValueError] = ValueError
+        if end.failure == "infrastructure-failure":
+            failure = _InfrastructureFailure
         if end.outcome is not None:
             if (name := end.outcome.input) is not None:
+                failure = CorruptInput
                 producer = self._settle_corrupt_input(attempt, name)
                 if producer is not None:
                     made_by = self.state.step_label(run_id, producer)
@@ -1010,9 +1026,7 @@ class LocalRunner:
                 f"{message.rstrip('.')}. The step printed to {directory}/log.txt in "
                 f"{attempt.location}"
             )
-        if end.failure == "infrastructure-failure":
-            return _InfrastructureFailure(message)
-        return ValueError(message)
+        return failure(message)
 
     def _follow_run(
         self,
@@ -1030,7 +1044,8 @@ class LocalRunner:
 
         A step that failed for its own reason stops the others. A job that Forge cannot settle does
         not, and neither does a failure after which a ``replay_safe`` step can start again. A failed
-        part stops the others only once ``MAX_FAILED_PARTS`` parts of its step have failed.
+        part stops the others only once ``MAX_FAILED_PARTS`` parts of its step have failed, or if an
+        input of the step is corrupt.
         """
         attempts = [
             attempt
@@ -1045,7 +1060,7 @@ class LocalRunner:
             again = isinstance(result, _InfrastructureFailure) and step in replay_safe
             if again or isinstance(result, (dict, UnsettledStep, PipelineCancelled)):
                 return None
-            if is_part(attempt.step):
+            if is_part(attempt.step) and not isinstance(result, CorruptInput):
                 count = len(self.state.failed_parts(run_id, step))
                 return _PartFailed(step) if count >= MAX_FAILED_PARTS else None
             return result
@@ -1108,12 +1123,20 @@ class LocalRunner:
                 continue
             if isinstance(result, _InfrastructureFailure) and step in replay_safe:
                 continue
+            if isinstance(result, CorruptInput) and is_part(step):
+                self._fail_step_with_parts(run_id, owning_step(step), result)
+                return  # Another part can only have met the same input.
             self._report_failure(result, StepFailure(step, run_id, worker=True))
 
     def _report_failure(self, error: BaseException, failure: StepFailure) -> None:
         """Tell the caller which step failed. A step reports its failed parts together."""
         if self._diagnostics is not None and not is_part(failure.step):
             self._diagnostics.fail(error, failure)
+
+    def _fail_step_with_parts(self, run_id: str, step: str, error: Exception) -> None:
+        """Save and report the failure of a step that has parts and no attempt of its own."""
+        self.state.fail_step(run_id, step, str(error))
+        self._report_failure(error, StepFailure(step, run_id, worker=True))
 
     def verified_step_outputs(
         self,
@@ -1788,7 +1811,11 @@ class LocalRunner:
         if end.outcome is not None and end.outcome.input is not None:
             source = self._sources(run_id, step, launch.inputs)[end.outcome.input]
             self._read_input(run_id, source)  # Marks the result that the input came from.
-        failure = _InfrastructureFailure if end.failure == "infrastructure-failure" else ValueError
+        failure: type[ValueError] = ValueError
+        if end.failure == "infrastructure-failure":
+            failure = _InfrastructureFailure
+        elif end.failure == "input-corrupt":
+            failure = CorruptInput
         failed = failure(_failure_message(self.store.root / launch.attempt.directory, end.message))
         if end.failure != "infrastructure-failure":
             self._report_failure(failed, StepFailure(step.name, run_id, worker=True))
@@ -2233,10 +2260,8 @@ class LocalRunner:
             for task in self.state.status(run_id)["parts"][name]
             if task["result_id"] is not None
         }
-        message = failure_message(group, errors, done)
-        self.state.fail_step(run_id, name, message)
-        error = ValueError(message)
-        self._report_failure(error, StepFailure(name, run_id, worker=True))
+        error = ValueError(failure_message(group, errors, done))
+        self._fail_step_with_parts(run_id, name, error)
         return error
 
     def _run_parallel(
@@ -2306,16 +2331,22 @@ class LocalRunner:
                     inputs[name] = value
             return inputs
 
-        def stop_with(error: BaseException) -> None:
-            """Record the cause before signalling peers.
+        def stop_with(error: BaseException) -> bool:
+            """Record the cause before signalling peers. Return whether this is the cause.
 
             Cooperative cancellation then cannot replace the failure that stopped the run.
             """
             nonlocal failure
             with failure_lock:
-                if failure is None:
+                first = failure is None
+                if first:
                     failure = error
                 stop.set()
+            return first
+
+        def stays_open(error: BaseException) -> bool:
+            """Say whether the other jobs go on, because their work is paid."""
+            return self._target is not None and isinstance(error, (UnsettledStep, ProviderRefused))
 
         def open_parts(step: PlannedStep, inputs: dict[str, ArtifactRef]) -> PartGroup:
             try:
@@ -2324,14 +2355,23 @@ class LocalRunner:
                     run_id, step, inputs, outputs, check_worker_cancelled, again=failures
                 )
             except BaseException as error:
-                if isinstance(error, Exception) and not isinstance(error, PipelineCancelled):
-                    self.state.fail_step(run_id, step.name, str(error))
+                if stays_open(error):
+                    raise
                 stop_with(error)
+                # Another list says nothing about the step. It needs another run.
+                if isinstance(error, Exception) and not isinstance(
+                    error, (PipelineCancelled, PlanChanged)
+                ):
+                    self._fail_step_with_parts(run_id, step.name, error)
                 raise
 
         def go_on(group: PartGroup, cause: BaseException | None = None) -> None:
             """Fail the step of the parts, or write its result, once no part has to end first."""
-            if group.stopped or (group.failed and not group.left):
+            if group.stopped:
+                stopped = _StepStopped(group)
+                stop_with(stopped)
+                raise stopped from cause
+            if group.failed and not group.left:
                 error = self._part_failure(run_id, group)
                 stop_with(error)
                 raise error from cause
@@ -2365,15 +2405,16 @@ class LocalRunner:
                     failure=failures.get(step.name),
                 )
             except BaseException as error:
-                left_open = (UnsettledStep, ProviderRefused)
-                if self._target is not None and isinstance(error, left_open):
+                if stays_open(error):
                     raise
-                stopped = isinstance(error, (KeyboardInterrupt, PipelineCancelled))
-                if is_part(step.name) and not stopped:
+                shared = (KeyboardInterrupt, PipelineCancelled, CorruptInput)
+                if is_part(step.name) and not isinstance(error, shared):
                     # A part without a saved failure met a problem that is not its own.
                     if self.state.task(run_id, step.name)["status"] == "failed":
                         raise _PartFailed(step.name) from error
-                stop_with(error)
+                first = stop_with(error)
+                if first and is_part(step.name) and isinstance(error, CorruptInput):
+                    self._fail_step_with_parts(run_id, owning_step(step.name), error)
                 raise
 
         executor: Executor = (
@@ -2444,8 +2485,14 @@ class LocalRunner:
                     if failure is not None:
                         raise failure
                 for opened in [future for future in opening if future.done()]:
-                    group = opened.result()
-                    groups[opening.pop(opened).name] = group
+                    name = opening.pop(opened).name
+                    try:
+                        group = opened.result()
+                    except (UnsettledStep, ProviderRefused) as error:
+                        if unsettled is None or isinstance(unsettled, ProviderRefused):
+                            unsettled = error
+                        continue
+                    groups[name] = group
                     pending += [part for name, part in group.steps.items() if name in group.left]
                     go_on(group)
                 for future in [future for future in active if future.done()]:
@@ -2479,6 +2526,9 @@ class LocalRunner:
                         go_on(parts_of)
             if unsettled is not None:
                 raise unsettled
+        except _StepStopped as stopped:
+            join_workers()  # The parts that run now can fail too, and the message names them all.
+            raise self._part_failure(run_id, stopped.group) from stopped.__cause__
         except PipelineCancelled as cancelled:
             # A step that fails after this point does not replace the cancellation.
             with failure_lock:

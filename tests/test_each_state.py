@@ -132,12 +132,36 @@ def test_a_new_result_detaches_only_its_readers(state: StateStore) -> None:
         _finish(state, name)
     assert held() == {"files", "clean", "report"}
     replace(names[0])
-    assert held() == {"files", "report"}
+    assert held() == {"files"}  # Forge can stop here, before the step has its next result.
     _finish(state, "clean")
-    assert held() == {"files", "clean"}  # The step that reads the list follows its step.
+    _finish(state, "report")
+    assert held() == {"files", "clean", "report"}
     replace("files")
     assert held() == {"files"}
     assert all(task["result_id"] for task in state.status("r")["parts"]["clean"])
+
+
+def test_a_part_without_automatic_retries_needs_a_resume(state: StateStore) -> None:
+    (used, left, corrupt) = names = _open(state, list("abc"))
+    outcomes = ("infrastructure-failure", "infrastructure-failure", "input-corrupt")
+    for name, count, outcome in zip(names, (2, 1, 1), outcomes, strict=True):
+        for cause in (None, *["automatic"] * count):
+            attempt = _start(state, name, cause=cause)
+            state.fail_attempt("r", name, attempt, "broke", outcome_class=outcome)
+    state.begin_run("r", resume=False)
+    found = _statuses(state)
+    assert (found[used], found[left], found[corrupt]) == ("failed", "pending", "pending")
+    assert list(state.failed_parts("r", "clean")) == [used]
+    _start(state, used, cause="automatic")  # Forge stops here, so this attempt has no failure.
+    state.begin_run("r", resume=False)
+    assert _statuses(state)[used] == "pending"
+
+
+def test_a_failed_step_detaches_its_readers(state: StateStore) -> None:
+    for name in ("files", *_open(state, ["a"]), "clean", "report"):
+        _finish(state, name)
+    state.fail_step("r", "clean", "1 of 1 parts failed")
+    assert [task["name"] for task in state.status("r")["tasks"] if task["result_id"]] == ["files"]
 
 
 @pytest.mark.parametrize("resume", [True, False])

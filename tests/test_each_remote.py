@@ -9,16 +9,17 @@ from collections.abc import Iterator
 from contextlib import closing
 from io import StringIO
 from pathlib import Path
+from threading import Timer
 from typing import Any
 
 import pytest
-from remote_fakes import APP_KIND, CALL_KIND
+from remote_fakes import APP_KIND, CALL_KIND, FakeFiles
 from test_remote_steps import Forge, Project, remote, until
 from test_remote_steps import forge as forge
 from test_remote_steps import project as plain_project  # noqa: F401 - a fixture
 
 from mivern_forge.cli_output import show_run
-from mivern_forge.compute.remote import ProviderUnavailable, RemoteJob, SaveId
+from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, RemoteJob, SaveId
 from mivern_forge.pipeline import part_steps, runner
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.terminal import Terminal
@@ -38,6 +39,20 @@ def part(name: str, folder: str) -> str:
 
 def joined(parts: list[str]) -> str:
     return ",".join(parts)
+
+
+def letters(folder: str) -> list[str]:
+    while not list(Path(folder).glob("*.ran")):  # The other job runs.
+        time.sleep(0.02)
+    return ["a", "b"]
+
+
+def settings() -> str:
+    return "fine"
+
+
+def part_with(name: str, folder: str, settings: str) -> str:
+    return part(name, folder) + settings
 
 
 def gated(parts: list[str], folder: str) -> str:
@@ -287,6 +302,78 @@ def test_a_damaged_part_there_runs_again_alone(project: Project, forge: Forge) -
         "clean:1": OK,
         "clean:2": OK,
     }
+
+
+@pytest.fixture
+def damaged(project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return the damaged input of 12 parts, after a run in which the first part failed."""
+    inputs = {"folder": str(project.shared), "settings": "step://cfg/result"}
+    clean = _clean(project, "abcdefghijkl", operation="part_with", inputs=inputs)
+    project.pipeline(cfg=remote("settings", replay_safe=True), clean=clean)
+    _mark(project, "bad", "a")
+    with monkeypatch.context() as patch:
+        for module in (runner, part_steps):
+            patch.setattr(module, "MAX_FAILED_PARTS", 1)
+        forge.run(code=1)
+    _mark(project, "bad", "a", there=False)
+    payload = project.payload("cfg")
+    payload.write_text("x" * payload.stat().st_size)
+    return payload
+
+
+FOUND = "Step clean failed. Input settings comes from step cfg."
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_a_damaged_input_of_all_parts_stops_the_run(
+    project: Project, forge: Forge, damaged: Path, concurrency: int
+) -> None:
+    pipeline = project.root / "x.yaml"
+    pipeline.write_text(pipeline.read_text().replace("rency: 1", f"rency: {concurrency}"))
+    jobs = project.jobs()
+    shown = forge.resume(code=1)
+    assert FOUND in shown and "forge show one" in shown
+    assert "parts of step clean failed" not in shown and "No such file" not in shown
+    assert jobs < project.jobs() <= jobs + concurrency
+    forge.resume()
+    assert project.status() == "succeeded" and len(_causes(project)) == 12
+
+
+def test_a_job_of_a_killed_process_finds_a_damaged_input(
+    project: Project, forge: Forge, damaged: Path
+) -> None:
+    with project.start(*project.command("one", "--resume"), die=CALL_KIND) as process:
+        process.communicate(timeout=60)
+    jobs = project.jobs()
+    assert FOUND in forge.resume(code=1)
+    assert project.jobs() == jobs  # No other part started with the same input.
+
+
+def test_a_refusal_of_the_list_leaves_the_other_job(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(
+        concurrency=2,
+        names=remote("letters", inputs={"folder": str(project.shared)}),
+        fit=remote("wait", inputs={"folder": str(project.shared)}),
+        clean=_clean(project, "", each={"name": "step://names/result"}),
+    )
+    download = FakeFiles.download
+    refused: list[str] = []
+
+    def refuse(files: FakeFiles, path: str, target: Path) -> None:
+        if refused or project.causes("names") != [("first", "succeeded")]:
+            return download(files, path, target)
+        refused.append(path)
+        Timer(1, project.go).start()  # The refusal comes while the other job runs.
+        raise ProviderRefused("The fake provider refuses the list")
+
+    monkeypatch.setattr(FakeFiles, "download", refuse)
+    assert "refuses the list" in forge.run(code=1)
+    assert refused and project.causes("fit") == [("first", "succeeded")]
+    assert project.jobs() == 2
+    forge.resume()
+    assert _causes(project) == {"clean:0": OK, "clean:1": OK}
 
 
 def test_a_damaged_copy_of_a_part_is_written_again(project: Project, forge: Forge) -> None:

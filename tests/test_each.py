@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import closing
@@ -15,9 +16,10 @@ from typing import Any
 import pandas as pd
 import pytest
 import yaml
+from each_steps import clean, length, listed, report, saved_list
 from forge_number_fixture import fixture_registry, unexpected_execution
 
-from mivern_forge import Compute, FileExport, Pipeline, Step
+from mivern_forge import Compute, Pipeline, Step
 from mivern_forge.adapters.base import (
     Adapter,
     CallBinding,
@@ -40,20 +42,6 @@ from mivern_forge.pipeline.parts import MAX_PARTS, PartList
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pruning import plan_prune
-
-
-def listed(names: list[str]) -> list[str]:
-    return names
-
-
-def clean(file: str, language: str = "en") -> FileExport:
-    path = current_task_context().workdir / "clean.txt"
-    path.write_text(f"{file} {language}")
-    return FileExport(path)
-
-
-def report(cleaned: list[Path]) -> list[str]:
-    return [path.read_text() for path in cleaned]
 
 
 def _files(*names: str) -> Step:
@@ -310,10 +298,6 @@ def test_the_value_and_the_paths_of_the_output(tmp_path: Path) -> None:
     assert listed["artifacts"] == [part.ref.artifact_id for part in output.parts]
 
 
-def length(file: str) -> int:
-    return len(file)
-
-
 @pytest.mark.parametrize("compute", [None, Compute()])
 def test_an_empty_list(tmp_path: Path, compute: Compute | None) -> None:
     files = _files()
@@ -470,6 +454,25 @@ def test_ten_failed_parts_stop_the_step(tmp_path: Path, concurrency: int) -> Non
     assert result["report"].value == list(names)
 
 
+def bad(file: str) -> str:
+    """Fail at once, or only after ten other parts have failed."""
+    if file == "late":
+        state = StateStore(current_task_context().workdir.parent.parent)
+        while len(state.failed_parts("r", "clean")) < 10:
+            time.sleep(0.01)
+    raise ValueError(f"{file} is bad")
+
+
+def test_the_message_counts_a_part_that_fails_after_the_tenth(tmp_path: Path) -> None:
+    names = ["late", *(str(index) for index in range(30))]
+    pipeline = Pipeline("x", [_clean(names, bad)])
+    with pytest.raises(ValueError, match="stops a step after 10 different ones") as caught:
+        pipeline.run(tmp_path, run_id="r", concurrency=2)
+    failed = StateStore(tmp_path).failed_parts("r", "clean")
+    assert "clean:0" in failed and len(failed) == 11
+    assert str(caught.value).startswith("11 of 31 parts of step clean failed")
+
+
 def test_a_failed_part_needs_a_resume_after_a_restart(tmp_path: Path) -> None:
     folder, runs = tmp_path / "data", tmp_path / "runs"
     _write(folder, "a")
@@ -531,10 +534,6 @@ def cancel_at_c(file: str) -> str:
     return path.read_text()
 
 
-def saved_list(file: str) -> list[str]:
-    return Path(file).read_text().split()
-
-
 def test_the_list_of_a_run_never_changes(tmp_path: Path) -> None:
     source, runs = tmp_path / "list.txt", tmp_path / "runs"
     source.write_text("a b")
@@ -548,9 +547,37 @@ def test_the_list_of_a_run_never_changes(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="another list of 2 values, .* now has 3. .* new run ID"):
         pipeline.run(runs, run_id="r", resume=True)
     assert _made(runs) == made + Counter(["files"])
-    assert len(StateStore(runs).status("r")["parts"]["clean"]) == 2
+    status = StateStore(runs).status("r")
+    assert len(status["parts"]["clean"]) == 2
+    # The step did not fail. This run only cannot go on.
+    assert {task["name"]: task["status"] for task in status["tasks"]}["clean"] == "pending"
     assert pipeline.run(runs, run_id="new")["clean"].value == [1, 1, 1]
     assert _made(runs)["clean:2"] == 1 and _made(runs)["clean:0"] == 1
+
+
+def saved_json(file: str) -> object:
+    return json.loads(Path(file).read_text())
+
+
+def twice(file: int) -> int:
+    return file * 2
+
+
+def test_a_list_with_the_same_values_after_conversion_goes_on(tmp_path: Path) -> None:
+    source, runs = tmp_path / "list.json", tmp_path / "runs"
+    source.write_text('["1", 2]')
+    files = Step("files", saved_json, inputs={"file": str(source)}, replay_safe=True)
+    pipeline = Pipeline("x", [files, _clean(files.output, twice)])
+    pipeline.run(runs, run_id="r")
+    made = _made(runs)
+    _damage(runs, "r", "files")
+    source.write_text("[1, 2]")
+    assert pipeline.run(runs, run_id="r", resume=True)["clean"].value == [2, 4]
+    assert _made(runs) == made + Counter(["files"])
+    with closing(sqlite3.connect(runs / "control.sqlite")) as db:
+        ((saved,),) = db.execute("SELECT source_json FROM part_lists")
+    outputs = json.loads(StateStore(runs).task("r", "files")["outputs_json"])
+    assert json.loads(saved)["artifact_id"] == outputs["result"]["artifact_id"]
 
 
 def anything(names: object) -> object:
@@ -650,13 +677,32 @@ def test_the_work_of_the_state_grows_with_the_parts(
         return database
 
     monkeypatch.setattr(StateStore, "_open", counted)
-    work = {}
+    work: dict[str, list[float]] = {"first": [], "resume": [], "reuse": []}
     for size in (40, 160):
-        steps = 0
         values = [f"{size}-{index}" for index in range(size)]
-        Pipeline("x", [_clean(values, length)]).run(tmp_path / str(size))
-        work[size] = steps / size
-    assert work[160] < 1.5 * work[40]
+        pipeline, runs = (
+            Pipeline("x", [_clean(values, length, cache="reuse")]),
+            tmp_path / str(size),
+        )
+        for kind, run_id in (("first", "one"), ("resume", "one"), ("reuse", "two")):
+            steps = 0
+            pipeline.run(runs, run_id=run_id, resume=kind == "resume")
+            work[kind].append(steps / size)
+        assert _made(runs).total() == size + 1
+    for small, large in work.values():
+        assert large < 1.2 * small, work
+
+
+def test_a_caller_hears_of_a_list_that_forge_cannot_use(tmp_path: Path) -> None:
+    files = Step("files", anything, inputs={"names": {"a": 1}})
+    spec, registry = Pipeline("x", [files, _clean(files.output)])._compile(
+        SourceInventory(tmp_path)
+    )
+    diagnostics = RunDiagnostics(waiting=lambda steps: None)
+    runner = LocalRunner(tmp_path / "runs", registry, diagnostics=diagnostics)
+    with pytest.raises(ValueError, match="needs a list for file") as caught:
+        runner.run_spec(spec, base_dir=Path.cwd(), run_id="r")
+    assert diagnostics.failures() == ((caught.value, StepFailure("clean", "r", worker=True)),)
 
 
 def test_a_caller_hears_one_failure_for_the_step(tmp_path: Path) -> None:
@@ -669,3 +715,21 @@ def test_a_caller_hears_one_failure_for_the_step(tmp_path: Path) -> None:
     ((error, failure),) = diagnostics.failures()
     assert error is caught.value and failure == StepFailure("clean", "r", worker=True)
     assert isinstance(caught.value.__cause__, FileNotFoundError)
+
+
+def spoil(workspace: str) -> int:
+    _damage(Path(workspace), "r", "size")
+    return 1
+
+
+@pytest.mark.parametrize("compute", [None, Compute()])
+def test_a_bad_external_input_of_all_parts_stops_the_run(
+    tmp_path: Path, compute: Compute | None
+) -> None:
+    result = Pipeline("x", [Step("size", length, inputs={"file": "abc"})]).run(tmp_path, run_id="r")
+    harm = Step("harm", spoil, inputs={"workspace": str(tmp_path)})  # Planning reads the file too.
+    inputs = {"size": result["size"].ref}
+    cleaned = _clean(["a", "b"], pack, inputs=inputs, needs=[harm], compute=compute)
+    with pytest.raises(ValueError, match="Unverified artifact"):
+        Pipeline("y", [harm, cleaned]).run(tmp_path, run_id="s")
+    assert _made(tmp_path) == {"size": 1, "harm": 1}

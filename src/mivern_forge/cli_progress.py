@@ -77,6 +77,8 @@ class RunProgress:
         self._reused: set[str] = set()
         self._carried: set[str] = set()
         self._parts: dict[str, _Parts] = {}
+        # The steps with a part that ran in this invocation, also as a job of an earlier process.
+        self._ran_parts: set[str] = set()
 
     def close(self) -> None:
         """Print the end of the run, and no line after it."""
@@ -173,6 +175,8 @@ class RunProgress:
     def _count_part(self, event: RunEvent) -> None:
         assert event.step is not None
         step = owning_step(event.step)
+        if event.event in {"started", "succeeded"}:
+            self._ran_parts.add(step)
         if event.event == "started":
             self._started.add(event.step)
         elif event.event in {"succeeded", "reused"} and step in self._parts:
@@ -189,9 +193,10 @@ class RunProgress:
             self._write_step(event, event.step, "running", event.detail)
             return
         parts = self._parts.get(event.step)
-        if parts is not None and event.event in {"started", "succeeded"}:
-            # This attempt only collects the results of the parts.
-            if event.event == "succeeded":
+        collected = {"succeeded", "reused"} if event.step in self._ran_parts else {"succeeded"}
+        if parts is not None and event.event in {"started", *collected}:
+            # This attempt only collects the results of the parts. An earlier one can have the same.
+            if event.event != "started":
                 self._done.add(event.step)
                 elapsed = duration(parts.started_at, event.time)
                 text = f"{parts.count} in {elapsed}" if elapsed else parts.count

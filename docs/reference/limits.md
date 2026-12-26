@@ -14,7 +14,7 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 | Active controllers per workspace | `1` | process | A second controller fails with `Another local controller owns this workspace`. |
 | `concurrency` | `1` to `64` | steps | Construction or YAML loading fails with `ValueError`. |
 | Values of `each` for one step | `10,000` | values | A list in the pipeline fails at planning with `ValueError`. A list from an earlier step fails the step. |
-| Failed parts of a step with `each` | `10` | parts | Forge starts no more parts of the run and stops the running ones. Fewer failures let the other parts finish. |
+| Failed parts of a step with `each` | `10` | different parts | Forge starts no more parts of the run and stops the running ones. Equal values count as one part. Fewer failures let the other parts finish. |
 | Provenance source snapshot file | `10` | MiB | Larger tracked files are omitted from the snapshot archive and listed as skipped. |
 | Git provenance probe timeout | `30` | seconds | Git metadata is omitted from provenance without failing the run. |
 
