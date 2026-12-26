@@ -20,8 +20,9 @@ from remote_fakes import CALL_KIND
 from test_remote_worker import Project, alive, until
 from test_remote_worker import project as project
 
-from mivern_forge.cli_logs import _View, _volume_logs
 from mivern_forge.compute.cluster import ClusterRecords
+from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
+from mivern_forge.compute.modal_logs import LogView, _volume_logs
 from mivern_forge.compute.records import (
     AttemptIdentity,
     AttemptRecord,
@@ -36,11 +37,15 @@ from mivern_forge.compute.records import (
     decode_record,
     encode_record,
 )
-from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, generations
+from mivern_forge.compute.remote import (
+    ProviderRefused,
+    ProviderUnavailable,
+    RemoteTarget,
+    generations,
+)
 from mivern_forge.compute.remote_follow import read_records
 from mivern_forge.compute.remote_worker import run_attempt
 from mivern_forge.compute.steps import StepLaunch
-from mivern_forge.compute.targets import RemoteTarget
 from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pruning import _remote_checkpoints
 
@@ -918,13 +923,13 @@ def test_readers_skip_the_files_of_the_nodes(cluster: Cluster) -> None:
 
     # ``forge logs`` shows the log of node 0 in the generation that has the receipt.
     receipt = cluster.project.receipt(launch)
-    target = RemoteTarget(cluster.provider, cluster.project.files)
+    target = RemoteTarget(cluster.provider, cluster.project.files, FINISH_MARGIN_SECONDS)
     attempt = SimpleNamespace(attempt_id=key, outcome=None)
     view = SimpleNamespace(attempt=attempt, receipt=receipt.model_dump(mode="json"))
     path = f"attempts/{key}/gen-{receipt.generation}/log.txt"
-    assert _volume_logs(target, cast(_View, view)) == [path]
+    assert _volume_logs(target, cast(LogView, view)) == [path]
     view.receipt = None
-    assert _volume_logs(target, cast(_View, view)) == [path]
+    assert _volume_logs(target, cast(LogView, view)) == [path]
 
 
 # One node.
