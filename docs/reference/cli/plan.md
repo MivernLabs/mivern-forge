@@ -6,7 +6,7 @@ description: Validate a YAML pipeline, print its compiled plan JSON and preview 
 Validate a `mivern.forge/v1` YAML pipeline, print its compiled plan as JSON, and optionally preview which steps can reuse saved results without running any step.
 
 ```bash
-forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--allow-modal]
+forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -18,6 +18,7 @@ forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--a
 | `--carry STEP=RUN` | Preview taking a finished step from a saved run. Requires `--workspace`. Repeat to name more than one step. |
 | `--profile FILE` | YAML compute profile that places steps with a compute request on a provider. |
 | `--allow-modal` | Accepted alongside `--profile`, matching `forge run`. Planning starts no jobs. |
+| `--allow-vast` | Accepted alongside `--profile`, matching `forge run`. Planning rents no machine. |
 
 This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
 

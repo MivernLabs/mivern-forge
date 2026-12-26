@@ -19,7 +19,9 @@ RUN_STATUSES = (
 )
 SHELLS = ("bash", "zsh", "fish")
 # These options allow costs, deletions or public files. Forge never guesses them.
-APPROVALS = frozenset({"--allow-modal", "--confirm", "--override", "--public", "--yes"})
+APPROVALS = frozenset(
+    {"--allow-modal", "--allow-vast", "--confirm", "--override", "--public", "--yes"}
+)
 
 
 class Argument(NamedTuple):
@@ -68,6 +70,11 @@ class Command(NamedTuple):
     def flags(self) -> tuple[Argument, ...]:
         return (*self.options, *self.modal, *GENERAL)
 
+    @property
+    def provider_approvals(self) -> tuple[str, ...]:
+        """The options that each allow the use of one provider."""
+        return tuple(item.name for item in self.modal if item.action == "store_true")
+
 
 HELP = Argument("--help", "Show the help of Forge or of one command", alias="-h", action="help")
 VERSION = Argument("--version", "Show the version", alias="-V", action="version")
@@ -115,6 +122,7 @@ REMOTE_READ = Argument(
 MODAL = (
     PROFILE,
     Argument("--allow-modal", "Allow steps on Modal. They cost money", action="store_true"),
+    Argument("--allow-vast", "Allow steps on Vast.ai. They cost money", action="store_true"),
 )
 RETRY_PROFILE = PROFILE._replace(description="YAML profile (default: the file of the first start)")
 
@@ -161,6 +169,11 @@ COMMANDS = {
             Argument(
                 "--allow-modal",
                 "Accepted with --profile, as in forge run. A plan starts no step",
+                action="store_true",
+            ),
+            Argument(
+                "--allow-vast",
+                "Accepted with --profile, as in forge run. A plan rents no machine",
                 action="store_true",
             ),
         ),
@@ -221,7 +234,7 @@ COMMANDS = {
                 description="Approve only the part at this position in the list of a step with each"
             ),
         ),
-        (RETRY_PROFILE, MODAL[1]),
+        (RETRY_PROFILE, *MODAL[1:]),
         can_cancel=True,
     ),
     "cancel": Command(
@@ -307,9 +320,15 @@ COMMANDS = {
         ),
         (
             READ_PROFILE._replace(
-                description="YAML profile of the remote store, needs --allow-modal and --output"
+                description="YAML profile of the remote store, needs --output and --allow-modal or "
+                "--allow-vast"
             ),
             REMOTE_READ._replace(description="Allow Modal log reads, needs --profile and --output"),
+            Argument(
+                "--allow-vast",
+                "Allow log reads of Vast.ai steps, needs --profile and --output",
+                action="store_true",
+            ),
         ),
     ),
     "explain": Command(

@@ -34,7 +34,7 @@ from yaml.nodes import MappingNode
 
 from mivern_forge.adapters.base import TrainingAdapter
 from mivern_forge.adapters.training.request import TrainingRequest
-from mivern_forge.compute.profile import ModalProfile as ComputeProfile
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.contracts import DatasetRequirement
 from mivern_forge.pipeline.artifacts import NAME, ArtifactRef

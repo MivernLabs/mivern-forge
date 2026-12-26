@@ -11,7 +11,7 @@ from pydantic import JsonValue, TypeAdapter
 from mivern_forge.adapters.hub import _pinned_revision
 from mivern_forge.compute.copies import copy_ref, holds_copy
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.provider_rules import require_location_rules
+from mivern_forge.compute.provider_rules import check_command_reads, require_location_rules
 from mivern_forge.compute.records import Receipt
 from mivern_forge.compute.saved_artifacts import copy_saved_output, saved_receipt_output
 from mivern_forge.compute.targets import Targets
@@ -139,6 +139,7 @@ def verify_output(
             ref = copy_ref(ref)
         else:
             provider = require_location_rules(output.result.location.get("kind")).provider
+            check_command_reads(provider, "release")
             if profile is None:
                 raise ValueError(
                     f"Reading the {output.label} on {provider.label} needs a profile and "

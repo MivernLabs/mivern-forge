@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from threading import Lock
 
-from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.provider_rules import require_location_rules, require_provider_rules
 from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.pipeline.state import Location
 
 
-def open_profile(profile: ModalProfile) -> RemoteTarget:
+def open_profile(profile: ComputeProfile) -> RemoteTarget:
     """Return the provider and the file location of a profile, or raise RuntimeError."""
     rules = require_provider_rules(profile.provider)
     return rules.open_target(profile)
@@ -23,7 +23,7 @@ class Targets:
         self._opened: dict[str | Location, RemoteTarget] = {}
         self._lock = Lock()
 
-    def open(self, profile: ModalProfile) -> RemoteTarget:
+    def open(self, profile: ComputeProfile) -> RemoteTarget:
         with self._lock:
             key = profile.model_dump_json()  # A submit reads every field.
             if key not in self._opened:

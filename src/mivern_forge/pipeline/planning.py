@@ -11,7 +11,7 @@ import yaml
 from pydantic import Field, JsonValue, PrivateAttr, field_validator
 
 from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
-from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.provider_rules import ProviderRules, require_provider_rules
 from mivern_forge.compute.records import ComputeRequest, Device, StepSource
 from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
@@ -101,7 +101,7 @@ class PlannedCompute:
     check: RequestCheck
     source: StepSource
     base_dir: Path
-    target: Literal["local", "modal"] = "local"
+    target: Literal["local", "modal", "vast"] = "local"
 
     @property
     def device(self) -> Device:
@@ -175,7 +175,7 @@ class CompiledPlan:
     steps: tuple[PlannedStep, ...]
     snapshot: dict[str, Any]
     pipeline: str | None = field(default=None, compare=False, repr=False)
-    profile: ModalProfile | None = field(default=None, repr=False)
+    profile: ComputeProfile | None = field(default=None, repr=False)
     _suffix: str = field(
         init=False, compare=False, repr=False, default_factory=lambda: uuid.uuid4().hex[:8]
     )
@@ -228,9 +228,9 @@ def _plan_compute(
     operations: Mapping[str, Operation],
     base_dir: Path,
     store: FileArtifactStore | None,
-    profile: ModalProfile | None,
+    profile: ComputeProfile | None,
     *,
-    rules: ProviderRules | None,
+    rules: ProviderRules[Any] | None,
 ) -> dict[str, PlannedCompute]:
     """Check every request against the selected target and collect every rejection."""
     if not sources:
@@ -277,7 +277,7 @@ def compile_pipeline_spec(
     registry: OperationRegistry,
     store: FileArtifactStore | None = None,
     *,
-    profile: ModalProfile | None = None,
+    profile: ComputeProfile | None = None,
 ) -> CompiledPlan:
     """Compile an in-memory specification, resolving parameters against its declaring base."""
     sources = spec._compute

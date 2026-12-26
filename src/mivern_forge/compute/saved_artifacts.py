@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from pydantic import JsonValue
 
 from mivern_forge.compute.copies import answered, check_files, check_manifest, fetch_copy
-from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.provider_rules import require_location_rules
 from mivern_forge.compute.records import Receipt, ReceiptOutput
 from mivern_forge.compute.remote import RemoteTarget
@@ -53,7 +53,7 @@ def copy_saved_output(
     output: str,
     *,
     label: str,
-    profile: ModalProfile | None,
+    profile: ComputeProfile | None,
     targets: Targets,
     profile_advice: str = "",
 ) -> ArtifactRef:
@@ -75,7 +75,7 @@ def saved_location(
     saved: Mapping[str, JsonValue],
     *,
     label: str,
-    profile: ModalProfile | None,
+    profile: ComputeProfile | None,
     profile_advice: str = "",
 ) -> Location:
     """Check the profile against saved storage before making a provider request."""

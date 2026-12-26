@@ -22,7 +22,11 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from mivern_forge.compute.copies import answered, wrong_file
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.provider_rules import UnknownLocationKind, require_location_rules
+from mivern_forge.compute.provider_rules import (
+    UnknownLocationKind,
+    check_command_reads,
+    require_location_rules,
+)
 from mivern_forge.compute.records import PathPart
 from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.compute.remote_follow import same_storage
@@ -358,6 +362,10 @@ class _Storage:
             rules = require_location_rules(location.kind)
         except UnknownLocationKind as error:
             raise _Stays(str(error)) from error
+        try:
+            check_command_reads(rules.provider, "prune")
+        except ValueError as error:
+            raise _Stays(str(error)) from error
         fields = location.fields
         place = rules.storage_label(fields)
         if self._profile is None:
@@ -368,7 +376,7 @@ class _Storage:
             raise _Stays(str(error)) from error
         if not rules.matches_profile(fields, self._profile):
             raise _Stays(
-                f"The files are on {place}, and the profile names another {rules.storage_name}"
+                f"The files are on {place}, and the profile names another {rules.provider.storage_name}"
             )
         if self._problem is not None:
             raise _Stays(self._problem)

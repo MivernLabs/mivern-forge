@@ -43,7 +43,7 @@ This section is Done.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L497-L530).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L950-L970)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L965-L985)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L174-L191).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
@@ -93,7 +93,7 @@ Forge. The same pipeline can then run locally, on Modal or through SkyPilot by c
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
 through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L770) or
 [`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L274). The
-[profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
+[profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L79) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
 ([cli.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/cli.py)). The SkyPilot profile is Planned.
 
@@ -139,7 +139,7 @@ profile asks no provider, so it needs no such flag.
 - The Modal profile sets `provider`, `volume`, `environment`, `image`, `placement`,
   `preemptible` and `max_queue_time`. The profile's `registry_secret` names the Modal Secret
   for pulling a private image. A step can override only `image` from those settings.
-  ([profile.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L21),
+  ([profile.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L22),
   [records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L172))
 - A step with no `compute` runs on the Forge machine, with or without a profile.
 - A step with `compute` and no profile also runs on the Forge machine. If that machine cannot meet
@@ -214,7 +214,7 @@ over a network.
 
 Planned by Q3 for the identity column, and by the issue #10 scope for nodes, GPUs and storage.
 Modal step and profile settings, `nodes` included, are Done in [`Compute`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L151)
-and [`ModalProfile`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L21). SkyPilot
+and [`ModalProfile`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L22). SkyPilot
 settings are Planned. Durations are written like `30m` or `4h`.
 
 | Field | Meaning | Default | In the result key |
@@ -574,7 +574,7 @@ or raises. The optional callback stops input and checkpoint fetches at the time 
 verifies record and checkpoint digests and reads receipts directly from the store. The step
 process verifies its input digests. The same worker tests run against a simulated mount and a
 fake that copies requested files to local disk.
-([worker file contract](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote.py#L234-L256),
+([worker file contract](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote.py#L236-L258),
 [listing retries](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L127-L162),
 [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py))
 

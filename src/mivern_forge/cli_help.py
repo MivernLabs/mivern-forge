@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, NoReturn
 
-from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument
+from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument, Command
 from mivern_forge.suggestions import suggest
 from mivern_forge.terminal import BOLD, Terminal
 from mivern_forge.text import clean_text
@@ -117,7 +117,7 @@ def print_help(name: str | None, terminal: Terminal) -> None:
         _arguments(terminal, "Options", command.options)
         _arguments(
             terminal,
-            "Steps on Modal" if name in {"plan", "run", "retry"} else "Files on Modal",
+            _provider_heading(name, command),
             command.modal,
         )
         _arguments(terminal, "General options", GENERAL)
@@ -134,6 +134,21 @@ def print_help(name: str | None, terminal: Terminal) -> None:
     _heading(terminal, "Examples")
     for example in examples:
         terminal.write(f"  {example}")
+
+
+def _provider_heading(name: str, command: Command) -> str:
+    what = "Steps" if name in {"plan", "run", "retry"} else "Files"
+    places = "Modal and Vast.ai" if "--allow-vast" in command.provider_approvals else "Modal"
+    return f"{what} on {places}"
+
+
+def given_approvals(arguments: argparse.Namespace) -> tuple[str, ...]:
+    """Return the options of a command that allow a provider and that the user wrote."""
+    return tuple(
+        flag
+        for flag in COMMANDS[arguments.command].provider_approvals
+        if getattr(arguments, flag.removeprefix("--").replace("-", "_"))
+    )
 
 
 class _HelpAction(argparse.Action):
@@ -293,10 +308,14 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
             commands[selected].error("--json cannot be used with --output or --follow")
         if arguments.output and (arguments.after is not None or arguments.limit is not None):
             commands[selected].error("--output cannot be used with --after or --limit")
-        if (arguments.profile is not None) != arguments.allow_modal:
-            commands[selected].error("Reading from Modal needs both --profile and --allow-modal")
-        if arguments.allow_modal and not arguments.output:
-            commands[selected].error("--profile and --allow-modal need --output")
+        approvals = given_approvals(arguments)
+        if approvals and arguments.profile is None:
+            commands[selected].error(f"{approvals[0]} requires --profile FILE")
+        if arguments.profile is not None and not approvals:
+            choices = " or ".join(COMMANDS["logs"].provider_approvals)
+            commands[selected].error(f"--profile requires {choices}")
+        if approvals and not arguments.output:
+            commands[selected].error(f"--profile and {approvals[0]} need --output")
         if arguments.follow and arguments.limit is not None:
             commands[selected].error("--follow cannot be used with --limit")
     if selected in {"plan", "run"} and arguments.carry is not None:

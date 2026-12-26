@@ -6,8 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING
 
 from mivern_forge.pipeline.state import RunEvent
+
+if TYPE_CHECKING:
+    from mivern_forge.pipeline.planning import CompiledPlan
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,8 @@ class RunDiagnostics:
     on_event: Callable[[RunEvent], None] | None = None
     log: Callable[[str], None] | None = None
     step_log: Callable[[str], None] | None = None
+    # Gets the plan before a run opens a provider. An error from it stops the run.
+    on_plan: Callable[[CompiledPlan], None] | None = None
     interruption: LocalRunInterruption | None = None
     force_exit: bool = False
     last_steps: tuple[str, ...] = ()

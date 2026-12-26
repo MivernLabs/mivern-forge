@@ -18,7 +18,7 @@ from typing import Any, Literal, get_args, get_origin, get_type_hints
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
 from mivern_forge.adapters.base import Adapter, CallBinding, TrainingAdapter, task_context
-from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.evaluation import Evaluation
@@ -622,7 +622,7 @@ class Pipeline:
         self,
         inventory: SourceInventory,
         *,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         diagnostics: RunDiagnostics | None = None,
     ) -> tuple[PipelineSpec, OperationRegistry]:
         from mivern_forge.pipeline.declarations import step_source
@@ -649,7 +649,7 @@ class Pipeline:
         steps: Sequence[Step],
         inventory: SourceInventory,
         *,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         diagnostics: RunDiagnostics | None = None,
     ) -> tuple[PipelineSpec, OperationRegistry]:
         """Compile steps whose inputs are only artifacts, step outputs and plain values."""
@@ -777,7 +777,7 @@ class Pipeline:
         return spec, registry
 
     def plan(
-        self, workspace: str | Path = ".forge", *, profile: ModalProfile | None = None
+        self, workspace: str | Path = ".forge", *, profile: ComputeProfile | None = None
     ) -> CompiledPlan:
         """Plan locally or check a Modal compute profile without starting any work."""
         plan, _ = self._compile_local_plan(workspace, profile=profile)
@@ -787,7 +787,7 @@ class Pipeline:
         self,
         workspace: str | Path,
         *,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         inventory: SourceInventory | None = None,
     ) -> tuple[CompiledPlan, LocalRunner]:
         spec, registry = self._compile(
@@ -804,14 +804,14 @@ class Pipeline:
         carry: Mapping[str, str],
         *,
         workspace: str | Path = ".forge",
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
     ) -> CarryPreview:
         """Preview carrying finished steps from the given runs in this workspace."""
         _, _, preview = self._plan_carry(workspace, carry, profile=profile)
         return preview
 
     def _plan_carry(
-        self, workspace: str | Path, carry: Mapping[str, str], *, profile: ModalProfile | None
+        self, workspace: str | Path, carry: Mapping[str, str], *, profile: ComputeProfile | None
     ) -> tuple[CompiledPlan, LocalRunner, CarryPreview]:
         inventory = SourceInventory(self.base_dir)
         plan, runner = self._compile_local_plan(workspace, profile=profile, inventory=inventory)
@@ -872,7 +872,7 @@ class Pipeline:
         concurrency: int | None = None,
         run_id: str | None = None,
         resume: bool = False,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         carry: Mapping[str, str] | None = None,
         confirm: str | None = None,
         reason: str | None = None,
@@ -904,7 +904,7 @@ class Pipeline:
         concurrency: int | None = None,
         run_id: str | None = None,
         confirmed: bool = False,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         checkpoint: str | None = None,
         part: int | None = None,
     ) -> PipelineResult:
@@ -940,7 +940,7 @@ class Pipeline:
         run_id: str | None,
         resume: bool,
         retry: StepRetry | None = None,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         carry: CarryRequest | None = None,
     ) -> PipelineResult:
         step = _LOADING_STEP.get()

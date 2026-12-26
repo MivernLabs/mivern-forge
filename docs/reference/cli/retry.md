@@ -6,7 +6,7 @@ description: Approve one replacement attempt for a step, optionally pick a check
 Approve one additional attempt for a step in a saved run, optionally pick a saved checkpoint, and continue the rest of the run.
 
 ```bash
-forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--part N] [--profile FILE] [--allow-modal]
+forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--part N] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -22,7 +22,8 @@ forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [-
 | `--checkpoint PATH` | Relative checkpoint folder in the step's store, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. Defaults to the newest valid checkpoint. |
 | `--part N` | Approve only one part of a step with `each`. `N` is its position in the list, from `0`. |
 | `--profile FILE` | YAML compute profile. Defaults to the profile recorded when the run started. |
-| `--allow-modal` | Authorize Modal jobs for this run, which cost money. Required when the run has a profile. |
+| `--allow-modal` | Authorize Modal jobs for this run, which cost money. Required when the run has a Modal profile. |
+| `--allow-vast` | Authorize Forge to rent machines at Vast.ai for this run, which cost money. Required when the run has a Vast.ai profile. |
 
 The default for `--workspace` is `.forge`.
 

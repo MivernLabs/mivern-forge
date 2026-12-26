@@ -15,6 +15,12 @@ from mivern_forge.compute.r2_objects import R2Bucket, R2Objects
 from mivern_forge.compute.remote import Content, RemoteTask
 
 
+def bucket_label(identity: Mapping[str, JsonValue]) -> str:
+    """Name a bucket and its folder from the saved identity of a location."""
+    root = identity.get("root")
+    return f"R2 bucket {identity.get('bucket')}" + (f"/{root}" if root else "")
+
+
 class R2Location:
     """A folder of a bucket as a file location, seen from the Forge machine.
 

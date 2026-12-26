@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mivern_forge.cli_output import store_label
-from mivern_forge.compute.profile import ModalProfile, load_profile
+from mivern_forge.compute.profile import load_modal_profile
 from mivern_forge.compute.provider_rules import MODAL_RULES
 from mivern_forge.pipeline.parts import owning_step
 from mivern_forge.pruning import AttemptFiles, KeptFiles, PruneItem, PrunePreview
@@ -32,11 +32,10 @@ _WHAT = {"work": "working copies", "checkpoints": "checkpoints"}
 
 def run_prune(arguments: argparse.Namespace, output: Terminal) -> int:
     """Print the preview, or delete it. Return 1 if a file of the list stayed."""
-    if (arguments.profile is not None) != arguments.allow_modal:
+    path = arguments.profile
+    profile = None if path is None else load_modal_profile(path, "prune")
+    if (profile is not None) != arguments.allow_modal:
         raise ValueError(f"Use --profile FILE and {MODAL_RULES.approval_flag} together")
-    profile: ModalProfile | None = None
-    if arguments.profile is not None:
-        profile = load_profile(arguments.profile)
     # Opening the workspace can repair its state, which takes the lock that a prune then holds.
     state = Workspace(arguments.workspace)._state
     if arguments.confirm is None:
