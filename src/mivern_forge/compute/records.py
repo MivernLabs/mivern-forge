@@ -253,6 +253,8 @@ class StepSource(ComputeRecord):
     arguments: dict[str, JsonValue]
     # The input with the validation report of each dataset input.
     dataset_checks: dict[str, str]
+    # The number of entries of each input that is a list of step outputs.
+    input_lists: dict[str, int]
     # A training request is split into its dataset and its recipe.
     training: bool
 

@@ -104,7 +104,7 @@ input.
 | --- | --- |
 | `attempt_id`, `run_id`, `step`, `task_key`, `status`, `error`, `created_at`, `updated_at` | As in version 1. `status` gains `unresolved` and `unknown`. |
 | `cause` | Why the attempt exists. One of `first`, `automatic`, `resume` or `approved`. Only `automatic` counts against the retry limit, for the whole run, and only an approved retry writes `approved`. |
-| `inputs_json` | For each input, its artifact reference, its location and the `result_id` it came from. An external input has no `result_id`. |
+| `inputs_json` | For each input, its artifact reference, its location and the `result_id` it came from. An external input has no `result_id`. Each entry of a list of step outputs is an input of its own, for example `all.0`. |
 | `adapter` | `in-process` for a step without a compute request, or the compute adapter's name. |
 | `location_id` | Where its files go. |
 | `request_json` | The whole compute request, including the fields that stay out of the result key, in `settle_seconds` how long Forge waits for late files, in `reusable` whether other runs may take the result, and in `replaced` which results of the run it replaces because their store is not available. It holds what a later Forge process needs to follow the job and to accept its receipt without the pipeline file. A `resume_checkpoint` in it is a [checkpoint reference](#checkpoint-reference). |

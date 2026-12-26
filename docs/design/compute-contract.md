@@ -233,7 +233,7 @@ settings are Planned. Durations are written like `30m` or `4h`.
 | `placement` | Region for Modal. SkyPilot plans also support a cloud provider and instance type. | From the profile | No (Q3). |
 | `max_queue_time` | How long the attempt may wait before its first start, set in the profile. | `1h` | No. |
 | `max_duration` | How long the attempt may run after its first start, restarts included. | Required for a remote step | No. |
-| `inputs` | Exact artifact references the step reads. | From the step | Yes, through the input identities. |
+| `inputs` | Exact artifact references the step reads. A list of step outputs has one for each entry, for example `all.0`. | From the step | Yes, through the input identities. |
 | `resume_checkpoint` | One verified checkpoint to resume from (G12). `forge retry --checkpoint` sets it. | None. The step then uses the newest good one. | No. It is execution state for the same result. |
 
 Placement also sets the file location of the step's outputs. `forge plan` reports each input that
