@@ -8,9 +8,10 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -23,10 +24,12 @@ from mivern_forge.compute.checkpoints import (
     CheckpointSaver,
     CheckpointUnusable,
     SearchStopped,
+    fetch_checkpoint,
     find_checkpoint,
     log_note,
     resume_folder,
 )
+from mivern_forge.compute.cluster import START_FILE, ClusterRecords, node_folder, report_file
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.local import (
     LAST_SAVE_TIMEOUT,
@@ -39,18 +42,24 @@ from mivern_forge.compute.local import (
     free_port,
     invalid_outputs,
     process_group,
+    read_report,
     step_environment,
 )
 from mivern_forge.compute.records import (
     AttemptRecord,
     CheckpointRef,
+    ClusterStart,
     Device,
+    NodeReport,
+    Outcome,
     Receipt,
     StartMarker,
+    Topology,
     encode_record,
 )
 from mivern_forge.compute.remote import (
     CODE_FOLDER,
+    ProviderRefused,
     ProviderUnavailable,
     RemoteTask,
     StartMarkers,
@@ -76,8 +85,27 @@ _INTERRUPTED_SAVE_TIMEOUT = 10
 # waits for the last ones.
 _LOG_POLL_SECONDS = 0.5
 _LOG_END_SECONDS = 5.0
+# How often a node of a cluster looks for the records of the others. The provider does not end the
+# others after an error on one node, so a look is all that stops them. A file shows up about a second
+# after its upload, and fewer seconds would only add requests to the storage from every node.
+_LOOK_SECONDS = 5.0
+# How long node 0 waits after a failure before it says what failed. When a node disappears, the
+# trainers of the others lose their connection and end like a failure of the code. The provider then
+# stops the other nodes too, and that took 12 seconds in the one case that was measured.
+_SETTLE_SECONDS = 30.0
+# How long after the stop time node 0 waits for the reports of nodes that ended their step in time.
+# One look every 5 seconds needs that much for a node to save its log and its report. It uses at
+# most a third of the finish margin. Modal has 30 seconds, so that 20 are left, 10 for the outputs
+# and 10 for the receipt.
+_REPORT_GRACE_SECONDS = 10.0
+_REPORT_GRACE_SHARE = 1 / 3
 _STDOUT = 1
 _T = TypeVar("_T")
+
+
+# The ending of a node that stopped its step because of another one, which says why.
+_ENDED_ELSEWHERE = StepEnding("infrastructure-failure", "Another node ended the attempt")
+_INTERRUPTED = StepEnding("infrastructure-failure", "The provider stopped the worker")
 
 
 class AttemptFailed(RuntimeError):
@@ -149,29 +177,47 @@ def run_attempt(
     *,
     clock: Clock,
     environment: Mapping[str, str],
+    topology: Topology | None = None,
 ) -> None:
     """Run one start of an attempt. Return only if the attempt has a receipt that can be read.
 
     The provider calls this on every start, in a process that imports Forge from the job's folder.
     ``environment`` is what the step process inherits, so the provider leaves its own credentials
     out of it.
+
+    A step on several nodes needs this call on each of them, with its ``topology``. A node other
+    than 0 writes no receipt and no outcome. It returns when its part of the step succeeded or
+    another node ended the attempt, so only the records say how the attempt ended.
     """
     task = RemoteTask.model_validate_json(task_json)
+    nodes = 1 if topology is None else len(topology.addresses)
+    if nodes != task.request.nodes:
+        raise ValueError(
+            f"The provider started {nodes} nodes, and the plan has {task.request.nodes}"
+        )
     with TemporaryDirectory(prefix="forge-", ignore_cleanup_errors=True) as folder:
         # Forge compares paths of loaded modules, which are resolved, with paths below this folder.
         scratch = Path(folder).resolve()
-        _Start(task, files, markers, provider_job_id, clock, environment, scratch).run()
+        start = (task, files, markers, provider_job_id, clock, environment, scratch)
+        if topology is None:
+            _Start(*start).run()
+        elif topology.rank == 0:
+            _MainNode(*start, topology).run()
+        else:
+            _OtherNode(*start, topology).run()
 
 
 class _LiveLog:
     """Copy the log of a start to the output of this process, which a provider shows as its log.
 
-    ``ending`` is the last line. An output that nobody reads cannot hold up the step.
+    ``ending`` is the last line, and ``prefix`` starts every line. An output that nobody reads
+    cannot hold up the step.
     """
 
-    def __init__(self, path: Path, heading: str) -> None:
+    def __init__(self, path: Path, heading: str, prefix: str = "") -> None:
         self._log = LogReader(path, self._write)
         self._heading = heading
+        self._prefix = prefix
         self._in_line = False
         self.ending: str | None = None
         self._ended = Event()
@@ -197,15 +243,31 @@ class _LiveLog:
 
     def _write(self, text: str) -> None:
         # Python aborts at its exit if a thread still waits inside sys.stdout.
-        content = text.encode(errors="replace")
+        content = self._marked(text).encode(errors="replace")
         while content:
             content = content[os.write(_STDOUT, content) :]
         if text:
             self._in_line = not text.endswith("\n")
 
+    def _marked(self, text: str) -> str:
+        if not self._prefix or not text:
+            return text
+        start = "" if self._in_line else self._prefix
+        end = "\n" if text.endswith("\n") else ""
+        return start + text.removesuffix("\n").replace("\n", f"\n{self._prefix}") + end
+
+
+def _worker_failure(error: Exception) -> StepEnding:
+    if isinstance(error, SearchStopped):
+        message = "The worker reached its time limit while checking files. Raise max_duration"
+        return StepEnding("timed-out", message)
+    return StepEnding(
+        "infrastructure-failure", f"The worker failed. {type(error).__name__}: {error}"
+    )
+
 
 class _Start:
-    """One generation of an attempt."""
+    """One generation of an attempt on its only node."""
 
     def __init__(
         self,
@@ -216,6 +278,7 @@ class _Start:
         clock: Clock,
         environment: Mapping[str, str],
         scratch: Path,
+        topology: Topology | None = None,
     ) -> None:
         self.task = task
         self.files = files
@@ -224,6 +287,8 @@ class _Start:
         self.clock = clock
         self.environment = environment
         self.scratch = scratch
+        self.topology = topology
+        self.rank = 0 if topology is None else topology.rank
         # The outputs before the upload. Paths below it are the same as in the file location.
         self.store = scratch / "store"
         self.workdir = scratch / "step"
@@ -231,7 +296,12 @@ class _Start:
         # Receipt discovery precedes the claim that supplies the original start time.
         self.stop_time = task.limits.stop_time(self.started)
         self.reads = _WorkerFileReads(files, _RetryWindow(self._seconds_left, SearchStopped))
-        self.attempt = task.attempt.model_copy(update={"generation": uuid.uuid4().hex[:12]})
+        generation = uuid.uuid4().hex[:12] if topology is None else topology.generation
+        self.attempt = task.attempt.model_copy(update={"generation": generation})
+        # Where this node keeps its log, below the store and in the file location.
+        self.folder = self.attempt.directory
+        if self.rank:
+            self.folder = f"{self.attempt.directory}/{node_folder(self.rank)}"
         request = task.request
         self.device = Device(
             device_type=request.device_type or "cpu",
@@ -259,10 +329,11 @@ class _Start:
             main_port=free_port(),
             report=scratch / "report.json",
         )
-        self.note = log_note(self.store / self.attempt.directory)
+        self.note = log_note(self.store / self.folder)
         self.saver = CheckpointSaver(
             self.launch.checkpoint_dir, files, self.attempt, clock=clock, note=self.note
         )
+        self.gpus: tuple[GPU, ...] = ()
         self.resumed_from: CheckpointRef | None = None
         # The last line of the log. This text stays if the upload of a receipt has no answer.
         self.ending = f"This worker cannot confirm that step {task.attempt.step} saved a result"
@@ -273,36 +344,35 @@ class _Start:
             f"Mivern Forge {self.task.forge_version}, run {attempt.run_id}, step {attempt.step}, "
             f"attempt {attempt.execution_key}"
         )
-        with _LiveLog(self.store / attempt.directory / "log.txt", heading) as log:
+        prefix = f"[node {self.rank}] " if self.rank else ""
+        with _LiveLog(self.store / self.folder / "log.txt", heading, prefix) as log:
             try:
-                self._run()
-                self.ending = f"Step {attempt.step} has a saved result"
+                self.ending = self._run()
             finally:
                 log.ending = self.ending
                 self.saver.stop()
 
-    def _run(self) -> None:
+    def _run(self) -> str:
+        """Run the start, and return the last line of its log if the attempt has a result."""
         receipt = None
+        saved = f"Step {self.attempt.step} has a saved result"
         try:
-            self.files.fetch(())
-            if self._has_receipt():
-                return
-            ending = self._claim() or self._run_step()
-            if ending.outcome is None:
-                self.saver.pause()
-                ending, receipt = self._save_outputs(ending)
-        except SearchStopped:
-            message = "The worker reached its time limit while checking files. Raise max_duration"
-            ending = StepEnding("timed-out", message)
-        except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
-            ending = StepEnding(
-                "infrastructure-failure", f"The worker failed. {type(error).__name__}: {error}"
-            )
+            try:
+                self.files.fetch(())
+                if self._has_receipt():
+                    self._announce(run=False)
+                    return saved
+                ending = self._claim() or self._run_step()
+                if ending.outcome is None:
+                    self.saver.pause()
+                    ending, receipt = self._save_outputs(ending)
+            except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
+                ending = _worker_failure(error)
+            outcome = None if receipt is not None else self._settle(ending)
         except BaseException:
             # The provider takes the worker away, and the step process has ended already.
-            message = "The provider stopped the worker"
             with suppress(Exception):
-                self._save_outcome(StepEnding("infrastructure-failure", message))
+                self._save_outcome(self._interruption())
             end = time.monotonic() + _INTERRUPTED_SAVE_TIMEOUT
             self.saver.finish(lambda: end - time.monotonic())
             raise
@@ -310,10 +380,29 @@ class _Start:
             try:
                 self.saver.finish(self._last_save_time())
             finally:  # The provider can stop the worker during the wait.
-                self._save_outcome(ending)
+                self._save_outcome(
+                    outcome or failed_outcome(self.launch, self._fields(), ending),
+                    keep_trying=self.topology is not None,
+                )
             raise AttemptFailed(self.ending)
         # A failure from here on leaves no outcome, because the receipt can exist already.
         self._save_record("receipt.json", encode_record(receipt))
+        return saved
+
+    def _announce(self, *, run: bool) -> None:
+        """Tell the other nodes whether to run the step. There are none here."""
+
+    def _settle(self, ending: StepEnding) -> Outcome | None:
+        """Find out what failed first on a cluster. None means that this node knows it already."""
+        return None
+
+    def _interruption(self) -> Outcome:
+        """Return the outcome of a start that the provider stopped."""
+        return failed_outcome(self.launch, self._fields(), _INTERRUPTED)
+
+    def _ended_elsewhere(self) -> bool:
+        """Say whether another node has ended the attempt. There are none here."""
+        return False
 
     def _has_receipt(self) -> bool:
         """Say whether another start left a receipt that Forge would accept."""
@@ -388,19 +477,27 @@ class _Start:
         return left
 
     def _run_step(self) -> StepEnding:
+        if (problem := self._check_worker() or self._choose_checkpoint()) is not None:
+            return problem
+        self._announce(run=True)
+        return self._fetch_inputs() or self._run_code()
+
+    def _check_worker(self) -> StepEnding | None:
+        """Check the time, the GPUs and the code of this node."""
         if self._seconds_left() <= 0:
             return StepEnding("timed-out", "The step had no time left at this start")
-        gpus: tuple[GPU, ...] = ()
         if self.device.count:
             machine = probe_machine(self.scratch)
-            gpus = visible_gpus(machine.gpus, self.environment.get("CUDA_VISIBLE_DEVICES"))
-            if (problem := self._check_device(gpus)) is not None:
+            self.gpus = visible_gpus(machine.gpus, self.environment.get("CUDA_VISIBLE_DEVICES"))
+            if (problem := self._check_device(self.gpus)) is not None:
                 return StepEnding("infrastructure-failure", problem)
         if (problem := self._copy_code()) is not None:
             return StepEnding("code-failure", problem)
+        (self.store / self.folder).mkdir(parents=True)
+        return None
 
-        directory = self.store / self.attempt.directory
-        directory.mkdir(parents=True)
+    def _choose_checkpoint(self) -> StepEnding | None:
+        """Find the checkpoint to resume from and check every byte of it."""
         try:
             self.resumed_from = self._find_checkpoint()
         except SearchStopped:
@@ -410,19 +507,20 @@ class _Start:
             return StepEnding("code-failure", str(error))
         if self.resumed_from is not None:
             self.note(f"The step resumes from {self.resumed_from.path}")
-        if (input_failure := self._fetch_inputs()) is not None:
-            return input_failure
+        return None
+
+    def _run_code(self) -> StepEnding:
         self.workdir.mkdir()
         self.launch.checkpoint_dir.mkdir()
         self._write_task()
-        environment = step_environment(self.launch, self.environment, gpus)
+        environment = step_environment(self.launch, self.environment, self.gpus, self.topology)
         if self.resumed_from is not None:
             environment[RESUME_DIR_ENV] = str(resume_folder(self.files.mount, self.resumed_from))
         search = (str(_forge_folder()), environment.get("PYTHONPATH"))
         environment["PYTHONPATH"] = os.pathsep.join(filter(None, search))
         ending = None
         try:
-            with process_group(self.launch, directory, environment) as group:
+            with process_group(self.launch, self.store / self.folder, environment) as group:
                 ending = self._follow(group)
         except LiveProcessesError:
             # What is left ends with the worker. Until then it can still change the outputs.
@@ -463,16 +561,26 @@ class _Start:
         )
 
     def _follow(self, group: ProcessGroup) -> StepEnding:
+        # The files of this node can arrive long after another node has failed.
+        if self._ended_elsewhere():
+            return _ENDED_ELSEWHERE
         left = self._seconds_left()
         if left > 0:
             group.start()
-            self.saver.start()
-            ready = select.select((group.report,), (), (), left)[0]
-            # The clock can get ahead of the wait, for example while the machine is suspended.
-            if ready and self._seconds_left() > 0:
-                return group.ending()
+            self._start_saver()
+            if (ending := self._wait_for_step(group, left)) is not None:
+                return ending
         message = "The step reached its time limit. Raise max_duration if it needs more time"
         return StepEnding("timed-out", message)
+
+    def _start_saver(self) -> None:
+        self.saver.start()
+
+    def _wait_for_step(self, group: ProcessGroup, left: float) -> StepEnding | None:
+        """Wait until the step ends. None means that its time is over."""
+        ready = select.select((group.report,), (), (), left)[0]
+        # The clock can get ahead of the wait, for example while the machine is suspended.
+        return group.ending() if ready and self._seconds_left() > 0 else None
 
     def _check_device(self, gpus: tuple[GPU, ...]) -> str | None:
         found = sorted({gpu.device_type or gpu.name for gpu in gpus})
@@ -523,6 +631,7 @@ class _Start:
             input_stores=dict.fromkeys(task.inputs, self.files.mount),
             output_store=self.store,
             workdir=self.workdir,
+            node_rank=self.rank,
             sent=SentCode(folder=code, modules=task.modules),
         )
         (self.scratch / "task.json").write_text(step.model_dump_json(), encoding="utf-8")
@@ -593,7 +702,7 @@ class _Start:
             return False
 
     def _save_log(self) -> None:
-        path = f"{self.attempt.directory}/log.txt"
+        path = f"{self.folder}/log.txt"
         with suppress(Exception):  # A missing log fails nothing.
             if (self.store / path).is_file():
                 self.files.upload({path: self.store / path})
@@ -607,29 +716,267 @@ class _Start:
             forge_version=self.task.forge_version,
         )
 
-    def _save_outcome(self, ending: StepEnding) -> None:
+    def _save_outcome(self, outcome: Outcome, *, keep_trying: bool = False) -> None:
         self._save_log()
-        outcome = failed_outcome(self.launch, self._fields(), ending)
         self.ending = (
             f"Step {outcome.step} ended without a result. {outcome.outcome_class}. "
             f"{outcome.message}"
         )
         try:
-            self._save_record("outcome.json", encode_record(outcome))
+            self._save_record("outcome.json", encode_record(outcome), keep_trying=keep_trying)
         except Exception as error:
             raise AttemptFailed(self.ending) from error
 
-    def _save_record(self, name: str, content: bytes) -> None:
-        """Upload a record and read it back. An upload that got no answer can have worked."""
+    def _save_record(self, name: str, content: bytes, *, keep_trying: bool = False) -> None:
+        """Upload a record and read it back. An upload that got no answer can have worked.
+
+        ``keep_trying`` goes on until the stop time. It is for a record that other nodes wait for,
+        because they cost money until they see it.
+        """
         path = f"{self.attempt.directory}/{name}"
-        for wait in _SAVE_WAITS:
+        # A refusal, such as one of a rate limit, can pass too.
+        unsaved = (ProviderUnavailable, ProviderRefused) if keep_trying else (ProviderUnavailable,)
+        for wait in self._save_waits(keep_trying):
             time.sleep(wait)
-            with suppress(ProviderUnavailable, FileExistsError):
+            with suppress(*unsaved, FileExistsError):
                 self.files.upload({path: content})
-            with suppress(ProviderUnavailable):
+            with suppress(*unsaved):
                 if self.files.read(path) == content:
                     return
         raise ProviderUnavailable(f"Cannot confirm that {path} was saved")
+
+    def _save_waits(self, keep_trying: bool) -> Iterator[float]:
+        yield from _SAVE_WAITS
+        while keep_trying and (left := self._seconds_left()) > 0:
+            yield min(_LOOK_SECONDS, left)
+
+
+class _ClusterNode(_Start):
+    """What every node of a cluster does while its step runs."""
+
+    @cached_property
+    def records(self) -> ClusterRecords:
+        # These reads have no retries of their own, because the next look comes soon.
+        assert self.topology is not None
+        return ClusterRecords(self.files, self.attempt, self.topology)
+
+    def _start_saver(self) -> None:
+        # Each node has a part of a checkpoint, and Forge cannot join them yet.
+        self.note("Forge saves no checkpoint of a step on several nodes yet")
+
+    def _wait_for_step(self, group: ProcessGroup, left: float) -> StepEnding | None:
+        while left > 0:
+            if select.select((group.report,), (), (), min(left, _LOOK_SECONDS))[0]:
+                return group.ending() if self._seconds_left() > 0 else None
+            if self._ended_elsewhere():
+                return _ENDED_ELSEWHERE
+            left = self._seconds_left()
+        return None
+
+
+class _MainNode(_ClusterNode):
+    """Node 0. It decides for all nodes, and it alone writes the receipt or the outcome."""
+
+    announced = False
+    # What failed on this node itself.
+    failure: Outcome | None = None
+
+    def _announce(self, *, run: bool) -> None:
+        assert self.launch.main_port is not None
+        start = ClusterStart(
+            **self.attempt.model_dump(),
+            run=run,
+            stop_time=self.stop_time,
+            main_port=self.launch.main_port,
+            checkpoint=self.resumed_from,
+        )
+        self.announced = True
+        self._save_record(START_FILE, encode_record(start), keep_trying=True)
+
+    def _ended_elsewhere(self) -> bool:
+        return any(report.failure is not None for report in self.records.reports())
+
+    def _run_step(self) -> StepEnding:
+        ending = super()._run_step()
+        return ending if ending.outcome is not None else self._wait_for_nodes(ending)
+
+    def _wait_for_nodes(self, ending: StepEnding) -> StepEnding:
+        """Wait until the step has succeeded on every node, because a result needs all of them.
+
+        This node has finished in time, so the others get a part of the finish margin to say that
+        they have too.
+        """
+        grace = min(_REPORT_GRACE_SECONDS, self.task.limits.finish_margin * _REPORT_GRACE_SHARE)
+        while not self._ended_elsewhere():
+            if not self.records.missing():
+                return ending
+            if (left := self._seconds_left() + grace) <= 0:
+                message = (
+                    "The other nodes reached the time limit. Raise max_duration if they need more"
+                )
+                return StepEnding("timed-out", message)
+            time.sleep(min(_LOOK_SECONDS, left))
+        return _ENDED_ELSEWHERE
+
+    def _settle(self, ending: StepEnding) -> Outcome | None:
+        """Give the other nodes and the provider time to show what failed first.
+
+        The step has ended on this node.
+        """
+        if ending is not _ENDED_ELSEWHERE:
+            self.failure = failed_outcome(self.launch, self._fields(), ending)
+        if not self.announced:
+            return self.failure  # No other node has started the step.
+        end = time.monotonic() + _SETTLE_SECONDS
+        while True:
+            reports = self.records.reports()
+            missing = self.records.missing()
+            waiting = missing or any(report.interrupted for report in reports)
+            left = min(end - time.monotonic(), self._seconds_left())
+            if left <= 0 or not waiting:
+                break
+            time.sleep(min(_LOOK_SECONDS, left))
+        first = self._first_failure()
+        message = first.message
+        if missing:
+            # Such a node can be healthy, for example while it waits for a node that has ended.
+            nodes = f"{'node' if len(missing) == 1 else 'nodes'} {', '.join(map(str, missing))}"
+            message = f"{message.rstrip('.')}. No report came from {nodes}"
+        return first.model_copy(update={**dict(self._fields()), "message": message})
+
+    def _interruption(self) -> Outcome:
+        first = self._first_failure(super()._interruption())
+        return first.model_copy(update=dict(self._fields()))
+
+    def _first_failure(self, interruption: Outcome | None = None) -> Outcome:
+        """Return the failure of all nodes that came first by their clocks.
+
+        A trainer that loses its connection to an interrupted node ends like a failure of the code,
+        so an interruption makes every such failure doubtful. A lost node causes no other class.
+        """
+        reports = self.records.reports()
+        found = [
+            report.failure.model_copy(
+                update={"message": f"Node {report.rank}: {report.failure.message}"}
+            )
+            for report in reports
+            if report.failure is not None
+        ]
+        found.extend(own for own in (self.failure, interruption) if own is not None)
+        found.sort(key=lambda failure: failure.finished_at)
+        for failure in found:
+            self.note(f"The step failed. {failure.outcome_class}. {failure.message}")
+        if interruption is not None or any(report.interrupted for report in reports):
+            found = [failure for failure in found if failure.outcome_class != "code-failure"]
+        return found[0]
+
+    def _save_outcome(self, outcome: Outcome, *, keep_trying: bool = False) -> None:
+        try:
+            super()._save_outcome(outcome, keep_trying=keep_trying)
+        except AttemptFailed:
+            raise
+        except BaseException:
+            # The other nodes run until they see this record.
+            with suppress(Exception):
+                super()._save_outcome(outcome)
+            raise
+
+    def _save_outputs(self, ending: StepEnding) -> tuple[StepEnding, Receipt | None]:
+        ending, receipt = super()._save_outputs(ending)
+        if receipt is None:
+            return ending, None
+        untraced = set(receipt.untraced_files)
+        untraced.update(*(report.untraced_files for report in self.records.reports()))
+        return ending, receipt.model_copy(update={"untraced_files": tuple(sorted(untraced))})
+
+
+class _OtherNode(_ClusterNode):
+    """A node other than 0. It runs the step when node 0 says so, and reports how it ended."""
+
+    def _run(self) -> str:
+        report = None
+        try:
+            try:
+                ending = self._run_step()
+            except Exception as error:  # noqa: BLE001 - this node ends here and reports the reason
+                ending = _worker_failure(error)
+            if ending is _ENDED_ELSEWHERE:
+                self._save_log()
+                return f"Node {self.rank} stopped, because node 0 ended the attempt"
+            report = self._report(ending)
+            self._save_report(report, keep_trying=True)
+        except AttemptFailed:
+            raise
+        except BaseException:
+            # The rule of node 0 for its class holds here too. A finished part stays finished, and
+            # only a failure of the code can come from the interruption.
+            failure = None if report is None else report.failure
+            if report is None or (failure and failure.outcome_class == "code-failure"):
+                report = self._report(_INTERRUPTED)
+            with suppress(Exception):
+                self._save_report(report)
+            raise
+        if report.failure is not None:
+            raise AttemptFailed(self.ending)
+        return f"Node {self.rank} finished its part of step {self.attempt.step}"
+
+    def _choose_checkpoint(self) -> StepEnding | None:
+        """Wait for the decision of node 0, and get the checkpoint that it has verified."""
+        while True:
+            # A node that comes late can find both records.
+            if self._ended_elsewhere():
+                return _ENDED_ELSEWHERE
+            if (start := self.records.start()) is not None:
+                break
+            if (left := self._seconds_left()) <= 0:
+                message = "Node 0 did not say before the time limit whether to run the step"
+                return StepEnding("timed-out", message)
+            time.sleep(min(_LOOK_SECONDS, left))
+        if not start.run:
+            return _ENDED_ELSEWHERE
+        self.stop_time = start.stop_time
+        self.launch = self.launch.model_copy(update={"main_port": start.main_port})
+        # The first fetch prepares the local root, so it has to come after the wait. The root then
+        # has everything that node 0 saw.
+        self.files.fetch(())
+        if start.checkpoint is None:
+            return None
+        problem = fetch_checkpoint(self.reads, start.checkpoint, check=self._check_time)
+        if problem is not None:
+            message = f"This node cannot use checkpoint {start.checkpoint.path}. {problem}"
+            return StepEnding("infrastructure-failure", message)
+        self.resumed_from = start.checkpoint
+        self.note(f"The step resumes from {start.checkpoint.path}")
+        return None
+
+    def _ended_elsewhere(self) -> bool:
+        return self.records.outcome() is not None
+
+    def _report(self, ending: StepEnding) -> NodeReport:
+        fields = self._fields()
+        failure = None
+        if ending.outcome is not None:
+            failure = failed_outcome(self.launch, fields, ending)
+            self.ending = (
+                f"Step {failure.step} failed on node {self.rank}. {failure.outcome_class}. "
+                f"{failure.message}"
+            )
+        return NodeReport(
+            **fields.model_dump(),
+            rank=self.rank,
+            failure=failure,
+            interrupted=ending is _INTERRUPTED,
+            untraced_files=read_report(self.launch).untraced_files,
+        )
+
+    def _save_report(self, report: NodeReport, *, keep_trying: bool = False) -> None:
+        self._save_log()
+        try:
+            self._save_record(
+                report_file(self.rank), encode_record(report), keep_trying=keep_trying
+            )
+        except Exception as error:
+            raise AttemptFailed(self.ending) from error
 
 
 def _forge_folder() -> Path:

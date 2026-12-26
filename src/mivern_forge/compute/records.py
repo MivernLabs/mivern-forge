@@ -180,6 +180,30 @@ class Device(ComputeRecord):
     world_size: int = Field(ge=1)
 
 
+class Topology(ComputeRecord):
+    """The nodes of one start, as one of them sees them. The addresses and IDs are in rank order."""
+
+    rank: int = Field(ge=0)
+    addresses: tuple[str, ...] = Field(min_length=2)
+    cluster_id: str = Field(min_length=1)
+    container_ids: tuple[str, ...]
+
+    @model_validator(mode="after")
+    def nodes_have_one_container_each(self) -> Topology:
+        nodes = len(self.addresses)
+        if (
+            self.rank >= nodes
+            or not len(set(self.container_ids)) == len(self.container_ids) == nodes
+        ):
+            raise ValueError("Each node needs a rank, an address and a container ID of its own")
+        return self
+
+    @property
+    def generation(self) -> str:
+        """The generation that every node of this start works out without a message."""
+        return digest([self.cluster_id, *self.container_ids])[:12]
+
+
 class AttemptIdentity(ComputeRecord):
     run_id: str = Field(min_length=1)
     step: str = Field(min_length=1)
@@ -243,6 +267,34 @@ class Outcome(AttemptRecord):
         return self
 
 
+class ClusterStart(AttemptIdentity):
+    """What node 0 decided before the step. The other nodes wait for this record."""
+
+    api_version: Literal["mivern.cluster-start/v1"] = "mivern.cluster-start/v1"
+    # False if an earlier start saved the result already.
+    run: bool
+    stop_time: AwareDatetime
+    main_port: int = Field(ge=1, le=65535)
+    checkpoint: CheckpointRef | None = None
+
+
+class NodeReport(AttemptRecord):
+    """How the step ended on a node other than 0. Only node 0 writes a receipt or an outcome."""
+
+    api_version: Literal["mivern.node-report/v1"] = "mivern.node-report/v1"
+    rank: int = Field(ge=1)
+    failure: Outcome | None = None
+    # The provider told this node to stop, so it probably ends or restarts the others too.
+    interrupted: bool = False
+    untraced_files: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def interruption_is_a_failure(self) -> NodeReport:
+        if self.interrupted and self.failure is None:
+            raise ValueError("The report of an interrupted node needs its failure")
+        return self
+
+
 class StepSource(ComputeRecord):
     """How a new process builds the call of one step.
 
@@ -282,8 +334,19 @@ class StartMarker(ComputeRecord):
     provider_job_id: str
 
 
-Recorded = ComputeRequest | Receipt | Outcome | StartMarker | SavedCheckpoint
-RecordModel = TypeVar("RecordModel", ComputeRequest, Receipt, Outcome, StartMarker, SavedCheckpoint)
+Recorded = (
+    ComputeRequest | Receipt | Outcome | StartMarker | SavedCheckpoint | ClusterStart | NodeReport
+)
+RecordModel = TypeVar(
+    "RecordModel",
+    ComputeRequest,
+    Receipt,
+    Outcome,
+    StartMarker,
+    SavedCheckpoint,
+    ClusterStart,
+    NodeReport,
+)
 
 
 @dataclass(frozen=True)

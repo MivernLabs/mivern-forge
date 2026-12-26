@@ -488,24 +488,49 @@ def _read_checkpoint(
     return read_record(files.mount / path, SavedCheckpoint)
 
 
+def fetch_checkpoint(
+    files: WorkerReads, checkpoint: CheckpointRef, *, check: Callable[[], None]
+) -> str | None:
+    """Get the files of a checkpoint that another node has verified, and say what is wrong.
+
+    This compares only the sizes, because the other node has read every byte.
+    """
+    read = _read_checkpoint(files, f"{checkpoint.path}/{MANIFEST}", check)
+    if read is None or read.record is None:
+        return "Its record cannot be read"
+    try:
+        return _size_problem(files, read.record, check)
+    except OSError as error:
+        return f"Forge cannot read it. {error}"
+
+
+def _size_problem(
+    files: Path | WorkerReads, saved: SavedCheckpoint, check: Callable[[], None]
+) -> str | None:
+    """Get every file of a checkpoint and compare its size with the record."""
+    size = local_file_size(files if isinstance(files, Path) else files.mount)
+    for file in saved.files:
+        path = f"{saved.path}/files/{file.path}"
+        if not isinstance(files, Path):
+            with suppress(OSError):
+                files.fetch((path,), check=check)
+        found = size(path)
+        if found is None:
+            return f"{file.path} is missing"
+        if found != file.size_bytes:
+            return f"{file.path} has the wrong size"
+    return None
+
+
 def _problem(
     files: Path | WorkerReads, saved: SavedCheckpoint, check: Callable[[], None]
 ) -> str | None:
     """Compare every file of a checkpoint with its record, and say what is wrong."""
     root = files if isinstance(files, Path) else files.mount
-    size = local_file_size(root)
     folder = f"{saved.path}/files"
     try:
-        for file in saved.files:
-            path = f"{folder}/{file.path}"
-            if not isinstance(files, Path):
-                with suppress(OSError):
-                    files.fetch((path,), check=check)
-            found = size(path)
-            if found is None:
-                return f"{file.path} is missing"
-            if found != file.size_bytes:
-                return f"{file.path} has the wrong size"
+        if (problem := _size_problem(files, saved, check)) is not None:
+            return problem
         for file in saved.files:
             if file_digest(root / folder / file.path, check)[0] != file.sha256:
                 return f"The content of {file.path} is wrong"
