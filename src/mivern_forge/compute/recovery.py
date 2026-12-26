@@ -58,13 +58,13 @@ def live_group(group: int) -> tuple[int, ...]:
 
 
 def _own_processes() -> tuple[int, ...]:
-    """Return the processes of this user."""
-    user = os.getuid()
+    """Return the processes of this user that the system shows."""
+    user = os.geteuid()
     if sys.platform == "linux":
         found = []
         for path in Path("/proc").iterdir():
             if path.name.isdecimal():
-                with suppress(FileNotFoundError, ProcessLookupError):
+                with suppress(FileNotFoundError, PermissionError, ProcessLookupError):
                     if path.stat().st_uid == user:
                         found.append(int(path.name))
     else:

@@ -74,7 +74,7 @@ uv pip install "mivern-forge[vast] @ git+https://github.com/MivernLabs/mivern-fo
 forge: Forge cannot tell whether an earlier process of step <step> still runs, so run <id> cannot go on.
 ```
 
-Forge could not confirm that a local compute worker process group from an earlier attempt has exited, so it refuses to start another attempt that could collide on files or GPUs. Inspect the run, stop any leftover worker processes on the host, and resume:
+Forge could not confirm that all processes of an earlier attempt of the step have ended. The message names their process IDs if Forge knows them. Forge refuses to start another attempt that could collide on files or GPUs. Inspect the run, stop any leftover worker processes on the host, and resume:
 
 ```bash
 forge show <run> --all

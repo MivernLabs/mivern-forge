@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import select
@@ -249,7 +250,7 @@ def test_processes_with_their_own_session_end_with_the_step(tmp_path: Path, endi
     with _listener() as (listener, port):
         code = "7" if ending == "failure" else "0"
         command = _command(_DETACH, code, *_command(_WAIT, port))
-        limit = 2 if ending == "time limit" else None
+        limit = 5 if ending == "time limit" else None
         launch = _launch(tmp_path, command, duration=limit)
         with local_job(tmp_path, launch) as job:
             job.start()
@@ -306,6 +307,20 @@ def test_step_does_not_end_while_a_detached_process_lives(
             process.wait(_TIMEOUT)
 
 
+def test_wrapper_leaves_no_record_while_a_process_lives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object) -> None:
+        raise LiveProcessesError("Could not kill the matching processes")
+
+    launch = _launch(tmp_path, _command("pass"))
+    directory = tmp_path / launch.attempt.directory
+    directory.mkdir(parents=True)
+    monkeypatch.setattr(compute_local, "_run_group", fail)
+    assert compute_local._supervise(tmp_path, launch, directory, io.BytesIO()) == 1
+    assert not list(directory.glob("*.json"))
+
+
 def test_wrapper_outlives_the_search_for_processes_of_its_step(tmp_path: Path) -> None:
     with _listener() as (listener, port):
         launch = _launch(tmp_path, _command(_WAIT, port))
@@ -320,11 +335,21 @@ def test_wrapper_outlives_the_search_for_processes_of_its_step(tmp_path: Path) -
     assert (tmp_path / launch.attempt.directory / "outcome.json").exists()
 
 
-@pytest.mark.parametrize("matches", [True, False])
-def test_recovery_finds_a_process_that_left_the_group(matches: bool) -> None:
-    key = _KEY if matches else f"{_KEY}-another"
-    leader = subprocess.Popen(_command("pass"), start_new_session=True)
-    leader.wait(_TIMEOUT)
+@pytest.mark.parametrize(
+    ("matches", "reused"),
+    [(True, False), (False, False), (True, True)],
+    ids=["same attempt", "another attempt", "reused group"],
+)
+def test_recovery_finds_a_process_that_left_the_group(matches: bool, reused: bool) -> None:
+    other = f"{_KEY}-another"
+    key = _KEY if matches else other
+    leader = subprocess.Popen(
+        _command("import time; time.sleep(60)" if reused else "pass"),
+        env={**os.environ, EXECUTION_KEY_ENV: other},
+        start_new_session=True,
+    )
+    if not reused:
+        leader.wait(_TIMEOUT)
     with _listener() as (listener, port):
         process = subprocess.Popen(
             _command(_WAIT, port, f"{EXECUTION_KEY_ENV}={_KEY}"),
@@ -340,9 +365,12 @@ def test_recovery_finds_a_process_that_left_the_group(matches: bool) -> None:
                     assert process.wait(_TIMEOUT) == -signal.SIGKILL
                 else:
                     assert process.poll() is None
+                if reused:
+                    assert leader.poll() is None
         finally:
-            process.kill()
-            process.wait(_TIMEOUT)
+            for child in (process, leader):
+                child.kill()
+                child.wait(_TIMEOUT)
 
 
 def test_group_that_cannot_be_killed_leaves_no_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -438,7 +466,7 @@ def test_recovery_finds_a_process_with_an_empty_name() -> None:
     with process.stdout:
         try:
             assert _ready(process.stdout) == b"ready\n"
-            assert recover_group(process.pid, "another").state == "ended"
+            assert recover_group(process.pid, f"{_KEY}-another").state == "ended"
             assert process.poll() is None
             assert recover_group(process.pid, _KEY).state == "ended"
             assert process.wait(_TIMEOUT) == -signal.SIGKILL
@@ -553,7 +581,7 @@ def test_forge_death_before_start(tmp_path: Path) -> None:
 def test_recovery_after_leader_exit(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     matches = case != "unrelated"
     with _listener() as (listener, port):
-        environment = {**os.environ, EXECUTION_KEY_ENV: _KEY if matches else "another"}
+        environment = {**os.environ, EXECUTION_KEY_ENV: _KEY if matches else f"{_KEY}-another"}
         # The unrelated child carries the key only in argv. Darwin must parse past argv.
         child_command = _command(_WAIT, port, f"{EXECUTION_KEY_ENV}={_KEY}")
         leader = subprocess.Popen(

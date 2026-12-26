@@ -610,6 +610,8 @@ def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: Binary
     checkpoint = None
     try:
         ending, started, checkpoint = _run_group(root, launch, directory, control, saver)
+    except LiveProcessesError:
+        return 1  # Without a record, Forge confirms the end itself and names the processes.
     except (OSError, ValueError, subprocess.SubprocessError, TimeoutError):
         message = "The local wrapper could not supervise the process group"
         ending, started = StepEnding("infrastructure-failure", message), datetime.now(UTC)
