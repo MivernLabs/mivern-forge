@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -20,11 +19,9 @@ from mivern_forge.pipeline.parts import is_part, owning_step, part_position
 from mivern_forge.pipeline.planning import CarriedResult
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
-    ControllerBusy,
     StateStore,
     active_run_id,
     cached_outputs,
-    controller_lock,
     part_lists,
     reusable_rows,
     state_version,
@@ -471,37 +468,7 @@ class Workspace:
 
     def __init__(self, path: str | Path) -> None:
         self._state = StateStore(path)
-        self._read(lambda db: db.execute("SELECT 1 FROM runs LIMIT 1").fetchone())
-
-    def _read(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
-        try:
-            return self._read_snapshot(query)
-        except sqlite3.OperationalError as error:
-            if error.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
-                raise
-
-        self._recover_journal()
-        try:
-            return self._read_snapshot(query)
-        except sqlite3.OperationalError as error:
-            if error.sqlite_errorcode in {sqlite3.SQLITE_READONLY_ROLLBACK, sqlite3.SQLITE_BUSY}:
-                raise ValueError("Workspace journal recovery is pending. Try again.") from error
-            raise
-
-    def _read_snapshot(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
-        with self._state.connection(snapshot=True) as db:
-            return query(db)
-
-    def _recover_journal(self) -> None:
-        # Without this check SQLite can change the database and then fail to delete the journal.
-        if not all(os.access(p, os.W_OK) for p in (self._state.workspace, self._state.path)):
-            raise ValueError("Workspace journal recovery needs write access")
-        try:
-            with controller_lock(self._state.workspace):
-                self._state.recover_journal()
-        except ControllerBusy:
-            # A controller can finish recovery before the read-only retry.
-            return
+        self._state.read_snapshot(lambda db: db.execute("SELECT 1 FROM runs LIMIT 1").fetchone())
 
     def _read_runs(self, query: Callable[[sqlite3.Connection, str, str | None], _T]) -> _T:
         def read(db: sqlite3.Connection, *, recheck: bool) -> tuple[_T, bool]:
@@ -520,10 +487,10 @@ class Workspace:
             )
             return result, bool(stale)
 
-        result, recheck = self._read(lambda db: read(db, recheck=True))
+        result, recheck = self._state.read_snapshot(lambda db: read(db, recheck=True))
         if recheck:
             # The writer may have committed a terminal status since the previous snapshot.
-            result, _ = self._read(lambda db: read(db, recheck=False))
+            result, _ = self._state.read_snapshot(lambda db: read(db, recheck=False))
         return result
 
     def runs(
@@ -737,7 +704,7 @@ class Workspace:
                 task_key=result_key, outputs=_OUTPUTS.validate_json(outputs), reusable=True
             )
 
-        return self._read(query)
+        return self._state.read_snapshot(query)
 
     def _step_output(
         self, run_id: str, step: str, *, attempt_id: str | None = None
@@ -848,4 +815,4 @@ class Workspace:
                 raise UnknownRun(run_id)
             return _log_events(db, run_id, step, after, limit)
 
-        return self._read(query)
+        return self._state.read_snapshot(query)

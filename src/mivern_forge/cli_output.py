@@ -21,10 +21,9 @@ from mivern_forge.terminal import (
     YELLOW,
     Cell,
     Terminal,
-    clean_text,
     duration,
-    visible_text,
 )
+from mivern_forge.text import clean_text, visible_text
 from mivern_forge.workspace import AttemptRecord, RunRecord, RunSummary, StepRecord
 
 # The states of an attempt that has not ended.

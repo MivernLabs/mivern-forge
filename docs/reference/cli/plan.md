@@ -6,7 +6,7 @@ description: Validate a YAML pipeline, print its compiled plan JSON and preview 
 Validate a `mivern.forge/v1` YAML pipeline, print its compiled plan as JSON, and optionally preview which steps can reuse saved results without running any step.
 
 ```bash
-forge plan <pipeline> [--workspace DIR] [--profile FILE] [--allow-modal]
+forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--allow-modal]
 ```
 
 ## Arguments and options
@@ -15,6 +15,7 @@ forge plan <pipeline> [--workspace DIR] [--profile FILE] [--allow-modal]
 | --- | --- |
 | `<pipeline>` | Path to a `mivern.forge/v1` YAML pipeline file. |
 | `--workspace DIR` | Preview reuse against saved results in `DIR`. Omit to print only the compiled plan. |
+| `--carry STEP=RUN` | Preview taking a finished step from a saved run. Requires `--workspace`. Repeat to name more than one step. |
 | `--profile FILE` | YAML compute profile that places steps with a compute request on a provider. |
 | `--allow-modal` | Accepted alongside `--profile`, matching `forge run`. Planning starts no jobs. |
 
@@ -75,12 +76,19 @@ The JSON output gains a `reuse_preview` object (other fields omitted here):
 
 ## Local reuse preview
 
-When you pass `--workspace DIR`, Forge checks existing results in `DIR` without creating the folder, running steps, or marking saved results invalid. Each entry under `reuse_preview` has `status` (`reuses`, `runs`, or `depends`), `reason`, `task_key`, `upstream`, `problems`, and `warnings`. This field is outside the compiled plan and does not change `plan_key`.
+When you pass `--workspace DIR`, Forge checks existing results in `DIR` without creating the folder, running steps, or marking saved results invalid. Each entry under `reuse_preview` has `status` (`reuses`, `runs`, `depends`, or `carries`), `reason`, `task_key`, `upstream`, `problems`, and `warnings`. This field is outside the compiled plan and does not change `plan_key`.
+
+With `--carry`, stderr shows the source run, changes, file verification status and a command to
+confirm the carry. The JSON marks every carried step, including steps that made its inputs, with
+`status: "carries"` and the original result key. The JSON `plan_key` and `run_id` describe the
+run without the carry. Forge includes the choice in the plan key and default run ID when you
+confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer, and lineage. |
-| `unchecked_remote_result` | The saved result lives at a provider, which planning does not contact. The run verifies file presence and runs the step if files are missing. |
+| `unchecked_remote_result` | The saved result lives at a provider, which planning does not contact. The run verifies it. Missing files fail a carry and can make ordinary reuse run the step again. |
+| `verified_carried_result` | Forge verified the local files of the result selected with `--carry`. |
 | `equal_step` | Another step in the same plan has the same key and shares its result. |
 | `cache_never` | The step sets `cache: never`. |
 | `equal_cache_never` | Another step in the plan has `cache: never` with the same operation, parameters, and compute settings, so this step skips cross-run reuse. |

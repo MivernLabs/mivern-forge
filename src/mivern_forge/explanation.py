@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import Literal
 
 from pydantic import Field, JsonValue
 
-from mivern_forge.pipeline.artifacts import Record, canonical_bytes
+from mivern_forge.pipeline.artifacts import Record
 from mivern_forge.pipeline.parts import is_part, owning_step
 from mivern_forge.pipeline.planning import (
     CarriedResult,
@@ -16,17 +15,17 @@ from mivern_forge.pipeline.planning import (
     step_reference,
     steps_without_reuse,
 )
-from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
+from mivern_forge.pipeline.provenance import read_provenance
+from mivern_forge.pipeline.provenance_comparison import (
+    DetailChange,
+    ProvenanceChanges,
+    changed_parts,
+    compare_provenance,
+)
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace import LogRecord, PartsRecord, RunRecord, StepRecord, Workspace
 
 Decision = Literal["ran", "reused", "carried", "unknown"]
-
-
-class DetailChange(Record):
-    name: str
-    before: JsonValue
-    after: JsonValue
 
 
 class StepExplanation(Record):
@@ -115,76 +114,6 @@ def _saved_parts(run: RunRecord, step: str) -> dict[str, JsonValue]:
         parts["upstream"] = upstream_keys
         parts["upstream_artifacts"] = upstream_artifacts
     return parts
-
-
-def _differences(
-    before: Mapping[str, JsonValue], after: Mapping[str, JsonValue]
-) -> tuple[str, ...]:
-    return tuple(
-        name
-        for name in sorted(before.keys() | after.keys())
-        if name not in before
-        or name not in after
-        or canonical_bytes(before[name]) != canonical_bytes(after[name])
-    )
-
-
-def _files(
-    details: ProvenanceDetails | None, step: str, *, code: bool
-) -> dict[str, JsonValue] | None:
-    """Return the digest of each file, or with ``code`` of the part of it that counts."""
-    if details and details.step_sources is not None:
-        for source in details.step_sources:
-            if source.step == step and source.files:
-                return {
-                    file.path: file.code_sha256 if code else file.sha256 for file in source.files
-                }
-    return None
-
-
-def _packages(details: ProvenanceDetails | None, *, origins: bool) -> dict[str, JsonValue] | None:
-    if details is None or details.distributions is None:
-        return None
-    versions: dict[str, set[str]] = {}
-    for package in details.distributions:
-        name = re.sub(r"[-_.]+", "-", package.name).lower()
-        origin = f" ({package.origin})" if origins and package.origin is not None else ""
-        versions.setdefault(name, set()).add(package.version + origin)
-    return {name: list[JsonValue](sorted(values)) for name, values in versions.items()}
-
-
-def _python(details: ProvenanceDetails | None) -> str | None:
-    if details is None or details.python_version is None:
-        return None
-    label = details.python_version
-    if details.python_implementation not in {None, "cpython"}:
-        label = f"{details.python_implementation} {label}"
-    return f"{label} -{'O' * details.python_optimize}" if details.python_optimize else label
-
-
-def _system(details: ProvenanceDetails | None) -> str | None:
-    """Return the system and machine. The release between them is not part of a result key."""
-    if details is None or details.platform is None:
-        return None
-    system, *_, machine = details.platform.split(" ")
-    return f"{system} {machine}"
-
-
-def _label_change(name: str, before: str | None, after: str | None) -> DetailChange | None:
-    if before is None or after is None or before == after:
-        return None
-    return DetailChange(name=name, before=before, after=after)
-
-
-def _detail_changes(
-    before: Mapping[str, JsonValue] | None, after: Mapping[str, JsonValue] | None
-) -> tuple[DetailChange, ...] | None:
-    if before is None or after is None:
-        return None
-    return tuple(
-        DetailChange(name=name, before=before.get(name), after=after.get(name))
-        for name in _differences(before, after)
-    )
 
 
 def _no_reuse(run: RunRecord, step: StepRecord) -> NoReuse | None:
@@ -314,27 +243,22 @@ def compare_step(
     baseline = _saved_step(previous, before_step) if previous is not None else None
     parts = _saved_parts(run, step)
     previous_parts = _saved_parts(previous, before_step) if previous is not None else None
-    changed = _differences(previous_parts, parts) if previous_parts is not None else ()
+    changed = changed_parts(previous_parts, parts) if previous_parts is not None else ()
     if made_it:
         # Forge carries a result only to a step that reads the artifacts it was made from. An equal
         # step can have made it, and read them from steps with other names.
         changed = tuple(name for name in changed if name not in _INPUT_PARTS)
-    files = packages = python = system = None
+    provenance = ProvenanceChanges()
     if previous is not None and {"code_sha256", "environment_sha256"}.intersection(changed):
-        before = read_provenance(previous.details)
-        after = read_provenance(run.details)
         # Version 1 keys cover whole files and have no package origins.
-        traced = 1 not in {previous.identity_version, run.identity_version}
-        if "code_sha256" in changed:
-            files = _detail_changes(
-                _files(before, before_step, code=traced), _files(after, step, code=traced)
-            )
-        if "environment_sha256" in changed:
-            packages = _detail_changes(
-                _packages(before, origins=traced), _packages(after, origins=traced)
-            )
-            python = _label_change("Python", _python(before), _python(after))
-            system = _label_change("System", _system(before), _system(after))
+        provenance = compare_provenance(
+            read_provenance(previous.details),
+            read_provenance(run.details),
+            before_step=before_step,
+            step=step,
+            changed=changed,
+            traced=1 not in {previous.identity_version, run.identity_version},
+        )
     step_events = [event for event in events if event.run_id == run.run_id]
     ran = _part_that_ran(current)
     problems, warnings = _code_notes(event for event in step_events if event.step == (ran or step))
@@ -356,10 +280,10 @@ def compare_step(
         parts=parts,
         previous_parts=previous_parts,
         changed_parts=changed,
-        source_files=files,
-        packages=packages,
-        python=python,
-        system=system,
+        source_files=provenance.source_files,
+        packages=provenance.packages,
+        python=provenance.python,
+        system=provenance.system,
         decision=decision,
         reason=reason,
         carried=choice,

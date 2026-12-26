@@ -244,7 +244,7 @@ def _listed(paths: Sequence[str]) -> str:
     return f"{text} and {more} more" if more > 0 else text
 
 
-def _publishes(workspace: Workspace, state: StateStore, hub: HubRepository) -> list[_Publish]:
+def _publishes(state: StateStore, hub: HubRepository) -> list[_Publish]:
     """Read the publishes of this workspace to one repository, oldest first."""
     place = (hub.endpoint, hub.repo_type, hub.repo_id)
     return [
@@ -260,7 +260,7 @@ def _publishes(workspace: Workspace, state: StateStore, hub: HubRepository) -> l
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
-        for row in workspace._read(publish_rows)
+        for row in state.read_snapshot(publish_rows)
         if (row["endpoint"], row["repo_type"], row["repo_id"]) == place
     ]
 
@@ -275,7 +275,7 @@ def list_publishes(
 ) -> tuple[PublishRecord, ...]:
     """Read the saved publishes, oldest first."""
     records = []
-    for row in workspace._read(publish_rows):
+    for row in workspace._state.read_snapshot(publish_rows):
         if release_id not in {None, row["release_sha256"]}:
             continue
         preview = _Plan.model_validate_json(row["plan_json"]).preview
@@ -444,7 +444,7 @@ def _preview(
             f"{MAX_CHANGED_FILES} in one publish, because the Hub recommends no more for one "
             "commit. Release fewer files with --include"
         )
-    reasons = workspace._read(
+    reasons = workspace._state.read_snapshot(
         lambda db: publish_overrides(
             db,
             endpoint=hub.endpoint,
@@ -498,13 +498,13 @@ def preview_release(
     """
     bundle, card = read_bundle(state.workspace, release_id)
     hub = HubRepository(bundle.body.type, to)
-    publishes = _publishes(workspace, state, hub)
+    publishes = _publishes(state, hub)
     unfinished = next((item for item in publishes if item.open), None)
     notices, lost, unproven = [], None, None
     if unfinished is not None and unfinished.status == "promoting":
         with controller_lock(state.workspace):
             # Another process can have ended the publish before this one got the lock.
-            publishes = _publishes(workspace, state, hub)
+            publishes = _publishes(state, hub)
             unfinished = next((item for item in publishes if item.open), None)
             if unfinished is not None and unfinished.status == "promoting":
                 try:
@@ -519,7 +519,7 @@ def preview_release(
     elif unproven is not None and lost is not None:
         # main has the files of this release, so there is nothing to confirm.
         with controller_lock(state.workspace):
-            for item in _publishes(workspace, state, hub):
+            for item in _publishes(state, hub):
                 if item.publish_id == lost.publish_id and item.open:
                     item.stop(str(unproven))
         notices.append(f"{unproven}. That publish is ended now")
@@ -627,13 +627,13 @@ def publish_release(
                 workspace, state, bundle, card, hub, public=public, confirm=confirm, log=log
             )
         except _Stopped:
-            _delete_ended_branches(workspace, state, hub, log)
+            _delete_ended_branches(state, hub, log)
             raise
         except _Unproven as error:
             raise ValueError(
                 f"{error}. Preview the release again to compare it with what is on main now"
             ) from error
-        _delete_ended_branches(workspace, state, hub, log)
+        _delete_ended_branches(state, hub, log)
     return receipt
 
 
@@ -648,7 +648,7 @@ def _publish(
     confirm: str,
     log: Callable[[str], None],
 ) -> PublishReceipt:
-    publishes = _publishes(workspace, state, hub)
+    publishes = _publishes(state, hub)
     for item in publishes:
         # The process can stop between the receipt and the end of the command. A repository that was
         # deleted has the same code again, and then this receipt proves nothing any more.
@@ -683,7 +683,7 @@ def _publish(
                 if unproven is None
                 else str(unproven)
             )
-            _delete_ended_branches(workspace, state, hub, log)
+            _delete_ended_branches(state, hub, log)
         publish = _start(state, hub, preview, _release_files(bundle, card))
     elif publish.preview.visibility == "public" and not public:
         raise ValueError(f"The repository {hub.repo_id} is public. Add --public to allow that")
@@ -978,10 +978,10 @@ def _save_receipt(publish: _Publish, revision: str) -> PublishReceipt:
 
 
 def _delete_ended_branches(
-    workspace: Workspace, state: StateStore, hub: HubRepository, log: Callable[[str], None]
+    state: StateStore, hub: HubRepository, log: Callable[[str], None]
 ) -> None:
     """Delete the staging branches of ended publishes. A branch that stays changes no result."""
-    ended = {item.branch for item in _publishes(workspace, state, hub) if not item.open}
+    ended = {item.branch for item in _publishes(state, hub) if not item.open}
     try:
         for branch in sorted(ended & hub.branches().keys()):
             hub.delete_branch(branch)

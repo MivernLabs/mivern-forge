@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mivern_forge.cli_table import COMMANDS, ROOT_FLAGS, WORKSPACE, WORKSPACE_DIR, Argument
-from mivern_forge.terminal import clean_text
+from mivern_forge.text import clean_text
 from mivern_forge.workspace_paths import CONTROL_DB, RELEASES, RUN_ID
 
 
@@ -171,6 +171,11 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
     saved: Iterable[Candidate] = ()
     if pending.value == "run":
         saved = _catalog(workspace)
+    elif pending.value == "carry":
+        step, equals, run = prefix.partition("=")
+        if equals and re.fullmatch(RUN_ID, step):
+            saved = _catalog(workspace)
+            prefix, attached = run, attached + step + equals
     elif pending.value == "step" and operands:
         saved = _catalog(workspace, run=operands[0], retry=command_name == "retry")
     elif pending.value == "release":
@@ -220,8 +225,8 @@ SCRIPTS = {
           IFS= read -r -d '' description; do
         case $kind in
             value)
-                # Bash completes only the part after = in --option=value.
-                [[ $2 == *=* || $value != *=* ]] || value=${value#*=}
+                # Bash completes only the part after the last unquoted =.
+                [[ $2 == *=* || $value != *=* ]] || value=${value##*=}
                 COMPREPLY+=("$value") ;;
             file) compopt -o default 2>/dev/null ;;
             directory) compopt -o dirnames 2>/dev/null ;;

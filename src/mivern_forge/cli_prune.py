@@ -20,7 +20,8 @@ from mivern_forge.pruning_delete import (
     preview_prune,
     prune,
 )
-from mivern_forge.terminal import BOLD, CYAN, GREEN, RED, YELLOW, Cell, Terminal, clean_text
+from mivern_forge.terminal import BOLD, CYAN, GREEN, RED, YELLOW, Cell, Terminal
+from mivern_forge.text import clean_text
 from mivern_forge.workspace import Workspace
 
 # How many runs with files at a provider the text names. JSON has all of them.

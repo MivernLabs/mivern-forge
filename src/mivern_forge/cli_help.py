@@ -12,7 +12,8 @@ from typing import Any, NoReturn
 
 from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument
 from mivern_forge.suggestions import suggest
-from mivern_forge.terminal import BOLD, Terminal, clean_text
+from mivern_forge.terminal import BOLD, Terminal
+from mivern_forge.text import clean_text
 
 
 @contextmanager
@@ -296,6 +297,23 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
             commands[selected].error("--profile and --allow-modal need --output")
         if arguments.follow and arguments.limit is not None:
             commands[selected].error("--follow cannot be used with --limit")
+    if selected in {"plan", "run"} and arguments.carry is not None:
+        carries: dict[str, str] = {}
+        for choice in arguments.carry:
+            step, _, run = choice.partition("=")
+            if not step or not run or "=" in run:
+                commands[selected].error("Use --carry STEP=RUN")
+            if step in carries:
+                commands[selected].error(f"Name step {step} only once with --carry")
+            carries[step] = run
+        arguments.carry = carries
+        if selected == "plan" and arguments.workspace is None:
+            commands[selected].error("--carry requires --workspace DIR")
+        if selected == "run" and arguments.resume:
+            commands[selected].error("--resume uses the saved carry. Omit --carry")
+    if selected == "run" and arguments.carry is None:
+        if arguments.confirm is not None or arguments.reason is not None:
+            commands[selected].error("--confirm and --reason require --carry STEP=RUN")
     if selected is None:
         print_help(None, Terminal(sys.stderr, help_color))
     return arguments

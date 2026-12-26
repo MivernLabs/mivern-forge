@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import Any, Literal, TextIO, TypeVar
 from urllib.parse import quote
 
 from pydantic import JsonValue
@@ -30,6 +30,7 @@ from mivern_forge.workspace_paths import CONTROL_DB
 
 # The identity scheme that makes the plan key and the result keys of a new run.
 IDENTITY_VERSION = 2
+_T = TypeVar("_T")
 
 # The adapter of an attempt that ran in the Forge process itself.
 IN_PROCESS = "in-process"
@@ -734,6 +735,31 @@ class StateStore:
                 with suppress(Exception):
                     self.on_event(event)
 
+    def read_snapshot(self, query: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Read state, recovering an interrupted journal if SQLite requires it."""
+
+        def read() -> _T:
+            with self.connection(snapshot=True) as db:
+                return query(db)
+
+        try:
+            return read()
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                raise
+
+        # Without this check SQLite could change the database and fail to delete the journal.
+        if not all(os.access(path, os.W_OK) for path in (self.workspace, self.path)):
+            raise ValueError("Workspace journal recovery needs write access")
+        with suppress(ControllerBusy), controller_lock(self.workspace):
+            self.recover_journal()
+        try:
+            return read()
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode in {sqlite3.SQLITE_READONLY_ROLLBACK, sqlite3.SQLITE_BUSY}:
+                raise ValueError("Workspace journal recovery is pending. Try again.") from error
+            raise
+
     def recover_journal(self) -> None:
         """Let SQLite roll back what a killed process left. The caller holds the workspace lock."""
         with closing(self._open("rw")) as db:
@@ -821,6 +847,14 @@ class StateStore:
         with self.connection() as db:
             row = db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
         return dict(json.loads(row[0]))
+
+    def run_details(self, run_id: str) -> dict[str, JsonValue] | None:
+        """Read a run's recorded details when they are available."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT details_json FROM run_details WHERE run_id=?", (run_id,)
+            ).fetchone()
+        return None if row is None or row[0] is None else dict(json.loads(row[0]))
 
     def has_run(self, run_id: str) -> bool:
         with self.connection() as db:
