@@ -11,7 +11,7 @@ PyPI accepts the workflow through [trusted publishing](https://docs.pypi.org/tru
 
 A pending publisher [does not reserve the name](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/). The first upload does.
 
-The GitHub environment `pypi` has to exist with the maintainer as required reviewer, and has to accept only tags that start with `v`. GitHub creates a missing environment without any protection.
+The GitHub environment `pypi` has to exist with the maintainer as required reviewer, and has to accept only tags that start with `v`. Turn off the bypass for administrators. GitHub creates a missing environment without any protection.
 
 ## Prepare a version
 
@@ -31,8 +31,10 @@ A pull request that touches the package metadata, the README or the workflow alr
    git push origin v0.1.0
    ```
 
-2. Open the run of the release workflow, check its results, and approve the `pypi` environment.
-3. Install the package from PyPI in an empty environment, and run `forge --version` and the README pipeline.
+   The workflow refuses a commit whose checks on `main` have not passed.
+
+2. Open the run of the release workflow, check its results, and approve the `pypi` environment. Wait until the `publish` job has succeeded.
+3. Install `mivern-forge==0.1.0` from PyPI in an empty environment, compare `forge --version` with the tag, and run the README pipeline.
 4. Create the GitHub release from the tag, with the changelog entries as its text.
 5. Set the version on `main` to the next one with `.dev0`, such as `0.2.0.dev0`. Forge counts its own version as part of a step's identity, and code on `main` must not look like the published package.
 
