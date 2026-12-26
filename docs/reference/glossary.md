@@ -34,7 +34,7 @@ Short definitions for Forge terms used across the guides, concepts, and referenc
 | Release bundle | Checked local package built by `forge release` with selected files, a generated card, lineage, and findings. |
 | Replay | Running a fresh attempt after a failure, interruption, or missing file, governed by `replay_safe` or `forge retry`. |
 | Resolver (`Resolve`) | Function inside `DatasetBinding.fields` that inspects dataset metadata and returns a role-to-column map. |
-| Run ID (`run_id`) | Name of one run inside a workspace, defaulting to `run-` plus 24 hex characters of `plan_key`. |
+| Run ID (`run_id`) | Name of one run inside a workspace, by default `run-` plus the first characters of `plan_key`. |
 | Shared cache | Verified outputs from `cache="reuse"` steps that other runs in the same workspace can reuse. |
 | Task key (`task_key`) | Semantic digest of a step's operation, parameters, compute target, and verified input artifact IDs. |
 | Workdir | Attempt-private scratch folder exposed as `current_task_context().workdir`, local under `work/` or worker-local on Modal. |

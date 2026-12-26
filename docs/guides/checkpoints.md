@@ -7,7 +7,7 @@ If a long training step crashes or hits its time limit, starting over from step 
 
 ## Write a checkpointing step
 
-Copy `examples/how-to/save-checkpoints` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/save-checkpoints` to a working folder and run every command below from there.
 
 [`examples/how-to/save-checkpoints/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.py)
 ```python
@@ -109,17 +109,18 @@ How Forge saves and restores checkpoints:
 - Write each checkpoint to a new subfolder inside `FORGE_CHECKPOINT_DIR`, then call `complete_checkpoint(folder)`.
 - Forge polls every 0.5 seconds, copies completed folders in the background, and verifies every byte.
 - On the next attempt, Forge sets `FORGE_RESUME_DIR` to the newest verified checkpoint (read-only). If none exists, it leaves `FORGE_RESUME_DIR` unset.
+- A checkpoint belongs to one run. If you change the code or the inputs, the new run starts from step 0.
 - If the newest checkpoint fails verification, Forge logs a warning and falls back to the previous verified checkpoint.
 
 ## Pick a specific checkpoint
 
-While a step has no verified result yet, pass `--checkpoint` to resume from an earlier saved checkpoint instead of the newest one:
+`forge retry` takes the newest checkpoint. To take an earlier one, add `--checkpoint` with a path from a `Saved checkpoint` line. In this example, you would run this in place of the retry above:
 
 ```bash
 forge retry first model --workspace runs --checkpoint attempts/<attempt>/gen-<start>/checkpoints/step-50
 ```
 
-Once a step has a verified result, `forge retry` refuses another attempt. See [forge retry](https://docs.mivern.ai/forge/reference/cli/retry) for all options.
+Once the step has a verified result, `forge retry` refuses another attempt. See [forge retry](https://docs.mivern.ai/forge/reference/cli/retry) for all options.
 
 ## Use with Hugging Face Trainer or PyTorch
 

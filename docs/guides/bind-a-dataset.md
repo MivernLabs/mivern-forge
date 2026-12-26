@@ -13,7 +13,7 @@ Install Forge with the `pandas` extra (see [Install Forge](https://docs.mivern.a
 uv pip install "mivern-forge[pandas] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-Copy `examples/how-to/bind-a-dataset` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/bind-a-dataset` to a working folder and run every command below from there.
 
 ## Inspect the data and step functions
 

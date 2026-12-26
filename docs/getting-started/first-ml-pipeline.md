@@ -12,14 +12,14 @@ Start from an active virtual environment with Forge installed. See [Install Forg
 Add the `hub` and `sentence-transformers` extras from any folder:
 
 ```bash
-uv pip install --exclude-newer '7 days' "mivern-forge[hub,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
 The packages take about 1 GB on disk on macOS (more on Linux with CUDA wheels). The first run needs network access to download 8 model files (about 91 MB) for `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). No Hugging Face token is needed for this public model.
 
 ## Get the example files
 
-Create an empty folder. Copy `tutorial.py`, `train.csv` and `benchmark.csv` from [`examples/getting-started`](https://github.com/MivernLabs/mivern-forge/tree/main/examples/getting-started) into it.
+Create an empty folder. Copy `tutorial.py`, `tutorial_steps.py`, `train.csv` and `benchmark.csv` from [`examples/getting-started`](https://github.com/MivernLabs/mivern-forge/tree/main/examples/getting-started) into it.
 
 `train.csv` holds four question and answer pairs with extra spaces around the questions:
 
@@ -43,7 +43,7 @@ What does a library card let me do?,You can borrow books from the library.
 
 ## Run the pipeline
 
-From the folder holding all three files, with your virtual environment active, run:
+From the folder holding all four files, with your virtual environment active, run:
 
 ```bash
 python tutorial.py
@@ -80,7 +80,7 @@ One training step on four rows proves that the pipeline runs end to end, not tha
 
 ## How `tutorial.py` works
 
-Read the full script in [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py). It is built from four pieces.
+[`tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py) connects the steps. [`tutorial_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial_steps.py) holds the two functions that are not part of Forge: `strip_questions` and `evaluate`.
 
 ### Fetch the model and prepare the training CSV
 
@@ -153,7 +153,7 @@ def make_pipeline() -> Pipeline:
 
 ### Score the exported model offline
 
-[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
+[`examples/getting-started/tutorial_steps.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial_steps.py)
 ```python
 def evaluate(model: ModelExport, benchmark: pd.DataFrame) -> dict[str, int | float]:
     import numpy as np
@@ -278,6 +278,8 @@ Started   today 20:01, last change today 20:01
 ```
 
 Five steps were reused, including `training`. Only `benchmark` and `evaluation` ran.
+
+The same holds for the code. `evaluate` is in `tutorial_steps.py`, not in the script that you start. You can edit it, and Forge keeps the trained model.
 
 ## Where to go next
 

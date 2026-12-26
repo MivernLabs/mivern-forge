@@ -3,7 +3,7 @@ title: Pipelines, steps and runs
 description: Understand how Forge plans step graphs, organizes local workspaces, runs adapters and tracks run states.
 ---
 
-If a training script fails near the end, you do not want to rerun data prep from scratch. You also want to see what will run before spending GPU time. Forge solves both by splitting a workflow into checked steps and tracking each run in a local workspace.
+If a training script crashes near the end, you do not want to rerun data prep from scratch. You also want to see what will run before spending GPU time. Forge solves both by splitting a workflow into checked steps and tracking each run in a local workspace.
 
 ## Pipelines and steps
 

@@ -1,6 +1,6 @@
 ---
 title: Mivern Forge
-description: Run machine-learning pipelines on your own machine or on Modal, and reuse every result that still matches.
+description: Run machine-learning pipelines on your own machine or on Modal, and reuse the results of the steps that you mark.
 ---
 
 Forge runs machine-learning pipelines. You write each step as a Python function, with PyTorch, Transformers, datatrove or any other library. Forge runs the steps in order, on your machine or on a cloud GPU, and saves what each one returns.
@@ -37,11 +37,11 @@ print(result["doubled"].value)  # 10
 
 `summed.output` connects the two steps. Both results are now in the `runs` folder. Run the script again and Forge checks the saved files and prints the same number, without calling `add` or `double`.
 
-The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python) goes on from here. You edit one step there, and only that step runs again.
+The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python) goes on from here. It moves the steps to their own file, so that an edit to one step runs only that step again.
 
 ## What you can do with Forge
 
-- [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) that failed late, without repeating the steps that finished.
+- [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) after a crash or an interruption, without repeating the steps that finished.
 - [Train on a local GPU](https://docs.mivern.ai/forge/guides/local-compute) or [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), with the same pipeline file.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts, not three hours into it.

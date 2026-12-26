@@ -31,7 +31,7 @@ Forge sets these variables inside every local compute step process and every Mod
 | `FORGE_MAIN_PORT` | Set by Forge | Allocated local TCP port for distributed launchers, when assigned. |
 | `FORGE_PROCS_PER_NODE`, `FORGE_WORLD_SIZE` | Set by Forge | Process count on the node (`max(1, gpus)`) and total world size for the step. |
 | `FORGE_EXECUTION_KEY` | Set by Forge | Attempt execution key used by Forge to identify and stop processes belonging to the attempt. |
-| `PYTHONPATH` | Extended by Forge | Compute workers prepend the step's code directories (and on Modal, the bundled Forge package) ahead of any existing `PYTHONPATH`. |
+| `PYTHONPATH` | Extended by Forge on Modal | Holds the step's code folders and the bundled Forge package, so that processes that the step starts can import them. Local compute steps get only `sys.path`. |
 
 ## Hugging Face Hub and Modal SDKs
 
@@ -40,7 +40,7 @@ Forge sets these variables inside every local compute step process and every Mod
 | `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal job whose step inputs or bundled files contain the value of either variable, and `HubAdapter` runs with `token=False` on remote workers. |
 | `HF_HOME` | Hub SDK | Local Hugging Face Hub cache directory used by `HubAdapter`. |
 | `HF_ENDPOINT` | Hub SDK | Custom Hugging Face Hub base URL. |
-| `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Hub and Transformers SDKs | Enable offline mode. `HubAdapter` fails with an offline error if a fetch requires network access while either variable is set. |
+| `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Hub and Transformers SDKs | Set either to `1` for offline mode. A new fetch then fails, because it needs the file list from the Hub. Forge can still reuse a fetch that is saved in the workspace. |
 | `HF_HUB_DISABLE_PROGRESS_BARS` | Hub SDK, checked by Forge | If set to `0` during `forge publish` when a file name matches a secret pattern, Forge refuses to continue so the Hub client cannot print that name. |
 | `MODAL_CONFIG_PATH` | Modal SDK | Selects the Modal configuration file on the local machine. Inside Modal containers, Forge strips all `MODAL_*` variables from the step environment before running step code. |
 

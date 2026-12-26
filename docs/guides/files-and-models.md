@@ -7,7 +7,7 @@ A step that writes predictions, shards, or model weights cannot return them as a
 
 ## Pass a file and a directory
 
-Copy `examples/how-to/pass-files-between-steps` to a working folder and run the commands in this section from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/pass-files-between-steps` to a working folder and run the commands in this section from there.
 
 [`examples/how-to/pass-files-between-steps/pass_files.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/pass_files.py)
 ```python
@@ -131,7 +131,7 @@ Results of the last steps
 
 ## Export a model directory
 
-Copy `examples/how-to/publish-step-files` to a working folder and run the commands below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/publish-step-files` to a working folder and run the commands below from there.
 
 [`examples/how-to/publish-step-files/publish.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/publish-step-files/publish.py)
 ```python
@@ -191,7 +191,7 @@ If you run `python publish.py --empty`, the script stops with `ValueError: Model
 | --- | --- | --- | --- |
 | Single file | `FileExport(path)` | `Path` or `FileExport` | 512 MiB, 1 file |
 | Directory | `DirectoryExport(dir)` | `Path` or `DirectoryExport` | 512 MiB, 4,096 files |
-| Model folder | `ModelExport(dir)` | `ModelExport` or `Path` | 512 MiB, 4,096 files |
+| Model folder | `ModelExport(dir)` | `ModelExport`, read from `model.path` | 512 MiB, 4,096 files |
 
 Follow four rules in every step that writes or reads files:
 

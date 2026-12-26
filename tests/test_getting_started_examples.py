@@ -38,6 +38,7 @@ MODEL_FILES = {
     "model.safetensors",
     "1_Pooling/config.json",
 }
+TUTORIAL_FILES = ("tutorial.py", "tutorial_steps.py", "train.csv", "benchmark.csv")
 LOOPBACK_TUTORIAL = """
 import os
 import runpy
@@ -184,15 +185,14 @@ def tutorial_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Hu
 
 
 def _load_tutorial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    copy_example(tmp_path, "tutorial.py", "train.csv", "benchmark.csv")
-    spec = importlib.util.spec_from_file_location(
-        "getting_started_tutorial", tmp_path / "tutorial.py"
-    )
-    assert spec is not None and spec.loader is not None
-    tutorial = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, tutorial)
-    spec.loader.exec_module(tutorial)
-    return tutorial
+    copy_example(tmp_path, *TUTORIAL_FILES)
+    for name in ("tutorial_steps", "tutorial"):
+        spec = importlib.util.spec_from_file_location(name, tmp_path / f"{name}.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, module)
+        spec.loader.exec_module(module)
+    return module
 
 
 def test_tutorial_offline(

@@ -15,7 +15,7 @@ uv pip install 'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokeniz
 
 `JsonlReader` and `JsonlWriter` need `orjson`. Importing deduplication stages loads `regex` and `tokenizers`.
 
-Copy `examples/how-to/clean-text-with-datatrove` to a working folder and run every command below from there:
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/clean-text-with-datatrove` to a working folder and run every command below from there:
 
 ```bash
 cp -R examples/how-to/clean-text-with-datatrove my-datatrove-clean

@@ -7,7 +7,7 @@ Heavy training code can hang, leak memory, or fight another step for the same GP
 
 ## Run a local compute step in Python
 
-Copy `examples/how-to/request-compute` to a working folder and run every command below from there. The first two examples run on any CPU machine.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/request-compute` to a working folder and run every command below from there. The first two examples run on any CPU machine.
 
 [`examples/how-to/request-compute/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.py)
 ```python

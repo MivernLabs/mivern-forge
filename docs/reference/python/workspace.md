@@ -149,11 +149,11 @@ Workspace.releases(
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `run_id` | `str` | Required | Successful run ID to release from. |
+| `run_id` | `str` | Required | ID of a run that succeeded. The outputs to release must still verify. |
 | `card` | `str \| Path` | Required | Path to the Markdown card file. |
 | `model` | `str \| None` | `None` | Model step name. Supply exactly one of `model` and `dataset`. |
 | `dataset` | `str \| None` | `None` | Dataset step name. Supply exactly one of `model` and `dataset`. |
-| `evaluation` | `str \| None` | `None` | Optional evaluation step name to attach to the bundle. |
+| `evaluation` | `str \| None` | `None` | Optional evaluation step name to attach to the bundle. Needs `model`. |
 | `include` | `Sequence[str]` | `()` | Repository-relative glob patterns selecting files to include. Mutually exclusive with `card_only=True`. |
 | `card_only` | `bool` | `False` | Releases only the card with an empty payload selection. |
 | `profile`, `allow_modal` | `str \| Path \| None`, `bool` | `None`, `False` | Pass both together with `allow_modal=True` to download a remote Modal artifact. |
@@ -205,7 +205,7 @@ Workspace.publishes(release_id: str | None = None) -> tuple[PublishRecord, ...]
 | `publish(preview)` | `PublishPreview` | Required | Returns `PublishReceipt`. Uploads exactly what `preview` shows without prompting again. |
 | `publishes(release_id)` | `str \| None` | `None` | Returns `tuple[PublishRecord, ...]`, oldest first. Pass a full release ID to filter to one release. |
 
-`preview_publish` and `publish` raise `ValueError` for unresolved blocking findings, missing `hub` extra, public-repository mismatches, over 100 changed files, Hub errors or any change between preview and publish. After an interruption, call `preview_publish` again and pass the new preview to `publish` to resume or reconcile against `main`.
+`preview_publish` returns the findings that block a publish in `preview.findings`. Check them before you call `publish`, which raises `ValueError` if one is left. Both raise `ValueError` for a missing `hub` extra, public-repository mismatches, over 100 changed files, Hub errors or any change between preview and publish. After an interruption, pass the same preview to `publish` again. Forge then checks what reached the Hub and finishes the upload.
 
 | Type | Public fields and properties |
 | --- | --- |
@@ -276,6 +276,12 @@ def evaluate_model(benchmark: list[str]) -> Evaluation:
 comparison = Workspace(".forge").compare("baseline", "candidate")
 ```
 
+The benchmark must be the output of another step, not a literal list. Forge then records which benchmark the scores belong to:
+
+```python
+evaluation = Step("evaluate", evaluate_model, inputs={"benchmark": benchmark_step.output})
+```
+
 ```python
 Metric(name: str, version: str, higher_is_better: bool) -> Metric
 Score(
@@ -308,7 +314,7 @@ Workspace.compare(
 | `Score` | `metric: Metric`, `value: float \| None`, `evaluated: int`, `expected: int`, `scope: str`, `reason: str \| None` | `scope="all"`, `reason=None` | `value` must be finite or `None`. `evaluated <= expected`, `value` requires `evaluated >= 1`, and partial or unmeasured scores require a nonblank `reason`. |
 | `Evaluation` | `benchmark: str`, `settings: Mapping[str, JsonValue]`, `scores: Sequence[Score]` | All required | `benchmark` names an artifact input of the step. `settings` is a JSON object where numeric types matter (`1` differs from `1.0`). `scores` must be nonempty with unique `(metric.name, scope)` pairs and one definition per metric name. |
 | `Workspace.compare` | `run_a: str`, `run_b: str`, `step: str \| None`, `profile: str \| Path \| None`, `allow_modal: bool` | `step=None`, `profile=None`, `allow_modal=False` | Returns `RunComparison` after verifying saved evaluation artifacts. Pass `profile` and `allow_modal=True` together to read remote Modal evaluations. |
-| `RunComparison` | `run_a: str`, `run_b: str`, `steps: tuple[StepComparison, ...]` | | Top-level comparison across matching evaluation steps. |
+| `RunComparison` | `run_a: str`, `run_b: str`, `steps: tuple[StepComparison, ...]` | | One entry for each evaluation step that is in at least one of the runs. |
 | `StepComparison` | `step: str`, `code_sha256_a: str \| None`, `code_sha256_b: str \| None`, `code_changed: bool`, `scores: tuple[ScoreComparison, ...]` | | Per-step score comparisons and evaluation code comparison. |
 | `ScoreComparison` | `metric: str`, `scope: str`, `a: Score \| None`, `b: Score \| None`, `difference: float \| None`, `better: Literal["a", "b", "tie"] \| None`, `reasons: tuple[str, ...]` | | `difference` is `B - A`, or `None` when unrankable or out of float range. |
 

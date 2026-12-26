@@ -28,4 +28,4 @@ Once Forge is ready for a tagged or PyPI release, create the release tag from th
 
 ## Documentation sync
 
-Pushes to `main` that touch `docs/**` run [`.github/workflows/docs-dispatch.yml`](../.github/workflows/docs-dispatch.yml) when `DOCS_DISPATCH_TOKEN` is configured. Confirm the dispatch run succeeds and verify the updated pages at [docs.mivern.ai/forge](https://docs.mivern.ai/forge).
+Pushes to `main` that touch `docs/**` run [`.github/workflows/docs-dispatch.yml`](../.github/workflows/docs-dispatch.yml) and tell the `mivern-ai` repository to sync. Without `DOCS_DISPATCH_TOKEN`, the run is green but sends nothing. Check its log. Then check that the `Sync product docs` run in `mivern-ai` succeeded and that the pages at [docs.mivern.ai/forge](https://docs.mivern.ai/forge) changed.

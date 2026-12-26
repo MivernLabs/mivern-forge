@@ -13,7 +13,7 @@ Install Forge with the `hub` and `sentence-transformers` extras (this also insta
 uv pip install "mivern-forge[hub,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-Copy `examples/how-to/train-an-embedding-model` to a working folder and run every command below from there:
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/train-an-embedding-model` to a working folder and run every command below from there:
 
 ```bash
 cp -R examples/how-to/train-an-embedding-model my-embeddings
@@ -134,9 +134,16 @@ forge: train runs on this machine in its own process (CPU only)
 forge: evaluate runs on this machine in its own process (CPU only)
 ```
 
-`forge run` fetches the model, validates the CSV rows, trains 40 steps, saves `checkpoint-20` and `checkpoint-40`, and evaluates. In a recorded Apple silicon Mac CPU run with no Hub token, `first` took 42 seconds. It scored `0.9375` MRR on 16 held-out questions, up from `0.698958` for the base model. Sixteen questions verify the workflow only and say nothing about model quality.
+`forge run` fetches the model, validates the CSV rows, trains 40 steps with a checkpoint every 20 steps, and evaluates. In a recorded Apple silicon Mac CPU run with no Hub token, `first` took 42 seconds. It scored `0.9375` MRR on 16 held-out questions, up from `0.698958` for the base model. Sixteen questions verify the workflow only and say nothing about model quality.
 
-To test checkpoint resume, start a second run with `--run-id resumed` and press Ctrl-C after `checkpoint-20` saves (exit code 130). Then resume:
+To score the base model yourself, copy `train.yaml` to `baseline.yaml` and remove the steps `pairs` and `train`. Set the input `model` of `evaluate` to `step://base/result`. Then compare the two runs:
+
+```bash
+forge run baseline.yaml --run-id baseline
+forge compare baseline first --step evaluate
+```
+
+To test checkpoint resume, start a second run with `--run-id resumed` and press Ctrl-C when Forge prints `Saved checkpoint` with `checkpoint-20` (exit code 130). Then resume:
 
 ```bash
 forge run train.yaml --run-id resumed --resume
@@ -178,7 +185,7 @@ forge publish <release> --to <owner>/<name> --override <finding> \
   --reason "Local CSV authored for this model"
 ```
 
-Next, follow [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish) to preview and confirm the Hub upload. Run `forge prune` afterwards to delete finished checkpoints and working copies (1.3 GB in 8 folders on the recorded CPU run).
+Next, follow [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish) to preview and confirm the Hub upload. Afterwards, `forge prune` lists the checkpoints and working copies that you no longer need (1.3 GB in 8 folders on the recorded CPU run). It deletes them when you add the `--confirm` code that it prints.
 
 ## Train on a Modal GPU
 

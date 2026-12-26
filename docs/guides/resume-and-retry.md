@@ -5,9 +5,11 @@ description: Recover failed or interrupted runs with --resume and approve replac
 
 When a late step fails or stops on Ctrl-C, you want to recover without repeating the finished steps before it. Forge keeps every verified upstream result in the run. Use `--resume` for steps marked safe to replay, or `forge retry` to approve one more attempt when replay is blocked.
 
+If you change code to fix the failure, start a new run. It takes over only the finished steps that have `cache="reuse"`.
+
 ## Set up the example
 
-Copy `examples/how-to/resume-a-run` to a working folder and run every command below from there. Keep code, inputs, and packages unchanged while recovering a run.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/resume-a-run` to a working folder and run every command below from there. Keep code, inputs, and packages unchanged while recovering a run.
 
 [`examples/how-to/resume-a-run/recovery.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/recovery.py)
 ```python

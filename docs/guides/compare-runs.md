@@ -7,7 +7,7 @@ Comparing two models by eyeballing printed numbers makes it easy to miss a chang
 
 ## Write and compare two runs
 
-Copy `examples/how-to/compare-evaluations` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/compare-evaluations` to a working folder and run every command below from there.
 
 [`examples/how-to/compare-evaluations/compare.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/compare-evaluations/compare.py)
 ```python
@@ -78,7 +78,7 @@ evaluate
   errors    all    1.0       0.0        -1          ✓ candidate is better
 ```
 
-Omit `--step` to compare every matching evaluation step across both runs. Pass `--workspace PATH` if your runs are not in `.forge`.
+Omit `--step` to compare all evaluation steps. If only one run has a step, Forge says that the other score is missing. Pass `--workspace PATH` if your runs are not in `.forge`.
 
 ## Read the comparison in scripts or Python
 
@@ -100,13 +100,13 @@ errors all b -1.0
 
 `difference` is `B - A`, so a lower-is-better improvement is negative. Tied scores report `better == "tie"`.
 
-If an evaluation ran on Modal and is not cached locally, pass `--profile FILE --allow-modal` (both evaluations must live on the same Volume).
+If an evaluation ran on Modal and is not cached locally, pass `--profile FILE --allow-modal` (one profile must fit every evaluation that Forge still has to download).
 
 ## Rules for `Evaluation` steps
 
 - Annotate the return type as `Evaluation` directly, not wrapped in `Optional` or a container.
 - Point `benchmark` at the parameter name of one artifact input. Put questions and answers in one folder so Forge hashes both.
-- Put every scoring parameter into `settings`. Number types matter (`1` differs from `1.0`).
+- Put the scoring rules into `settings`, because both runs must agree on them. What you compare, such as the threshold above, stays an input of the step. Number types matter (`1` differs from `1.0`).
 - Bump `Metric.version` whenever the metric formula changes.
 - Keep each metric and scope pair unique (`scope` defaults to `"all"`). Set `reason` whenever `evaluated < expected` or `value is None`.
 

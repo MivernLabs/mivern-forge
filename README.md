@@ -1,12 +1,12 @@
 # Mivern Forge
 
-Forge runs machine-learning pipelines. You write each step as a Python function, with PyTorch, Transformers, datatrove or any other library. Forge runs the steps in order, on your machine or on a cloud GPU, and saves what each one returns. When you change one step, the steps that you marked for reuse and that did not change keep their results.
+Forge runs machine-learning pipelines. You write each step as a Python function, with PyTorch, Transformers, datatrove or any other library. Forge runs the steps in order, on your machine or on a cloud GPU, and saves what each one returns. Mark a step with `cache="reuse"`, and later runs take its saved result until its code, inputs, parameters or packages change.
 
 Forge does not train models or process data itself. Your code and your libraries do that.
 
 ## Install
 
-Forge needs Python 3.11 or later on macOS or Linux. The base package depends only on Pydantic and PyYAML.
+Forge needs Python 3.11 or later on macOS or Linux. The base package depends only on Pydantic and PyYAML. The commands use [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv venv --python 3.11 .venv
@@ -49,6 +49,8 @@ if __name__ == "__main__":
 
 The first run prints `10` and the folder of the saved result. Run it again and Forge checks the saved files and prints the same, without calling `add` or `double`.
 
+In a real project, keep the steps in their own file. Forge counts all of the script that you start, so an edit to `double` here also runs `add` again. The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python) shows the layout.
+
 ## The same pipeline in YAML
 
 Save `core.yaml` beside `core.py`:
@@ -79,7 +81,7 @@ forge run core.yaml --workspace ./yaml-runs --run-id first
 
 ## What you can do with it
 
-- [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) that failed late, without repeating the steps that finished.
+- [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) after a crash or an interruption, without repeating the steps that finished.
 - Train on a [local NVIDIA GPU](https://docs.mivern.ai/forge/guides/local-compute) or [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), with the same pipeline file.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Fetch models and datasets](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) from the Hugging Face Hub at a fixed commit.

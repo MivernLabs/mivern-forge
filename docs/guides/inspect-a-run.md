@@ -7,7 +7,7 @@ After a run finishes or fails, you want to read saved outputs, learn why a step 
 
 ## Read verified results in Python
 
-Copy `examples/how-to/inspect-a-run` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/inspect-a-run` to a working folder and run every command below from there.
 
 [`examples/how-to/inspect-a-run/inspect_run.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect_run.py)
 ```python
@@ -130,6 +130,7 @@ forge explain second summary --workspace cli-runs
 ```text
 second  summary  succeeded
 The step uses cache="never".
+The result key is the same as in run first.
 ```
 
 Pass `--against RUN` to compare against a specific earlier run, or `--json` for scripts. See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what triggers a rerun.

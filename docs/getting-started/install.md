@@ -63,18 +63,25 @@ Forge loads optional adapters lazily. Install only the extras your pipelines use
 Install one extra from your active environment:
 
 ```bash
-uv pip install --exclude-newer '7 days' "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
 Combine several extras with commas:
 
 ```bash
-uv pip install --exclude-newer '7 days' "mivern-forge[modal,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[modal,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
 The `sentence-transformers` extra installs Python packages only and never downloads model weights. Fetch a pinned model in an earlier step with [`HubAdapter`](https://docs.mivern.ai/forge/guides/fetch-from-the-hub), or pass a local model folder.
 
-If you want to run the example scripts from a local checkout of the repository, clone `https://github.com/MivernLabs/mivern-forge.git` into a separate folder.
+## Get the examples
+
+The guides use files from the repository. Clone it once, and copy the example folders from there:
+
+```bash
+git clone https://github.com/MivernLabs/mivern-forge.git
+cd mivern-forge
+```
 
 ## Shell completion
 

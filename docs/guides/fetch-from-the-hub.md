@@ -15,7 +15,7 @@ uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-for
 
 ## Pin a commit and run the fetch
 
-Copy `examples/how-to/fetch-from-the-hub` to a working folder and run the commands below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/fetch-from-the-hub` to a working folder and run the commands below from there.
 
 Open the repository's **Files and versions** tab on the Hub and copy the full 40-character commit hash. Branch names, tags, and short hashes fail during planning.
 

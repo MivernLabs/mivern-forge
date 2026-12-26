@@ -44,7 +44,7 @@ HubAdapter.fetch_dataset(
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `repo_id` | `str` | Required | Repository name or `namespace/name`. |
-| `revision` | `str` | Required | Full 40-character lowercase hex commit hash. |
+| `revision` | `str` | Required | Full 40-character hex commit hash. |
 | `include` | `list[str] \| None` | `None` | Case-sensitive repository-relative globs. `None` selects all files; `[]` selects none. A trailing slash matches directory contents. |
 | `exclude` | `list[str] \| None` | `None` | Case-sensitive repository-relative globs removed from the selection. |
 | Returns | `ModelExport` or `DirectoryExport` | | Verified directory published under the step's artifact limits. |

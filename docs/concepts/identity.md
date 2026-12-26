@@ -5,7 +5,7 @@ description: See how plan keys, task keys, source hashing and environment digest
 
 You change one line in the evaluation script. Should Forge train the model again? It should not, and with `cache="reuse"` on the training step it does not.
 
-Forge decides this per step. Before it runs a step, it looks at four things: the code the step calls, its parameters, its inputs and the installed packages. If a saved result with the same four exists in the workspace, Forge checks the files and uses them. If one of the four changed, the step runs again.
+Forge decides this per step. For a step with `cache="reuse"`, it looks at four things: the code the step calls, its parameters, its inputs and the installed packages. If a saved result with the same four exists in the workspace, Forge checks the files and uses them. If one of the four changed, the step runs again. A Python step without `cache="reuse"` runs again in every new run.
 
 ## Editing a step in practice
 
@@ -65,13 +65,13 @@ Forge parses your `.py` files and follows imports into your own code without run
 | Add, remove, or upgrade an installed package or Python version | Runs again |
 | Change GPU type, GPU count, precision, or add `Compute` | Runs again |
 | Edit a file in `code_dependencies` (including a comment) | Runs again |
-| Edit any step in the script that you start with `python` | All steps in that script run again |
+| Edit any step in the script that you start with `python` | All its steps without `compute` run again, and the steps after them |
 | Add a comment, blank line, or unused function in traced code | Reused |
 | Rename the pipeline or move the project folder | Reused |
 | Change `concurrency`, `cpu`, `memory`, `local_disk`, `max_duration`, or `limits` | Reused |
 | Change `replay_safe` on a callable or compute step | Reused (needs new `run_id`) |
 
-The script row surprises most people. Python runs a script from top to bottom, so Forge counts all of it. Keep your steps in their own file and import them, as the [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python) does. Then an edit to one step leaves the others alone.
+The row about the script surprises most people. Python runs a script from top to bottom, so Forge counts all of it. Keep your steps in their own file and import them, as the [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python) does. Then an edit to one step leaves the others alone.
 
 ## What Forge cannot see
 

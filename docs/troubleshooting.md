@@ -11,7 +11,7 @@ Look up the error message Forge printed on stderr or raised in Python, listed al
 forge: A result that the run used failed a later check
 ```
 
-A saved artifact file changed on disk while the run was still in progress. Stop modifying files inside `<workspace>/artifacts/` and resume the run so Forge rebuilds the affected step:
+A saved artifact file changed on disk while the run was still in progress. Stop modifying files inside `<workspace>/artifacts/` and resume the run so Forge rebuilds the affected step. If Forge says that the step needs approval, check that repeating it is safe and run the `forge retry` command that it prints:
 
 ```bash
 forge run pipeline.yaml --run-id <run> --resume
@@ -33,7 +33,7 @@ forge cancel <run>
 ## `Artifact payload digest/size mismatch`
 
 ```text
-forge: Artifact payload digest/size mismatch: <path>
+forge: Unverified artifact at <artifact>: Artifact payload digest/size mismatch: <path>
 ```
 
 A published artifact file was edited or corrupted after Forge recorded its manifest digest. Restore the original bytes or start a new run ID, and copy files out of `<workspace>/artifacts/` before editing them:
@@ -61,7 +61,7 @@ forge run pipeline.yaml --run-id <run> --resume
 forge: <place> holds a path in the workspace <workspace>, which a remote worker cannot reach. Pass the file as an input
 ```
 
-A step targeting Modal references a path inside the local workspace, which does not exist on the remote worker. Return the file from an upstream step via `FileExport` or `DirectoryExport`, wire it through `inputs`, and recheck the plan:
+A step targeting Modal references a path inside the local workspace, which does not exist on the remote worker. Return the file from an upstream step via `FileExport` or `DirectoryExport`, wire it through `inputs`, and plan again. `forge plan` checks only where the steps run. Forge looks for such paths when it prepares the job:
 
 ```bash
 forge plan pipeline.yaml --profile modal.yaml
@@ -73,7 +73,7 @@ forge plan pipeline.yaml --profile modal.yaml
 forge: <place> holds the value of HF_TOKEN. Forge does not send a token to a remote worker. Remove it from the step
 ```
 
-Step inputs or bundled source files contain the value of `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, which Forge refuses to upload to Modal. Fetch private or gated Hub repositories in a local step without `compute`, remove the token from step inputs, and recheck the plan:
+Step inputs or bundled source files contain the value of `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, which Forge refuses to upload to Modal. Fetch private or gated Hub repositories in a local step without `compute`, remove the token from step inputs, and plan again. `forge plan` checks only where the steps run. Forge looks for tokens when it prepares the job:
 
 ```bash
 forge plan pipeline.yaml --profile modal.yaml
@@ -110,7 +110,7 @@ python pipeline.py
 Modal refused the job. We were unable to determine the version of Python installed in the Image
 ```
 
-The container image in your Modal profile lacks `python` on `PATH` (or its `ENTRYPOINT` overrides command arguments), so the Modal worker never started. Switch `image` in `modal.yaml` to a digest-pinned image with `python` on `PATH`, check the plan, and start a new run ID:
+The worker never started. In the run where we saw this, the image had no `python` on `PATH`, and its `ENTRYPOINT` replaced the command. Either one can be the cause. Switch `image` in `modal.yaml` to a digest-pinned image with `python` on `PATH`, check the plan, and start a new run ID:
 
 ```bash
 forge plan pipeline.yaml --profile modal.yaml
@@ -224,7 +224,7 @@ forge plan pipeline.yaml --profile modal.yaml
 forge: Unsupported pipeline state version
 ```
 
-The workspace's `control.sqlite` was created or upgraded by a newer Forge version than the one currently installed. Upgrade Forge in your environment, or point `--workspace` at a fresh directory:
+This Forge does not know the format of the workspace. The usual reason is that a newer Forge wrote it. Upgrade Forge, or point `--workspace` at a fresh directory:
 
 ```bash
 forge --version

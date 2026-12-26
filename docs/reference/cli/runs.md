@@ -15,7 +15,7 @@ forge runs [--workspace DIR] [--json] [--limit LIMIT] [--before RUN] [--pipeline
 | --- | --- |
 | `--workspace DIR` | Folder with the saved run state. |
 | `--json` | Print the matching runs as a single sorted JSON array. |
-| `--limit LIMIT` | Maximum number of runs to return. |
+| `--limit LIMIT` | Maximum number of runs to return, at least 1. |
 | `--before RUN` | Start listing after `RUN` in reverse registration order. Pass the last run ID from the previous page. |
 | `--pipeline NAME` | Show only runs of the named pipeline. |
 | `--status STATUS` | Show only runs with the given displayed status. |

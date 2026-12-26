@@ -1,5 +1,7 @@
 # Contributing to Mivern Forge
 
+Fork and clone the repository, make a branch, and open a pull request against `main`. For a larger change, open an issue first.
+
 Work from the repository root. Forge's base runtime depends only on Pydantic and PyYAML. Keep optional dataset, training, Hub and provider integrations lazy and independent of consuming applications.
 
 ## Development environment

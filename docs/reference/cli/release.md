@@ -3,7 +3,7 @@ title: forge release
 description: Build a checked local release bundle with a generated card, license checks and secret scan.
 ---
 
-Build a verified local release bundle for a model or dataset output from a succeeded run, generating its card and running license and secret checks.
+Build a verified local release bundle for a model or dataset output from a run that succeeded, generating its card and running license and secret checks.
 
 ```bash
 forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation STEP] [--include GLOB | --card-only] [--workspace DIR] [--profile FILE] [--allow-modal]
@@ -13,7 +13,7 @@ forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation ST
 
 | Argument or option | Description |
 | --- | --- |
-| `<run>` | Saved run ID of a succeeded run in the workspace. |
+| `<run>` | ID of a run that succeeded. The outputs to release must still verify. |
 | `--model STEP` | Step whose model output (`ModelExport`) to release. Cannot be used with `--dataset`. |
 | `--dataset STEP` | Step whose directory, file, table, or DataFrame output to release. Cannot be used with `--model`. |
 | `--evaluation STEP` | Evaluation step with scores for the released model. Requires `--model`. |

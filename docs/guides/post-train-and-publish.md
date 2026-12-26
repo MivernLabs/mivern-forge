@@ -14,14 +14,14 @@ uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-for
   torch transformers accelerate pyarrow
 ```
 
-Copy `examples/how-to/post-train-and-publish` to a working folder and run every command below from there:
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/post-train-and-publish` to a working folder and run every command below from there:
 
 ```bash
 cp -R examples/how-to/post-train-and-publish my-post-train
 cd my-post-train
 ```
 
-Budget about 7 GB of disk space in `.forge` across both CPU runs. Each saved checkpoint takes 1.6 GB, and the trained model takes 269 MB until you run `forge prune`.
+Budget about 7 GB of disk space in `.forge` across both CPU runs. Each saved checkpoint takes 1.6 GB, and the trained model takes 269 MB. `forge prune` can delete the checkpoints later. It keeps the model.
 
 ## Score the baseline and train on CPU
 
@@ -124,7 +124,7 @@ evaluate
 
 Training on 64 questions for 8 steps checks the workflow only and does not prove model quality.
 
-To test checkpoint recovery, run with `--run-id resumed` and press Ctrl-C after `checkpoint-4` saves (exit code 130). Then run `forge run train.yaml --run-id resumed --resume`. Forge resumes from `checkpoint-4` and logs `Training starts after step 4`. See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) for `forge retry`.
+To test checkpoint recovery, run with `--run-id resumed` and press Ctrl-C when Forge prints `Saved checkpoint` with `checkpoint-4` (exit code 130). Then run `forge run train.yaml --run-id resumed --resume`. Forge resumes from `checkpoint-4` and logs `Training starts after step 4`. See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) for `forge retry`.
 
 ## Build a checked release bundle
 
@@ -230,9 +230,11 @@ forge run train-qwen.yaml --profile modal.yaml --run-id qwen-first --allow-modal
 
 Pass `--profile modal.yaml --allow-modal` to `forge compare` and `forge release` as well if the remote outputs are not cached locally. In one recorded Modal T4 run, training and evaluation took 3 minutes, lowered `mean_answer_loss` from `7.365` to `1.700`, and billed $0.33 before Modal allowances.
 
+That comparison used a Qwen baseline, not `baseline.yaml`, which scores SmolLM2. To make one, copy `train-qwen.yaml` and remove the steps `training_data` and `train`. Set the input `model` of `evaluate` to `step://base/result`, and run it with the same profile under its own run ID.
+
 ## Free disk space and limits
 
-Run `forge prune` (add `--profile modal.yaml --allow-modal` for Modal checkpoints) to preview and delete finished working copies and checkpoints while keeping models, evaluations, and releases.
+Run `forge prune` (add `--profile modal.yaml --allow-modal` for Modal checkpoints) to list the working copies and checkpoints of finished steps. Add the `--confirm` code that it prints to delete them. Models, evaluations and releases stay.
 
 - `forge release` checks source licenses for pinned `HubAdapter` inputs only. Its secret scan catches known token prefixes and private key blocks, not passwords or personal data.
 - `forge publish` creates private repositories only and never changes repository visibility.

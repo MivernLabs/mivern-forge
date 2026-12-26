@@ -19,8 +19,8 @@ forge logs <run> [--workspace DIR] [--json] [--step STEP] [--output] [--follow] 
 | `--step STEP` | Filter events to `STEP`, or choose the step whose captured output `--output` shows. |
 | `--output` | Show what the newest attempt of `--step` printed. Requires `--step`. |
 | `--follow` | Keep streaming new events until the run ends, or step output until the watched attempt ends. |
-| `--after SEQUENCE` | Show only events with a sequence number greater than `SEQUENCE` (defaults to `0`). Cannot be used with `--output`. |
-| `--limit LIMIT` | Maximum number of events to list (defaults to `100`). Cannot be used with `--output` or `--follow`. |
+| `--after SEQUENCE` | Show only events with a sequence number greater than `SEQUENCE` (defaults to `0`, not negative). Cannot be used with `--output`. |
+| `--limit LIMIT` | Maximum number of events to list (defaults to `100`, at least 1). Cannot be used with `--output` or `--follow`. |
 | `--profile FILE` | YAML profile of the remote artifact store. Requires `--allow-modal` and `--output`. |
 | `--allow-modal` | Allow reading Modal logs and Volume `log.txt`. Requires `--profile` and `--output`. |
 
@@ -62,7 +62,7 @@ forge: Saved checkpoint attempts/0a4c89b437b849408269c08e5487f1b5/gen-e09ac2addf
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Events or output printed, or `--follow` finished when the run or attempt ended (even if it failed, was cancelled, or was interrupted). |
-| `1` | Missing workspace, unknown run or step, missing `log.txt`, `--output` on an in-process step, or mismatched Modal profile. |
+| `1` | Missing workspace, unknown run or step, missing `log.txt`, `--output` on an in-process step, or mismatched Modal profile. With `--follow`, a missing `log.txt` gives a note and exit code `0`. |
 | `2` | CLI usage error or incompatible option combination. |
 | `130` | Ctrl-C stopped following. Any active step keeps running. |
 

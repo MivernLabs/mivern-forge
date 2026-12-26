@@ -15,12 +15,12 @@ Sharing a finished result and repeating a failed step carry different risks. A `
 
 ## A step failed
 
-Suppose `doubled` in our quickstart pipeline has `replay_safe: false` and crashes during run `r1`. `sum` keeps its result, `doubled` fails, and `forge run` exits with code `1`.
+Suppose you set `replay_safe: false` on `doubled` in the [YAML quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-yaml), and it crashes during run `r1`. `sum` keeps its result, `doubled` fails, and `forge run` exits with code `1`.
 
 Rerunning `r1` without `--resume` stops immediately with `Run needs an explicit pipeline resume` so you never continue a failed run by mistake. Passing `--resume` reuses `sum` and stops before repeating `doubled`:
 
 ```bash
-forge run quickstart_fail.yaml --workspace rec-runs --run-id r1 --resume
+forge run quickstart.yaml --workspace rec-runs --run-id r1 --resume
 ```
 
 ```text

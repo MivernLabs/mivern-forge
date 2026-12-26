@@ -43,6 +43,8 @@ include = [
     "/README.md",
     "/LICENSE",
     "/CONTRIBUTING.md",
+    "/CHANGELOG.md",
+    "/SECURITY.md",
     "/.gitignore",
     "/src",
     "/docs",

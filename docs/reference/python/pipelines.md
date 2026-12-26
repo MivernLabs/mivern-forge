@@ -224,7 +224,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy. `None` inherits the operation default. |
 | `code_dependencies` | `Sequence[Path]` | `()` | Extra files counted as whole files for [code identity](https://docs.mivern.ai/forge/concepts/identity). Resolved from the current directory at construction. |
-| `packages` | `Sequence[str]` | `()` | Distribution names that must be installed to plan the step. Every installed package counts toward environment identity. |
+| `packages` | `Sequence[str]` | `()` | Distribution names that the step needs. Forge checks them while planning, and for a Modal step on the worker. Every installed package counts toward environment identity. |
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
@@ -422,11 +422,11 @@ Raises `ValueError` when called outside an executing Forge task.
 
 | Member | Type or signature | Meaning |
 | --- | --- | --- |
-| `workdir` | `Path` | Private scratch directory for the current attempt (`<workspace>/work/<attempt-id>/` locally, or a worker-local scratch directory on a remote worker). |
+| `workdir` | `Path` | Private scratch directory for the current attempt (`<workspace>/work/<attempt-id>/`, its folder `step/` for a local compute step, or a scratch directory on a remote worker). |
 | `limits` | `ArtifactLimits` | Active publication limits for a file, directory or model output. |
 | `remote` | `bool` | `True` when the step runs on a remote worker, `False` locally. |
 | `log` | `(message: str) -> None` | Records a task log message in local SQLite for in-process steps or in `log.txt` for compute workers. |
-| `check_cancelled` | `() -> None` | Raises `PipelineCancelled` (a `ValueError`) when cancellation is recorded for the run. Let it propagate out of the step. |
+| `check_cancelled` | `() -> None` | In a step without `compute`, raises `PipelineCancelled` (a `ValueError`) when the run is cancelled. Let it propagate out of the step. It does nothing in a compute step, because Forge stops that process itself. |
 
 ```python
 from mivern_forge import ModelExport, current_task_context

@@ -20,7 +20,7 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 
 | Limit | Value | Unit | Beyond the limit |
 | --- | --- | --- | --- |
-| Callable JSON artifact | `1` | MiB | Publication fails with `ValueError` and commits no artifact. |
+| JSON input or output of a Python step | `1` | MiB | The step fails with `ValueError` and saves no artifact. |
 | Evaluation artifact (`evaluation.json`) | `1` | MiB | Publication or read fails with `ValueError`. |
 | `PipelineResult.as_dict()` JSON | `1` | MiB | `as_dict()` and `forge run` JSON serialization fail with `ValueError`. |
 | `FileExport` files | `1` | file | Publication fails with `ValueError` for directories, symlinks or paths outside `workdir`. |
@@ -62,7 +62,7 @@ Limits do not enter plan keys or task keys, so raising a limit lets you resume o
 | --- | --- | --- | --- |
 | `HubAdapter` commit hash | `40` | hex chars | Planning fails with `ValueError`. |
 | `HubAdapter` selection | Step `limits` | bytes, files | Preflight fails with `ValueError` before downloading. |
-| `PandasAdapter.max_source_bytes` | `1` to `64` (`1` default) | MiB | Constructor or read fails with `ValueError`. |
+| `PandasAdapter.max_source_bytes` | `1` byte to `64` MiB (`1` MiB default) | bytes | Constructor or read fails with `ValueError`. |
 | `ParquetAdapter.max_source_bytes` | `1` byte to `8` GiB (`8` GiB default) | bytes | Constructor or bind fails with `ValueError`. |
 | `ParquetAdapter.max_shards` | `1` to `4,095` (`4,095` default) | shards | Constructor or bind fails with `ValueError`. |
 | `SentenceTransformersAdapter.max_model_bytes` | `256` default (any positive int) | MiB | Local model directory fails planning with `ValueError`. |
@@ -88,7 +88,7 @@ License checks inspect user cards and Hub cards fetched through `HubAdapter`; do
 | --- | --- | --- | --- |
 | Changed files per publish | `100` | files | Adds, replacements and deletions combined above 100 fail with `ValueError` before upload. |
 | Entries per repository folder | `10,000` | entries | Fails before upload (includes unchanged files already in the repository). |
-| Hub HTTP request timeout | `300` | seconds | Stops the request with an error. |
+| Hub HTTP connect, read and write timeout, unless the Hub client sets one | `300` | seconds | Stops the request with an error. |
 | Post-loss commit reconciliation wait | `120` | seconds | Stops and instructs you to run `forge publish` again. |
 | New repository visibility | `private` only | visibility | Forge never creates public repositories; pass `--public` / `public=True` only for existing public repositories. |
 | Concurrent workspace operations | `1` | controller | Publishing holds the workspace lock until it finishes. |

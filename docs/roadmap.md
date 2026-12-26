@@ -11,13 +11,13 @@ This page lists what comes next, in three groups. Work on the first group has st
 
 A dataset often comes as hundreds of files that all need the same work. You will be able to run one step once for each entry of a list. The list can stand in the pipeline or come from an earlier step. Forge will save each part on its own, so a failed run repeats only the parts that are missing.
 
-Today, a step that handles many files is one unit. If it fails, all of it runs again.
+Today, a step that handles many files is one unit. If it fails, all of it runs again, unless the step saves [checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).
 
 ### Carry a finished result into a new run
 
 You fix a typo in the training script after a long training. The code changed, so Forge would train again. You will be able to say that a named run should take the finished result anyway, with a reason. Forge will show what changed before you confirm, and it will keep a record of the choice.
 
-Today, any change to a step's code means that the step runs again.
+Today, a step runs again after any change to its code. You can only pass the old result by hand, as an input of a new pipeline.
 
 ## Planned
 

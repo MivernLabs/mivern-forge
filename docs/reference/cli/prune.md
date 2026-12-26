@@ -6,14 +6,14 @@ description: Preview and delete finished step work directories and unneeded loca
 Preview and delete finished step working directories (`work/<attempt>/`) and checkpoints that no unfinished step can still resume from.
 
 ```bash
-forge prune [<runs> ...] [--workspace DIR] [--json] [--confirm CODE] [--profile FILE] [--allow-modal]
+forge prune [<run> ...] [--workspace DIR] [--json] [--confirm CODE] [--profile FILE] [--allow-modal]
 ```
 
 ## Arguments and options
 
 | Argument or option | Description |
 | --- | --- |
-| `[<runs> ...]` | Optional saved run IDs to inspect. Omit to inspect every run in the workspace. |
+| `[<run> ...]` | Optional saved run IDs to inspect. Omit to inspect every run in the workspace. |
 | `--workspace DIR` | Folder with the saved run state and local files. |
 | `--json` | Print the preview (including `code` and `size_bytes`) or the deletion report (`deleted`, `failed`, `size_bytes`) as one JSON line. |
 | `--confirm CODE` | Delete the exact folder list shown by the preview that printed `CODE`. |
@@ -72,5 +72,5 @@ When stdout is piped without `--json`, Forge prints tab-separated rows with `ACT
 - Forge deletes saved checkpoints only when the step has a valid result in the same run. Locally, Forge verifies every byte of that result first; on Modal, it checks the manifest, file names, and file sizes. Checkpoints of failed or unfinished steps always stay.
 - Results, `copies/`, `code-snapshots/`, releases, receipts, logs, SQLite state, and the Hub cache are never deleted by `forge prune`. Forge never follows symlinks and ignores files not owned by this workspace.
 - Both preview and `--confirm` acquire the workspace lock. The 12-character confirmation code covers the selected runs, Volume, and each folder's file count and size; if anything changes, Forge deletes nothing and exits `1`.
-- Before deleting a checkpoint, Forge deletes its `checkpoint.json` first and logs `work-prune-started` or `checkpoints-prune-started` in [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs).
+- Forge records each deletion as `work-prune-started` or `checkpoints-prune-started` in [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs).
 - Modal may continue billing deleted Volume files for up to four days ([Modal Volumes](https://modal.com/docs/guide/volumes)).

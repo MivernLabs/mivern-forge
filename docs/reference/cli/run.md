@@ -14,7 +14,7 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--prof
 | Argument or option | Description |
 | --- | --- |
 | `<pipeline>` | Path to a `mivern.forge/v1` YAML pipeline file. |
-| `--run-id ID` | Name for this run in the workspace. Defaults to `run-` plus the first 24 hex characters of `plan_key`. |
+| `--run-id ID` | Name for this run in the workspace. Defaults to `run-` plus the first 24 hex characters of `plan_key`. Forge adds 8 more characters if a source file changed after Python loaded it. |
 | `--resume` | Continue a run that failed, was cancelled, or was interrupted. Pair with `--run-id` if you chose a custom ID. |
 | `--workspace DIR` | Folder where Forge stores SQLite state, work folders, and local artifacts. |
 | `--json` | Print the run result as one JSON line on stdout even at a terminal. |
@@ -83,7 +83,7 @@ Stderr reports both steps reused, and stdout prints one sorted JSON line (format
 With `--profile FILE --allow-modal`, Forge sends every step that has a [compute request](https://docs.mivern.ai/forge/reference/yaml-schema#stepsnamecompute) to Modal and runs all other steps locally in the Forge process. You need `mivern-forge[modal]`, a local Modal login, and an existing version 2 Modal Volume. See the [Modal compute profile fields](https://docs.mivern.ai/forge/reference/yaml-schema#modal-compute-profile) and [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
 
 - A Modal step runs detached from your terminal. Pressing Ctrl-C or closing your laptop leaves the remote job running and billing until it ends. After Ctrl-C, stderr prints the `--resume` command to follow it again and the `forge cancel` command to stop it.
-- You can change the region or Volume in the profile before resuming with `--resume`. Any job already running keeps the settings it started with.
+- You can change the region or Volume in the profile before resuming with `--resume`. Any job already running keeps the settings it started with. Forge looks for checkpoints only on the Volume of the new attempt, so keep the Volume if you need them.
 - If Forge cannot confirm whether a provider job still exists, the step enters `unresolved` and Forge starts no replacement automatically. Rerun the command to check again, or confirm a replacement with [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).
 - Modal automatic retries, cancellation, and preemption recovery are verified against a stubbed Modal server rather than live preemptions.
 
@@ -100,4 +100,4 @@ With `--profile FILE --allow-modal`, Forge sends every step that has a [compute 
 - `--profile FILE` and `--allow-modal` must be used together. Passing only one exits `1`.
 - `--resume` requires existing local state in `--workspace` and an unchanged compiled plan. A step with `replay_safe: false` that has no verified output stops resume with exit `1` and prints a `forge retry` command.
 - When stdout is piped or redirected, Forge prints the JSON result automatically even without `--json`. The JSON result is capped at 1 MiB.
-- Each `outputs.<step>.<port>.path` in JSON is relative to its artifact store (`<workspace>/artifacts/` for local steps, or the Modal Volume for remote steps). Run `forge show <run> --all` to see full paths and storage locations.
+- Each `outputs.<step>.<port>.path` in JSON is relative to its artifact store (`<workspace>/artifacts/` for local steps, or the Modal Volume for remote steps). Run `forge show <run> --all` to see each path with its store.

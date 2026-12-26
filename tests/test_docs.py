@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
@@ -14,7 +15,7 @@ import yaml
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from mivern_forge.cli_table import COMMANDS, ROOT_FLAGS, Command
+from mivern_forge.cli_table import COMMANDS, GENERAL, ROOT_FLAGS, Command
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -23,13 +24,17 @@ SITE = "https://docs.mivern.ai/forge"
 REPO = "https://github.com/MivernLabs/mivern-forge"
 GENERAL_OPTIONS_URL = f"{SITE}/reference/cli#general-options"
 AGENT_FILES = {"AGENTS.md", "CLAUDE.md"}
-VALIDATION = ROOT / "contributing" / "validation"
+CONTRIBUTING = ROOT / "contributing"
+VALIDATION = CONTRIBUTING / "validation"
 MARKDOWN = MarkdownIt("commonmark", {"html": True}).enable("table")
 PUBLIC_PAGES = sorted(page for page in DOCS.rglob("*.md") if page.name not in AGENT_FILES)
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 FENCE = re.compile(r"^ {0,3}(?:`{3,}|~{3,})")
 LANGUAGE = re.compile(r"[a-zA-Z0-9_+-]+")
-MDX_MARKUP = re.compile(r"\{[^{}\n]+\}|<[a-zA-Z][\w.-]*>")
+# The site compiles pages as MDX, where a bare brace or angle bracket starts code.
+MDX_MARKUP = re.compile(r"[{}]|<\S")
+# Markdown leaves a link that it cannot parse as text.
+BROKEN_LINK = re.compile(r"\]\(|\]\[|https?://")
 LINE_RANGE = re.compile(r"L(\d+)(?:-L(\d+))?")
 FLAG = re.compile(r"(?<![\w-])--?[a-zA-Z][\w-]*")
 CHOICES = re.compile(r"^Choices for `([^\n`]+)` are (.+)\.$", re.MULTILINE)
@@ -126,8 +131,10 @@ def test_public_markdown(page: Path) -> None:
             assert end > first + 1 and closing.fullmatch(lines[end - 1]), (page, lines[first])
     for token in _inline_tokens(page):
         assert token.type != "html_inline", (page, token.content)
+        assert token.markup != "autolink", (page, "Give the link a label")
         if token.type == "text":
             assert not MDX_MARKUP.search(token.content), (page, token.content)
+            assert not BROKEN_LINK.search(token.content), (page, token.content)
             assert not re.search(r"(?m)^\s*:::", token.content), (page, token.content)
 
 
@@ -151,6 +158,11 @@ def test_sidebar_lists_every_public_page_once() -> None:
         assert set(pages) == children and len(pages) == len(children), folder
 
 
+def _is_left_out(target: Path) -> bool:
+    """Say whether the source distribution, which has no contributing folder, lacks this file."""
+    return target.is_relative_to(CONTRIBUTING) and not CONTRIBUTING.is_dir()
+
+
 def _verify_repo_link(page: Path, url: str, path: str, fragment: str) -> None:
     prefix = "/MivernLabs/mivern-forge/"
     kind, _, branch_path = path.removeprefix(prefix).partition("/")
@@ -164,6 +176,8 @@ def _verify_repo_link(page: Path, url: str, path: str, fragment: str) -> None:
     assert branch == "main" and relative, (page, url)
     target = (ROOT / unquote(relative)).resolve()
     assert target.is_relative_to(ROOT), (page, url)
+    if _is_left_out(target):
+        return
     assert target.is_file() if kind == "blob" else target.is_dir(), (page, url)
     if fragment:
         _verify_anchor(target, fragment, page, url)
@@ -174,8 +188,10 @@ def _verify_repo_link(page: Path, url: str, path: str, fragment: str) -> None:
     [
         ROOT / "README.md",
         ROOT / "CONTRIBUTING.md",
+        ROOT / "CHANGELOG.md",
+        ROOT / "SECURITY.md",
         *PUBLIC_PAGES,
-        *sorted((ROOT / "contributing").rglob("*.md")),
+        *sorted(CONTRIBUTING.rglob("*.md")),
         *sorted((ROOT / "examples").rglob("*.md")),
     ],
     ids=_page_id,
@@ -188,9 +204,7 @@ def test_documentation_links(page: Path) -> None:
         assert isinstance(href, str), (page, href)
         url = urlsplit(href)
         fragment = unquote(url.fragment)
-        if url.hostname == "docs.mivern.ai" and (
-            url.path == "/forge" or url.path.startswith("/forge/")
-        ):
+        if url.hostname == "docs.mivern.ai":
             assert href.startswith(SITE), (page, href)
             target = PUBLIC_ROUTES.get(url.path)
             assert target is not None, (page, href)
@@ -202,6 +216,8 @@ def test_documentation_links(page: Path) -> None:
         elif not url.scheme and not url.netloc:
             assert page not in PUBLIC_PAGES, (page, href)
             target = (page.parent / unquote(url.path)).resolve() if url.path else page
+            if _is_left_out(target):
+                continue
             assert target.is_relative_to(ROOT) and target.exists(), (page, href)
             if fragment:
                 _verify_anchor(target, fragment, page, href)
@@ -229,19 +245,20 @@ def test_cli_command_arguments(name: str, command: Command) -> None:
     assert any(token.attrGet("href") == GENERAL_OPTIONS_URL for token in _inline_tokens(page))
     usage = next(token.content for token in _tokens(page) if token.type == "fence").strip()
     assert usage.startswith(f"forge {name} "), page
-    operands = []
-    for item in command.operands:
-        label = f"<{item.name}>"
-        operands.append(f"[{label} ...]" if item.repeated else label)
-    prefix = " ".join([f"forge {name}", *operands])
+    prefix = " ".join([f"forge {name}", *(item.label for item in command.operands)])
     assert usage == prefix or usage.startswith(prefix + " "), (page, usage)
-    assert re.findall(r"<([\w-]+)>", usage) == [arg.name for arg in command.operands], page
+    assert re.findall(r"<([\w-]+)>", usage) == [
+        arg.metavar or arg.name for arg in command.operands
+    ], page
 
     arguments = (*command.operands, *command.options, *command.modal)
     assert set(FLAG.findall(usage)) == {
         flag for item in arguments for flag in item.flags if flag.startswith("-")
     }
     body = _body(page)
+    options = body.split("## Arguments and options\n", 1)[1].split("\n## ", 1)[0]
+    labels = re.findall(r"^\| `([^`]+)` \|", options, re.MULTILINE)
+    assert sorted(labels) == sorted(item.label for item in arguments), page
     defaults = DEFAULT.findall(body)
     choices = [
         (key, tuple(re.findall(r"`([^`]+)`", value))) for key, value in CHOICES.findall(body)
@@ -252,3 +269,19 @@ def test_cli_command_arguments(name: str, command: Command) -> None:
     assert sorted(choices) == sorted((arg.name, arg.choices) for arg in arguments if arg.choices), (
         page
     )
+
+
+@pytest.mark.parametrize("page", [ROOT / "README.md", *PUBLIC_PAGES], ids=_page_id)
+def test_shown_commands_use_real_flags(page: Path) -> None:
+    for token in _tokens(page):
+        if token.type != "fence" or token.info.strip() != "bash":
+            continue
+        for line in token.content.replace("\\\n", " ").splitlines():
+            if not line.startswith("forge "):
+                continue
+            words = shlex.split(line.split(" | ", 1)[0], comments=True)
+            command = COMMANDS.get(words[1])
+            known = ROOT_FLAGS if command is None else (*command.flags, *GENERAL)
+            assert command is not None or words[1].startswith("-"), (page, line)
+            flags = {word for word in words if word.startswith("-")}
+            assert flags <= {flag for item in known for flag in item.flags}, (page, line)

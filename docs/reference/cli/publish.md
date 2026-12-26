@@ -38,7 +38,7 @@ forge publish 1f9776cf671e --to acme/support-model
 Repository  https://huggingface.co/acme/support-model  (model, new)
 Visibility  private
 Release     1f9776cf671e, all files
-Uploads     9 bytes
+Uploads     <bytes> bytes
 Adds        2 files (list them with --files)
 Replaces    0 files
 Deletes     0 files
@@ -72,7 +72,7 @@ Automated tests run the real Hub client against a local stand-in; live Hub verif
 - `--override FINDING` and `--reason TEXT` must be passed together, and cannot combine with `--confirm`. Recording an override changes the preview and its confirmation code, so preview again afterward.
 - Each override applies only to that finding in one repository at one visibility. If the repository later becomes public, you must override again with `--public`.
 - If the repository does not exist, Forge creates a private repository after `--confirm`. Forge never creates a public repository and never changes repository visibility.
-- A full release replaces all files on `main` except `.gitattributes`. A release built with `--include` or `--card-only` deletes nothing on `main`.
+- A full release makes `main` equal to the bundle. It adds and replaces files, and deletes every other file except `.gitattributes`. A release built with `--include` or `--card-only` deletes nothing on `main`.
 - The 12-character confirmation code commits to the release, card, repository, visibility, `main` revision, file changes, and overrides. If anything changes before `--confirm`, Forge refuses the code and asks you to preview again.
 - After an interruption or network error, rerun the same `--confirm` command. Forge checks what reached the Hub and waits up to 2 minutes if the final promotion may already be in flight.
 - See [Publish limits](https://docs.mivern.ai/forge/reference/limits#publish-limits) and [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish).

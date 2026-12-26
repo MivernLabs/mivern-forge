@@ -7,7 +7,7 @@ By default, Forge runs one step at a time. When two branches do not depend on ea
 
 ## Run parallel branches in Python
 
-Copy `examples/how-to/run-parallel-steps` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/run-parallel-steps` to a working folder and run every command below from there.
 
 [`examples/how-to/run-parallel-steps/branches.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.py)
 ```python

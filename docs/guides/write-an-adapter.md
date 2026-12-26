@@ -7,7 +7,7 @@ When several pipelines call the same configured library, copying wrapper functio
 
 ## Subclass `Adapter`
 
-Copy `examples/how-to/wrap-a-library` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/wrap-a-library` to a working folder and run every command below from there.
 
 [`examples/how-to/wrap-a-library/averages.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/averages.py)
 ```python
@@ -106,9 +106,9 @@ In YAML, `python` names the adapter class (explicit Python references are truste
 
 | Hook | When to use it |
 | --- | --- |
-| `packages` | Name third-party libraries so planning fails if one is missing. |
+| `packages` | Name third-party libraries. Forge stops early if one is missing. |
 | `bind(...)` | Resolve local paths without putting machine paths into step identity. |
 | `requirements(...)` | Declare dataset role checks for `DatasetBinding`. |
-| `declaration()` | Support exporting Python pipelines with `to_document()`. |
+| `declaration()` | Needed for `to_document()`, and for steps with `compute` when you create the adapter in Python. |
 
 See the [adapters API reference](https://docs.mivern.ai/forge/reference/python/adapters) for hook signatures, [Identity](https://docs.mivern.ai/forge/concepts/identity) for how `configuration()` affects caching, and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for errors.

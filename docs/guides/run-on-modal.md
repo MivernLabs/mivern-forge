@@ -5,14 +5,15 @@ description: Configure a Modal compute profile and Volume v2 to run GPU steps re
 
 You do not need Modal to use Forge. By default, every step runs on your laptop or local workstation. When a step needs a cloud GPU, pass a Modal profile to send only `compute` steps to Modal while keeping state and other steps local.
 
-Live Modal runs have verified CPU, T4, and A10 steps plus one `forge retry` resume from a checkpoint. Automatic retries, cancellation, and preemption recovery are verified against a stubbed Modal server only.
+Live Modal runs have verified CPU, T4, and A10 steps plus one `forge retry` resume from a checkpoint. Automatic retries, cancellation, and preemption recovery of single steps are verified against a stubbed Modal server only.
 
 ## Set up Modal, an image, and a Volume
 
-Install the `modal` extra, sign in with Modal's CLI, and create a version 2 Volume:
+Install the `modal` extra, sign in with `modal setup`, and create a version 2 Volume:
 
 ```bash
 uv pip install "mivern-forge[modal] @ git+https://github.com/MivernLabs/mivern-forge"
+modal setup
 modal volume create --version=2 my-forge-files
 ```
 
@@ -29,7 +30,7 @@ For a private registry, name a Modal Secret in `registry_secret`. Forge uploads 
 
 ## Write the pipeline and profile
 
-Copy `examples/how-to/run-a-step-on-modal` to a working folder and run every command below from there.
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/run-a-step-on-modal` to a working folder and run every command below from there.
 
 [`examples/how-to/run-a-step-on-modal/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/train.py)
 ```python
@@ -129,7 +130,7 @@ Pressing Ctrl-C or closing your laptop stops local Forge (exit code 130), not th
 forge run train.yaml --workspace modal-runs --run-id first --resume --profile modal.yaml --allow-modal
 ```
 
-You can edit `placement.region` or `volume` before resuming because neither changes step identity. Already-running jobs keep their original settings.
+You can edit `placement.region` or `volume` before resuming because neither changes step identity. Already-running jobs keep their original settings. Keep the same Volume if the step has checkpoints, because Forge looks for them only on the Volume of the new attempt.
 
 ## Stop a job with `forge cancel`
 
@@ -169,7 +170,7 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
 
 ### When money is spent
 
-Nothing runs or bills until you pass `--allow-modal`. Once you do, Modal bills:
+`forge plan` starts nothing on Modal, and `forge run` needs `--allow-modal`. In Python, passing a profile to `Pipeline.run` is that permission. Modal then bills:
 
 - GPU and CPU runtime while containers run.
 - New image imports, even if Modal later refuses the job.
@@ -186,8 +187,8 @@ Neither `max_duration` nor `max_queue_time` is a dollar cap. Remember that Ctrl-
 
 ### What stays on the Volume
 
-Uploaded inputs, step outputs, `log.txt`, and checkpoints remain on your Volume after a run ends. Forge never deletes Volume files on its own.
+Uploaded inputs, step outputs, `log.txt`, and saved checkpoints remain on your Volume after a run ends. Forge never deletes Volume files on its own. A checkpoint that the step writes just before it ends may not be saved, because Forge stops saving once it has the result.
 
-Run `forge prune --profile modal.yaml --allow-modal` to preview and delete checkpoints from finished steps. Remove finished artifacts in Modal when you no longer need them.
+Run `forge prune --profile modal.yaml --allow-modal` to list the checkpoints of finished steps. Nothing is deleted until you repeat the command with the `--confirm` code that it prints. Remove finished artifacts in Modal when you no longer need them.
 
 See [Limits](https://docs.mivern.ai/forge/reference/limits) for Modal hardware caps and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for profile, Volume, and image errors.
