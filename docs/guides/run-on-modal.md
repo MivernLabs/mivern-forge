@@ -5,7 +5,7 @@ description: Configure a Modal compute profile and Volume v2 to run GPU steps re
 
 You do not need Modal to use Forge. By default, every step runs on your laptop or local workstation. When a step needs a cloud GPU, pass a Modal profile to send only `compute` steps to Modal while keeping state and other steps local.
 
-Live Modal runs have verified CPU, T4, and A10 steps plus one `forge retry` resume from a checkpoint. Automatic retries, cancellation, and preemption recovery of single steps are verified against a stubbed Modal server only.
+Live Modal runs have verified CPU, T4 and A10 steps, `forge retry` from a checkpoint, `forge cancel`, and a resume after Forge was killed. Automatic retries and recovery from a real preemption are verified against a stubbed Modal server only.
 
 ## Set up Modal, an image, and a Volume
 
@@ -341,7 +341,7 @@ Forge keeps only what the function returns on node 0. It ignores the return valu
 
 Call `complete_checkpoint` once on every node, with the same folder name, after a barrier over all processes. The barrier makes sure that every process has written its files. A node without files of its own calls it too. Forge joins the files of all nodes into one checkpoint, and each node finds all of them in `FORGE_RESUME_DIR`.
 
-If only node 0 calls `complete_checkpoint`, Forge saves no checkpoint. The log names the missing nodes about 30 seconds later, once the step has completed another checkpoint.
+If only node 0 calls `complete_checkpoint`, Forge saves no checkpoint. Forge waits about 30 seconds for the files of the other nodes. If the step completes another checkpoint and the files are still missing after that time, the log names the missing nodes. A step that succeeds earlier ends without this message.
 
 ### Logs of several nodes
 

@@ -126,7 +126,7 @@ See [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-comput
 | Modal Volume version | `2` | version | Execution requires an existing version 2 Volume. |
 | `preemptible` on GPU steps | `true` | boolean | `preemptible: false` fails planning on Modal GPU steps. |
 
-Steps on more than two Modal nodes, or on nodes with other GPUs than `a10`, are `unverified` on Modal itself. Automatic retries on Modal and recovery from a real preemption are `unverified` too. The tests use a stubbed Modal server, and in live runs a container killed itself. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
+Steps on more than two Modal nodes, or on nodes with other GPUs than `a10`, are `unverified` on Modal itself. Automatic retries on Modal and recovery from a real preemption are `unverified` too. The tests use a stubbed Modal server. In a live run, a container killed itself, and Modal started the step again. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
 
 ### Vast.ai compute
 

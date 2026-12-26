@@ -542,9 +542,10 @@ with two nodes and `retries=0` saw that only in part.
 - After an exception on node 1, node 0 went on to its end and the call succeeded. Forge therefore
   decides only from the receipt or the outcome, and never from the success of the call.
 
-The live run of Forge had the same two faults. After the error on node 1, both nodes ended and the
-outcome named node 1. After the kill, Modal started both nodes again within the same call, and the
-step went on from the checkpoint of both nodes.
+The [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
+of Forge had the same two faults. After the error on node 1, both nodes ended. The outcome named
+node 1. After the kill, Modal started both nodes again within the same call. The step went on from
+the checkpoint of both nodes.
 
 These points are `unverified`.
 
@@ -588,7 +589,8 @@ environment with `MODAL_*` variables removed. The wrapper captures step output i
 uploads it before the final record. While the step runs, the wrapper also copies `log.txt` to its
 own output, which Modal shows as the log of the app. It adds a first line with the run, step and
 attempt, and a last line that says whether the step has a saved result. Tests cover this on a fake
-provider, and on Modal itself it is `unverified`. See the
+provider, and a [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
+showed it on Modal. See the
 [worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L394-L426),
 [log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L283), and
 [receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L746-L762).
@@ -740,6 +742,8 @@ this is a read-only folder of the Volume. Local copies are read-only files in th
 This section is Done on a fake backend
 ([test_cluster_checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_cluster_checkpoints.py),
 [test_cluster_savers.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_cluster_savers.py)).
+A [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
+saved and read such checkpoints on two Modal nodes.
 
 Each node has only its own files of a checkpoint. Forge joins them into one checkpoint, so that every
 node can resume from all files. Trainers need that. The `Trainer` of Transformers and
@@ -772,9 +776,10 @@ The rules above hold for each node, with these additions.
   request that they find, whatever its number is.
 - A node that has not completed the requested checkpoint waits for its trainer. If it completes
   another one instead, or its step has ended, it answers with a reason and there is no record.
-- A trainer that calls `complete_checkpoint` only on global rank 0 gets no checkpoint. When node 0
-  completes its next one, the log says once which nodes are missing and that every node has to call
-  it.
+- A trainer that calls `complete_checkpoint` only on global rank 0 gets no checkpoint. Node 0 looks
+  for the files of the others every 5 seconds. If they are missing after six looks and node 0 has
+  completed its next checkpoint, the log says once which nodes are missing and that every node has
+  to call it. A step that succeeds before that ends without the message.
 - Every node except node 0 holds hard links to its two newest complete checkpoints and to the one
   that it saves, because the trainer can delete one before. The links of an older one end when a
   newer one completes. The files of a deleted checkpoint take disk space until its links end. That
@@ -821,8 +826,9 @@ This section is Done on a fake backend
 with the Modal adapter and a stubbed Modal server
 ([test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py)). A
 [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md) confirmed the path from submit to a local step
-that reads the remote outputs. Retries, cancels, reconnects and preemptions on Modal are
-`unverified`.
+that reads the remote outputs. A [run on two nodes](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
+confirmed `forge retry`, a cancel and a reconnect. Automatic retries and real preemptions on Modal
+are `unverified`.
 [targets.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/targets.py) opens the adapter for a profile. Without the
 `modal` package, a run with a profile stops with a message before it saves anything.
 
