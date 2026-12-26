@@ -293,7 +293,12 @@ def test_registered_environment_includes_operation_digest(tmp_path: Path) -> Non
     registry = fixture_registry(unexpected_execution)
     spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
     source = StepSource(
-        document={}, code_dependencies=(), arguments={}, dataset_checks={}, training=False
+        document={},
+        code_dependencies=(),
+        arguments={},
+        dataset_checks={},
+        input_lists={},
+        training=False,
     )
     spec._compute = {"number": ComputeSource(ComputeRequest(max_duration=3600), source)}
     profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)

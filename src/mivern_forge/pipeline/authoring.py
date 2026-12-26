@@ -6,13 +6,13 @@ import copy
 import inspect
 import re
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, get_type_hints
+from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
@@ -42,6 +42,7 @@ from mivern_forge.pipeline.operations import (
     OperationRegistry,
     Port,
     TaskContext,
+    entry_port,
 )
 from mivern_forge.pipeline.planning import (
     CompiledPlan,
@@ -88,6 +89,9 @@ class Step:
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
+    # The number of entries of each input that is a list of step outputs. ``inputs`` then has one
+    # port for each entry, and none for the list.
+    _input_lists: dict[str, int] = field(init=False, repr=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         # A relative path starts at the folder that is current now, not at planning.
@@ -123,6 +127,10 @@ def loading_step(name: str) -> Iterator[None]:
         _LOADING_STEP.reset(token)
 
 
+# The annotations that take a list of step outputs.
+_LIST_TYPES = (list, Sequence, Collection, Iterable)
+
+
 class _Arguments(Record):
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -134,6 +142,8 @@ def _typed_argument(value: object, annotation: Any) -> object:
         return value.to_pandas()
     if annotation is Path and isinstance(value, (FileExport, DirectoryExport)):
         return value.path
+    if _is_empty_list(value, annotation):
+        return []
     if annotation in (inspect.Signature.empty, Any, object):
         return value
     if value_kind(annotation) != "json":
@@ -141,6 +151,17 @@ def _typed_argument(value: object, annotation: Any) -> object:
             raise ValueError("An artifact value does not match its function annotation")
         return value
     return TypeAdapter(annotation).validate_python(value)
+
+
+def _is_empty_list(value: object, annotation: Any) -> bool:
+    """Find a list without entries, which needs no schema of the entry type.
+
+    Pydantic has none for some types that a step output can have, such as a DataFrame.
+    """
+    if not isinstance(value, (list, tuple)) or value:
+        return False
+    unknown = annotation in (inspect.Signature.empty, Any, object)
+    return unknown or (get_origin(annotation) or annotation) in _LIST_TYPES
 
 
 def _dataset_input(value: object) -> DatasetInput:
@@ -155,10 +176,25 @@ def _dataset_input(value: object) -> DatasetInput:
 
 def _json_argument(value: object, annotation: Any) -> JsonValue:
     typed = _typed_argument(value, annotation)
+    if _is_empty_list(typed, annotation):
+        return []
     if annotation not in (inspect.Signature.empty, Any, object):
         serializer: TypeAdapter[object] = TypeAdapter(annotation)
         typed = serializer.dump_python(typed, mode="json", warnings="error")
     return json_value(typed)
+
+
+def _entry_annotation(label: str, annotation: Any) -> Any:
+    """Return the annotation of one entry of a list of step outputs."""
+    if annotation in (inspect.Signature.empty, Any, object):
+        return object
+    if (get_origin(annotation) or annotation) not in _LIST_TYPES:
+        raise ValueError(
+            f"{label} is a list of step outputs, so its parameter needs a list annotation such as "
+            "list[Path], without None or another type. It has "
+            f"{inspect.formatannotation(annotation)}"
+        )
+    return next(iter(get_args(annotation)), object)
 
 
 def _call_operation(
@@ -196,13 +232,27 @@ def _call_operation(
             f"Step {step.name} sets limits, which apply only to file, directory and model outputs"
         )
     auxiliary = set(step._dataset_checks.values())
-    arguments = {name: value for name, value in step.inputs.items() if name not in auxiliary}
+    lists = {
+        name: [entry_port(name, index) for index in range(count)]
+        for name, count in step._input_lists.items()
+    }
+    hidden = auxiliary.union(*lists.values())
+    arguments = {name: value for name, value in step.inputs.items() if name not in hidden} | lists
     try:
         signature.bind(**arguments)
     except TypeError as error:
         if diagnostics is not None:
             diagnostics.fail(error, StepFailure(step.name))
         raise
+    entry_annotations: dict[str, Any] = {}
+    for name, ports in lists.items():
+        label = f"Input {name} of step {step.name}"
+        entry_annotations[name] = _entry_annotation(label, hints.get(name, object))
+        if len(found := {input_kinds[port] for port in ports}) > 1:
+            raise ValueError(
+                f"{label} has results of different types ({', '.join(sorted(found))}). Use one "
+                "list for each type"
+            )
     traced = step._traced or function
     listed = tuple(step.code_dependencies)
 
@@ -282,9 +332,9 @@ def _call_operation(
             for name, value in binding.arguments.items()
         }
         evidence: dict[str, JsonValue] = {}
-        for port, kind in input_kinds.items():
-            if port in auxiliary:
-                continue
+
+        def load(port: str, annotation: Any) -> object:
+            kind = input_kinds[port]
             loaded = load_value(context.inputs[port], kind)
             if port in step._dataset_checks:
                 report = load_value(context.inputs[step._dataset_checks[port]], "json")
@@ -296,11 +346,21 @@ def _call_operation(
                 dataset = _dataset_input(loaded)
                 loaded = dataset.select({name: str(value) for name, value in fields.items()})
                 evidence[port] = report
-            annotation = hints.get(port, object)
             if kind == "json" and annotation not in (object, Any, inspect.Signature.empty):
-                kwargs[port] = TypeAdapter(annotation).validate_json(canonical_bytes(loaded))
-            else:
-                kwargs[port] = _typed_argument(loaded, annotation)
+                return TypeAdapter(annotation).validate_json(canonical_bytes(loaded))
+            return _typed_argument(loaded, annotation)
+
+        def load_entry(name: str, port: str) -> object:
+            try:
+                return load(port, entry_annotations[name])
+            except ValueError as error:
+                raise ValueError(f"Input {port} of step {step.name}: {error}") from error
+
+        for port in input_kinds:
+            if port not in hidden:
+                kwargs[port] = load(port, hints.get(port, object))
+        for name, ports in lists.items():
+            kwargs[name] = [load_entry(name, port) for port in ports]
         if limits is not None:
             context = replace(context, limits=limits)
         with task_context(context, binding):

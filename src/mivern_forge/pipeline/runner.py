@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from threading import Event, Lock
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 from pydantic import JsonValue
 
@@ -216,6 +216,11 @@ class _InputSource:
 
 def _no_check() -> None:
     """Take the place of a cancel check where no run is active."""
+
+
+def _producer(reference: object) -> str | None:
+    """Return the step that an input of a plan refers to. An external artifact has none."""
+    return step_reference(reference)[0] if isinstance(reference, str) else None
 
 
 def _failure_message(directory: Path, message: str) -> str:
@@ -660,8 +665,11 @@ class LocalRunner:
     ) -> bool:
         """Mark a result whose files failed their check. Return False if that proved nothing.
 
-        A file that cannot be read, or whose store is away, can be intact.
+        A file that cannot be read, or whose store is away, can be intact. A cancel that arrived
+        during the check goes on.
         """
+        if isinstance(error, PipelineCancelled):
+            raise error
         reason = failure_reason(error)
         if reason == "unreadable" or (reason == "missing" and self._store_is_away(location)):
             return False
@@ -702,8 +710,7 @@ class LocalRunner:
         """Find the store of each input, and the accepted result if a step made it."""
         sources = {}
         for name, ref in inputs.items():
-            value = step.spec.inputs[name]
-            producer = step_reference(value)[0] if isinstance(value, str) else None
+            producer = _producer(step.spec.inputs[name])
             sources[name] = _InputSource(
                 ref, producer, self.state.task(run_id, producer) if producer else {}
             )
@@ -717,8 +724,7 @@ class LocalRunner:
         try:
             return store.read(source.ref)
         except ValueError as error:
-            self._reject_source(run_id, source, error)
-            raise
+            self._raise_bad_input(run_id, source, error)
 
     def _verify_result(
         self,
@@ -765,11 +771,19 @@ class LocalRunner:
         """Give a local step a copy of an input that is at a provider."""
         if not source.location.remote:
             return source
+        check()  # A step can have many inputs to copy.
         try:
             return replace(source, copy=self._fetch_copy(source, check))
         except ValueError as error:
-            self._reject_source(run_id, source, error)
-            raise
+            self._raise_bad_input(run_id, source, error)
+
+    def _raise_bad_input(self, run_id: str, source: _InputSource, error: ValueError) -> NoReturn:
+        """Mark the result that a bad input came from, and name its step in the error."""
+        self._reject_source(run_id, source, error)
+        if source.producer is None:
+            raise error
+        message = f"The result of step {source.producer} failed its check. {error}"
+        raise ValueError(message) from error
 
     def _reject_source(self, run_id: str, source: _InputSource, error: ValueError) -> None:
         if source.result_id is not None:
@@ -812,25 +826,26 @@ class LocalRunner:
         again: bool = False,
     ) -> ArtifactRef:
         """Make sure that a remote step finds an input, and return its place at the provider."""
+        check()
         if source.location == target.location:
             assert source.result_id is not None
             try:
                 self._remote.check_files(source.location, source.result_id, source.ref, check)
             except ValueError as error:
-                self._reject_source(run_id, source, error)
-                raise
+                self._raise_bad_input(run_id, source, error)
             return source.ref
         payload, manifest = self._read_input(run_id, self._fetch_input(run_id, source, check))
         with self._copies:
             return upload_copy(target.files, payload, source.ref, manifest, check, again=again)
 
-    def _settle_corrupt_input(self, attempt: OpenAttempt, name: str) -> None:
-        """Act on an input whose content was wrong on the worker.
+    def _settle_corrupt_input(self, attempt: OpenAttempt, name: str) -> str | None:
+        """Act on an input whose content was wrong on the worker, and return the step that made it.
 
         A result that the worker read in place is corrupt. A copy says nothing about its result, so
         Forge checks the result and writes the copy again.
         """
         saved = attempt.inputs[name]
+        producer = _producer(attempt.references[name])
         assert saved.location_id is not None
         location = self.state.location(saved.location_id)
         ref = ArtifactRef.model_validate(saved.artifact)
@@ -840,17 +855,17 @@ class LocalRunner:
                 saved.result_id,
                 "corrupt",
                 run_id=attempt.run_id,
-                step=None,
+                step=producer,
                 detail=f"The worker of step {attempt.step} found wrong content in {ref.path}",
             )
-            return
+            return producer
         task = {
             "result_id": saved.result_id,
             "location_id": saved.location_id,
             "kind": location.kind,
             "identity_json": location.identity,
         }
-        source = _InputSource(ref, None, task)
+        source = _InputSource(ref, producer, task)
         target = self._targets.saved(attempt.location)
         try:
             self._upload_input(attempt.run_id, source, target, _no_check, again=True)
@@ -858,6 +873,7 @@ class LocalRunner:
             # The step has failed already. A bad copy fails the next attempt in the same way.
             message = f"Forge could not write the copy of input {name} again. {error}"
             self.state.event(attempt.run_id, attempt.step, "warning", message)
+        return producer
 
     def _follower(
         self,
@@ -917,8 +933,10 @@ class LocalRunner:
             return PipelineCancelled(end.message)
         message = end.message
         if end.outcome is not None:
-            if end.outcome.input is not None:
-                self._settle_corrupt_input(attempt, end.outcome.input)
+            if (name := end.outcome.input) is not None:
+                producer = self._settle_corrupt_input(attempt, name)
+                if producer is not None:
+                    message = f"Input {name} comes from step {producer}. {message}"
             directory = AttemptIdentity.model_validate(end.outcome.model_dump()).directory
             message = (
                 f"{message.rstrip('.')}. The step printed to {directory}/log.txt in "
