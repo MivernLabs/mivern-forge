@@ -1,0 +1,9 @@
+{
+  "title": "Getting started",
+  "pages": [
+    "install",
+    "quickstart-python",
+    "quickstart-yaml",
+    "first-ml-pipeline"
+  ]
+}

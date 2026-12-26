@@ -1,0 +1,71 @@
+---
+title: forge explain
+description: Explain why a step ran or reused a cached result by comparing its task key against an earlier run.
+---
+
+Explain why a step ran or reused a saved result by comparing its task key and recorded provenance against an earlier run.
+
+```bash
+forge explain <run> <step> [--workspace DIR] [--json] [--against RUN]
+```
+
+## Arguments and options
+
+| Argument or option | Description |
+| --- | --- |
+| `<run>` | Saved run ID to inspect. |
+| `<step>` | Step name in `<run>` to explain. |
+| `--workspace DIR` | Folder with the saved run state. |
+| `--json` | Print the full explanation record, including every part of both task keys. |
+| `--against RUN` | Earlier run ID to compare against. Defaults to the newest earlier run of the same pipeline containing `<step>`. |
+
+The default for `--workspace` is `.forge`.
+
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Explain why step `doubled` in run `second` reused a cached result from run `first` in a copy of `examples/getting-started/`:
+
+```bash
+forge explain second doubled --against first
+```
+
+Output:
+
+```text
+second  doubled  succeeded
+Forge reused a verified saved result.
+The result key is the same as in run first.
+```
+
+After changing `right: 3` to `right: 4` in `quickstart.yaml` and running as `third`, explain why `sum` ran again:
+
+```bash
+forge explain third sum --against first
+```
+
+Output (abridged to the parameter change):
+
+```text
+third  sum  succeeded
+No reusable saved result was available.
+Changed since run first:
+  params
+    binding.right  3 to 4
+```
+
+## Exit codes and option rules
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Explanation printed, including when no earlier run exists to compare against. |
+| `1` | Missing workspace, unknown run ID, unknown step name in `<run>` or `--against`, or unreadable SQLite state. |
+| `2` | CLI usage error. |
+| `130` | Ctrl-C interrupted Forge. |
+
+- Text output lists only the parts of the task key that changed. Pass `--json` to see `parts`, `previous_parts`, `changed_parts`, `decision`, `reason`, `source_files`, `packages`, `python`, `system`, `problems`, `warnings`, `identity_version`, and `previous_identity_version`.
+- When `code_sha256` or `environment_sha256` changes, Forge uses saved provenance to list the changed source files, packages, Python version, or system. If provenance was not recorded for both runs, Forge says so.
+- For traced Python files, comments do not change `code_sha256`. Files listed explicitly in `code_dependencies` are hashed as whole files, so comment edits there do change the digest.
+- A step that ran and was later kept by `--resume` reports `decision: "ran"`. A step that shared the result of an equal step in the same run reports `decision: "reused"` and names that step.
+- See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what goes into a task key.

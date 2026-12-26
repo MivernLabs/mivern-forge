@@ -17,7 +17,7 @@ STEPS = {
         "validate_model",
     ),
     "getting-started/quickstart_steps.py": ("add", "double"),
-    "getting-started/tutorial.py": ("strip_questions", "evaluate"),
+    "getting-started/tutorial_steps.py": ("strip_questions", "evaluate"),
     "how-to/bind-a-dataset/dataset_steps.py": ("clean_text", "count_by_split"),
     "how-to/inspect-a-run/inspect_run.py": ("summarize",),
     "how-to/pass-files-between-steps/pass_files.py": (
@@ -45,7 +45,7 @@ OFFLINE = (
     ("dataset_pipeline.py", "work-dataset"),
     ("number_pipeline.py", "work-number"),
     ("learning_pipeline.py", "work-learning"),
-    ("getting-started/quickstart.py",),
+    ("getting-started/quickstart.py", "first"),
     ("how-to/bind-a-dataset/bind.py",),
     ("how-to/bind-a-dataset/sharded.py",),
     ("how-to/inspect-a-run/inspect_run.py",),

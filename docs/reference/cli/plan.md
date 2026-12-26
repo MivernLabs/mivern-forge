@@ -1,0 +1,100 @@
+---
+title: forge plan
+description: Validate a YAML pipeline, print its compiled plan JSON and preview local reuse without running steps.
+---
+
+Validate a `mivern.forge/v1` YAML pipeline, print its compiled plan as JSON, and optionally preview which steps can reuse saved results without running any step.
+
+```bash
+forge plan <pipeline> [--workspace DIR] [--profile FILE] [--allow-modal]
+```
+
+## Arguments and options
+
+| Argument or option | Description |
+| --- | --- |
+| `<pipeline>` | Path to a `mivern.forge/v1` YAML pipeline file. |
+| `--workspace DIR` | Preview reuse against saved results in `DIR`. Omit to print only the compiled plan. |
+| `--profile FILE` | YAML compute profile that places steps with a compute request on a provider. |
+| `--allow-modal` | Accepted alongside `--profile`, matching `forge run`. Planning starts no jobs. |
+
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Run from a copy of `examples/getting-started/` to compile the pipeline without touching any workspace:
+
+```bash
+forge plan quickstart.yaml
+```
+
+Output (formatted across lines for readability; Forge prints one compact JSON line):
+
+```json
+{
+  "apiVersion": "mivern.pipeline/v1",
+  "plan_key": "a528b555757353bed1d9a2d0c9174215f7d1b5c197f9e08166451f01dbc116c6",
+  "run_id": "run-a528b555757353bed1d9a2d0",
+  "steps": {
+    "doubled": { "...": "compiled step definition" },
+    "sum": { "...": "compiled step definition" }
+  }
+}
+```
+
+Pass `--workspace` after a run to preview reuse against saved results in `.forge`:
+
+```bash
+forge plan quickstart.yaml --workspace .forge
+```
+
+The JSON output gains a `reuse_preview` object (other fields omitted here):
+
+```json
+{
+  "reuse_preview": {
+    "doubled": {
+      "problems": [],
+      "reason": "verified_saved_result",
+      "status": "reuses",
+      "task_key": "b60b6001bc7ef061e8ede81fd6b6093b568c61240048b98d7a8cf370c1117d8d",
+      "upstream": [],
+      "warnings": []
+    },
+    "sum": {
+      "problems": [],
+      "reason": "verified_saved_result",
+      "status": "reuses",
+      "task_key": "e602ef9e8cb05c5edc30068621f3b5c3f12462221e6dcf5690f1bf872294eca7",
+      "upstream": [],
+      "warnings": []
+    }
+  }
+}
+```
+
+## Local reuse preview
+
+When you pass `--workspace DIR`, Forge checks existing results in `DIR` without creating the folder, running steps, or marking saved results invalid. Each entry under `reuse_preview` has `status` (`reuses`, `runs`, or `depends`), `reason`, `task_key`, `upstream`, `problems`, and `warnings`. This field is outside the compiled plan and does not change `plan_key`.
+
+| Reason | Meaning |
+| --- | --- |
+| `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer, and lineage. |
+| `unchecked_remote_result` | The saved result lives at a provider, which planning does not contact. The run verifies file presence and runs the step if files are missing. |
+| `equal_step` | Another step in the same plan has the same key and shares its result. |
+| `cache_never` | The step sets `cache: never`. |
+| `equal_cache_never` | Another step in the plan has `cache: never` with the same operation, parameters, and compute settings, so this step skips cross-run reuse. |
+| `code_uncertain` | Forge could not trace all code for the step and skips cross-run reuse. Read `problems` for details. |
+| `no_saved_result` | No reusable result exists in the workspace for the step's key. |
+| `invalid_result` | Saved results for the step's key failed verification. |
+| `upstream_runs` | One or more upstream steps must run first, so `status` is `depends` and `task_key` is null. |
+
+## Exit codes and option rules
+
+`forge plan` exits `0` when the pipeline and all compute requests are valid, `1` on validation, import, or compute-check errors, `2` on CLI usage errors, and `130` on Ctrl-C.
+
+- `--allow-modal` requires `--profile FILE`. Passing `--allow-modal` alone exits `1`.
+- `--profile FILE` works offline with no Modal login and no `--allow-modal`. Forge prints on stderr where each compute step runs and which inputs it will upload or download.
+- Without `--profile`, Forge checks every local compute request against the current machine. If the machine lacks requested GPUs, CPU, memory, or disk, `forge plan` exits `1` and lists each missing requirement on stderr.
+- Code-tracing problems and warnings print on stderr whether or not you pass `--workspace`.
+- `forge plan` has no `--run-id` option. Use [`forge run`](https://docs.mivern.ai/forge/reference/cli/run) to start or resume a named run.
