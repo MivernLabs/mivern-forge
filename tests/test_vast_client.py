@@ -175,6 +175,20 @@ def test_a_new_instance_gets_the_whole_request(vast: VastStandIn, client: VastCl
     assert "private-job" not in repr(REQUEST)
 
 
+def test_an_offer_that_is_gone_comes_with_a_general_code(
+    vast: VastStandIn, client: VastClient
+) -> None:
+    vast.offers = []
+    with pytest.raises(OfferGone, match=r"\(HTTP 400, no_such_ask\)$"):
+        client.create_instance(5, REQUEST)
+    for message in ("error 400/1: bad_label  no_such_ask", "no_such_ask", 5):
+        body = json.dumps({"error": "invalid_args", "msg": message}).encode()
+        vast.faults = [Fault("create", status=400, body=body)]
+        with pytest.raises(VastRefused) as caught:
+            client.create_instance(5, REQUEST)
+        assert type(caught.value) is VastRefused
+
+
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
