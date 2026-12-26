@@ -13,12 +13,6 @@ You can ask for a training step on [several Modal machines](https://docs.mivern.
 
 What is missing is a run on Modal itself. Until then, the tests use a stubbed Modal server.
 
-### Compute on Vast.ai
-
-You can run compute steps on [Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast) with a profile file and a Cloudflare R2 bucket.
-
-What is missing is a run on real Vast.ai machines and real R2. Until then, the tests use local stand-in servers for Vast.ai and R2.
-
 ## Planned
 
 ### A release on PyPI

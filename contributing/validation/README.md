@@ -18,6 +18,7 @@ current installation instructions. JSON receipts retain their historical bytes.
   [training, stopping and resuming a small Qwen model](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md),
   [training Qwen and publishing it to the Hub](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md), and
   [training an embedding model on a GPU](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-embedding-gpu-run.md).
+- [Steps on rented Vast.ai machines](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-vast-live-run.md).
 
 Tiny authored data and bounded live tests do not establish production capacity or
 scientific model quality. The examples declare their own resource, storage and

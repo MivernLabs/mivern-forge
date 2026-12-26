@@ -1,0 +1,97 @@
+{
+  "date": "2026-12-26",
+  "forge_commit": "b0a56e27",
+  "image": "ghcr.io/berriai/litellm@sha256:be859705e1b49f799f86802aa8a0408cbe1c559b9d6c91dc2ddcf48a93ba0cc9",
+  "device": "rtx-3090",
+  "datacenter": true,
+  "max_price_per_hour_usd": 0.35,
+  "runs": [
+    {
+      "run": "a",
+      "forge_killed": "after step 3 of 12",
+      "resumed_after_kill_seconds": 2,
+      "machines": 1,
+      "price_per_hour_usd": 0.257,
+      "started_at": "2026-12-26T17:03:13Z",
+      "running_at": "2026-12-26T17:03:40Z",
+      "finished_at": "2026-12-26T17:05:47Z",
+      "saved_checkpoints": [
+        4,
+        8
+      ],
+      "outcome": "succeeded",
+      "charged_usd": 0.023
+    },
+    {
+      "run": "b",
+      "forge_killed": "1 second after the rental",
+      "resumed_after_kill_seconds": 182,
+      "machines": 1,
+      "price_per_hour_usd": 0.26,
+      "started_at": "2026-12-26T17:03:37Z",
+      "saved_checkpoints": [
+        4,
+        8
+      ],
+      "outcome": "succeeded",
+      "charged_usd": 0.023
+    },
+    {
+      "run": "c",
+      "cancelled_at": "2026-12-26T17:10:03Z",
+      "machines": 2,
+      "price_per_hour_usd": 0.257,
+      "started_at": "2026-12-26T17:08:07Z",
+      "retry_started_at": "2026-12-26T17:10:06Z",
+      "retry_resumed_after_step": 4,
+      "finished_at": "2026-12-26T17:12:18Z",
+      "outcome": "succeeded",
+      "charged_usd": 0.009
+    }
+  ],
+  "probes": {
+    "supervisor_is_first_process": true,
+    "longest_argument_characters": 3958,
+    "container_key": {
+      "show itself": 200,
+      "destroy itself": "works",
+      "search offers": 200,
+      "list all instances": 401,
+      "show the account": 401,
+      "list API keys": 401,
+      "list schedules": 401,
+      "rent": 401
+    },
+    "scheduled_deletion_seen_at": "2026-12-26T17:00:10Z",
+    "container_starts_in_15_minutes": 69,
+    "seconds_until_instance_listed_after_lost_answer": 0.9,
+    "missing_image": {
+      "actual_status": "loading",
+      "status_msg": "Error response from daemon: manifest unknown"
+    },
+    "offer_gone": {
+      "http_status": 400,
+      "error": "invalid_args",
+      "message_has": "no_such_ask"
+    },
+    "schedule_with_fraction_of_a_second": {
+      "http_status": 400,
+      "error": "invalid_unix_timestamp_format"
+    },
+    "r2": {
+      "two_starts_agree": true,
+      "write_outside_attempt": "refused",
+      "expired_signed_address": 403,
+      "expired_temporary_key": "SignatureDoesNotMatch",
+      "multipart_upload_bytes": 41943040
+    }
+  },
+  "machines_rented": 11,
+  "charges_usd_right_after": 0.193,
+  "budget_usd": 2,
+  "left_over": {
+    "instances": 0,
+    "schedules": 0,
+    "objects": 0
+  }
+}

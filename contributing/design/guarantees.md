@@ -588,13 +588,16 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   Modal SDK test checks the request that removes files. For checkpoints of Vast.ai steps in R2 it is
   Done against a loopback server
   ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)),
-  and no run on a real bucket has checked it. One
+  and a [live check](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-vast-live-run.md)
+  did it in a real bucket. One
   [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) deleted a finished checkpoint.
 - `forge prune` also deletes what a Vast.ai attempt needs only until its end. That is its uploaded
   job, the pieces of its live log and the error report of its machine. The error report stays until
   the step has a result in the same run, and so do the pieces if a start of the machine saved no
   `log.txt`. This is Done against a loopback server
-  ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)).
+  ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)),
+  and the [live check](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-vast-live-run.md)
+  deleted the pieces of two real attempts.
 
 The compute contract says [when the wrapper saves](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#checkpoints-of-a-step), and
 the state format has [the files](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#checkpoints).

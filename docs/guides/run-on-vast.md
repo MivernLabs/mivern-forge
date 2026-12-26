@@ -211,7 +211,7 @@ Four mechanisms stop a rented machine:
 
 1. The container supervisor. It starts as the first process in the container. At `max_duration` plus 2 minutes of grace, it sends `SIGTERM` to the worker and waits up to 30 seconds before `SIGKILL`. It then calls Vast.ai to destroy the instance. Normally the machine destroys itself about 3 minutes after its deadline. If Vast.ai refuses deletion with HTTP 401 or 403, the supervisor stops the instance instead so only disk bills.
 2. The Forge process following the run. It destroys the machine when the step finishes (waiting up to 60 seconds for confirmation), when `max_queue_time` plus 60 seconds passes without a start, or when the deadline passes. It also destroys the machine if the actual hourly rate exceeds `max_price_per_hour`, if the container exits, or if you run `forge cancel`. The next `forge run` or `forge retry` also destroys ended or overdue machines from the same workspace.
-3. A deletion scheduled at Vast.ai. Right after renting a machine, Forge schedules an hourly `DELETE` job at Vast.ai starting 10 minutes after the deadline and running for 24 hours. If creating that schedule fails 3 times, Forge destroys the machine instead of letting it run without that backup.
+3. A deletion scheduled at Vast.ai. Right after renting a machine, Forge schedules an hourly `DELETE` job at Vast.ai starting 10 minutes after the deadline and running for 24 hours. Vast.ai runs it at each full hour. If creating that schedule fails 3 times, Forge destroys the machine instead of letting it run without that backup.
 4. Your prepaid Vast.ai credit. When it is used up, Vast.ai stops the machine but does not destroy it at once. The GPU then costs nothing more, and the disk still does.
 
 Watch for these cost cases:
@@ -226,12 +226,12 @@ Watch for these cost cases:
 
 ## Limits
 
-Running Forge steps on real Vast.ai machines and real Cloudflare R2 buckets is `unverified`. All automated tests run against local stand-in servers for Vast.ai and R2.
+A [live check](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-vast-live-run.md) ran a small pipeline on real RTX 3090 machines with a real R2 bucket. It covered a killed Forge process, `forge cancel`, a retry from a checkpoint and `forge prune`. Longer training, `each` on several machines and the automatic retry have run only against local stand-in servers.
 
 - One node per step (`nodes: 1`). Multi-node steps are unsupported on Vast.ai.
 - At least 1 GPU per step (`gpus >= 1`). CPU-only machines are unsupported on Vast.ai.
 - No interruptible machines (`preemptible` must be `false` or omitted).
-- Allowed GPU models are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `rtx-pro-6000`, `rtx-3090`, and `rtx-4090`.
+- Allowed GPU models are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `rtx-pro-6000`, `rtx-3090`, and `rtx-4090`. Forge skips A100 machines with 64 GB, because they match neither A100 model. Few verified datacenters offer the older models, such as `t4`.
 - Default rented disk is `32` GiB when `local_disk` is omitted.
 - `max_duration` is required and must exceed `5m`. Forge keeps 5 minutes to upload results.
 - `max_queue_time` (default `20m`), `max_duration`, and `10m` together cannot exceed `7d`, because temporary R2 credentials expire then.
