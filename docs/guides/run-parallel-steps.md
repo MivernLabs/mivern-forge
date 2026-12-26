@@ -116,7 +116,7 @@ Results of the last steps
 
 ## Join outputs from many branches
 
-When several steps do the same work, the step that joins them can take all their results as one input. Pass a list of step outputs.
+When several steps do the same work, the step that joins them can take all their results as one input. Pass a list of step outputs. If you want one step to run once for every file in a list, see [Run a step for each file](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file).
 
 Save this script as `join.py`:
 

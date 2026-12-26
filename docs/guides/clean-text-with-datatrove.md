@@ -3,7 +3,7 @@ title: Clean and deduplicate text with datatrove
 description: Filter and deduplicate local JSONL files inside a Forge step with datatrove.
 ---
 
-Record-level text filtering and whole-corpus deduplication belong in a data engine like Hugging Face [datatrove](https://github.com/huggingface/datatrove). Run datatrove inside a Forge step so Forge tracks your inputs, hashes every cleaned shard, and reuses the result on later runs.
+Record-level text filtering and whole-corpus deduplication belong in a data engine like Hugging Face [datatrove](https://github.com/huggingface/datatrove). Run datatrove inside a Forge step so Forge tracks your inputs, hashes every cleaned shard, and reuses the result on later runs. If each file can be cleaned on its own without comparing across files, see [Run a step for each file](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file) to save and reuse each file separately.
 
 ## What you need
 

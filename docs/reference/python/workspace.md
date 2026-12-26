@@ -63,9 +63,9 @@ Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord`,
 | Type | Public fields |
 | --- | --- |
 | `RunSummary` | `run_id`, `pipeline`, `plan_key`, `status`, `cancel_requested`, `updated_at`, `created_at`, `identity_version`. |
-| `RunRecord` | All `RunSummary` fields plus `plan`, `source`, `details`, `steps`. |
+| `RunRecord` | All `RunSummary` fields plus `plan`, `source`, `details`, `steps`. `part(step, position)` returns the `StepRecord` of one part of a step with `each`. |
 | `StepRecord` | `name`, `status`, `task_key`, `attempt_id`, `result`, `attempts`, and `parts` for a step with `each`. |
-| `PartsRecord` | `values`, `first` and `records`. `records` has a `StepRecord` for each different value, under a name such as `clean:17`. `counts()` counts the values by status. |
+| `PartsRecord` | `values`, `first` and `records`. `first` has, for each position, the first position with the same value. `records` has a `StepRecord` for each different value, under a name such as `clean:17`. `counts()` counts the values by status. |
 | `ResultRecord` | `task_key`, `outputs`, `run_id`, `step`, `attempt_id`, `result_id`, `origin_id`, `location_id`, `store`, `location`, `receipt`, `reusable`, `accepted_at`, `invalid_at`, `invalid_reason`, `migrated`. |
 | `AttemptRecord` | `attempt_id`, `run_id`, `step`, `task_key`, `status`, `error`, `created_at`, `updated_at`, `cause`, `inputs`, `adapter`, `location_id`, `request`, `start_by`, `deadline`, `provider_ids`, `observed`, `outcome_class`, `outcome`, `cancel_reason`, `ended_at`, `log_path`, `location`. |
 | `LogRecord` | `sequence`, `run_id`, `step`, `event`, `detail`, `created_at`, `attempt_id`. |
@@ -96,6 +96,7 @@ compare_step(
     previous: RunRecord | None = None,
     *,
     events: Iterable[LogRecord] = (),
+    part: int | None = None,
 ) -> StepExplanation
 explain_step(
     workspace: Workspace,
@@ -103,16 +104,19 @@ explain_step(
     step: str,
     *,
     against: str | None = None,
+    part: int | None = None,
 ) -> StepExplanation
 ```
 
 | Function and parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `compare_step(run, step, previous, *, events)` | `RunRecord`, `str`, `RunRecord \| None`, `Iterable[LogRecord]` | Required, Required, `None`, `()` | Compares `step` in `run` against `previous` using saved records and optional step `events` in sequence order. |
-| `explain_step(workspace, run_id, step, *, against)` | `Workspace`, `str`, `str`, `str \| None` | Required, Required, Required, `None` | Loads events from `workspace` and selects the comparison run with the same rules as [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain). |
+| `compare_step(run, step, previous, *, events, part)` | `RunRecord`, `str`, `RunRecord \| None`, `Iterable[LogRecord]`, `int \| None` | Required, Required, `None`, `()`, `None` | Compares `step` in `run` against `previous` using saved records and optional step `events` in sequence order. |
+| `explain_step(workspace, run_id, step, *, against, part)` | `Workspace`, `str`, `str`, `str \| None`, `int \| None` | Required, Required, Required, `None`, `None` | Loads events from `workspace` and selects the comparison run with the same rules as [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain). |
 | Returns | `StepExplanation` | | Frozen explanation with `changed_parts`, `decision` (`"ran"`, `"reused"`, `"unknown"`), `reason`, `problems`, `warnings` and detail diffs. |
 
-Both raise `ValueError` for unknown runs, unknown steps or missing saved plan data.
+`part` is a position in the list of a step with `each`, starting at `0`. The explanation is then about that part, and its `part` field has `position`, `first`, `value` and `made_in`. `made_in` is the run that made the result. `compare_step` reads no workspace, so its `made_in` is `None` for a reused result. For `compare_step`, pass the events of the part, whose name is `run.part(step, part).name`.
+
+Both raise `ValueError` for unknown runs, unknown steps, a part that is not there or missing saved plan data.
 
 ### Release a saved result
 

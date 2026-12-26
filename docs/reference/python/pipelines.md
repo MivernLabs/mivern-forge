@@ -147,6 +147,7 @@ Pipeline.retry(
     confirmed: bool = False,
     profile: ModalProfile | None = None,
     checkpoint: str | None = None,
+    part: int | None = None,
 ) -> PipelineResult
 ```
 
@@ -158,10 +159,11 @@ Pipeline.retry(
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `confirmed` | `bool` | `False` | Confirms repeating a step whose earlier attempt ended without usable output files or whose provider job Forge cannot find. |
 | `profile` | `ModalProfile \| None` | `None` | [Profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles) for steps with a compute request. Required if the run started with one. |
-| `checkpoint` | `str \| None` | `None` | Folder of a [checkpoint](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step) relative to the step's file location. `None` picks the newest verified checkpoint. |
+| `checkpoint` | `str \| None` | `None` | Folder of a [checkpoint](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step) relative to the step's file location. `None` picks the newest verified checkpoint. A step with `each` takes one only together with `part`. |
+| `part` | `int \| None` | `None` | Position in the list of a step with `each`, starting at `0`. Approves only that part, which runs first. `None` approves every part without a result. |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
-Forge verifies held results before reusing them, rejects unusable ones and runs `step` and its prerequisites first. Raises `UnsettledStep` when an earlier attempt of `step` ended without usable files or a missing provider job and `confirmed` is `False`. Raises `ReplayRefused` when another step needs its own approval. Raises `ValueError` for a missing workspace or run, a changed plan, an unknown step, a step that already holds a verified result, a still-running earlier process, an unavailable artifact store or an invalid `checkpoint`. Raises `RuntimeError` when `profile` is passed without the `modal` extra. In-process step failures propagate their original exception, while compute step failures raise `ValueError`.
+Forge verifies held results before reusing them, rejects unusable ones and runs `step` and its prerequisites first. Raises `UnsettledStep` when an earlier attempt of `step` ended without usable files or a missing provider job and `confirmed` is `False`. Raises `ReplayRefused` when another step needs its own approval. Raises `ValueError` for a missing workspace or run, a changed plan, an unknown step or part, a step or part that already holds a verified result, a still-running earlier process, an unavailable artifact store or an invalid `checkpoint`. Raises `RuntimeError` when `profile` is passed without the `modal` extra. In-process step failures propagate their original exception, while compute step failures raise `ValueError`.
 
 ### Compute profiles
 
@@ -269,7 +271,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
-| `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Has one argument name with a list, or with the `StepOutput` of an earlier step that returns a list. Allowed only for callable steps with `replay_safe=True`. A step that reads the output receives a list with one result for each value, in the same order. |
+| `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list. Allowed only for callable steps with `replay_safe=True`. A step that reads the output receives a list with one result for each value, in the same order. |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
 Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, untraced held objects, missing distributions in `packages` or `limits` on a step without a file, directory or model output. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
@@ -496,6 +498,6 @@ UnsettledStep(run_id: str, step: str, message: str) -> UnsettledStep
 | Exception | Attributes | When raised |
 | --- | --- | --- |
 | `ReplayRefused` | `run_id: str`, `step: str` | Raised by `Pipeline.run(..., resume=True)` or `Pipeline.retry` when a step with `replay_safe=False` started before and has no usable result. Call `Pipeline.retry` for that step to approve one replacement attempt. |
-| `UnsettledStep` | `run_id: str`, `step: str` | Raised by `Pipeline.run` or `Pipeline.retry(..., confirmed=False)` when a step's prior attempt ended without usable output files or Forge cannot find its provider job. Restore the files or pass `confirmed=True` to `Pipeline.retry`. |
+| `UnsettledStep` | `run_id: str`, `step: str`, `part: int \| None` | Raised by `Pipeline.run` or `Pipeline.retry(..., confirmed=False)` when a step's prior attempt ended without usable output files or Forge cannot find its provider job. Restore the files or pass `confirmed=True` to `Pipeline.retry`. `part` is the position of the part of a step with `each`, or `None` for a whole step. |
 
 Read [Workspace, evaluation and publishing](https://docs.mivern.ai/forge/reference/python/workspace) next to inspect saved runs, compare evaluations and publish releases.

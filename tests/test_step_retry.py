@@ -21,8 +21,9 @@ from test_compute_steps import Project
 
 from mivern_forge import Compute, Pipeline, ReplayRefused, Step, UnsettledStep, Workspace
 from mivern_forge.cli import main
+from mivern_forge.compute.records import AttemptIdentity
 from mivern_forge.compute.recovery import Recovery
-from mivern_forge.compute.steps import AttemptEnd, LocalCompute, recover_attempt
+from mivern_forge.compute.steps import AttemptEnd, LocalCompute, read_end, recover_attempt
 from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.state import StateStore
@@ -701,6 +702,86 @@ def test_retry_repeats_no_other_step_that_forge_cannot_settle(
     assert (caught.value.run_id, caught.value.step) == ("one", "other")
     assert _causes(runs, "fit")[-1] == ("approved", "succeeded")
     assert [status for _, status in _causes(runs, "other")] == ["unknown"]
+
+
+def named(name: str, folder: str) -> str:
+    if not Path(folder, f"{name}.ready").exists():
+        raise ValueError(f"{name} is not ready")
+    return name
+
+
+def _unknown_end(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    """Let Forge fail to tell how a step on this machine ended."""
+
+    def read(store: Path, attempt: AttemptIdentity, *arguments: Any, **options: Any) -> AttemptEnd:
+        if attempt.step == step:
+            return AttemptEnd(None, "unknown", "The files are gone")
+        return read_end(store, attempt, *arguments, **options)
+
+    monkeypatch.setattr(runner, "read_end", read)
+
+
+def _remove_the_output(runs: Path, step: str) -> None:
+    attempt = StateStore(runs).task("one", step)["attempt_id"]
+    (payload,) = (runs / "artifacts/attempts" / attempt).glob("**/payload/*")
+    payload.unlink()
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_retry_of_a_part_starts_no_part_beside_an_unsettled_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, concurrency: int
+) -> None:
+    clean = Step(
+        "clean",
+        named,
+        inputs={"folder": str(tmp_path)},
+        each={"name": ["a", "b", "c"]},
+        compute=Compute(),
+        replay_safe=True,
+    )
+    pipeline, runs = Pipeline("x", [clean]), tmp_path / "runs"
+    (tmp_path / "c.ready").touch()
+    _unknown_end(monkeypatch, "clean:2")
+    with pytest.raises(ValueError, match="The files are gone"):
+        pipeline.run(runs, run_id="one")
+    _remove_the_output(runs, "clean:2")
+    for name in "ab":
+        (tmp_path / f"{name}.ready").touch()
+    with pytest.raises(UnsettledStep, match="Step clean:2 ended") as caught:
+        pipeline.retry("clean", runs, run_id="one", part=0, concurrency=concurrency)
+    assert (caught.value.step, caught.value.part) == ("clean", 2)
+    parts = Workspace(runs).run("one").steps["clean"].parts
+    assert parts is not None
+    causes = {
+        name: [(attempt.cause, attempt.status) for attempt in part.attempts]
+        for name, part in parts.records.items()
+    }
+    assert causes == {
+        "clean:0": [("first", "failed"), ("approved", "succeeded")],
+        "clean:1": [("first", "failed")],
+        "clean:2": [("first", "unknown")],
+    }
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_retry_starts_no_other_step_beside_an_unsettled_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, concurrency: int
+) -> None:
+    steps = [
+        Step("a", numbers, replay_safe=True),
+        Step("b", numbers, replay_safe=True),
+        Step("c", numbers, compute=Compute(), replay_safe=True),
+    ]
+    pipeline, runs = Pipeline("x", steps), tmp_path / "runs"
+    _unknown_end(monkeypatch, "c")
+    with pytest.raises(ValueError, match="The files are gone"):
+        pipeline.run(runs, run_id="one")
+    for name in "abc":
+        _remove_the_output(runs, name)
+    with pytest.raises(UnsettledStep, match="Step c ended"):
+        pipeline.retry("a", runs, run_id="one", concurrency=concurrency)
+    assert _causes(runs, "a") == [("first", "succeeded"), ("approved", "succeeded")]
+    assert _causes(runs, "b") == [("first", "succeeded")]
 
 
 def test_changed_pipeline_is_refused_before_the_question(project: Project) -> None:

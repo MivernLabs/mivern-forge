@@ -37,6 +37,47 @@ def part_position(name: str) -> int:
     return int(name.partition(":")[2])
 
 
+def belongs_to(name: str, step: str) -> bool:
+    """Say whether ``name`` is this step or part, or a part of this step."""
+    return step in (name, owning_step(name))
+
+
+def refuse_part_name(name: str) -> None:
+    """Refuse the hidden name of a part where the user has to name a step."""
+    step, colon, position = name.partition(":")
+    if colon and position.isdecimal():
+        raise ValueError(f"{name} is a part, not a step. Choose step {step} with --part {position}")
+
+
+def choose_part(
+    step: str, position: int, names: Sequence[str] | None, *, run_id: str, has_each: bool
+) -> str:
+    """Return the name of the part at a position of the list.
+
+    ``names`` has the part of every position, or is None while the run does not know the list.
+    """
+    if not has_each:
+        raise ValueError(f"Step {step} has no parts, because it does not use each")
+    if names is None:
+        raise ValueError(f"The list of step {step} is not known yet in run {run_id}")
+    if not names:
+        raise ValueError(f"The list of step {step} is empty, so the step has no parts")
+    if type(position) is not int or not 0 <= position < len(names):
+        raise ValueError(
+            f"Step {step} has no part {position}. The positions in its list go from 0 to "
+            f"{len(names) - 1}"
+        )
+    return names[position]
+
+
+def equal_part_note(position: int, name: str) -> str | None:
+    """Say which part stands for a position whose value is equal to an earlier one."""
+    first = part_position(name)
+    if first == position:
+        return None
+    return f"Position {position} has the same value as position {first}, so part {first} stands for both"
+
+
 def shown_value(value: JsonValue) -> str:
     """Write the value of a part for a message, without the middle of a long one."""
     text = canonical_bytes(value).decode()

@@ -97,7 +97,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 746 to 772](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L746-L772)). Forge marks
+([runner.py, lines 782 to 808](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L782-L808)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -110,7 +110,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1843](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1843)).
+([runner.py, line 1885](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1885)).
 
 | Column | Meaning |
 | --- | --- |
@@ -179,7 +179,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 683 to 693](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L683-L693)). Each local store
+([runner.py, lines 719 to 729](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L719-L729)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -627,7 +627,7 @@ print(record.steps["train"].result.outputs)
   the user can try again. Without write access, the error says that recovery needs it.
 - They read records, not files. Checking a file's digest stays with the artifact store.
 - A part is not a step of the run in these records. `StepRecord.parts` has the values and the
-  parts of a step with `each`, and `RunRecord.find` also takes the name of a part. `forge status`
+  parts of a step with `each`, and `RunRecord.part` returns the part at a position of the list. `forge status`
   and `forge show` print counts, and name only the parts that started and have no valid result.
 - They do not ask providers. A remote step shows its last observed status and the time of it.
 - In version 1, `run_details` can be missing. The pipeline's name is then `None`.

@@ -31,7 +31,9 @@ def _saved(rows: Iterable[tuple[object, str]]) -> list[Candidate]:
     ]
 
 
-def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> list[Candidate]:
+def _catalog(
+    workspace: str, *, run: str | None = None, parts_of: str | None = None, retry: bool = False
+) -> list[Candidate]:
     import sqlite3
 
     try:
@@ -42,6 +44,19 @@ def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> 
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in {1, 2}:
                 return []
+            if run is not None and parts_of is not None:
+                # A list can have 10,000 values. Only the parts that need a look are offered.
+                prefix = f"{parts_of}:"
+                return _saved(
+                    (name.removeprefix(prefix), str(status))
+                    for name, status in db.execute(
+                        "SELECT name, status FROM tasks WHERE run_id = ? "
+                        "AND substr(name, 1, length(?)) = ? "
+                        "AND attempt_id IS NOT NULL AND result_id IS NULL "
+                        "ORDER BY length(name), name LIMIT 100",
+                        (run, prefix, prefix),
+                    )
+                )
             if run is not None:
                 # A run can have 10,000 parts, whose names have a colon.
                 query = "SELECT name, status FROM tasks WHERE run_id = ? AND instr(name, ':') = 0"
@@ -113,11 +128,10 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
     pending: Argument | None = None
     operands: list[str] = []
     positional_only = False
-    workspace = WORKSPACE_DIR
+    given = {WORKSPACE.name: WORKSPACE_DIR}
     for word in before:
         if pending is not None:
-            if pending.name == WORKSPACE.name:
-                workspace = word
+            given[pending.name] = word
             pending = None
             continue
         if not positional_only and word == "--":
@@ -131,8 +145,8 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
             if option.takes_value:
                 if not equals:
                     pending = option
-                elif option.name == WORKSPACE.name:
-                    workspace = value
+                else:
+                    given[option.name] = value
             continue
         if command is None:
             command_name = word
@@ -167,7 +181,7 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
         return []
     if pending.value in {"file", "directory"}:
         return [Candidate(attached, "", pending.value)]
-    workspace = os.path.expanduser(workspace)
+    workspace = os.path.expanduser(given[WORKSPACE.name])
     saved: Iterable[Candidate] = ()
     if pending.value == "run":
         saved = _catalog(workspace)
@@ -178,6 +192,11 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
             prefix, attached = run, attached + step + equals
     elif pending.value == "step" and operands:
         saved = _catalog(workspace, run=operands[0], retry=command_name == "retry")
+    elif pending.value == "part" and operands:
+        # Only forge logs takes the step as an option.
+        named = operands[1] if len(operands) > 1 else given.get("--step")
+        if named is not None:
+            saved = _catalog(workspace, run=operands[0], parts_of=named)
     elif pending.value == "release":
         saved = _releases(workspace)
     choices = [(item.value, item.description) for item in saved]

@@ -905,6 +905,7 @@ class Pipeline:
         confirmed: bool = False,
         profile: ModalProfile | None = None,
         checkpoint: str | None = None,
+        part: int | None = None,
     ) -> PipelineResult:
         """Approve one more attempt of a step in an existing run, and resume the run.
 
@@ -916,6 +917,9 @@ class Pipeline:
         one here too. The step resumes from its newest good checkpoint, or from
         ``checkpoint`` in its file location, and raises ``ValueError`` if that checkpoint
         or the retry request is invalid.
+
+        ``part`` approves only the part at that position in the list of a step with ``each``.
+        That part runs first, and the run then goes on.
         """
         name = step.name if isinstance(step, Step) else step
         return self._run_local(
@@ -923,7 +927,7 @@ class Pipeline:
             concurrency=concurrency,
             run_id=run_id,
             resume=True,
-            retry=StepRetry(name, confirmed, checkpoint),
+            retry=StepRetry(name, confirmed, checkpoint, part),
             profile=profile,
         )
 

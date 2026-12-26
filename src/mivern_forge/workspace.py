@@ -15,7 +15,12 @@ from pydantic import Field, JsonValue, TypeAdapter
 from mivern_forge.comparison import RunComparison, compare_runs
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
-from mivern_forge.pipeline.parts import is_part, owning_step, part_position
+from mivern_forge.pipeline.parts import (
+    choose_part,
+    is_part,
+    part_position,
+    refuse_part_name,
+)
 from mivern_forge.pipeline.planning import CarriedResult
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
@@ -154,12 +159,30 @@ class RunRecord(RunSummary):
     details: dict[str, JsonValue] | None
     steps: dict[str, StepRecord]
 
-    def find(self, name: str) -> StepRecord | None:
-        """Find a step, or a part of a step by a name such as ``clean:17``."""
-        step = self.steps.get(owning_step(name))
-        if step is None or not is_part(name):
-            return step
-        return step.parts.records.get(name) if step.parts is not None else None
+    def known_step(self, name: str) -> StepRecord:
+        """Return a step, or raise an error that names a close one."""
+        refuse_part_name(name)
+        if name not in self.steps:
+            raise UnknownStep(
+                f"Unknown pipeline step: {name} in run {self.run_id}", name, self.steps
+            )
+        return self.steps[name]
+
+    def part(self, step: str, position: int) -> StepRecord:
+        """Return the part of a step with ``each`` at a position of its list.
+
+        Equal values share the part at the first position, so its name can have another number.
+        """
+        parts = self.known_step(step).parts
+        name = choose_part(
+            step,
+            position,
+            None if parts is None else [part.name for part in parts.at_positions()],
+            run_id=self.run_id,
+            has_each="each" in (self.plan_entry(step) or {}),
+        )
+        assert parts is not None  # A step without a known list was refused.
+        return parts.records[name]
 
     def plan_entry(self, step: str) -> dict[str, JsonValue] | None:
         """Read what the saved plan says about a step."""
@@ -442,11 +465,11 @@ def _log_run(
     return _run_summary(row)
 
 
-def _output_of_a_part(step: str, parts: Sequence[str]) -> str:
+def _output_of_a_part(step: str, *, empty: bool) -> str:
     message = f"Step {step!r} runs once for each value of a list, and each part has its own output"
-    if not parts:
+    if empty:
         return f"{message}. The list was empty"
-    return f"{message}. Choose a part, such as --step {parts[0]}. forge show RUN names those that failed"
+    return f"{message}. Choose one with --part, such as --part 0. forge show RUN names those that failed"
 
 
 def _check_log_step(db: sqlite3.Connection, run_id: str, step: str) -> None:
@@ -706,6 +729,17 @@ class Workspace:
 
         return self._state.read_snapshot(query)
 
+    def _made_in(self, result: ResultRecord) -> str | None:
+        """Return the run that executed a result, which another run can reuse."""
+
+        def query(db: sqlite3.Connection) -> str | None:
+            row = db.execute(
+                "SELECT run_id FROM results WHERE result_id=?", (result.origin_id,)
+            ).fetchone()
+            return None if row is None else row[0]
+
+        return result.run_id if result.origin_id is None else self._state.read_snapshot(query)
+
     def _step_output(
         self, run_id: str, step: str, *, attempt_id: str | None = None
     ) -> tuple[RunSummary, AttemptRecord, dict[str, JsonValue] | None]:
@@ -725,7 +759,7 @@ class Workspace:
                     _check_log_step(db, run_id, step)
                     raise AssertionError("Step disappeared in a read snapshot")
                 if (saved_list := part_lists(db, run_id).get(step)) is not None:
-                    raise ValueError(_output_of_a_part(step, saved_list.names(step)))
+                    raise ValueError(_output_of_a_part(step, empty=not saved_list.values))
                 selected = task["attempt_id"]
                 if version == 1 and task["outputs_json"]:
                     selected = _made_by(task["outputs_json"])

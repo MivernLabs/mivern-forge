@@ -6,7 +6,7 @@ description: Read saved run events or follow live output from a local compute st
 Read saved lifecycle events for a run, or inspect and follow captured stdout and stderr from a local compute step or Modal job.
 
 ```bash
-forge logs <run> [--workspace DIR] [--json] [--step STEP] [--output] [--follow] [--after SEQUENCE] [--limit LIMIT] [--profile FILE] [--allow-modal]
+forge logs <run> [--workspace DIR] [--json] [--step STEP] [--part N] [--output] [--follow] [--after SEQUENCE] [--limit LIMIT] [--profile FILE] [--allow-modal]
 ```
 
 ## Arguments and options
@@ -17,6 +17,7 @@ forge logs <run> [--workspace DIR] [--json] [--step STEP] [--output] [--follow] 
 | `--workspace DIR` | Folder with the saved run state. |
 | `--json` | Print events as a single sorted JSON array. Cannot be used with `--output` or `--follow`. |
 | `--step STEP` | Filter events to `STEP`, or choose the step whose captured output `--output` shows. |
+| `--part N` | Select one part of a step with `each`. `N` is its position in the list, from `0`. Requires `--step`. |
 | `--output` | Show what the newest attempt of `--step` printed. Requires `--step`. |
 | `--follow` | Keep streaming new events until the run ends, or step output until the watched attempt ends. |
 | `--after SEQUENCE` | Show only events with a sequence number greater than `SEQUENCE` (defaults to `0`, not negative). Cannot be used with `--output`. |
@@ -57,25 +58,38 @@ RuntimeError: Waiting for ready.txt
 forge: Saved checkpoint attempts/0a4c89b437b849408269c08e5487f1b5/gen-e09ac2addffd/checkpoints/step-50
 ```
 
+Read the events of part `1` of step `clean`, in a run `one` of `examples/how-to/run-a-step-for-each-file/` in which `b.txt` was empty:
+
+```bash
+forge logs one --step clean --part 1
+```
+
+```text
+6	2026-12-26T06:13:58.795902+00:00	clean:1	started	3f018a3e7664465584db2cf0e5c388d5
+7	2026-12-26T06:13:58.808539+00:00	clean:1	failed	b.txt has no text
+```
+
 ## Exit codes and option rules
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Events or output printed, or `--follow` finished when the run or attempt ended (even if it failed, was cancelled, or was interrupted). |
-| `1` | Missing workspace, unknown run or step, missing `log.txt`, `--output` on an in-process step, or mismatched Modal profile. With `--follow`, a missing `log.txt` gives a note and exit code `0`. |
+| `1` | Missing workspace, unknown run, step or part, missing `log.txt`, `--output` on an in-process step, or mismatched Modal profile. With `--follow`, a missing `log.txt` gives a note and exit code `0`. |
 | `2` | CLI usage error or incompatible option combination. |
 | `130` | Ctrl-C stopped following. Any active step keeps running. |
 
 Forge enforces these option rules at parse time (exit `2`):
 
 - `--output` requires `--step STEP` and cannot combine with `--after`, `--limit`, or `--json`.
+- `--part N` requires `--step STEP`.
 - `--follow` cannot combine with `--limit` or `--json`.
 - `--profile FILE` and `--allow-modal` must be passed together and only with `--output`.
 
 Behavior details:
 
 - In-process steps print directly to the terminal of `forge run` and save no `log.txt`, so `--output` exits `1` for them.
-- Each part of a step with `each` has its own events and its own output. Name a part by its position in the list, such as `--step clean:17`. Equal values share the part at the first position.
+- Each part of a step with `each` has its own events and its own output. `--output` needs `--part` for such a step. Forge writes a part as `clean:17` in its output, but takes it only as `--step clean --part 17`.
+- Equal values share the part at the first position. If you give a later position with the same value, Forge shows that first part and says so on stderr.
 - For local compute steps, `--output` streams raw bytes in a pipe and strips terminal control sequences at a terminal.
 - For a running Modal step, Forge polls the Modal function call log every 2 seconds. Lines delivered late by Modal can appear out of order. For a finished Modal step, Forge reads `log.txt` from the Modal Volume named in `--profile`. If a killed worker left no `log.txt`, Forge prints the `modal app logs` command for that call.
 - With `--output --follow`, watching ends when the watched attempt ends. If Forge started a newer attempt, stderr tells you to run the command again.

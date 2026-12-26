@@ -6,7 +6,7 @@ description: Approve one replacement attempt for a step, optionally pick a check
 Approve one additional attempt for a step in a saved run, optionally pick a saved checkpoint, and continue the rest of the run.
 
 ```bash
-forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--profile FILE] [--allow-modal]
+forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--part N] [--profile FILE] [--allow-modal]
 ```
 
 ## Arguments and options
@@ -20,6 +20,7 @@ forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [-
 | `--pipeline FILE` | Path to the YAML pipeline file. Defaults to the path recorded when the run started. |
 | `--yes` | Confirm another attempt without prompting when earlier output files are unusable or a provider job cannot be found. |
 | `--checkpoint PATH` | Relative checkpoint folder in the step's store, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. Defaults to the newest valid checkpoint. |
+| `--part N` | Approve only one part of a step with `each`. `N` is its position in the list, from `0`. |
 | `--profile FILE` | YAML compute profile. Defaults to the profile recorded when the run started. |
 | `--allow-modal` | Authorize Modal jobs for this run, which cost money. Required when the run has a profile. |
 
@@ -58,6 +59,10 @@ Results of the last steps
 - `--pipeline FILE` is required if the run started from Python or if the original YAML file moved. If the compiled plan changed since the run started, Forge refuses to retry and exits `1`.
 - `--allow-modal` is required whenever the run uses a profile (either passed with `--profile` or loaded from the saved run). Passing `--allow-modal` when the run has no profile exits `1`.
 - `--checkpoint PATH` requires `<step>` to have a compute request and a complete checkpoint at `PATH`. If a chosen checkpoint is damaged, the attempt fails before step code runs. Without `--checkpoint`, Forge selects the newest verified checkpoint saved by `<step>` in `<run>` with matching identity, or starts fresh if none passes. Forge does not copy checkpoints across different Modal Volumes.
+- If jobs of `<run>` still run at a provider, Forge first follows them to their end. Then the approved step or part starts. If another step or part of the run needs an approval, the run stops after the approved one, before it starts any other work.
+- For a step with `each`, `forge retry` approves every part that has no result. `--part N` approves only the part at that position. The run then goes on like `forge run --resume`, so other failed parts start again too.
+- `--part N` exits `1` if the step has no `each`, if `N` is outside the list, or if the run does not know the list yet. Equal values share the part at the first position, and Forge says so on stderr.
+- A step with `each` takes `--checkpoint PATH` only together with `--part N`. The checkpoint must come from the same part.
 - `--yes` skips confirmation when an earlier attempt finished without usable files or a remote job cannot be found. Without `--yes`, Forge prompts `Run the step again? [y/N]` on stderr only when stdin and stderr are terminals, `--no-input` is unset, and `CI` is empty or unset. Otherwise it exits `1` and tells you to pass `--yes`.
-- Forge refuses `forge retry` with exit `1` if `<step>` already has a verified result in `<run>`, if an earlier process of `<run>` may still be alive, if the artifact store is unavailable, or if Forge lacks read permission on an earlier attempt's files.
+- Forge refuses `forge retry` with exit `1` if `<step>` or the chosen part already has a verified result in `<run>`, if an earlier process of `<run>` may still be alive, if the artifact store is unavailable, or if Forge lacks read permission on an earlier attempt's files.
 - If another run already holds a verified reusable result matching `<step>` and reuse is allowed, Forge reuses that result without starting a new attempt or loading a checkpoint.

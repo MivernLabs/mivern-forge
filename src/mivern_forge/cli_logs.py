@@ -19,6 +19,13 @@ from mivern_forge.compute.records import AttemptIdentity
 from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable
 from mivern_forge.compute.saved_artifacts import open_saved_volume, saved_modal_location
 from mivern_forge.compute.targets import RemoteTarget, Targets
+from mivern_forge.pipeline.parts import (
+    equal_part_note,
+    is_part,
+    owning_step,
+    part_position,
+    refuse_part_name,
+)
 from mivern_forge.pipeline.state import IN_PROCESS
 from mivern_forge.terminal import CYAN, Terminal
 from mivern_forge.text import clean_text
@@ -35,7 +42,11 @@ _MISSING_LOG = "The saved log.txt is gone or was never saved for this attempt"
 def log_command(
     run: str, step: str, workspace: str, *, follow: bool = False, profile: str | None = None
 ) -> str:
-    words = ["forge", "logs", run, "--step", step, "--output"]
+    """Write the command for the output of a step, or of a part by its hidden name."""
+    words = ["forge", "logs", run, "--step", owning_step(step)]
+    if is_part(step):
+        words.extend(["--part", str(part_position(step))])
+    words.append("--output")
     if follow:
         words.append("--follow")
     if workspace != ".forge":
@@ -79,11 +90,18 @@ def write_log_commands(terminal: Terminal, run: RunRecord, workspace: str) -> No
 
 def inspect_logs(args: argparse.Namespace, output: Terminal, errors: Terminal) -> int:
     workspace = Workspace(args.workspace)
+    step = args.step
+    if args.part is not None:
+        step = workspace.run(args.run).part(args.step, args.part).name
+        if note := equal_part_note(args.part, step):
+            errors.write(f"forge: {note}.")
+    elif step is not None:
+        refuse_part_name(step)
     if args.output:
-        return _step_output(workspace, args, output, errors)
+        return _step_output(workspace, args, step, output, errors)
     after = 0 if args.after is None else args.after
     limit = None if args.follow else 100 if args.limit is None else args.limit
-    run, events = workspace._log_page(args.run, args.step, after, limit)
+    run, events = workspace._log_page(args.run, step, after, limit)
     if args.follow:
         while True:
             _write_events(output, events)
@@ -94,7 +112,7 @@ def inspect_logs(args: argparse.Namespace, output: Terminal, errors: Terminal) -
                 return 0
             after = events[-1].sequence if events else after
             time.sleep(_POLL_SECONDS)
-            run, events = workspace._log_page(args.run, args.step, after, None)
+            run, events = workspace._log_page(args.run, step, after, None)
     if args.json:
         output.write(
             json.dumps([e.model_dump(mode="json") for e in events], sort_keys=True, allow_nan=False)
@@ -210,11 +228,11 @@ class _View:
 
 
 def _step_output(
-    workspace: Workspace, args: argparse.Namespace, output: Terminal, errors: Terminal
+    workspace: Workspace, args: argparse.Namespace, step: str, output: Terminal, errors: Terminal
 ) -> int:
-    view = _View(workspace, args.run, args.step)
+    view = _View(workspace, args.run, step)
     attempt = view.attempt
-    if (attempt.run_id, attempt.step) != (args.run, args.step):
+    if (attempt.run_id, attempt.step) != (args.run, step):
         errors.write(
             clean_text(
                 f"forge: This output came from step {attempt.step!r} in run {attempt.run_id!r}."
