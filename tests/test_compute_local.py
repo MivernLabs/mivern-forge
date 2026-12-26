@@ -31,11 +31,24 @@ from mivern_forge.compute.records import (
     read_record,
     write_atomic,
 )
-from mivern_forge.compute.recovery import EXECUTION_KEY_ENV, live_group, recover_group
+from mivern_forge.compute.recovery import (
+    EXECUTION_KEY_ENV,
+    live_group,
+    recover_group,
+    stop_detached,
+)
 from mivern_forge.pipeline.artifacts import ArtifactManifest, Payload, Producer, file_digest
 from mivern_forge.pipeline.operations import Port
 
 _TIMEOUT = 10
+
+
+def _key_of(process: int) -> str:
+    """Forge looks for the key in all processes, so each test run needs its own."""
+    return f"test-attempt-{process}"
+
+
+_KEY = _key_of(os.getpid())
 _WAIT = """
 import os
 import signal
@@ -58,7 +71,7 @@ def _launch(root: Path, command: tuple[str, ...], *, duration: float | None = No
         attempt=AttemptIdentity(
             run_id="run",
             step="trainer",
-            execution_key="test-attempt",
+            execution_key=_KEY,
             generation="one",
             result_key="a" * 64,
         ),
@@ -124,7 +137,7 @@ def test_wrapper_exit(tmp_path: Path, exit_code: int) -> None:
         assert not (directory.parent / "start.json").exists()
         job.start()
         assert job.wait(_TIMEOUT) == int(exit_code != 0)
-    assert (directory / "log.txt").read_text() == "test-attempt\n"
+    assert (directory / "log.txt").read_text() == f"{_KEY}\n"
     assert not live_group(job.group)
     receipt = read_record(directory / "receipt.json", Receipt)
     outcome = read_record(directory / "outcome.json", Outcome)
@@ -220,6 +233,77 @@ def test_stop_kills_the_group(tmp_path: Path) -> None:
         assert not live_group(job.group)
 
 
+# torchrun starts its training processes like this.
+_DETACH = """
+import subprocess, sys, time
+from pathlib import Path
+subprocess.Popen(sys.argv[2:], start_new_session=True)
+while not Path('go').exists():
+    time.sleep(0.01)
+sys.exit(int(sys.argv[1]))
+"""
+
+
+@pytest.mark.parametrize("ending", ["success", "failure", "stop", "time limit"])
+def test_processes_with_their_own_session_end_with_the_step(tmp_path: Path, ending: str) -> None:
+    with _listener() as (listener, port):
+        code = "7" if ending == "failure" else "0"
+        command = _command(_DETACH, code, *_command(_WAIT, port))
+        limit = 2 if ending == "time limit" else None
+        launch = _launch(tmp_path, command, duration=limit)
+        with local_job(tmp_path, launch) as job:
+            job.start()
+            conn, _ = listener.accept()
+            with conn:
+                assert os.getpgid(_pid_from(conn)) != job.group
+                if ending == "stop":
+                    job.stop()
+                elif ending != "time limit":
+                    (tmp_path / "go").touch()
+                assert job.wait(_TIMEOUT) == int(ending != "success")
+                assert conn.recv(1) == b""
+    name = "receipt.json" if ending == "success" else "outcome.json"
+    assert (tmp_path / launch.attempt.directory / name).exists()
+
+
+def test_wrapper_outlives_the_search_for_processes_of_its_step(tmp_path: Path) -> None:
+    with _listener() as (listener, port):
+        launch = _launch(tmp_path, _command(_WAIT, port))
+        with local_job(tmp_path, launch) as job:
+            job.start()
+            conn, _ = listener.accept()
+            with conn:
+                _pid_from(conn)
+                assert stop_detached(_KEY).state == "ended"
+                assert conn.recv(1) == b""
+            assert job.wait(_TIMEOUT) == 1
+    assert (tmp_path / launch.attempt.directory / "outcome.json").exists()
+
+
+@pytest.mark.parametrize("key", [_KEY, f"{_KEY}-another"])
+def test_recovery_finds_a_process_that_left_the_group(key: str) -> None:
+    leader = subprocess.Popen(_command("pass"), start_new_session=True)
+    leader.wait(_TIMEOUT)
+    with _listener() as (listener, port):
+        process = subprocess.Popen(
+            _command(_WAIT, port, f"{EXECUTION_KEY_ENV}={_KEY}"),
+            env={**os.environ, EXECUTION_KEY_ENV: key},
+            start_new_session=True,
+        )
+        try:
+            conn, _ = listener.accept()
+            with conn:
+                _pid_from(conn)
+                assert recover_group(leader.pid, _KEY).state == "ended"
+                if key == _KEY:
+                    assert process.wait(_TIMEOUT) == -signal.SIGKILL
+                else:
+                    assert process.poll() is None
+        finally:
+            process.kill()
+            process.wait(_TIMEOUT)
+
+
 def test_group_that_cannot_be_killed_leaves_no_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
     def deny(*_: object) -> None:
         raise PermissionError("The kernel denied the signal")
@@ -255,7 +339,7 @@ def test_hung_wrapper_is_killed_with_its_step(
         if listing == "times out":
             # Forge cannot tell, so the step may still run and its GPUs stay reserved.
             assert pid in live_group(job.group)
-            assert recover_group(job.group, "test-attempt").state == "ended"
+            assert recover_group(job.group, _KEY).state == "ended"
         assert conn.recv(1) == b""
 
 
@@ -285,7 +369,7 @@ def test_gpu_job_gets_its_reserved_devices(tmp_path: Path, monkeypatch: pytest.M
     assert json.loads((tmp_path / launch.attempt.directory / "log.txt").read_text()) == {
         "CUDA_VISIBLE_DEVICES": "GPU-b",
         "FORGE_CHECKPOINT_DIR": str(launch.checkpoint_dir),
-        "FORGE_EXECUTION_KEY": "test-attempt",
+        "FORGE_EXECUTION_KEY": _KEY,
         "FORGE_MAIN_ADDR": "127.0.0.1",
         "FORGE_MAIN_PORT": "4321",
         "FORGE_NODE_ADDRS": "127.0.0.1",
@@ -305,7 +389,7 @@ def test_recovery_finds_a_process_with_an_empty_name() -> None:
     process = subprocess.Popen(
         ["", "-c", "import time; print('ready', flush=True); time.sleep(60)"],
         executable=sys.executable,
-        env={EXECUTION_KEY_ENV: "test-attempt"},
+        env={EXECUTION_KEY_ENV: _KEY},
         start_new_session=True,
         stdout=subprocess.PIPE,
     )
@@ -315,7 +399,7 @@ def test_recovery_finds_a_process_with_an_empty_name() -> None:
             assert _ready(process.stdout) == b"ready\n"
             assert recover_group(process.pid, "another").state == "ended"
             assert process.poll() is None
-            assert recover_group(process.pid, "test-attempt").state == "ended"
+            assert recover_group(process.pid, _KEY).state == "ended"
             assert process.wait(_TIMEOUT) == -signal.SIGKILL
         finally:
             process.kill()
@@ -381,12 +465,12 @@ def test_forge_death(tmp_path: Path, kill_wrapper: bool) -> None:
                     forge.wait(_TIMEOUT)
                     if kill_wrapper:
                         assert child in live_group(group)
-                        assert recover_group(group, "test-attempt").state == "ended"
+                        assert recover_group(group, _key_of(forge.pid)).state == "ended"
                     assert conn.recv(1) == b""
                 if not kill_wrapper:
                     wait_wrapper()
                     outcome = read_record(
-                        tmp_path / "attempts/test-attempt/gen-one/outcome.json", Outcome
+                        tmp_path / f"attempts/{_key_of(forge.pid)}/gen-one/outcome.json", Outcome
                     ).record
                     assert outcome is not None
                     assert outcome.outcome_class == "infrastructure-failure"
@@ -419,7 +503,7 @@ def test_forge_death_before_start(tmp_path: Path) -> None:
                     forge.wait(_TIMEOUT)
                 if live_group(group):
                     _kill_group(group)
-    directory = tmp_path / "attempts/test-attempt/gen-one"
+    directory = tmp_path / f"attempts/{_key_of(forge.pid)}/gen-one"
     assert not (directory.parent / "start.json").exists()
     assert not (directory / "receipt.json").exists()
 
@@ -428,9 +512,9 @@ def test_forge_death_before_start(tmp_path: Path) -> None:
 def test_recovery_after_leader_exit(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     matches = case != "unrelated"
     with _listener() as (listener, port):
-        environment = {**os.environ, EXECUTION_KEY_ENV: "test-attempt" if matches else "another"}
+        environment = {**os.environ, EXECUTION_KEY_ENV: _KEY if matches else "another"}
         # The unrelated child carries the key only in argv. Darwin must parse past argv.
-        child_command = _command(_WAIT, port, f"{EXECUTION_KEY_ENV}=test-attempt")
+        child_command = _command(_WAIT, port, f"{EXECUTION_KEY_ENV}={_KEY}")
         leader = subprocess.Popen(
             _command("import subprocess, sys; subprocess.Popen(sys.argv[1:])", *child_command),
             env=environment,
@@ -460,7 +544,7 @@ def test_recovery_after_leader_exit(case: str, monkeypatch: pytest.MonkeyPatch) 
                         monkeypatch.setattr(
                             recovery._DarwinProcesses, "_environment", deny_environment
                         )
-                result = recover_group(leader.pid, "test-attempt")
+                result = recover_group(leader.pid, _KEY)
                 assert result.state == ("unknown" if case == "unreadable" else "ended")
                 if case == "unreadable":
                     assert result.pids == (pid,)

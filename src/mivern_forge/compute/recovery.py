@@ -57,6 +57,25 @@ def live_group(group: int) -> tuple[int, ...]:
     )
 
 
+def _own_processes() -> tuple[int, ...]:
+    """Return the processes of this user."""
+    user = os.getuid()
+    if sys.platform == "linux":
+        found = []
+        for path in Path("/proc").iterdir():
+            if path.name.isdecimal():
+                with suppress(FileNotFoundError, ProcessLookupError):
+                    if path.stat().st_uid == user:
+                        found.append(int(path.name))
+    else:
+        result = subprocess.check_output(
+            ("/bin/ps", "-ax", "-o", "pid=,uid="), timeout=3, text=True
+        )
+        rows = (line.split() for line in result.splitlines())
+        found = [int(pid) for pid, uid in rows if int(uid) == user]
+    return tuple(found)
+
+
 def _proc_read(directory: int, name: str) -> bytes:
     fd = os.open(name, os.O_RDONLY, dir_fd=directory)
     with os.fdopen(fd, "rb") as stream:
@@ -64,13 +83,13 @@ def _proc_read(directory: int, name: str) -> bytes:
 
 
 def _linux_member(
-    pid: int, group: int, expected: bytes, handles: ExitStack
+    pid: int, group: int | None, expected: bytes, handles: ExitStack
 ) -> Callable[[], None] | None:
     # Linux accepts an open /proc/PID directory for pidfd_send_signal. All reads
     # and the signal use the same kernel reference, even if the PID is reused.
     directory = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY)
     handles.callback(os.close, directory)
-    if _proc_group(_proc_read(directory, "stat")) != group:
+    if group is not None and _proc_group(_proc_read(directory, "stat")) != group:
         return None
     if expected not in _proc_read(directory, "environ").split(b"\0"):
         return None
@@ -123,9 +142,9 @@ class _DarwinProcesses:
             raise OSError(errno.EIO, "Incomplete macOS process environment")
         return fields[argc:]
 
-    def member(self, pid: int, group: int, expected: bytes) -> Callable[[], None] | None:
+    def member(self, pid: int, group: int | None, expected: bytes) -> Callable[[], None] | None:
         version = self._pid_version(pid)
-        if os.getpgid(pid) != group:
+        if group is not None and os.getpgid(pid) != group:
             return None
         environment = self._environment(pid)
         if self._pid_version(pid) != version:
@@ -147,11 +166,63 @@ class _DarwinProcesses:
             raise OSError(error, "Cannot signal the macOS process identity")
 
 
+def stop_detached(execution_key: str, *, timeout: float = 5) -> Recovery:
+    """Kill the processes of an attempt that left its process group.
+
+    Call this after the group has ended. A training process of torchrun has a session of its own,
+    but it still carries the execution key. Forge cannot find a process that cleared its
+    environment or whose environment it cannot read.
+    """
+    expected = _expected(execution_key)
+    deadline = time.monotonic() + timeout
+    darwin = None if sys.platform == "linux" else _DarwinProcesses()
+    while True:
+        try:
+            pids = _own_processes()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return Recovery("unknown", reason="Cannot list the processes of this user")
+        found, failed = [], []
+        for pid in pids:
+            with ExitStack() as handles:
+                try:
+                    if darwin is None:
+                        kill = _linux_member(pid, None, expected, handles)
+                    else:
+                        kill = darwin.member(pid, None, expected)
+                except (OSError, ValueError):
+                    continue
+                if kill is None:
+                    continue
+                found.append(pid)
+                try:
+                    kill()
+                except ProcessLookupError:
+                    continue
+                except OSError:
+                    failed.append(pid)
+        if failed:
+            return Recovery("unknown", tuple(failed), "Could not kill the matching processes")
+        if not found:
+            return Recovery("ended")
+        if time.monotonic() >= deadline:
+            return Recovery("unknown", tuple(found), "Matching processes may still be alive")
+        time.sleep(0.01)
+
+
+def _expected(execution_key: str) -> bytes:
+    if not execution_key or "\0" in execution_key:
+        raise ValueError("Expected the execution key of an attempt")
+    return os.fsencode(f"{EXECUTION_KEY_ENV}={execution_key}")
+
+
 def recover_group(group: int, execution_key: str, *, timeout: float = 5) -> Recovery:
-    """Call after the wrapper has died. Keep the GPU reservation on unknown."""
-    if group <= 1 or group == os.getpgrp() or not execution_key or "\0" in execution_key:
-        raise ValueError("Expected a saved attempt group and execution key")
-    expected = os.fsencode(f"{EXECUTION_KEY_ENV}={execution_key}")
+    """End what an attempt left. Call after the wrapper has died.
+
+    Keep the GPU reservation on unknown.
+    """
+    if group <= 1 or group == os.getpgrp():
+        raise ValueError("Expected a saved attempt group")
+    expected = _expected(execution_key)
     deadline = time.monotonic() + timeout
     darwin = None
     while True:
@@ -160,7 +231,7 @@ def recover_group(group: int, execution_key: str, *, timeout: float = 5) -> Reco
         except (OSError, ValueError, subprocess.SubprocessError):
             return Recovery("unknown", reason="Cannot list the saved process group")
         if not members:
-            return Recovery("ended")
+            return stop_detached(execution_key)
         with ExitStack() as handles:
             kills: dict[int, Callable[[], None]] = {}
             unreadable = []
@@ -196,7 +267,7 @@ def recover_group(group: int, execution_key: str, *, timeout: float = 5) -> Reco
             if not kills:
                 try:
                     if live_group(group) == members:
-                        return Recovery("ended")
+                        return stop_detached(execution_key)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     return Recovery("unknown", reason="Cannot confirm the saved process group")
             failed = []
