@@ -733,7 +733,7 @@ candidate at a time, newest first, and stops when a checkpoint passes verificati
 `FORGE_RESUME_DIR` points at that checkpoint below the worker file store's local root. On Modal,
 this is a read-only folder of the Volume. Local copies are read-only files in the workspace.
 ([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L879-L917),
-[checkpoint fetch test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py#L330))
+[checkpoint fetch test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py#L328))
 
 ### Checkpoints of several nodes
 
