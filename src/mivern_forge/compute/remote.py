@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cached_property
@@ -33,6 +33,8 @@ FORGE_FOLDER = "forge"
 Content = Path | bytes
 SaveId = Callable[[str, str], None]
 Note = Callable[[str], None]
+# Says whether an attempt of this workspace has ended, or None if the workspace does not know it.
+AttemptEnded = Callable[[str], bool | None]
 ProviderStatus = Literal[
     "queued",
     "running",
@@ -286,6 +288,8 @@ class RemoteTarget:
     finish_margin: float
     # Whether the provider ends a job at its time limit by itself. If not, Forge has to do it.
     provider_ends_jobs: bool = True
+    # Ends jobs of this workspace that should not run any more, and returns what a person has to know.
+    clean_up: Callable[[AttemptEnded], Iterable[str]] | None = None
 
     @cached_property
     def location(self) -> Location:

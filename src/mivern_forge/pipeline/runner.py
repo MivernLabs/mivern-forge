@@ -31,8 +31,12 @@ from mivern_forge.compute.copies import (
 )
 from mivern_forge.compute.inventory import GPU
 from mivern_forge.compute.local import LiveProcessesError
-from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.provider_rules import UnknownLocationKind, require_location_rules
+from mivern_forge.compute.profile import ComputeProfile
+from mivern_forge.compute.provider_rules import (
+    UnknownLocationKind,
+    require_location_rules,
+    require_provider_rules,
+)
 from mivern_forge.compute.records import (
     AttemptIdentity,
     CheckpointLocation,
@@ -331,6 +335,7 @@ class LocalRunner:
         self._targets = Targets()
         # Where the steps with a compute request run, if the plan has a profile.
         self._target: RemoteTarget | None = None
+        self._infrastructure_retries = MAX_INFRASTRUCTURE_RETRIES
         # The step that owns each result key of a carried result, in the run of the plan.
         self._carried_keys: dict[str, str] = {}
         self._remote = RemoteResults(self._targets, self.state.receipt)
@@ -450,6 +455,16 @@ class LocalRunner:
             if self.state.finish_run(failure.run_id, error=error) in ("failed", "running"):
                 failed[failure.run_id] = replace(failure, error=error)
         return failed
+
+    def _clean_up_jobs(self, plan: CompiledPlan, log: Callable[[str], None] | None) -> None:
+        """End jobs that an earlier process left at a provider that does not end them itself."""
+        if self._target is None or self._target.clean_up is None:
+            return
+        if all(step.compute is None for step in plan.steps):
+            return
+        for message in self._target.clean_up(self.state.attempt_ended):
+            if log is not None:
+                log(message)
 
     def _save_end(self, attempt: OpenAttempt, end: AttemptEnd) -> dict[str, ArtifactRef] | None:
         """Save how an attempt ended, and return its outputs if it has a receipt."""
@@ -1587,10 +1602,11 @@ class LocalRunner:
     ) -> None:
         """Raise the failure again if the step may not start once more by itself."""
         retries = self.state.automatic_attempts(run_id, step.name)
-        if not step.operation.replay_safe or retries >= MAX_INFRASTRUCTURE_RETRIES:
+        limit = self._infrastructure_retries
+        if not step.operation.replay_safe or retries >= limit:
             self._report_failure(failure, StepFailure(step.name, run_id, worker=True))
             raise failure
-        message = f"Retry {retries + 1} of {MAX_INFRASTRUCTURE_RETRIES}. {failure}"
+        message = f"Retry {retries + 1} of {limit}. {failure}"
         self.state.event(run_id, step.name, "retrying", message)
         if log is not None and self.state.on_event is None:
             log(message)
@@ -2036,7 +2052,7 @@ class LocalRunner:
         log: Callable[[str], None] | None = None,
         on_step_completed: Callable[[StepCompletion], None] | None = None,
         retry: StepRetry | None = None,
-        profile: ModalProfile | None = None,
+        profile: ComputeProfile | None = None,
         carry: CarryRequest | None = None,
     ) -> dict[str, Any]:
         """Compile and run an in-memory spec with the same guards and callbacks as run.
@@ -2118,7 +2134,14 @@ class LocalRunner:
             raise ValueError("Cannot resume a run without existing local state")
         pipeline = plan.pipeline
         assert pipeline is not None  # Local compilation always names the pipeline.
+        if self._diagnostics is not None and self._diagnostics.on_plan is not None:
+            self._diagnostics.on_plan(plan)
         self._target = None if plan.profile is None else self._targets.open(plan.profile)
+        self._infrastructure_retries = (
+            MAX_INFRASTRUCTURE_RETRIES
+            if plan.profile is None
+            else require_provider_rules(plan.profile.provider).infrastructure_retries
+        )
         if self._diagnostics is not None:
             dependencies = {name for step in plan.steps for name in step.dependencies}
             self._diagnostics.last_steps = tuple(
@@ -2143,6 +2166,7 @@ class LocalRunner:
                 # A receipt that the recovery finds completes the step, and the run goes on.
                 approved = self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
+            self._clean_up_jobs(plan, log)
             # What an earlier process left is no news of this run. The events are in its log.
             self.state.event_run = run_id
             if requested and run_id in self.state.pending_cancels():
@@ -2193,7 +2217,7 @@ class LocalRunner:
                 if result.location.remote:
                     require_location_rules(result.location.kind)
             self._carried_keys = carried_keys(plan, self.state)
-            self.state.begin_run(run_id, resume=resume)
+            self.state.begin_run(run_id, resume=resume, retries=self._infrastructure_retries)
             outputs: dict[str, dict[str, ArtifactRef]] = {}
             unchecked: set[int] = set()
             try:
