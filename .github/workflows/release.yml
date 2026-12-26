@@ -1,0 +1,126 @@
+name: Release
+
+# A version tag builds, checks and publishes the package. The `pypi` environment asks the
+# maintainer before the upload. A pull request that touches the package only builds and checks.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [.github/workflows/release.yml, pyproject.toml, README.md, tests/test_distribution.py]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Also for the build backend, which pyproject.toml does not pin.
+  UV_EXCLUDE_NEWER: 7 days
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # For the result of the checks on main.
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          enable-cache: false
+      - name: Refuse a commit whose checks on main have not passed
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow checks.yml --branch main \
+            --event push --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            echo "::error::The checks on main have not passed for $GITHUB_SHA"
+            exit 1
+          fi
+      - name: Compare the tag with the version and the changelog
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(uv version --short)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but pyproject.toml has version $version"
+            exit 1
+          fi
+          if ! grep -qxE "## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no heading with a date for $version"
+            exit 1
+          fi
+      - run: uv build --no-sources --out-dir dist
+      - run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        # GitHub has few macOS runners and cancels a job that waits too long for one.
+        include:
+          - {os: macos-latest, python: "3.11"}
+          - {os: macos-latest, python: "3.14"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.13
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+      - name: Install each file into an empty environment and run pipelines with it
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          uv venv --python "$PYTHON_VERSION" "$RUNNER_TEMP/tools"
+          uv pip install --python "$RUNNER_TEMP/tools/bin/python" pytest pyyaml
+          for file in "$RUNNER_TEMP"/dist/*; do
+            echo "::group::$(basename "$file")"
+            uv venv --clear --python "$PYTHON_VERSION" "$RUNNER_TEMP/base"
+            uv pip install --python "$RUNNER_TEMP/base/bin/python" "$file"
+            "$RUNNER_TEMP/base/bin/forge" --version
+            MIVERN_FORGE_BASE_PYTHON="$RUNNER_TEMP/base/bin/python" \
+              "$RUNNER_TEMP/tools/bin/python" -m pytest -q tests/test_distribution.py -k base_wheel
+            echo "::endgroup::"
+          done
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mivern-forge/
+    permissions:
+      id-token: write # PyPI accepts this workflow without a stored token.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
