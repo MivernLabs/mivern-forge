@@ -35,7 +35,7 @@ Three version numbers stay separate, so that each can change alone.
 | --- | --- | --- | --- |
 | State version | SQLite `user_version` | 2 ([state_schema.py](../../src/mivern_forge/pipeline/state_schema.py)) | None planned |
 | Record version | `api_version` in each worker record | `mivern.receipt/v1`, `mivern.outcome/v1`, `mivern.start/v1`, `mivern.saved-checkpoint/v1` ([records.py](../../src/mivern_forge/compute/records.py)) | None planned |
-| Identity version | `identity_version` on each run | 2 ([state.py, line 27](../../src/mivern_forge/pipeline/state.py#L27)) | None planned |
+| Identity version | `identity_version` on each run | 2 ([state.py, line 30](../../src/mivern_forge/pipeline/state.py#L30)) | None planned |
 
 ## State version 1
 
@@ -44,14 +44,14 @@ This section is Done.
 - Five tables hold runs, tasks, attempts, the shared cache and events
   ([state_schema.py, line 112](../../src/mivern_forge/pipeline/state_schema.py#L112)).
 - Forge refuses a file with any other version, for reads and for writes
-  ([state.py, lines 483 to 484](../../src/mivern_forge/pipeline/state.py#L483-L484),
+  ([state.py, lines 527 to 528](../../src/mivern_forge/pipeline/state.py#L527-L528),
   [state_schema.py, lines 211 to 212](../../src/mivern_forge/pipeline/state_schema.py#L211-L212)).
 - The outputs of a step are saved on the task row and with
   `cache="reuse"`, copied to the cache row
-  ([state.py, lines 111 to 116](../../src/mivern_forge/pipeline/state.py#L111-L116)). A cache row
+  ([state.py, lines 114 to 119](../../src/mivern_forge/pipeline/state.py#L114-L119)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 320](../../src/mivern_forge/pipeline/planning.py#L320)), so state cannot
+  ([planning.py, line 338](../../src/mivern_forge/pipeline/planning.py#L338)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](../how-to/resume-a-run.md)).
@@ -72,20 +72,32 @@ database, so a new value needs no migration either.
 | `created_at` | When the run was registered. Empty for a run from version 1, which did not record it. |
 | `identity_version` | The identity scheme that made the plan key and the result keys. |
 
+The entry of a step in `plan_json` can have `carried`, if the user
+[carries a finished result](identity.md#carried-results) into the run. It names what executed, which
+can be an earlier run than the one that the user named.
+
+| Field of `carried` | Meaning |
+| --- | --- |
+| `run_id`, `step`, `attempt_id` | The attempt that made the result, with its run and step. |
+| `task_key` | The result key of that attempt. |
+| `reason` | Why the user takes the result although the code or packages changed. |
+
+An older Forge can show such a run. It cannot continue it, because it forms another plan key.
+
 ### `tasks`
 
 One row per step of a run.
 
 | Column | Meaning |
 | --- | --- |
-| `run_id`, `name`, `task_key`, `status` | As in version 1. `task_key` is the result key. `status` gains `unresolved` and `unknown`. |
+| `run_id`, `name`, `task_key`, `status` | As in version 1. `task_key` is the result key. For a carried step it is the key of the original result, not the planned one. `status` gains `unresolved` and `unknown`. |
 | `attempt_id` | The current attempt. Forge ignores receipts of any other attempt. |
 | `result_id` | The accepted result, or nothing. Two equal steps of a run that this version accepts point at the same row (G5). |
 
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 654 to 680](../../src/mivern_forge/pipeline/runner.py#L654-L680)). Forge marks
+([runner.py, lines 671 to 697](../../src/mivern_forge/pipeline/runner.py#L671-L697)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -98,7 +110,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1646](../../src/mivern_forge/pipeline/runner.py#L1646)).
+([runner.py, line 1726](../../src/mivern_forge/pipeline/runner.py#L1726)).
 
 | Column | Meaning |
 | --- | --- |
@@ -124,8 +136,8 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 | --- | --- |
 | `result_id` | Row number. |
 | `run_id`, `step`, `task_key` | Which run and step it completes, and under which result key. |
-| `attempt_id` | The attempt that made it. Empty for a reused result. |
-| `origin_id` | For a reused result, the executed result it came from, never another reused one. Empty for an executed result. |
+| `attempt_id` | The attempt that made it. Empty for a reused or carried result. |
+| `origin_id` | For a reused or carried result, the executed result it came from, never another reused one. Empty for an executed result. |
 | `location_id` | Where the files are. |
 | `outputs_json` | One artifact reference per output, with the fields of today's `ArtifactRef`. Paths are relative to the location. |
 | `receipt_json` | The receipt as accepted. Empty for a step that ran in-process. |
@@ -144,6 +156,10 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
   completes only its own step.
 - The invalid mark is the only change a row ever gets. Forge marks the executed result and every
   row that points at it, in one transaction.
+- A carried result gets a row like a reused one, with the `task_key` of the original and `reusable`
+  0. If the run already has a valid row with that key and the same origin, the step points at it. A
+  row with another origin is an error. The transaction that adds the row also checks that the
+  original has no invalid mark ([test_carry.py](../../tests/test_carry.py)).
 - A reuse lookup takes the newest executed row with that key that is reusable and not invalid. If
   its files fail the check, Forge marks it and tries the next one. Version 1 keeps only one.
   Missing files in location 1 are skipped without a mark (see [`locations`](#locations)).
@@ -163,7 +179,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 594 to 604](../../src/mivern_forge/pipeline/runner.py#L594-L604)). Each local store
+([runner.py, lines 611 to 621](../../src/mivern_forge/pipeline/runner.py#L611-L621)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -197,6 +213,9 @@ that fails adds a `failed` event with its step and its error.
 Before a step looks for a result of another run or starts, Forge adds a `not-reusable` event for
 each reason why it cannot know the step's code, and a `warning` event for each part that it does not
 follow. `detail` holds the text ([What Forge cannot see](identity.md#what-forge-cannot-see)).
+
+A step that gets a carried result adds a `carried` event instead of `reused`, also on a resume.
+`detail` names the run that made the result.
 
 `forge prune` adds a `work-prune-started` event right before it deletes the working copy of an
 attempt, and a `checkpoints-prune-started` event right before it deletes the checkpoints of an
@@ -235,7 +254,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 703 to 713](../../src/mivern_forge/pipeline/state.py#L703-L713)).
+  ([state.py, lines 870 to 880](../../src/mivern_forge/pipeline/state.py#L870-L880)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
@@ -328,7 +347,7 @@ Forge accepts a receipt only when all of these hold.
    directory.
 4. The digest of each `manifest` equals the `artifact_id` in its `ref`. The manifest names the
    planned producer, the same result key and the same inputs, as Forge checks today
-   ([verification.py, lines 46 to 65](../../src/mivern_forge/pipeline/verification.py#L46-L65)).
+   ([verification.py, lines 53 to 90](../../src/mivern_forge/pipeline/verification.py#L53-L90)).
 5. The code digest, the image and the device match the request.
 6. Every file in a manifest exists with its listed size. Each `artifact.json` exists with the size
    of its canonical JSON.
@@ -530,7 +549,7 @@ print(record.steps["train"].result.outputs)
 - One call reads everything in one transaction, so a running Forge cannot change it halfway.
 - The calls never migrate a workspace and never change a record. They open the database read-only,
   as the status call does today
-  ([state.py, lines 460 to 467](../../src/mivern_forge/pipeline/state.py#L460-L467)).
+  ([state.py, lines 601 to 610](../../src/mivern_forge/pipeline/state.py#L601-L610)).
 - A Forge process killed during a write can leave a journal that SQLite must roll back first. A
   read-only connection cannot do that and fails with `SQLITE_READONLY_ROLLBACK`
   ([SQLite result codes](https://www.sqlite.org/rescode.html)). The reader then takes the

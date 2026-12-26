@@ -14,7 +14,7 @@ from mivern_forge.compute.inventory import RequestCheck, check_request, probe_ma
 from mivern_forge.compute.modal_limits import check_modal_request
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import ComputeRequest, Device, StepSource
-from mivern_forge.pipeline.artifacts import NAME, ArtifactRef, Record, digest
+from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_keys import compute_identity
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
@@ -97,6 +97,19 @@ class PlannedCompute:
         return self.check.device
 
 
+class CarriedResult(Record):
+    """The user's choice to take a finished result instead of a run of the step.
+
+    It names the attempt that made the files, with its run, step and result key.
+    """
+
+    run_id: str
+    step: str
+    attempt_id: str
+    task_key: str = Field(pattern=SHA256)
+    reason: str = Field(min_length=1)
+
+
 @dataclass(frozen=True)
 class PlannedStep:
     name: str
@@ -109,6 +122,7 @@ class PlannedStep:
     # Without a compute request the step runs in the process that runs Forge.
     compute: PlannedCompute | None = None
     notes: tuple[str, ...] = ()
+    carried: CarriedResult | None = None
 
     def task_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
         return semantic_task_key(
@@ -117,6 +131,10 @@ class PlannedStep:
             inputs,
             None if self.compute is None else compute_identity(self.compute.request),
         )
+
+    def result_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
+        """Return the key of the result that the step gets. A carried one keeps its own key."""
+        return self.task_key(inputs) if self.carried is None else self.carried.task_key
 
     @property
     def cache(self) -> Literal["reuse", "never"]:
