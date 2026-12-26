@@ -1,4 +1,4 @@
-"""Delete the working copies and checkpoints that a preview from `pruning` names.
+"""Delete the files that a preview from `pruning` names.
 
 Forge deletes nothing without a saved event, so the event of each attempt comes first. It says that
 the deletion started, because the deletion can stop at any point after it. For checkpoints, the
@@ -25,6 +25,7 @@ from mivern_forge.pipeline.artifacts import Record
 from mivern_forge.pipeline.state import Location, StateStore, controller_lock, now, state_version
 from mivern_forge.pruning import (
     CHECKPOINTS_PRUNE,
+    TEMPORARY_PRUNE,
     WORK_PRUNE,
     PruneItem,
     PrunePreview,
@@ -33,8 +34,8 @@ from mivern_forge.pruning import (
 )
 
 _ERRORS = (OSError, ValueError, RuntimeError, sqlite3.Error)
-_NOT_REACHED = "Forge stopped before it was done with this folder"
-_NOT_KNOWN = "Forge stopped while it deleted this folder, so all or a part of it can be gone"
+_NOT_REACHED = "Forge stopped before it was done with these files"
+_NOT_KNOWN = "Forge stopped while it deleted these files, so all or a part of them can be gone"
 
 _Remove = Callable[[str, bool], None]
 
@@ -102,7 +103,7 @@ class _Deletion:
         self._failed: list[PruneFailure] = []
         # Why the provider is of no use for the rest of this command.
         self._away: str | None = None
-        # The folder whose files go right now.
+        # The folder or file that goes right now.
         self._current: PruneItem | None = None
 
     def run(self, items: Sequence[PruneItem]) -> PruneReport:
@@ -128,7 +129,7 @@ class _Deletion:
         self._failed += [PruneFailure(item=item, reason=reason) for item in left]
 
     def _settle_current(self) -> None:
-        """Save what became of the current folder. Ctrl-C can come right after its removal."""
+        """Save what became of the current item. Ctrl-C can come right after its removal."""
         item = self._current
         if item is None or item in self._deleted:
             return
@@ -138,7 +139,7 @@ class _Deletion:
             self._fail([item], _NOT_KNOWN)
 
     def _delete(self, items: list[PruneItem]) -> None:
-        """Delete the folders of one kind that one attempt has."""
+        """Delete the files of one kind that one attempt has."""
         first = items[0]
         if first.root is None and self._away is not None:
             self._fail(items, self._away)
@@ -153,7 +154,7 @@ class _Deletion:
                 remove(f"{item.path}/{MANIFEST}", False)
             for item in items:
                 self._current = item
-                remove(item.path, True)
+                remove(item.path, not item.single_file)
                 self._deleted.append(item)
                 self._current = None
         except _ERRORS as error:
@@ -176,7 +177,8 @@ class _Deletion:
         )
 
     def _save_event(self, items: list[PruneItem]) -> None:
-        item, event = items[0], CHECKPOINTS_PRUNE
+        item = items[0]
+        event = TEMPORARY_PRUNE if item.kind == "temporary" else CHECKPOINTS_PRUNE
         names = ", ".join(Path(item.path).name for item in items)
         if item.kind == "work":
             event, names = WORK_PRUNE, item.path

@@ -169,7 +169,7 @@ Remote outputs stay in your R2 bucket until you download them. You can read or u
 - Add a local downstream step (like `summary`) so Forge downloads and verifies the files automatically.
 - Run from Python with `load_profile("vast.yaml")` and read `result["model"].value` or `.path`.
 - Run `forge show first --workspace vast-runs --all` to inspect R2 paths, `vast-label`, and `vast-instance` IDs.
-- Use `forge compare`, `forge release`, and `forge prune` with `--profile vast.yaml --allow-vast` to compare scores, build release bundles, or clean up finished checkpoints in R2.
+- Use `forge compare`, `forge release`, and `forge prune` with `--profile vast.yaml --allow-vast` to compare scores, build release bundles, or clean up finished checkpoints and temporary files in R2.
 
 ## Stop, resume, and retry
 
@@ -222,7 +222,7 @@ Watch for these cost cases:
 - A `replay_safe: true` step can rent 1 replacement machine after a machine failure. A step with `each` can rent a separate machine for each value.
 - Vast.ai bills network transfer per GB on top of the hourly estimate, up to `max_price_per_gb` in each direction. Large inputs, outputs, and frequent checkpoints add transfer costs. Cloudflare bills R2 storage and requests separately.
 - If a machine loses or changes its Forge label, Forge refuses to touch it and prints `vastai destroy instance <id>` so you can destroy it yourself.
-- Uploaded inputs, outputs, `log.txt`, and saved checkpoints stay in your R2 bucket after a run ends. Run `forge prune --profile vast.yaml --allow-vast` to list removable checkpoints of finished steps, then repeat with the printed `--confirm` code to delete them.
+- Uploaded inputs, outputs, `log.txt`, and saved checkpoints stay in your R2 bucket after a run ends. Run `forge prune --profile vast.yaml --allow-vast` to list the checkpoints of finished steps and the temporary files of ended attempts, then repeat with the printed `--confirm` code to delete them.
 
 ## Limits
 

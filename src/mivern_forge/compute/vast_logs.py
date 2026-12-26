@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from mivern_forge.compute.modal_logs import MISSING_LOG, LogView, _volume_logs
 from mivern_forge.compute.r2 import bucket_label
 from mivern_forge.compute.remote import FileLocation, ProviderRefused, ProviderUnavailable
-from mivern_forge.compute.vast_job import WorkerError, error_path
+from mivern_forge.compute.vast_job import WorkerError, bundle_path, error_path
 
 if TYPE_CHECKING:
     from mivern_forge.compute.remote import RemoteTarget
@@ -52,6 +53,23 @@ def read_vast_output(
         return _read_rest(view, target, pieces, write, follow=True)
     except (ProviderUnavailable, ProviderRefused) as error:
         return [f"Forge could not read the rest of the output. {error}"]
+
+
+def temporary_files(execution_key: str, files: Iterable[str]) -> dict[str, bool]:
+    """Return what an attempt needs only until its end. A path can be a file or a folder.
+
+    The value says whether it can be all that is left to show why the attempt failed. ``files`` are
+    the paths that the attempt has. Without a complete log, that also counts for the live pieces.
+    """
+    from mivern_forge.compute.vast_worker import live_folder
+
+    log = re.compile(rf"attempts/{re.escape(execution_key)}/gen-[^/]+/log\.txt")
+    has_log = any(log.fullmatch(path) for path in files)
+    return {
+        bundle_path(execution_key): False,
+        live_folder(execution_key): not has_log,
+        error_path(execution_key): True,
+    }
 
 
 def _read_rest(

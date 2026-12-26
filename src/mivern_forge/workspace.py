@@ -707,9 +707,9 @@ class Workspace:
         allow_modal: bool = False,
         allow_vast: bool = False,
     ) -> PrunePreview:
-        """List the working copies and checkpoints that nothing needs, without a change.
+        """List working copies, checkpoints and temporary files that nothing needs.
 
-        Without ``runs`` the list covers every run.
+        Without ``runs`` the list covers every run. This changes nothing.
         """
         from mivern_forge.pruning_delete import preview_prune
 

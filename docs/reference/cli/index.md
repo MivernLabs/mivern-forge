@@ -24,7 +24,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Runnin
 | [`forge release`](https://docs.mivern.ai/forge/reference/cli/release) | Build a checked local release bundle for a model or dataset. |
 | [`forge releases`](https://docs.mivern.ai/forge/reference/cli/releases) | Verify and list saved release bundles and their Hub publish receipts. |
 | [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish) | Preview a release against a Hugging Face Hub repository and upload it after confirmation. |
-| [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) | Preview and delete finished step work folders and unneeded checkpoints. |
+| [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) | Preview and delete finished step work folders, unneeded checkpoints and temporary files. |
 | [`forge completion`](https://docs.mivern.ai/forge/reference/cli/completion) | Print a tab-completion script for Bash, Zsh, or Fish. |
 
 Run `forge <command> --help` to see a command's options and examples. Always spell long options in full.

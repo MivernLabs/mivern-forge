@@ -378,8 +378,15 @@ def test_a_run_rents_a_machine_and_destroys_it(
     assert shown["unseen"] == [{"location": account.attempt.location, "runs": ["one"]}]
     read = ("--profile", str(account.profile), "--allow-vast")
     shown = json.loads(account.forge("prune", *read, "--json")[0])
-    assert {item["kind"] for item in shown["items"]} == {"work"}  # Of the local step.
+    # The local steps left their working copies, and the machine left the pieces of its live log.
+    found = {item["kind"]: item for item in shown["items"]}
+    assert found.keys() == {"work", "temporary"}
+    assert found["temporary"]["path"] == f"attempts/{account.attempt.attempt_id}/live"
     assert shown["kept"] == shown["unseen"] == []
+    before = set(r2.objects)
+    account.forge("prune", *read, "--confirm", shown["code"])
+    assert before - r2.objects.keys() == {key for key in before if "/live/" in key} != set()
+    assert account.logs() == (logs, "")  # They come from the complete log.
 
 
 @contextmanager

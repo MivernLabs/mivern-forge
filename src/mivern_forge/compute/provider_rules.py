@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Generic, Protocol, TypeVar
@@ -29,7 +29,7 @@ from mivern_forge.compute.vast_limits import (
     transfer_cost,
     vast_costs,
 )
-from mivern_forge.compute.vast_logs import read_vast_output
+from mivern_forge.compute.vast_logs import read_vast_output, temporary_files
 from mivern_forge.compute.vast_offers import RentalTerms
 from mivern_forge.pipeline.artifacts import Record
 from mivern_forge.pipeline.state import MAX_INFRASTRUCTURE_RETRIES
@@ -119,6 +119,9 @@ class LocationRules(Generic[ProfileT]):
     missing_storage: Callable[[_Fields, str], str]
     display_label: Callable[[_Fields], str | None]
     read_log: ReadRemoteLog
+    # The files and folders that an attempt, whose files are given, needs only until its end. The
+    # value says whether one can be all that is left to show why the attempt failed.
+    temporary_files: Callable[[str, Iterable[str]], Mapping[str, bool]] = lambda key, files: {}
 
     def provider_mismatch(self, storage: NamedStorage) -> str | None:
         """Return the end of a sentence about files here if a profile is for another provider."""
@@ -286,6 +289,7 @@ _LOCATIONS: dict[str, LocationRules[Any]] = {
         missing_storage=_missing_bucket,
         display_label=bucket_label,
         read_log=read_vast_output,
+        temporary_files=temporary_files,
     ),
 }
 

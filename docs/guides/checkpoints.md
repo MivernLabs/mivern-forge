@@ -171,7 +171,7 @@ Forge can delete
   first   model  working copies (2)  6.4 kB  this machine
   first   model  checkpoints (2)     1.1 kB  this machine
 
-Add --json to list each folder.
+Add --json to list each folder and file.
 Total: 7.5 kB in 4 folders.
 Nothing has been deleted. To delete exactly this list, run:
 → forge prune --workspace runs --confirm f96d8518f924

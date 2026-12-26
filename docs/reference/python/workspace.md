@@ -252,16 +252,16 @@ Workspace.prune(preview: PrunePreview) -> PruneReport
 
 | Method and parameters | Type | Default | Return and meaning |
 | --- | --- | --- | --- |
-| `preview_prune(runs, *, profile, allow_modal, allow_vast)` | `Sequence[str]`, `str \| Path \| None`, `bool`, `bool` | `()`, `None`, `False`, `False` | Returns `PrunePreview` of removable work directories and unneeded checkpoints. Empty `runs` covers all runs. Pass `profile` with `allow_modal=True` to include a Modal Volume, or with `allow_vast=True` to include an R2 bucket. |
+| `preview_prune(runs, *, profile, allow_modal, allow_vast)` | `Sequence[str]`, `str \| Path \| None`, `bool`, `bool` | `()`, `None`, `False`, `False` | Returns `PrunePreview` of removable work directories, unneeded checkpoints and temporary files. Empty `runs` covers all runs. Pass `profile` with `allow_modal=True` to include a Modal Volume, or with `allow_vast=True` to include an R2 bucket. |
 | `prune(preview)` | `PrunePreview` | Required | Returns `PruneReport`. Deletes exactly what `preview` lists without prompting again. |
 
-Raises `ValueError` if the profile and the option for its provider are not paired, if an unknown run ID is given or if the removable list changed since the preview. If Forge cannot open the storage of the profile, for example because an extra or a key is missing, `preview_prune` keeps those checkpoints and gives the reason in `kept`. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
+Raises `ValueError` if the profile and the option for its provider are not paired, if an unknown run ID is given or if the removable list changed since the preview. If Forge cannot open the storage of the profile, for example because an extra or a key is missing, `preview_prune` keeps the files there and gives the reason in `kept`. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
 
 | Type | Public fields and properties |
 | --- | --- |
 | `PrunePreview` | `runs`, `storage` (the provider and the fields of the storage that the profile names), `volume`, `environment`, `items`, `kept`, `remote_runs`, `unseen` (the `location` and `runs` of each storage that Forge did not look at), plus properties `code` and `size_bytes`. |
-| `PruneItem` | `run_id`, `step`, `attempt_id`, `kind` (`"work"` or `"checkpoints"`), `root`, `location`, `path`, `files`, `size_bytes`. |
-| `KeptFiles` | Same fields as `PruneItem` plus `reason`. When files were not inspected, `path`, `files` and `size_bytes` are `None`. |
+| `PruneItem` | `run_id`, `step`, `attempt_id`, `kind` (`"work"`, `"checkpoints"` or `"temporary"`), `root`, `location`, `path`, `files`, `size_bytes`, `single_file` (`True` if `path` is a file and not a folder). |
+| `KeptFiles` | Same fields as `PruneItem` without `single_file`, plus `reason`. When files were not inspected, `path`, `files` and `size_bytes` are `None`. |
 | `PruneReport` | `deleted` (`tuple[PruneItem, ...]`), `failed` (tuple of records with `item` and `reason`), plus property `size_bytes`. |
 
 ## Evaluation results

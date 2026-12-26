@@ -15,6 +15,7 @@ Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
 - Embedding training with `SentenceTransformersAdapter` and `TrainingRequest`, including upstream model inputs and checkpoint resume (`sentence-transformers` extra).
 - Local compute requests (`Compute`) with NVIDIA GPU discovery, device reservation, host resource minimums and `max_duration` limits.
 - Per-step Modal execution (`modal` extra) with offline profile planning (`--profile`), detached jobs, version 2 Volume storage, live logs and `--allow-modal` confirmation.
+- Per-step execution on rented Vast.ai machines (`vast` extra) with files in a Cloudflare R2 bucket, price limits, three independent ways to end a machine, live logs and `--allow-vast` confirmation.
 - Checkpoint completion (`complete_checkpoint`), saving and selection for local and Modal compute steps.
 - Bounded automatic infrastructure retries for replay-safe compute steps and explicit step retries (`forge retry`, `Pipeline.retry`). After the approved step, a retry stops before other work if another step needs an approval too.
 - Run cancellation (`forge cancel`) and cooperative cancellation checks (`current_task_context().check_cancelled()`).
@@ -23,7 +24,7 @@ Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
 - Typed `Evaluation` artifacts and verified score comparison across runs (`forge compare`, `Workspace.compare`).
 - Checked local release bundles (`forge release`, `forge releases`) with generated model cards, license checks and secret scanning.
 - Staged Hugging Face Hub publishing (`forge publish`) with preview confirmation codes, destination-scoped finding overrides and revision receipts.
-- Preview and cleanup of finished step working copies and unneeded local or Modal checkpoints (`forge prune`, `Workspace.prune`).
+- Preview and cleanup of finished step working copies and unneeded checkpoints on this machine, on Modal or in R2, and of the temporary files of Vast.ai attempts (`forge prune`, `Workspace.prune`).
 - Grouped CLI help, command help, spelling suggestions and shell tab completion for Bash, Zsh and Fish (`forge completion`).
 - Guide and runnable example for cleaning and deduplicating text with `datatrove`.
 - Inputs that take the results of several steps as one list, in Python and YAML, with a check of each result.

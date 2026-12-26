@@ -422,7 +422,7 @@ COMMANDS = {
     ),
     "prune": Command(
         "Clean up",
-        "List or delete the checkpoints and copies that nothing needs",
+        "List or delete checkpoints, copies and temporary files that nothing needs",
         ("forge prune", "forge prune first --profile modal.yaml --allow-modal"),
         (
             Argument(

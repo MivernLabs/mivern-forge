@@ -27,7 +27,7 @@ from mivern_forge.workspace import Workspace, allowed_profile
 
 # How many runs with files at a provider the text names. JSON has all of them.
 _SHOWN_RUNS = 5
-_WHAT = {"work": "working copies", "checkpoints": "checkpoints"}
+_WHAT = {"work": "working copies", "checkpoints": "checkpoints", "temporary": "temporary files"}
 
 
 def run_prune(arguments: argparse.Namespace, output: Terminal) -> int:
@@ -86,7 +86,10 @@ def _rows(entries: Sequence[tuple[PruneItem | KeptFiles, str]]) -> list[_Row]:
         size = sum(sizes) if len(sizes) == len(group) else None
         what = _WHAT[kind]
         if all(entry.path is not None for entry in group):
-            what = f"{what} ({len(group)})"
+            count = len(group)
+            if kind == "temporary":  # Its name says files, and one folder can have many.
+                count = sum(entry.files or 0 for entry in group)
+            what = f"{what} ({count})"
         rows.append(_Row(run_id, step, what, place, size, reason))
     return rows
 
@@ -108,11 +111,11 @@ def _show_preview(terminal: Terminal, preview: PrunePreview, arguments: argparse
         _lines(terminal, {"delete": removed, "keep": kept})
     _show_unseen(terminal, preview, arguments)
     if terminal.interactive and (removed or kept):
-        terminal.paragraph("Add --json to list each folder.")
+        terminal.paragraph("Add --json to list each folder and file.")
     if not removed:
         terminal.paragraph("There is nothing to delete.")
         return
-    terminal.paragraph(f"Total: {_size(preview.size_bytes)} in {_folders(len(preview.items))}.")
+    terminal.paragraph(f"Total: {_size(preview.size_bytes)} in {_count(preview.items)}.")
     terminal.paragraph("Nothing has been deleted. To delete exactly this list, run:")
     _show_command(terminal, f"{_command(arguments)} --confirm {preview.code}")
 
@@ -129,14 +132,14 @@ def _show_unseen(terminal: Terminal, preview: PrunePreview, arguments: argparse.
         names = ", ".join(runs[:_SHOWN_RUNS])
         more = len(runs) - _SHOWN_RUNS
         terminal.paragraph(
-            f"Forge did not look at the {label}. These runs can have checkpoints there: {names}"
+            f"Forge did not look at the {label}. These runs can have files to delete there: {names}"
             f"{f' and {more} more' if more > 0 else ''}. To include them, run:"
         )
         _show_command(terminal, _command(arguments, ("--profile", "FILE", flag)))
 
 
 def _show_report(terminal: Terminal, report: PruneReport, arguments: argparse.Namespace) -> None:
-    deleted = f"Deleted {_folders(len(report.deleted))}, {_size(report.size_bytes)}."
+    deleted = f"Deleted {_count(report.deleted)}, {_size(report.size_bytes)}."
     failed = [(failure.item, failure.reason) for failure in report.failed]
     if terminal.interactive:
         done = terminal.mark(deleted, YELLOW if failed else GREEN)
@@ -159,7 +162,7 @@ def _show_report(terminal: Terminal, report: PruneReport, arguments: argparse.Na
 def _lines(
     terminal: Terminal, actions: Mapping[str, Sequence[tuple[PruneItem | KeptFiles, str]]]
 ) -> None:
-    """Write one line for each folder, for a program that reads it."""
+    """Write one line for each folder or file, for a program that reads it."""
     terminal.write("ACTION\tRUN ID\tSTEP\tFILES\tBYTES\tPLACE\tPATH\tREASON")
     for action, entries in actions.items():
         for entry, reason in entries:
@@ -215,8 +218,15 @@ def _command(arguments: argparse.Namespace, look: Sequence[str] = ()) -> str:
     return shlex.join(["forge", "prune", *arguments.runs, *options, *look])
 
 
-def _folders(count: int) -> str:
-    return "1 folder" if count == 1 else f"{count} folders"
+def _count(items: Sequence[PruneItem]) -> str:
+    files = sum(item.single_file for item in items)
+    folders = len(items) - files
+    parts = []
+    if folders or not files:
+        parts.append("1 folder" if folders == 1 else f"{folders} folders")
+    if files:
+        parts.append("1 file" if files == 1 else f"{files} files")
+    return " and ".join(parts)
 
 
 def _size(size_bytes: int) -> str:

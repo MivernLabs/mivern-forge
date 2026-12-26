@@ -210,10 +210,7 @@ def test_prune_deletes_exactly_the_checkpoints_of_a_finished_step(lab: Lab) -> N
     lab.train("one")
     lab.train("failed", fails=True)
     lab.move_to_r2()
-    key = lab.attempt("one")
-    # What an attempt can leave behind, and objects of somebody else in the same bucket.
-    for path in (bundle_path(key), error_path(key), f"{live_folder(key)}/gen-1/000001.txt"):
-        lab.put(path, b"temporary")
+    # Objects of somebody else in the same bucket.
     for found in lab.checkpoints("one"):
         path = found.removeprefix("training/")
         lab.put(path, b"not ours", root="")
@@ -222,9 +219,8 @@ def test_prune_deletes_exactly_the_checkpoints_of_a_finished_step(lab: Lab) -> N
     lab.r2.requests.clear()
 
     unseen = lab.forge("prune")
-    assert f"Forge did not look at the {PLACE}. These runs can have checkpoints there: one." in (
-        unseen
-    )
+    runs = "These runs can have files to delete there: one, failed."
+    assert f"Forge did not look at the {PLACE}. {runs}" in unseen
     assert "There is nothing to delete." in unseen and lab.r2.requests == []
     (line,) = [line for line in unseen.splitlines() if "--profile FILE" in line]
     command = [str(lab.vast) if part == "FILE" else part for part in shlex.split(line)]
@@ -250,6 +246,91 @@ def test_prune_deletes_exactly_the_checkpoints_of_a_finished_step(lab: Lab) -> N
     # No start uses a checkpoint without its record, so the records go first.
     assert {key.rpartition("/")[2] for key in deleted[:2]} == {MANIFEST}
     assert lab.preview()["items"] == []
+
+
+def temporary(lab: Lab, key: str) -> list[str]:
+    """Add what an attempt can leave behind. Return the job, the error file and the live log."""
+    paths = [bundle_path(key), error_path(key)]
+    paths += [f"{live_folder(key)}/20261226T080000000000Z/{number:06}.txt" for number in (1, 2)]
+    for path in paths:
+        lab.put(path, b"temporary")
+    return [f"training/{path}" for path in paths]
+
+
+def by_name(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {Path(it["path"]).name: it for it in entries if it["kind"] == "temporary"}
+
+
+def test_prune_deletes_the_temporary_files_of_every_attempt_of_a_finished_step(lab: Lab) -> None:
+    lab.train("one", fails=True)
+    first = lab.attempt("one")
+    lab.on_modal("retry", "one", "fit")
+    second = lab.attempt("one")
+    assert first != second
+    lab.move_to_r2()
+    gone = {*temporary(lab, first), *temporary(lab, second), *lab.checkpoints("one")}
+    gone |= {key for key in lab.r2.objects if first in key and "/checkpoints/" in key}
+    # Names that only begin like those of the attempt.
+    for path in (f"attempts/{first}/live2/1.txt", f"attempts/{first}/error.json.old"):
+        lab.put(path, b"not temporary")
+    before = dict(lab.r2.objects)
+
+    preview = lab.preview()
+    assert preview["kept"] == []
+    found = [it for it in preview["items"] if it["kind"] == "temporary"]
+    assert {(it["attempt_id"], Path(it["path"]).name, it["files"]) for it in found} == {
+        (key, name, files)
+        for key in (first, second)
+        for name, files in (("job.zip", 1), ("error.json", 1), ("live", 2))
+    }
+    assert {it["single_file"] for it in found if it["files"] == 1} == {True}
+    listed = lab.in_r2("prune")
+    assert listed.count("delete\tone\tfit\ttemporary files\t") == 6
+    assert "folders and 4 files.\n" in listed
+    assert " and 4 files, " in lab.in_r2("prune", "--confirm", preview["code"])
+    assert lab.r2.objects == {key: value for key, value in before.items() if key not in gone}
+    with closing(sqlite3.connect(lab.project.workspace / "control.sqlite")) as db:
+        query = "SELECT attempt_id, detail FROM events WHERE event='temporary-prune-started'"
+        saved = dict(db.execute(query))
+    names = "job.zip, live, error.json, 36 bytes"
+    assert saved == {first: names, second: names}
+    assert lab.preview()["items"] == []
+
+
+@pytest.mark.parametrize("complete", [True, False], ids=["with log.txt", "without log.txt"])
+def test_prune_keeps_what_shows_why_an_attempt_failed(lab: Lab, complete: bool) -> None:
+    lab.train("one", fails=True)
+    lab.move_to_r2()
+    job, error, *pieces = temporary(lab, lab.attempt("one"))
+    log = lab.key("/log.txt")
+    if not complete:
+        del lab.r2.objects[log]
+    preview = lab.preview()
+    kept = by_name(preview["kept"])
+    assert by_name(preview["items"]).keys() == ({"job.zip", "live"} if complete else {"job.zip"})
+    assert kept.keys() == ({"error.json"} if complete else {"error.json", "live"})
+    assert {it["reason"] for it in kept.values()} == {
+        "The step has no valid result in this run, and they can show why the attempt failed"
+    }
+    lab.in_r2("prune", "--confirm", preview["code"])
+    assert job not in lab.r2.objects and error in lab.r2.objects
+    assert all((piece in lab.r2.objects) is not complete for piece in pieces)
+    assert lab.checkpoints("one")
+
+
+def test_prune_keeps_the_temporary_files_of_an_attempt_that_has_not_ended(lab: Lab) -> None:
+    lab.train("one")
+    lab.move_to_r2()
+    code = lab.preview()["code"]
+    paths = temporary(lab, lab.attempt("one"))
+    with closing(sqlite3.connect(lab.project.workspace / "control.sqlite")) as db, db:
+        db.execute("UPDATE attempts SET status='unresolved'")
+    preview = lab.preview()
+    assert preview["items"] == []
+    assert by_name(preview["kept"]).keys() == {"job.zip", "error.json", "live"}
+    assert all("how the attempt ended" in it["reason"] for it in preview["kept"])
+    lab.in_r2("prune", "--confirm", code, code=1)
+    assert set(paths) <= lab.r2.objects.keys() and lab.r2.count("DeleteObject") == 0
 
 
 def test_prune_from_python_needs_only_the_preview(lab: Lab) -> None:
@@ -329,9 +410,9 @@ def test_each_command_takes_the_storage_of_its_profile(lab: Lab) -> None:
 
     unseen = lab.forge("prune")
     first, second = unseen.split("Forge did not look at the ")[1:]
-    assert first.startswith(f"{PLACE}. ") and "checkpoints there: one, scored." in first
+    assert first.startswith(f"{PLACE}. ") and "files to delete there: one, scored." in first
     assert "--allow-vast" in first and "--allow-modal" not in first
-    assert second.startswith("fake-volume ") and "checkpoints there: two, again." in second
+    assert second.startswith("fake-volume ") and "files to delete there: two, again." in second
     assert "--allow-modal" in second and "--allow-vast" not in second
     shown = json.loads(lab.forge("prune", "--json"))
     assert shown["remote_runs"] == ["one", "scored", "two", "again"]

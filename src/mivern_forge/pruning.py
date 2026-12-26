@@ -1,4 +1,4 @@
-"""Decide which working copies and checkpoints of saved runs nothing needs any more.
+"""Decide which files of saved runs nothing needs any more.
 
 This module only reads. `pruning_delete` removes what a preview from here names.
 
@@ -6,13 +6,17 @@ A working copy is `work/<attempt>/` in the workspace. Forge writes there while a
 copies what it keeps to the artifact store, so nothing reads the folder after the attempt has ended.
 A start resumes only from a checkpoint of its own run and step, and a step with a valid result does
 not start again. Its checkpoints are then only the fallback for a result that is damaged later.
+
+Some providers need temporary files next to those of an attempt, such as its uploaded job and the
+pieces of its live log. After the end of the attempt only a person can want them, to see why it
+failed.
 """
 
 from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
@@ -42,12 +46,13 @@ from mivern_forge.pipeline.state import (
 )
 from mivern_forge.pipeline.storage import FileArtifactStore
 
-Kind = Literal["work", "checkpoints"]
+Kind = Literal["work", "checkpoints", "temporary"]
 
 # The events that Forge saves for an attempt right before it deletes the files. The deletion can
 # still fail or stop after that, so they only say that it started.
 WORK_PRUNE = "work-prune-started"
 CHECKPOINTS_PRUNE = "checkpoints-prune-started"
+TEMPORARY_PRUNE = "temporary-prune-started"
 
 _CODE_LENGTH = 12
 _PATH_PART: TypeAdapter[str] = TypeAdapter(PathPart)
@@ -67,15 +72,17 @@ class AttemptFiles(Record):
 
 
 class PruneItem(AttemptFiles):
-    """One folder that Forge can delete."""
+    """One folder or file that Forge can delete."""
 
     path: str
     files: int
     size_bytes: int
+    # Whether `path` is a file. Otherwise it is a folder, and everything in it goes.
+    single_file: bool = False
 
 
 class KeptFiles(AttemptFiles):
-    """A folder that a user can expect to go, and why it stays."""
+    """A folder or file that a user can expect to go, and why it stays."""
 
     reason: str
     # Unknown if Forge did not look. This then stands for all such folders of the attempt.
@@ -88,7 +95,7 @@ class UnseenStorage(Record):
     """A storage at a provider at which the preview did not look."""
 
     location: dict[str, JsonValue]
-    # The runs that can have checkpoints there.
+    # The runs that can have files there that Forge can delete.
     runs: tuple[str, ...]
 
 
@@ -147,6 +154,7 @@ class _Folder:
     path: str
     files: int
     size_bytes: int
+    single_file: bool = False
 
 
 def plan_prune(
@@ -220,8 +228,10 @@ class _RunPlan:
         self._remote = RemoteResults(storage.targets, state.receipt)
         self.items: list[PruneItem] = []
         self.kept: list[KeptFiles] = []
-        # Where finished steps have files at a provider, if the user allowed no look there.
+        # Where attempts can have such files at a provider, if the user allowed no look there.
         self.unseen: list[Location] = []
+        # The files of the attempts at a provider at which Forge looked.
+        self._listed: dict[str, Mapping[str, int]] = {}
         status = state.status(run_id)
         # A part of a step has its own attempts and its own result, like a step.
         tasks = chain(status["tasks"], *status.get("parts", {}).values())
@@ -233,7 +243,10 @@ class _RunPlan:
             own = attempts.get(step, [])
             for attempt in own:
                 self._plan_work(attempt)
-            self._plan_checkpoints([item for item in own if not item.in_process], result)
+            started = [attempt for attempt in own if not attempt.in_process]
+            self._plan_checkpoints(started, result)
+            for attempt in started:
+                self._plan_temporary(attempt, result)
 
     def _plan_work(self, attempt: _Attempt) -> None:
         if attempt.location.remote:  # It worked on another machine.
@@ -258,7 +271,8 @@ class _RunPlan:
             try:
                 folders = self._checkpoints(attempt)
             except _NeedsProfile:
-                if result is not None and not _not_ended(attempt):
+                can_go = result is not None or _temporary_files(attempt, ())
+                if can_go and not _not_ended(attempt):
                     self.unseen.append(attempt.location)
                 continue
             except _Stays as error:
@@ -284,6 +298,29 @@ class _RunPlan:
         for attempt, folders in candidates:
             self._add(attempt, "checkpoints", folders)
 
+    def _plan_temporary(self, attempt: _Attempt, result: SavedResult | None) -> None:
+        """Sort the temporary files. If Forge could not look, the checkpoints already say why."""
+        files = self._listed.pop(attempt.attempt_id, None)
+        if files is None:
+            return
+        for path, shows_failure in _temporary_files(attempt, files).items():
+            sizes = [size for name, size in files.items() if name.startswith(f"{path}/")]
+            if single_file := path in files:
+                sizes = [files[path]]
+            if not sizes:
+                continue
+            found = [_Folder(path, len(sizes), sum(sizes), single_file)]
+            problem = _not_ended(attempt)
+            if problem is None and shows_failure and result is None:
+                problem = (
+                    "The step has no valid result in this run, and they can show why the attempt "
+                    "failed"
+                )
+            if problem is None:
+                self._add(attempt, "temporary", found)
+            else:
+                self._keep(attempt, "temporary", problem, found)
+
     def _checkpoints(self, attempt: _Attempt) -> list[_Folder]:
         """Return the checkpoint folders of an attempt, whole or not. Raise _Stays without a look."""
         name = _name(attempt.attempt_id)
@@ -291,6 +328,7 @@ class _RunPlan:
             files = self._storage.ask(
                 attempt.location, lambda target: target.files.list(f"attempts/{name}")
             )
+            self._listed[attempt.attempt_id] = files
             return _remote_checkpoints(name, files)
         store = _store(self._state, attempt.location)
         try:
@@ -334,7 +372,13 @@ class _RunPlan:
     def _add(self, attempt: _Attempt, kind: Kind, folders: list[_Folder]) -> None:
         files = self._files(attempt, kind)
         self.items += [
-            PruneItem(**files, path=folder.path, files=folder.files, size_bytes=folder.size_bytes)
+            PruneItem(
+                **files,
+                path=folder.path,
+                files=folder.files,
+                size_bytes=folder.size_bytes,
+                single_file=folder.single_file,
+            )
             for folder in folders
         ]
 
@@ -455,6 +499,13 @@ def _result(task: Mapping[str, Any]) -> SavedResult | None:
         location=Location(task["location_kind"], task["store"]),
         outputs=task["outputs"],
     )
+
+
+def _temporary_files(attempt: _Attempt, files: Iterable[str]) -> Mapping[str, bool]:
+    if not attempt.location.remote:
+        return {}
+    rules = require_location_rules(attempt.location.kind)
+    return rules.temporary_files(_name(attempt.attempt_id), files)
 
 
 def _not_ended(attempt: _Attempt) -> str | None:
