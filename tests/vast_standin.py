@@ -60,6 +60,7 @@ _ACTIONS = {
     ("GET", r"/api/v0/instances/(\d+)/"): "show",
     ("GET", r"/api/v1/instances/"): "list",
     ("DELETE", r"/api/v0/instances/(\d+)/"): "destroy",
+    ("PUT", r"/api/v0/instances/(\d+)/"): "stop",
     ("POST", r"/api/v0/commands/schedule_job/"): "schedule",
     ("GET", r"/api/v0/commands/schedule_job/"): "schedules",
     ("DELETE", r"/api/v0/commands/schedule_job/(\d+)/"): "unschedule",
@@ -184,6 +185,10 @@ class VastStandIn:
             case "destroy":
                 if self.instances.pop(number, None) is None:
                     raise Refused(404, "not_found")
+                return {"success": True}
+            case "stop":
+                assert body == {"state": "stopped"}
+                self.instances[number]["actual_status"] = "exited"
                 return {"success": True}
             case "schedule":
                 assert set(body) == _SCHEDULE_FIELDS, set(body) ^ _SCHEDULE_FIELDS
