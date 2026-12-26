@@ -17,7 +17,7 @@ from pydantic import Field, JsonValue, field_validator
 
 from mivern_forge.adapters.hub import _valid_pattern
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.saved_artifacts import SavedVolumeMissing
+from mivern_forge.compute.saved_artifacts import SavedStorageMissing
 from mivern_forge.compute.targets import Targets
 from mivern_forge.evaluation import Score
 from mivern_forge.pipeline.artifacts import (
@@ -245,7 +245,7 @@ def _evaluation(
     output = selected_output(run, step, kinds=frozenset({EVALUATION_PORT.kind}), label="evaluation")
     try:
         root, manifest = verify_output(state, output, profile=profile, targets=targets)
-    except SavedVolumeMissing as error:
+    except SavedStorageMissing as error:
         raise ValueError(
             f"{error}. Release without --evaluation, or run the evaluation again"
         ) from error

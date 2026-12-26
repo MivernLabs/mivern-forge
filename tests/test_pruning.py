@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
@@ -27,8 +28,7 @@ from test_remote_steps import project as project
 from mivern_forge import PrunePreview, Workspace, cli_prune, pruning_delete
 from mivern_forge.compute import copies, targets
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.remote import ProviderUnavailable
-from mivern_forge.compute.targets import RemoteTarget
+from mivern_forge.compute.remote import ProviderUnavailable, RemoteTarget
 from mivern_forge.pipeline import authoring
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.state import StateStore, controller_lock
@@ -79,7 +79,10 @@ def tmp_path(home: Path) -> Iterator[Path]:
     yield folder
     for path, _, _ in os.walk(folder):
         os.chmod(path, 0o755)
-    shutil.rmtree(folder)
+    end = time.monotonic() + 10
+    while folder.exists():
+        # The job of a stopped Forge can still write its last files.
+        shutil.rmtree(folder, ignore_errors=time.monotonic() < end)
 
 
 @pytest.fixture
@@ -825,6 +828,34 @@ def test_volume_with_the_same_name_is_not_the_same_volume(far: Training, far_pru
     )
     far_prune.text("--confirm", code, code=1)
     assert far.saved() == ["a", "b"]
+
+
+def test_prune_keeps_checkpoints_if_the_result_location_is_unknown(
+    training: Training,
+    prune: Prune,
+) -> None:
+    retried(training)
+    before = prune.preview()
+    assert paths(before, "checkpoints") == sorted([training.path("a"), training.path("b")])
+    state = StateStore(training.project.workspace)
+    result = training.project.result()
+    with state.connection(write=True) as db:
+        location = db.execute(
+            "INSERT INTO locations (kind, identity_json) VALUES (?, ?)",
+            ("new-store", '{"volume":"data"}'),
+        ).lastrowid
+        db.execute(
+            "UPDATE results SET location_id=? WHERE result_id=?", (location, result.result_id)
+        )
+
+    preview = prune.preview()
+    assert paths(preview, "checkpoints") == []
+    assert paths(preview, "checkpoints", entries="kept") == paths(before, "checkpoints")
+    (reason,) = reasons(preview)
+    assert "This Forge cannot open saved location kind 'new-store'" in reason
+    assert "Use the Forge version that wrote it" in reason
+    prune.text("--confirm", before["code"], code=1)
+    assert training.saved() == ["a", "b"]
 
 
 def test_profile_of_another_volume(far: Training, far_prune: Prune) -> None:

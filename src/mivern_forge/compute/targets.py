@@ -2,46 +2,25 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
-from functools import cached_property
 from threading import Lock
 
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.remote import ComputeProvider, FileLocation
+from mivern_forge.compute.provider_rules import require_location_rules, require_provider_rules
+from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.pipeline.state import Location
-
-
-@dataclass(frozen=True)
-class RemoteTarget:
-    provider: ComputeProvider
-    files: FileLocation
-
-    @cached_property
-    def location(self) -> Location:
-        """What a later Forge process needs to find the files again. This can ask the provider."""
-        return Location(self.files.kind, json.dumps(dict(self.files.identity), sort_keys=True))
 
 
 def open_profile(profile: ModalProfile) -> RemoteTarget:
     """Return the provider and the file location of a profile, or raise RuntimeError."""
-    try:
-        import modal  # noqa: F401 - the adapter imports it late, and a run must fail before it starts
-    except ModuleNotFoundError as error:
-        raise RuntimeError(
-            "Steps on Modal need the modal package. Install mivern-forge[modal]"
-        ) from error
-    from mivern_forge.compute.modal import ModalProvider
-
-    provider = ModalProvider(profile)
-    return RemoteTarget(provider, provider.files)
+    rules = require_provider_rules(profile.provider)
+    return rules.open_target(profile)
 
 
 class Targets:
     """The remote targets of one runner. Each is opened once."""
 
     def __init__(self) -> None:
-        self._opened: dict[str, RemoteTarget] = {}
+        self._opened: dict[str | Location, RemoteTarget] = {}
         self._lock = Lock()
 
     def open(self, profile: ModalProfile) -> RemoteTarget:
@@ -57,13 +36,8 @@ class Targets:
         Its location differs from the saved one if the storage was deleted and created again. The
         provider can still follow or cancel a job then, but the files are other ones.
         """
-        fields = location.fields
-        return self.open(
-            ModalProfile.model_validate(
-                {
-                    "provider": "modal",
-                    "volume": fields["volume"],
-                    "environment": fields.get("environment"),
-                }
-            )
-        )
+        with self._lock:
+            if location not in self._opened:
+                rules = require_location_rules(location.kind)
+                self._opened[location] = rules.open_saved(location.fields)
+            return self._opened[location]

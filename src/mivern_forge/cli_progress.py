@@ -12,7 +12,8 @@ from pathlib import Path
 from threading import Lock
 
 from mivern_forge.cli_logs import log_command
-from mivern_forge.compute.modal import APP_KIND, CALL_KIND
+from mivern_forge.compute.modal import APP_KIND
+from mivern_forge.compute.provider_rules import MODAL_RULES, provider_rules
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
 from mivern_forge.pipeline.authoring import PipelineResult
 from mivern_forge.pipeline.parts import is_part, owning_step, part_position, step_names
@@ -210,7 +211,8 @@ class RunProgress:
             self._started.add(event.step)
             text = _started(event)
         elif state in {"sent", "following", "queued", "running"}:
-            provider = "Modal" if event.adapter == "modal" else event.adapter
+            rules = provider_rules(event.adapter)
+            provider = rules.label if rules is not None else event.adapter
             text = f"on {provider}"
             if state == "following":
                 text = f"an earlier job on {provider}"
@@ -259,13 +261,14 @@ class RunProgress:
         assert event.step is not None
         ids = event.provider_ids or {}
         options = ""
-        if event.adapter == "modal" and CALL_KIND in ids and event.event in {"sent", "following"}:
+        rules = provider_rules(event.adapter)
+        if rules is not None and rules.job_kind in ids and event.event in {"sent", "following"}:
             base = log_command(event.run_id, event.step, self.workspace, follow=True)
-            options = shlex.join(["--profile", self.profile or "FILE", "--allow-modal"])
+            options = shlex.join(["--profile", self.profile or "FILE", rules.approval_flag])
         elif (
-            event.adapter == "modal"
+            rules is MODAL_RULES
             and APP_KIND in ids
-            and CALL_KIND not in ids
+            and rules.job_kind not in ids
             and event.event in _ENDS | {"following"}
         ):
             # A failed start may have saved only the app.
@@ -290,7 +293,8 @@ def _started(event: RunEvent) -> str:
     if event.adapter == LOCAL_PROCESS:
         where = "on this machine in its own process"
     else:
-        provider = "Modal" if event.adapter == "modal" else event.adapter
+        rules = provider_rules(event.adapter)
+        provider = rules.label if rules is not None else event.adapter
         where = f"on {provider}"
     request = event.request or {}
     count = request.get("gpus_per_node")

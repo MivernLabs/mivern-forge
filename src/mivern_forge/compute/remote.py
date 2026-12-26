@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -21,6 +23,7 @@ from mivern_forge.compute.records import (
 )
 from mivern_forge.pipeline.artifacts import ArtifactRef, Producer
 from mivern_forge.pipeline.operations import Port
+from mivern_forge.pipeline.state import Location
 
 # The folders of a job on the worker, below the folder that the provider chooses. The provider puts
 # FORGE_FOLDER first on the import path of the process that runs the wrapper.
@@ -261,3 +264,15 @@ def generations(location: FileLocation, execution_key: str) -> list[str]:
     prefix = f"attempts/{execution_key}/gen-"
     paths = location.list(f"attempts/{execution_key}")
     return sorted({path[len(prefix) :].split("/")[0] for path in paths if path.startswith(prefix)})
+
+
+@dataclass(frozen=True)
+class RemoteTarget:
+    provider: ComputeProvider
+    files: FileLocation
+    finish_margin: float
+
+    @cached_property
+    def location(self) -> Location:
+        """What a later Forge process needs to find the files again. This can ask the provider."""
+        return Location(self.files.kind, json.dumps(dict(self.files.identity), sort_keys=True))

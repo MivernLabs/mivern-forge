@@ -21,6 +21,7 @@ sentence-transformers = [
     "datasets>=5,<6",
     "accelerate>=1.14,<2",
 ]
+vast = ["boto3>=1.36,<2"]
 
 [project.scripts]
 forge = "mivern_forge_start:main"
@@ -64,6 +65,11 @@ untyped_calls_exclude = ["pyarrow"]
 [[tool.mypy.overrides]]
 # Only the opt-in learning checks import these, and the ordinary install omits them.
 module = ["sentence_transformers.*", "transformers.*", "torch.*", "safetensors.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# boto3 ships without annotations.
+module = ["boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

@@ -38,6 +38,7 @@ from mivern_forge.compute.remote import (
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
+    RemoteTarget,
     SaveId,
 )
 from mivern_forge.pipeline.artifacts import relative_path
@@ -642,3 +643,14 @@ def _container_count(app_id: str, environment: str | None) -> int:
     ):
         raise ProviderUnavailable("Modal returned an invalid container list")
     return len(rows)
+
+
+def _open_modal(profile: ModalProfile) -> RemoteTarget:
+    try:
+        import modal  # noqa: F401 - the adapter imports it late, and a run must fail before it starts
+    except ModuleNotFoundError as error:
+        raise RuntimeError(
+            "Steps on Modal need the modal package. Install mivern-forge[modal]"
+        ) from error
+    provider = ModalProvider(profile)
+    return RemoteTarget(provider, provider.files, FINISH_MARGIN_SECONDS)

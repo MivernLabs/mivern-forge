@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from mivern_forge.cli_logs import write_log_commands
 from mivern_forge.comparison import RunComparison, ScoreComparison
+from mivern_forge.compute.provider_rules import find_location_rules
 from mivern_forge.pipeline.parts import shown_value, step_names
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.publishing import PublishRecord
@@ -53,9 +54,10 @@ def describe_location(location: dict[str, JsonValue]) -> str:
 
 
 def store_label(location: dict[str, JsonValue]) -> str:
-    if location.get("kind") == "modal-volume" and location.get("volume"):
-        environment = location.get("environment")
-        return f"Modal Volume {location['volume']}" + (f" in {environment}" if environment else "")
+    rules = find_location_rules(location.get("kind"))
+    if rules is not None:
+        if label := rules.display_label(location):
+            return label
     return describe_location(location)
 
 
@@ -67,11 +69,14 @@ def _where(
         location = step.result.location
     if not location and attempt is None and step.result is None:
         return ""
-    if not location or location.get("kind") != "modal-volume":
-        return "this machine" if not location else str(location["kind"])
+    if not location:
+        return "this machine"
+    rules = find_location_rules(location.get("kind"))
+    if rules is None or (label := rules.display_label(location)) is None:
+        return str(location["kind"])
     request = (attempt.request or {}) if attempt is not None else {}
     gpus = request.get("gpus_per_node")
-    where = "Modal" if location == shared else store_label(location)
+    where = rules.provider.label if location == shared else label
     if isinstance(gpus, int) and gpus > 0:
         device = request.get("device_type")
         hardware = f"{gpus} {device} GPU" if device else f"{gpus} GPU"
