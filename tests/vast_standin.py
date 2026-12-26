@@ -91,10 +91,14 @@ class Received:
     body: dict[str, Any]
 
 
+# What the real Vast.ai answered with HTTP 400 for an offer that was gone.
+NO_SUCH_ASK = "error 404/3603: no_such_ask  Instance type by id 0 is not available."
+
+
 class Refused(Exception):
-    def __init__(self, status: int, code: str = "invalid_args") -> None:
+    def __init__(self, status: int, code: str = "invalid_args", message: str = "") -> None:
         super().__init__(code)
-        self.status, self.code = status, code
+        self.status, self.code, self.message = status, code, message
 
 
 def offer(number: int, **changes: object) -> dict[str, object]:
@@ -183,7 +187,7 @@ class VastStandIn:
             case "create":
                 assert set(body) == _CREATE_FIELDS, set(body) ^ _CREATE_FIELDS
                 if number not in {item["id"] for item in self.offers}:
-                    raise Refused(404, "no_such_ask")
+                    raise Refused(400, message=NO_SUCH_ASK)
                 instance = self.add_instance(**{"label": body["label"], **self.new_instance})
                 return {"success": True, "new_contract": instance}
             case "show":
@@ -282,7 +286,7 @@ def serve_vast() -> Iterator[VastStandIn]:
                         answer = json.dumps(vast.reply(request)).encode()
                     except Refused as error:
                         status = error.status
-                        message = f"{PRIVATE} {self.headers['Authorization']}"
+                        message = f"{error.message} {PRIVATE} {self.headers['Authorization']}"
                         answer = json.dumps({"error": error.code, "msg": message}).encode()
                     fault = vast.fault(request.action, "after")
             if fault is not None:

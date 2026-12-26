@@ -24,7 +24,7 @@ from r2_standin import SECRET, R2StandIn
 from r2_standin import Fault as R2Fault
 from test_r2_worker import LOCATION, PARENT, R2Project, project, r2  # noqa: F401 - two fixtures
 from test_vast_supervisor import Machine, machine  # noqa: F401 - a fixture
-from vast_standin import KEY, PRIVATE, Fault, VastStandIn, offer, serve_vast
+from vast_standin import KEY, NO_SUCH_ASK, PRIVATE, Fault, VastStandIn, offer, serve_vast
 
 from mivern_forge.compute.r2 import R2Location
 from mivern_forge.compute.records import StartMarker, encode_record
@@ -397,7 +397,8 @@ def test_the_inputs_count_for_the_price(rental: Rental) -> None:
 def test_the_next_offer_replaces_one_that_is_gone(rental: Rental, gone: int) -> None:
     vast = rental.vast
     vast.offers = [offer(number) for number in range(1, 8)]
-    vast.faults = [Fault("create", status=410 if gone == 1 else 404)] * gone
+    answer = json.dumps({"error": "invalid_args", "msg": NO_SUCH_ASK}).encode()
+    vast.faults = [Fault("create", status=400, body=answer)] * gone
     if gone == 1:
         rental.submit()
         assert rental.ids[INSTANCE_KIND] and rental.notes[0].startswith("Offer 2,")
