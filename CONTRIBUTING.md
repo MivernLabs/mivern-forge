@@ -11,7 +11,7 @@ Forge supports Python 3.11 and later on macOS and Linux. Run the standalone deve
 ```bash
 uv venv --python 3.11 .venv
 uv pip install --exclude-newer '7 days' --python .venv/bin/python \
-  -e '.[hub,modal,sentence-transformers]' pytest ruff mypy types-PyYAML pandas-stubs \
+  -e '.[hub,modal,sentence-transformers,vast]' pytest ruff mypy types-PyYAML pandas-stubs \
   types-protobuf markdown-it-py
 source .venv/bin/activate
 MODAL_CONFIG_PATH=/dev/null python -m pytest -q tests
@@ -26,6 +26,7 @@ The `--exclude-newer '7 days'` flag restricts package resolution to releases at 
 - `pandas` provides Pandas, PyArrow and NumPy for dataset adapters, sharded table artifacts and offline MiniLM examples.
 - `sentence-transformers` includes `pandas`. Offline MiniLM tests need it installed so planning passes, even when training is replaced by a stand-in.
 - `modal` tests per-step Modal placement against native SDK payloads, local fixtures and fake transports. Always set `MODAL_CONFIG_PATH=/dev/null` during tests.
+- `vast` provides `boto3`, which tests file storage in Cloudflare R2 against a local loopback server.
 
 CI also installs `pytest-xdist` and the pinned `datatrove` example dependencies (`datatrove==0.11.0`, `orjson==3.13.0`, `regex==2026.12.10`, `tokenizers==0.23.3`) so the datatrove example tests run instead of skipping.
 
