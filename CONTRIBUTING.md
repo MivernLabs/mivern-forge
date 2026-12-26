@@ -36,6 +36,8 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python \
   'ray[data]==2.61.0'
 ```
 
+Ray leaves session folders with logs in `/tmp/ray` after each run of the Ray Data tests.
+
 Leave opt-in model, Hub and distribution environment variables unset for ordinary test runs. Set `MIVERN_FORGE_LIVE_HUB=1` to run the live public Hub test, which fetches two files at a fixed commit within a 10 MB cap. To verify that the README pipeline and local doc links run with base dependencies only, install Forge without extras and run `python -m pytest -q tests/test_package_layout.py`.
 
 Type-check any modified runtime modules with `mypy --strict` in an environment that has the matching optional dependencies and type stubs installed.

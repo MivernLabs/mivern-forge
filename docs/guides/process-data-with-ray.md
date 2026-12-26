@@ -3,17 +3,21 @@ title: Process data with Ray Data
 description: Transform batches across local input files and save a Parquet summary from a Forge step.
 ---
 
-Use [`each`](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file) when each input can be processed and reused independently. Use [datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove) for text filtering and corpus deduplication. Use Ray Data when you need batch processing with worker-local setup and an operation across files, such as grouping all rows by site.
+Run Ray Data inside a Forge step to transform batches across local input files and save a Parquet summary. Forge tracks your inputs, hashes the output file, and reuses the result on later runs.
+
+Choose Ray Data when you need batch processing with worker-local setup and an operation across files, such as grouping all rows by site. If you can process and reuse each file on its own, use `each` as shown in [Run a step for each file](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file). For text filtering and corpus deduplication, see [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove).
 
 ## What you need
 
-[Install Forge](https://docs.mivern.ai/forge/getting-started/install), then add Ray Data to the same environment. The Ray Data dependencies include NumPy and PyArrow.
+[Install Forge](https://docs.mivern.ai/forge/getting-started/install), then add Ray Data to the same environment:
 
 ```bash
 uv pip install 'ray[data]==2.61.0'
 ```
 
-Copy the example from your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples). Run the commands below from the copied folder.
+The Ray Data dependencies include NumPy and PyArrow.
+
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/process-data-with-ray` to a working folder. Run the commands below from that folder:
 
 ```bash
 cp -R examples/how-to/process-data-with-ray my-ray-summary
@@ -24,7 +28,7 @@ The two JSONL files hold six readings from three sites. Each file has readings f
 
 ## Write the step and pipeline
 
-Ray Data reads both shards and passes NumPy batches to the `Calibrate` actor. Each actor loads its calibration array once. The array stands in for model weights and requires no download. Ray Data then sums the calibrated readings across both files by site.
+Ray Data reads both shards and passes NumPy batches to the `Calibrate` actor. Each actor loads its calibration array once. The array stands in for model weights and needs no download. Ray Data then sums the calibrated readings across both files by site.
 
 [`examples/how-to/process-data-with-ray/steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/process-data-with-ray/steps.py)
 ```python
@@ -73,7 +77,8 @@ def summarize(shards: list[str], cpus: int) -> DirectoryExport:
         calibrated = readings.map_batches(
             Calibrate, batch_format="numpy", compute=ray.data.ActorPoolStrategy(size=1)
         )
-        totals = calibrated.groupby("site").sum("calibrated")
+        # Ray's default of 200 partitions is far more than three groups on two CPUs need.
+        totals = calibrated.groupby("site", num_partitions=cpus).sum("calibrated")
         # The summary is small enough to collect and write as one ordered file.
         rows = sorted(totals.take_all(), key=lambda row: row["site"])
         output.mkdir()
@@ -84,7 +89,9 @@ def summarize(shards: list[str], cpus: int) -> DirectoryExport:
     return DirectoryExport(output)
 ```
 
-Forge checks the files named in `code_dependencies` and records the installed packages. The `compute` block requests a local process and sets a five-minute time limit. The `cpus` input fixes the number of CPUs Ray schedules on this machine.
+Forge checks the content of the files named in `code_dependencies` and records the installed packages. The `shards` input holds only file names, so name every shard in both lists. If a file is only in `shards`, Forge does not see a change to its content and reuses the old result.
+
+The `compute` block requests a local process and sets a five-minute time limit. Its `cpu` value is the minimum the machine must have, and Forge does not cap what the step uses. The `cpus` input sets the number of CPUs Ray schedules, so keep the two numbers equal.
 
 [`examples/how-to/process-data-with-ray/summarize.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/process-data-with-ray/summarize.yaml)
 ```yaml
@@ -104,15 +111,17 @@ steps:
 
 ## Plan, run, and verify reuse
 
+Plan the pipeline, run it, and run it again with a new run ID to verify reuse:
+
 ```bash
 forge plan summarize.yaml
 forge run summarize.yaml --run-id first
 forge run summarize.yaml --run-id second
 ```
 
-The plan places `summarize` in its own local process. The first run creates a directory artifact containing `by-site.parquet`. Forge records a hash for that file. The second run verifies and reuses the artifact. A change to either input shard changes the step's identity.
+The plan places `summarize` in its own local process. The first run creates a directory artifact containing `by-site.parquet`. Forge records a hash for that file. The second run verifies and reuses the artifact. Changing either of the two shards changes the step's identity.
 
-This command prints the result from the first run.
+Print the result from the first run:
 
 ```bash
 python -c '
@@ -130,17 +139,25 @@ print(pq.read_table(path).to_pylist())
 [{'site': 'east', 'sum(calibrated)': 21}, {'site': 'north', 'sum(calibrated)': 18}, {'site': 'west', 'sum(calibrated)': 28}]
 ```
 
-Ray can emit rows out of order, and its default Parquet filenames contain a generated ID. This step collects the three totals, sorts them by site and uses PyArrow to write one file with a fixed name. With the same installed packages and inputs, fresh runs of this example produced identical Parquet bytes. Reuse verifies the saved artifact and skips the Ray job entirely.
+Ray can emit rows out of order. Its default Parquet filenames also contain a generated ID. This step collects the three totals, sorts them by site, and uses PyArrow to write one file with a fixed name. With the same installed packages and inputs, fresh runs of this example produced identical Parquet bytes. Reuse verifies the saved artifact and skips the Ray job entirely.
 
 ## Local processes and files
 
-- `ray.init(address="local", include_dashboard=False)` starts a new cluster on this machine even when `RAY_ADDRESS` is set. The step calls `ray.shutdown()` in `finally`. On macOS, all observed Ray processes exited after success or a worker exception.
-- Keep the [local compute block](https://docs.mivern.ai/forge/guides/local-compute) to give the step a Forge time limit. Forge stops the process group and any detached processes whose `FORGE_EXECUTION_KEY` it can read. On macOS, the Ray worker and raylet exited after Ctrl-C and after a time limit. Ray's dashboard and runtime environment agents sometimes outlived Forge. After one time limit, both agents took about 60 seconds to exit.
-- The Parquet output stays in the Forge step's working directory until Forge publishes it. Ray creates its session directory and logs under `/tmp/ray` by default and leaves them after shutdown. Keep Ray's temporary path short on macOS. Ray rejects Unix socket paths over 103 bytes there. [Ray configuration](https://docs.ray.io/en/latest/core/configure.html).
-- Ray 2.61 enables token authentication by default. A new local cluster creates `~/.ray/auth_token` if a token is missing and no alternate source is configured. The Ray 2.61 release wheel disables usage-statistics reporting when `ray.init()` starts a local cluster. [Ray token authentication](https://docs.ray.io/en/latest/core/internals/token-authentication.html).
+- Start Ray with `ray.init(address="local", include_dashboard=False)` so the step creates a new cluster on this machine even when `RAY_ADDRESS` is set.
+- Call `ray.shutdown()` in a `finally` block so Ray shuts down after success or an error. On macOS and Linux, all observed Ray processes exited after success.
+- Keep the [local compute block](https://docs.mivern.ai/forge/guides/local-compute) to give the step a Forge time limit. Forge stops the process group and any detached processes whose `FORGE_EXECUTION_KEY` it can read. On macOS, the Ray worker and raylet exited after Ctrl-C and after a time limit. Two small helper processes, Ray's dashboard and runtime environment agents, sometimes stayed. In one measured run they exited on their own after about 60 seconds. On Linux, one run of each case left no process.
+- Keep Ray's temporary path short. Ray rejects Unix socket paths over 103 bytes on macOS and 107 bytes on Linux. By default, Ray creates its session directory and logs under `/tmp/ray` and leaves them after shutdown. On Linux, it uses the `ray` folder in `TMPDIR` when that variable is set. See [Ray configuration](https://docs.ray.io/en/latest/core/configure.html) for details.
+- Write step outputs inside the Forge step's working directory. Forge keeps the Parquet output there until Forge publishes it.
+- Ray 2.61 uses token authentication for local clusters by default. If a token is missing and you configure no alternate source, a new local cluster creates `~/.ray/auth_token`. See [Ray token authentication](https://docs.ray.io/en/latest/core/internals/token-authentication.html) for details.
+- The Ray 2.61 release wheel disables usage-statistics reporting when `ray.init()` starts a local cluster.
 
 ## Limits
 
-The example collects the grouped result in driver memory. Keep that result small if you adapt the step to more input rows. `object_store_memory` gives Ray 96 MiB of shared memory, which fits these six rows. Remove that argument for real data, and Ray sizes its object store from the memory of the machine. Forge defaults to 512 MiB and 4,096 files per directory export.
+This example collects the grouped result in driver memory. Keep that result small if you process more input rows. Two settings fit only this small example:
 
-This example uses one machine. Forge supports steps on several machines only on Modal with GPUs. Ray across those machines is untested. [Forge limits](https://docs.mivern.ai/forge/reference/limits).
+- `object_store_memory` sets 96 MiB of shared memory. Remove it for real data so Ray chooses a size from the machine's memory. On macOS, Ray chooses at most 2 GiB.
+- `num_partitions` splits the grouping into as many parts as there are CPUs. Raise it when one part no longer fits in the memory of one worker.
+
+Use `code_dependencies` only for small local files. For larger data, fetch pinned files with [`HubAdapter`](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) or read Parquet shards with [`ParquetAdapter`](https://docs.mivern.ai/forge/guides/bind-a-dataset).
+
+Forge defaults to 512 MiB and 4,096 files per directory export. This example uses one machine. Forge supports steps on several machines only on Modal with GPUs. Ray across those machines is untested. See [Forge limits](https://docs.mivern.ai/forge/reference/limits) for the full reference.

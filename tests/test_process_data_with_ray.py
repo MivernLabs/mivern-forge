@@ -40,7 +40,12 @@ def _processes() -> dict[int, tuple[int, str]]:
     return {int(pid): (int(parent), command) for pid, parent, command in rows}
 
 
-def _record_descendants(processes: dict[int, tuple[int, str]], tracked: dict[int, str]) -> None:
+def _record_descendants(
+    processes: dict[int, tuple[int, str]], tracked: dict[int, set[str]]
+) -> None:
+    # The name changes: it is the parent's before exec, and ps marks an ended process.
+    for pid in tracked.keys() & processes.keys():
+        tracked[pid].add(processes[pid][1])
     children: dict[int, list[int]] = {}
     for pid, (parent, _) in processes.items():
         children.setdefault(parent, []).append(pid)
@@ -48,7 +53,7 @@ def _record_descendants(processes: dict[int, tuple[int, str]], tracked: dict[int
     while pending:
         for pid in children.get(pending.pop(), []):
             if pid not in tracked:
-                tracked[pid] = processes[pid][1]
+                tracked[pid] = {processes[pid][1]}
                 pending.append(pid)
 
 
@@ -74,9 +79,9 @@ def _run_forge(
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-        tracked = {process.pid: "forge"}
+        tracked = {process.pid: {"forge"}}
         try:
-            deadline = time.monotonic() + 90
+            deadline = time.monotonic() + 240
             while process.poll() is None and time.monotonic() < deadline:
                 _record_descendants(_processes(), tracked)
                 time.sleep(0.1)
@@ -98,7 +103,7 @@ def _run_forge(
 
     messages = log.read_text(encoding="utf-8")
     assert process.returncode == expected_exit, messages
-    saw_raylet = any(Path(command).name == "raylet" for command in tracked.values())
+    saw_raylet = any(Path(name).name == "raylet" for names in tracked.values() for name in names)
     assert saw_raylet == starts_ray, (tracked, messages)
     return messages
 

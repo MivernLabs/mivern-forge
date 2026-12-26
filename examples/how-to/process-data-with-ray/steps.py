@@ -43,7 +43,8 @@ def summarize(shards: list[str], cpus: int) -> DirectoryExport:
         calibrated = readings.map_batches(
             Calibrate, batch_format="numpy", compute=ray.data.ActorPoolStrategy(size=1)
         )
-        totals = calibrated.groupby("site").sum("calibrated")
+        # Ray's default of 200 partitions is far more than three groups on two CPUs need.
+        totals = calibrated.groupby("site", num_partitions=cpus).sum("calibrated")
         # The summary is small enough to collect and write as one ordered file.
         rows = sorted(totals.take_all(), key=lambda row: row["site"])
         output.mkdir()
