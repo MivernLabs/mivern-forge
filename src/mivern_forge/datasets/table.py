@@ -174,7 +174,7 @@ class TableExport:
 
 @dataclass(frozen=True)
 class DatasetInput:
-    """A read-only handle resolved within the current executor, never a remote mount proxy."""
+    """A read-only handle for verified table or DataFrame data in the current process."""
 
     _paths: tuple[Path, ...]
     _schema: pa.Schema

@@ -44,7 +44,10 @@ class ModalProfile(ComputeRecord, extra="forbid"):
 
 
 def load_profile(path: str | Path) -> ModalProfile:
-    """Read a profile without importing the provider SDK."""
+    """Read and validate a YAML profile without importing the provider SDK.
+
+    Raise ValueError if the profile is invalid.
+    """
     from mivern_forge.config import _UniqueKeyLoader
 
     path = Path(path)
