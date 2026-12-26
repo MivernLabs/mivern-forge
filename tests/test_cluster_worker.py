@@ -27,7 +27,9 @@ from mivern_forge.compute.records import (
     AttemptIdentity,
     AttemptRecord,
     CheckpointFile,
+    CheckpointPart,
     CheckpointRef,
+    CheckpointSave,
     ClusterStart,
     Device,
     NodeReport,
@@ -53,6 +55,7 @@ from mivern_forge.pruning import _remote_checkpoints
 _STEPS = """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -93,8 +96,17 @@ def train(folder: str) -> FileExport:
         elif action == "checkpoint":
             save = Path(os.environ["FORGE_CHECKPOINT_DIR"], value)
             save.mkdir()
-            (save / f"rank-{rank}").write_text(value)
+            (save / f"rank-{rank}").write_text(f"{value}{rank}")
             complete_checkpoint(save)
+        elif action == "file":  # Such as ``file a/model=text``, without the end of a checkpoint.
+            name, _, text = value.partition("=")
+            path = Path(os.environ["FORGE_CHECKPOINT_DIR"], name)
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        elif action == "complete":
+            complete_checkpoint(Path(os.environ["FORGE_CHECKPOINT_DIR"], value))
+        elif action == "delete":
+            shutil.rmtree(Path(os.environ["FORGE_CHECKPOINT_DIR"], value))
         elif action == "damage":
             (path,) = Path(current_task_context().inputs["values"]).iterdir()
             path.chmod(0o644)
@@ -417,15 +429,26 @@ def test_failure_on_another_node_ends_the_step_on_node_0(cluster: Cluster) -> No
     assert b"The step failed. code-failure. Node 1: " in cluster.files()["log.txt"]
 
 
-def test_failure_on_node_0_ends_the_step_on_the_others(cluster: Cluster) -> None:
-    """Node 1 can be healthy and wait for node 0, so its missing report changes no class."""
+@pytest.mark.parametrize("asked", [True, False])
+def test_failure_on_node_0_ends_the_step_on_the_others(cluster: Cluster, asked: bool) -> None:
+    """A healthy node says that it stopped. One that does not get the request changes no class."""
     cluster.script(n0=["fail"], n1=["until never"])
+    if asked:
+        cluster.provider.change(failure_wait=60)  # The report ends the wait.
+    else:
+        cluster.provider.change(delays={"saves/1.json": None})
     call = cluster.submit()
     cluster.finish(succeeded=False)
     outcome = cluster.outcome()
     assert outcome.outcome_class == "code-failure"
-    assert outcome.message == "ValueError: fail. No report came from node 1"
-    assert cluster.alive() == [] and "nodes/1/report.json" not in cluster.files()
+    if asked:
+        assert outcome.message == "ValueError: fail"
+        report = cluster.report()
+        assert report.stopped and report.failure is None and not report.interrupted
+    else:
+        assert outcome.message == "ValueError: fail. No report came from node 1"
+        assert "nodes/1/report.json" not in cluster.files()
+    assert cluster.alive() == []
     assert b"part 1" in cluster.files()["nodes/1/log.txt"]
     ending = "[node 1] forge: Node 1 stopped, because node 0 ended the attempt"
     assert ending in cluster.provider.output(call).splitlines()
@@ -440,7 +463,8 @@ def test_first_failure_gives_the_class(
 ) -> None:
     cluster.script(n0=["until late", later], n1=["until late", later], n2=[first])
     cluster.plan_with_input(nodes=3)
-    cluster.provider.change(failure_wait=60, look_seconds=1)
+    # Node 1 has to fail by itself, and not stop because node 0 asks for the last checkpoint.
+    cluster.provider.change(failure_wait=60, look_seconds=1, delays={"saves/1.json": None})
     cluster.submit()
     until(lambda: _seen(cluster, "nodes/2/report.json"))
     cluster.touch("late")
@@ -493,7 +517,8 @@ def test_interruption_wins_only_over_a_failure_of_the_code(
 ) -> None:
     cluster.script(n0=["until go", failure], n1=["until never"])
     cluster.plan_with_input()
-    cluster.provider.change(failure_wait=8, cluster_end_delay=30)
+    # Node 1 does not see that node 0 asks it to stop.
+    cluster.provider.change(failure_wait=8, cluster_end_delay=30, delays={"saves/1.json": None})
     call = cluster.submit()
     cluster.running()
     cluster.touch("go")
@@ -654,7 +679,7 @@ def test_node_with_other_gpus_runs_no_step_code(cluster: Cluster) -> None:
 def test_nodes_wait_for_a_late_record(cluster: Cluster, hidden: str) -> None:
     failing = hidden == "outcome.json"
     cluster.script(n0=["fail"] if failing else [], n1=["until never"] if failing else [])
-    cluster.provider.change(delays={hidden: None})
+    cluster.provider.change(delays={hidden: None, "saves/1.json": None})
     cluster.submit()
     until(lambda: any(_uploaded(cluster, hidden)))
     time.sleep(1)
@@ -756,7 +781,9 @@ def test_look_without_an_answer_changes_nothing(error: type[Exception]) -> None:
     topology = Topology(rank=0, addresses=("a", "b"), cluster_id="c", container_ids=("x", "y"))
     records = ClusterRecords(Silent(), _attempt(), topology)
     assert (records.start(), records.outcome(), records.reports()) == (None, None, [])
-    assert records.missing() == [1]
+    assert records.missing() == [1] and records.new_saves() == []
+    with pytest.raises(error):  # A part that cannot be seen is not a part that is lost.
+        records.parts("a")
 
 
 @pytest.mark.parametrize("other", ["generation", "run_id", "execution_key", "rank"])
@@ -773,7 +800,11 @@ def test_look_ignores_a_record_of_another_start(other: str) -> None:
     failure = Outcome(**fields.model_dump(), outcome_class="code-failure", message="x")
     report = NodeReport(**fields.model_dump(), rank=2 if other == "rank" else 1)
     start = ClusterStart(**named.model_dump(), run=True, stop_time=now, main_port=1)
+    save = CheckpointSave(**named.model_dump(), number=1, checkpoint_id="a")
+    part = CheckpointPart(**named.model_dump(), checkpoint_id="a", rank=2 if other == "rank" else 1)
     saved = {
+        f"{attempt.directory}/saves/1.json": encode_record(save),
+        f"{attempt.directory}/checkpoints/a/parts/1.json": encode_record(part),
         f"{attempt.directory}/cluster.json": encode_record(start),
         f"{attempt.directory}/outcome.json": encode_record(failure),
         f"{attempt.directory}/nodes/1/report.json": encode_record(report),
@@ -791,10 +822,12 @@ def test_look_ignores_a_record_of_another_start(other: str) -> None:
     )
     records = ClusterRecords(Saved(), attempt, topology)
     assert records.reports() == [] and records.missing() == [1, 2]
+    assert records.parts("a") == {}
     if other == "rank":
+        assert records.new_saves() == [save] and records.new_saves() == []
         assert records.start() == start and records.outcome() == failure
     else:
-        assert records.start() is None and records.outcome() is None
+        assert records.start() is None and records.outcome() is None and records.new_saves() == []
 
 
 def test_report_of_an_interrupted_node_has_a_failure() -> None:
@@ -837,16 +870,7 @@ def _attempt() -> AttemptIdentity:
     )
 
 
-# Checkpoints. Pull request 2 of the design joins the parts of the nodes.
-
-
-def test_cluster_saves_no_checkpoint_and_says_so(cluster: Cluster) -> None:
-    cluster.script(n0=["checkpoint a"], n1=["checkpoint a", "fail"])
-    cluster.submit()
-    cluster.finish(succeeded=False)
-    assert not any("/checkpoints/" in path for path in cluster.project.volume())
-    note = b"forge: Forge saves no checkpoint of a step on several nodes yet"
-    assert note in cluster.files()["log.txt"] and note in cluster.files()["nodes/1/log.txt"]
+# Checkpoints. The other tests are in ``test_cluster_checkpoints.py``.
 
 
 @pytest.mark.parametrize("damaged", [False, True])
@@ -972,6 +996,27 @@ def test_one_node_leaves_what_it_left_before(cluster: Cluster) -> None:
         "started_at",
         "step",
     }
+
+
+def test_one_node_saves_a_checkpoint_as_before(cluster: Cluster) -> None:
+    cluster.script(n0=["checkpoint a", "until go"])
+    cluster.plan(nodes=1)
+    cluster.submit()
+    until(lambda: any(path.endswith("a/checkpoint.json") for path in cluster.project.volume()))
+    cluster.touch("go")
+    cluster.finish(succeeded=True)
+    assert {name for name in cluster.files() if "checkpoints" in name} == {
+        "checkpoints/a/checkpoint.json",
+        "checkpoints/a/files/rank-0",
+    }
+    assert cluster.calls(1)[:5] == [
+        "fetch",
+        "list ATTEMPT",
+        "list ATTEMPT",
+        "upload ATTEMPT/GEN/checkpoints/a/files/rank-0",
+        "upload ATTEMPT/GEN/checkpoints/a/checkpoint.json",
+    ]
+    assert len(cluster.calls(1)) == 9  # The other four are those of a step without a checkpoint.
 
 
 def test_one_node_that_fails_leaves_what_it_left_before(cluster: Cluster) -> None:

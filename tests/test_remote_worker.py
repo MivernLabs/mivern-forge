@@ -349,8 +349,6 @@ def project(
     project = Project(tmp_path)
     project.provider.change(unmounted_files=request.param)
     monkeypatch.syspath_prepend(str(project.root))
-    # A test of another file can leave its own helper in this process.
-    monkeypatch.delitem(sys.modules, "helper", raising=False)
     before = set(sys.modules)
     importlib.invalidate_caches()
     yield project
