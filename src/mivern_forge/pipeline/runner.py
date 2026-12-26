@@ -1616,9 +1616,7 @@ class LocalRunner:
             limits=limits,
         )
         # The saved row is all that a later process has, so this one uses it too.
-        attempt = next(
-            item for item in self.state.open_attempts("remote") if item.attempt_id == attempt_id
-        )
+        attempt = self.state.open_attempt(attempt_id)
         follower = self._follower(attempt, log, target)
         if log is not None and self.state.on_event is None:
             name = target.provider.name

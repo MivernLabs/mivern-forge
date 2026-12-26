@@ -83,6 +83,13 @@ _SCHEMA = (
     """,
 )
 
+# Each step looks for its own attempts several times. Forge adds these to a workspace that an older
+# version 2 made, and an older Forge ignores them, so they need no new version.
+_ATTEMPT_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS attempts_by_step ON attempts (run_id, step)",
+    "CREATE INDEX IF NOT EXISTS attempts_by_key ON attempts (task_key)",
+)
+
 # The first override or publish adds these tables to version 2. An older Forge ignores them, so they
 # need no new version. The index allows one unfinished publish for each repository.
 PUBLISH_SCHEMA = (
@@ -207,6 +214,7 @@ def prepare_state(path: Path) -> None:
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version == STATE_VERSION:
+            _add_indexes(db)
             return
         if version not in {0, 1}:
             raise ValueError("Unsupported pipeline state version")
@@ -254,6 +262,12 @@ def _flush(path: Path) -> None:
 
 def _create(db: sqlite3.Connection) -> None:
     for statement in _SCHEMA:
+        db.execute(statement)
+    _add_indexes(db)
+
+
+def _add_indexes(db: sqlite3.Connection) -> None:
+    for statement in _ATTEMPT_INDEXES:
         db.execute(statement)
 
 

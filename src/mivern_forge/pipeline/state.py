@@ -174,7 +174,7 @@ def _task_rows(
             SELECT run_id, name, task_key, status, attempt_id, outputs_json,
                    NULL AS result_id, NULL AS location_id, 'local' AS kind,
                    NULL AS identity_json
-            FROM tasks WHERE run_id=:run AND (:step IS NULL OR name=:step) ORDER BY name
+            FROM tasks WHERE run_id=:run
         """
     else:
         query = """
@@ -182,9 +182,10 @@ def _task_rows(
                    results.result_id, location_id, kind, identity_json
             FROM tasks
             LEFT JOIN results ON results.result_id = tasks.result_id AND invalid_at IS NULL
-            LEFT JOIN locations USING (location_id)
-            WHERE tasks.run_id=:run AND (:step IS NULL OR name=:step) ORDER BY name
+            LEFT JOIN locations USING (location_id) WHERE tasks.run_id=:run
         """
+    # The primary key finds one step. A run can have thousands of them.
+    query += " ORDER BY name" if step is None else " AND name=:step"
     return [dict(row) for row in db.execute(query, {"run": run_id, "step": step})]
 
 
@@ -334,10 +335,25 @@ def _older_run(run_id: str | None) -> str:
     return f"{made_by} saved its results with other step keys, so they cannot be carried"
 
 
-def _open_attempt(row: sqlite3.Row) -> OpenAttempt:
+_OPEN_ATTEMPTS = (
+    "SELECT attempts.*, kind, identity_json FROM attempts JOIN locations USING (location_id) "
+)
+
+
+def _open_attempts(db: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[OpenAttempt]:
+    """Read attempts with the entry that each step has in the plan of its run."""
+    plans = {
+        run_id: json.loads(
+            db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
+        )
+        for run_id in {row["run_id"] for row in rows}
+    }
+    return [_open_attempt(row, plans[row["run_id"]]["steps"][row["step"]]) for row in rows]
+
+
+def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
     entries = json.loads(row["provider_ids_json"] or "[]")
     request = json.loads(row["request_json"])
-    step = json.loads(row["plan_json"])["steps"][row["step"]]
     ended_at, deadline = row["ended_at"], row["deadline"]
     return OpenAttempt(
         attempt_id=row["attempt_id"],
@@ -1309,15 +1325,21 @@ class StateStore:
         A ``local`` one has processes on this machine, and a ``remote`` one a job at a provider.
         Without a kind the list has both.
         """
-        with self.connection() as db:
+        with self.connection(snapshot=True) as db:
             rows = db.execute(
-                "SELECT attempts.*, kind, identity_json, plan_json FROM attempts "
-                "JOIN locations USING (location_id) JOIN runs USING (run_id) WHERE adapter!=? "
-                "AND COALESCE((kind='local')=?, 1) AND attempts.status IN ('running','unknown','unresolved') "
+                f"{_OPEN_ATTEMPTS} WHERE adapter!=? AND COALESCE((kind='local')=?, 1) "
+                "AND attempts.status IN ('running','unknown','unresolved') "
                 "ORDER BY attempts.rowid",
                 (IN_PROCESS, None if kind is None else kind == "local"),
             ).fetchall()
-        return [_open_attempt(row) for row in rows]
+            return _open_attempts(db, rows)
+
+    def open_attempt(self, attempt_id: str) -> OpenAttempt:
+        """Read one attempt with a compute request that has no known end."""
+        with self.connection(snapshot=True) as db:
+            rows = db.execute(f"{_OPEN_ATTEMPTS} WHERE attempt_id=?", (attempt_id,)).fetchall()
+            (attempt,) = _open_attempts(db, rows)
+            return attempt
 
     def failed_attempts(self) -> list[FailedAttempt]:
         """List what ended a run that is still open, with a step that failed before one it stopped.
