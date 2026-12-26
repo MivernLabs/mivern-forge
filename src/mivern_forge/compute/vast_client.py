@@ -161,7 +161,7 @@ class VastInstance(_Answer):
     # None until the machine has reported for the first time.
     actual_status: str | None = None
     # What Docker says on the machine. It can hold an address with a signature, so never show it.
-    status_msg: str | None = Field(default=None, repr=False)
+    status_msg: str | None = Field(default=None, repr=False, exclude=True)
     dph_total: Number | None = None
 
 
@@ -346,7 +346,8 @@ class VastClient:
         try:
             answer = self._call("PUT", f"/api/v0/asks/{offer_id}/", action, body)
         except VastRefused as error:
-            if error.status in _OFFER_GONE or error.code == _NO_OFFER:
+            offer_taken = error.status == 400 and error.code == _NO_OFFER
+            if error.status in _OFFER_GONE or offer_taken:
                 raise OfferGone(str(error), status=error.status) from error
             if error.status in _NOTHING_RENTED:
                 raise
@@ -579,10 +580,10 @@ def _error_code(content: bytes) -> str:
     if not isinstance(answer, dict):
         return ""
     code = answer.get("error")
-    # A general code can have the exact one in its message, as "error 404/3603: no_such_ask  ...".
-    exact = re.match(r"error \d+/\d+: ([a-z_]{1,40})\b", str(answer.get("msg")))
+    # A general code can have this one in its message, as "error 404/3603: no_such_ask  ...".
+    exact = re.match(rf"error \d+/\d+: {_NO_OFFER}(\s|$)", str(answer.get("msg")))
     if code == "invalid_args" and exact is not None:
-        return exact[1]
+        return _NO_OFFER
     return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code) else ""
 
 
