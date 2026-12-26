@@ -219,7 +219,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | --- | --- | --- | --- |
 | `name` | `str` | Required | Step name matching `[A-Za-z][A-Za-z0-9_.-]*` when compiled. |
 | `operation` | `Callable[..., object] \| Operation` | Required | Source-backed Python function, bound method, class method or registered operation. Decorated functions work when the decorator uses `functools.wraps`. |
-| `inputs` | `Mapping[str, object]` | `{}` | Map of argument or port names to literals, `StepOutput`, immutable artifact references or dataset declarations. |
+| `inputs` | `Mapping[str, object]` | `{}` | Map of argument or port names to literals, `StepOutput`, a list or tuple of `StepOutput` with one result type, immutable artifact references or dataset declarations. For a list of step outputs, callables receive a `list` in order and accept `list[...]`, `Sequence[...]`, `Collection[...]`, `Iterable[...]` or no annotation. Forge refuses `tuple[...]` and `list[Path] \| None`. Registered operations cannot take a list of step outputs. |
 | `needs` | `Sequence[Step]` | `()` | Ordering-only upstream step dependencies. |
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy. `None` inherits the operation default. |

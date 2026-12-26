@@ -112,7 +112,7 @@ Specify exactly one of `type` or `python`.
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
 | `operation` | `str \| {python: str}` | Required | `adapterAlias.publicMethod`, a registered operation name or `{python: "<ref>"}` with a nonempty Python reference. An existing adapter alias takes precedence over registry lookup. |
-| `inputs` | `dict[str, JsonValue]` | `{}` | Map of argument or port names to literals or special input shapes below. Registered operations accept only artifact references (`step://...` or `{artifact: ...}`); pass their settings in `params`. |
+| `inputs` | `dict[str, JsonValue]` | `{}` | Map of argument or port names to literals, step references, lists of step references or special input shapes below. Registered operations accept only single artifact references (`step://...` or `{artifact: ...}`); pass their settings in `params`. |
 | `needs` | `list[str]` | `[]` | Upstream step names that must finish first without passing data. Forward references are allowed; unknown names and cycles fail. |
 | `params` | `dict[str, JsonValue] \| null` | `null` | Allowed only for registered operations (including `{}`). Validated against the operation's parameter model. |
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"` or `null` (inherits the operation default). |
@@ -157,11 +157,14 @@ Relative `.py` paths resolve against the YAML file's directory. Dotted public at
 
 ## Referencing step outputs
 
-Use `step://<step>/<port>` as a full input string value to depend on an upstream output.
+Use `step://<step>/<port>` as an input string, or as every item in an input list, to depend on upstream outputs.
 
 - Both `<step>` and `<port>` match `[A-Za-z][A-Za-z0-9_.-]*`.
 - Python callables expose one output port named `result` (for example, `step://pairs/result`).
-- Any full input string starting with `step:` is parsed as a step reference. Forge does not interpolate `step://` inside nested JSON objects or lists.
+- For a single string input, Forge parses any string starting with `step:` as a step reference.
+- Inside an input list, Forge parses any string starting with `step://` as a step reference. Other text, such as `step: stir`, stays literal text.
+- If a list contains a step reference, every entry must be a step reference with the same result type. The same output may appear twice, and an empty list passes an empty list.
+- Inside a JSON object, `step://` text stays literal text. Inside a nested list, it is an error. Registered operations cannot take a list of step references.
 
 ## Special input shapes
 

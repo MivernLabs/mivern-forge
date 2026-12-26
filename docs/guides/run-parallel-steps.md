@@ -114,6 +114,71 @@ Results of the last steps
 
 `summary` waits until both branches finish and verify.
 
+## Join outputs from many branches
+
+When several steps do the same work, the step that joins them can take all their results as one input. Pass a list of step outputs.
+
+Save this script as `join.py`:
+
+```python
+from pathlib import Path
+
+from mivern_forge import Pipeline, Step
+
+
+def count_words(text: str) -> int:
+    return len(text.split())
+
+
+def total(counts: list[int]) -> int:
+    return sum(counts)
+
+
+def main() -> None:
+    texts = ["Forge runs steps", "Steps save results", "One step reads them all"]
+    counts = [
+        Step(f"count-{index}", count_words, inputs={"text": text})
+        for index, text in enumerate(texts)
+    ]
+    summary = Step("total", total, inputs={"counts": [step.output for step in counts]})
+
+    pipeline = Pipeline(
+        "join-counts",
+        [*counts, summary],
+        base_dir=Path(__file__).parent,
+        concurrency=3,
+    )
+    print(pipeline.run("join-runs")[summary].value)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Run the script:
+
+```bash
+python join.py
+```
+
+```text
+11
+```
+
+In YAML, pass a list of `step://` references for the input:
+
+```yaml
+inputs: {counts: [step://count-0/result, step://count-1/result, step://count-2/result]}
+```
+
+Rules for a list of step outputs:
+
+- Your function receives a `list` in the order you wrote. The same output may appear twice. An empty list arrives as an empty list.
+- Every entry must be a step output with the same result type, such as all files or all JSON values. Mixing literals or different result types fails when Forge plans the pipeline.
+- Annotate the parameter as `list[int]` or `list[Path]`, or leave it unannotated. `Sequence`, `Collection` and `Iterable` work too. Forge refuses `tuple[...]` and `list[Path] | None`.
+- The order and the number of entries count for the result key. Changing either makes the step run again.
+- Forge checks each entry before the step runs. If one is damaged, the error names the step that made it, and Forge marks only that result as damaged. Messages, `forge plan` and `forge explain` count entries from 0, such as `counts.0`.
+
 ## Choices and limits
 
 - Use `needs` to order steps without passing data.

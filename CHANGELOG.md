@@ -26,3 +26,4 @@ Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
 - Preview and cleanup of finished step working copies and unneeded local or Modal checkpoints (`forge prune`, `Workspace.prune`).
 - Grouped CLI help, command help, spelling suggestions and shell tab completion for Bash, Zsh and Fish (`forge completion`).
 - Guide and runnable example for cleaning and deduplicating text with `datatrove`.
+- Inputs that take the results of several steps as one list, in Python and YAML, with a check of each result.
