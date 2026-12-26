@@ -37,6 +37,8 @@ _PAGE_SIZE = 25
 # With these answers to a create request, Vast.ai has not rented anything. 429 is a used-up quota.
 _NOTHING_RENTED = (400, 401, 403, 404, 410, 429)
 _OFFER_GONE = (404, 410)
+# Vast.ai says this with HTTP 400 when somebody else rented the offer first.
+_NO_OFFER = "no_such_ask"
 
 Clock = Callable[[], float]
 Wait = Callable[[float], None]
@@ -48,9 +50,9 @@ Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 class VastRefused(ProviderRefused):
     """Vast.ai answered with a refusal. For a create request, it has rented nothing."""
 
-    def __init__(self, message: str, *, status: int) -> None:
+    def __init__(self, message: str, *, status: int, code: str = "") -> None:
         super().__init__(message)
-        self.status = status
+        self.status, self.code = status, code
 
 
 class OfferGone(VastRefused):
@@ -344,7 +346,7 @@ class VastClient:
         try:
             answer = self._call("PUT", f"/api/v0/asks/{offer_id}/", action, body)
         except VastRefused as error:
-            if error.status in _OFFER_GONE:
+            if error.status in _OFFER_GONE or error.code == _NO_OFFER:
                 raise OfferGone(str(error), status=error.status) from error
             if error.status in _NOTHING_RENTED:
                 raise
@@ -574,13 +576,19 @@ def _read_json(content: bytes) -> object:
 def _error_code(content: bytes) -> str:
     """Return Vast.ai's short code for an error. Its message can repeat parts of the request."""
     answer = _read_json(content)
-    code = answer.get("error") if isinstance(answer, dict) else None
+    if not isinstance(answer, dict):
+        return ""
+    code = answer.get("error")
+    # A general code can have the exact one in its message, as "error 404/3603: no_such_ask  ...".
+    exact = re.match(r"error \d+/\d+: ([a-z_]{1,40})\b", str(answer.get("msg")))
+    if code == "invalid_args" and exact is not None:
+        return exact[1]
     return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code) else ""
 
 
 def _problem(action: str, status: int, code: str) -> VastRefused | ProviderUnavailable:
     if 400 <= status < 500:
-        return VastRefused(_refusal(action, status, code), status=status)
+        return VastRefused(_refusal(action, status, code), status=status, code=code)
     return ProviderUnavailable(f"Vast.ai did not {action} (HTTP {status})")
 
 
