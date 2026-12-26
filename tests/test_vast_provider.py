@@ -404,7 +404,9 @@ def test_the_next_offer_replaces_one_that_is_gone(rental: Rental, gone: int) -> 
         assert rental.ids[INSTANCE_KIND] and rental.notes[0].startswith("Offer 2,")
         assert vast.count("create") == 2
         return
-    with pytest.raises(JobNotStarted, match="Every Vast.ai offer that fits was gone") as error:
+    with pytest.raises(
+        JobNotStarted, match="Each Vast.ai offer that Forge tried was gone"
+    ) as error:
         rental.submit()
     assert error.value.again
     assert vast.count("create") == 5 and rental.ids.keys() == {LABEL_KIND}
@@ -529,18 +531,41 @@ def test_a_container_that_ended_is_destroyed(
     assert not own_schedules(rental)
 
 
-def test_an_image_that_docker_cannot_get_ends_the_machine(rental: Rental) -> None:
+@pytest.mark.parametrize(
+    "said",
+    [
+        "manifest unknown \n",
+        "no matching manifest for linux/amd64 in the manifest list entries",
+        "pull access denied for some/image, repository does not exist",
+        'Head "https://registry.example/v2/some/image/manifests/1": unauthorized',
+        "error from registry: denied\ndenied",
+    ],
+)
+def test_an_image_that_docker_cannot_get_ends_the_machine(rental: Rental, said: str) -> None:
     rental.submit()
     shown = rental.vast.instances[rental.instance]
-    # Docker's last words on another image, and what only looks like a refusal.
-    for said in ("Error response from daemon: Get https://x/: timeout", "sha256: access denied"):
-        shown.update(actual_status="loading", status_msg=said)
+    # An image can have such a word in its name, and other problems can pass.
+    for other in (
+        'Error response from daemon: Get "https://x/v2/denied/manifests/1": request canceled',
+        "Error response from daemon: denied/image is not here",
+        "sha256: access denied",
+    ):
+        shown.update(actual_status="loading", status_msg=other)
         assert rental.follow(60) is None
-    shown["status_msg"] = "Error response from daemon: manifest unknown \n"
+    shown["status_msg"] = f"Error response from daemon: {said}"
     rental.destroyed_within(2 * LOOK)
     end = rental.end()
     assert end.failure == "infrastructure-failure"
     assert "cannot load the image, which does not exist, is private" in end.message
+
+
+def test_an_old_message_about_an_image_does_not_end_a_job(rental: Rental) -> None:
+    rental.submit()
+    rental.starts()
+    rental.says("running")
+    shown = rental.vast.instances[rental.instance]
+    shown["status_msg"] = "Error response from daemon: manifest unknown"
+    assert rental.follow(300) is None
 
 
 @pytest.mark.parametrize("why", ["ended", "late"])
