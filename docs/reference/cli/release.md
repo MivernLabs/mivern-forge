@@ -6,7 +6,7 @@ description: Build a checked local release bundle with a generated card, license
 Build a verified local release bundle for a model or dataset output from a run that succeeded, generating its card and running license and secret checks.
 
 ```bash
-forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation STEP] [--include GLOB | --card-only] [--workspace DIR] [--profile FILE] [--allow-modal]
+forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation STEP] [--include GLOB | --card-only] [--workspace DIR] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -21,8 +21,9 @@ forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation ST
 | `--include GLOB` | Keep only payload files matching `GLOB`. Repeat for multiple patterns. Cannot be used with `--card-only`. |
 | `--card-only` | Build a bundle containing only the generated `README.md` card. Cannot be used with `--include`. |
 | `--workspace DIR` | Folder with the saved run state and releases directory. |
-| `--profile FILE` | YAML profile of the remote artifact store. Needs `--allow-modal`. |
+| `--profile FILE` | YAML profile of the remote artifact store. Needs `--allow-modal` or `--allow-vast`. |
 | `--allow-modal` | Allow downloading and verifying remote outputs from Modal when no local copy exists. Needs `--profile`. |
+| `--allow-vast` | Allow downloading and verifying outputs of Vast.ai steps from their R2 bucket when no local copy exists. Needs `--profile`. |
 
 The default for `--workspace` is `.forge`.
 
@@ -66,5 +67,5 @@ Forge saves the release metadata and generated `README.md` under `<workspace>/re
 | `130` | Ctrl-C interrupted Forge. |
 
 - Quote each `--include GLOB` pattern so your shell does not expand it. Every pattern must match at least one eligible file.
-- `--profile FILE` and `--allow-modal` must be passed together when remote artifacts need downloading.
+- When remote artifacts need downloading, pass `--profile FILE` with `--allow-modal` for a Modal profile or `--allow-vast` for a Vast.ai profile. The command rents no machine. The released output and the `--evaluation` output must be in the storage that the profile names, or have a verified local copy.
 - See [Release bundle limits](https://docs.mivern.ai/forge/reference/limits#release-bundle-limits) for file count limits and what the scanner checks.

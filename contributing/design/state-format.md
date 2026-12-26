@@ -657,7 +657,9 @@ print(record.steps["train"].result.outputs)
 `forge compare` and `Workspace.compare` read both runs in one snapshot and
 verify the evaluation files with the artifact store. An evaluation on a provider
 without a verified copy on this machine needs an explicit profile and
-authorization. Forge then downloads it to a temporary folder.
+authorization. Forge then downloads it to a temporary folder. This is Done for a
+Modal Volume and for an R2 bucket
+([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)).
 
 ### Status that is worked out when reading
 

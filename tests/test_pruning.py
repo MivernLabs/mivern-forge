@@ -811,9 +811,14 @@ def test_no_look_at_a_provider_without_a_profile(
     profile = str(far.project.root / "profile.yaml")
     listed = far.forge(*(profile if part == "FILE" else part for part in command[1:]))
     assert "delete\tone\tfit\tcheckpoints\t" in listed
-    for options in (("--allow-modal",), ("--profile", profile)):
+    for options in (
+        ("--allow-modal",),
+        ("--profile", profile),
+        ("--profile", profile, "--allow-vast"),
+    ):
         alone = Prune(far.project, far.forge, modal=False).text(*options, code=1)
-        assert "Use --profile FILE and --allow-modal together" in alone
+        assert "Looking at files on Modal needs both a profile and allow_modal" in alone
+        assert "add --profile FILE --allow-modal" in alone
 
 
 def test_volume_with_the_same_name_is_not_the_same_volume(far: Training, far_prune: Prune) -> None:
@@ -864,7 +869,7 @@ def test_profile_of_another_volume(far: Training, far_prune: Prune) -> None:
     far.project.profile(volume="other")
     preview = far_prune.preview()
     assert preview["items"] == []
-    assert all("the profile names another Volume" in reason for reason in reasons(preview))
+    assert all("the profile names the Volume 'other'" in reason for reason in reasons(preview))
 
 
 @pytest.mark.parametrize("problem", ["silent", "refused"])
@@ -915,7 +920,7 @@ def test_result_on_another_volume_than_the_checkpoints(far: Training, far_prune:
     far.forge.retry("--profile", str(far.project.root / "profile.yaml"))
     for volume, reason in (
         ("data", "cannot confirm that the result"),
-        ("other", "The files are on the Volume data, and"),
+        ("other", "The files are on the Volume 'data' in"),
     ):
         far.project.profile(volume=volume)
         shown = far_prune.preview()
@@ -1065,7 +1070,7 @@ def test_python(training: Training) -> None:
     retried(training)
     workspace = Workspace(training.project.workspace)
     with pytest.raises(ValueError, match="needs both a profile and allow_modal"):
-        workspace.preview_prune(profile="profile.yaml")
+        workspace.preview_prune(profile=training.project.root / "profile.yaml")
     profile = training.project.root / "profile.yaml" if training.remote else None
     modal = training.remote
     preview = workspace.preview_prune(["one"], profile=profile, allow_modal=modal)
