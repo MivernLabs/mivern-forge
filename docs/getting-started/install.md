@@ -1,22 +1,22 @@
 ---
 title: Install Forge
-description: Install Mivern Forge 0.1.0 from GitHub with uv, add optional extras and verify the forge CLI.
+description: Install Mivern Forge 0.1.0 from PyPI with uv, add optional extras and verify the forge CLI.
 ---
 
-Install Mivern Forge 0.1.0 into your project's virtual environment from GitHub. The base package needs Python 3.11 or later on macOS or Linux and depends only on Pydantic and PyYAML.
+Install Mivern Forge 0.1.0 into your project's virtual environment from PyPI. The base package needs Python 3.11 or later on macOS or Linux and depends only on Pydantic and PyYAML. Python 3.11 to 3.14 are tested.
 
 Forge does not support native Windows because local run control uses POSIX file locks. See [Limits](https://docs.mivern.ai/forge/reference/limits) for platform bounds.
 
 ## Install the base package
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do not have it. You can also install a built wheel with `pip`, though the examples here use `uv`.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do not have it. You can also install with `pip`, though the examples here use `uv`.
 
 From your project folder, create a virtual environment and install Forge:
 
 ```bash
 uv venv --python 3.11 .venv
 source .venv/bin/activate
-uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install mivern-forge
 ```
 
 The base install pulls `pydantic >=2.13.4` and `pyyaml >=6.0.3`. It covers Python and YAML pipeline authoring, planning, local execution, JSON, file, directory and `ModelExport` artifacts, verified reuse, workspace inspection, and the `forge` CLI.
@@ -64,16 +64,26 @@ Forge loads optional adapters lazily. Install only the extras your pipelines use
 Install one extra from your active environment:
 
 ```bash
-uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub]"
 ```
 
 Combine several extras with commas:
 
 ```bash
-uv pip install "mivern-forge[modal,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[modal,sentence-transformers]"
 ```
 
 The `sentence-transformers` extra installs Python packages only and never downloads model weights. Fetch a pinned model in an earlier step with [`HubAdapter`](https://docs.mivern.ai/forge/guides/fetch-from-the-hub), or pass a local model folder.
+
+## Install from main
+
+To test unreleased changes, install the newest commit on `main` from GitHub:
+
+```bash
+uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
+```
+
+Code on `main` can differ from the release on PyPI. Forge identifies a Git install by its version and its commit, and a PyPI install by its version alone. Each step therefore runs again after you switch from one to the other.
 
 ## Get the examples
 

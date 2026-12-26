@@ -12,7 +12,7 @@ Forge rents one verified Vast.ai machine for each remote attempt and destroys it
 Install the `vast` extra so Forge can talk to Cloudflare R2 through `boto3`:
 
 ```bash
-uv pip install "mivern-forge[vast] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[vast]"
 ```
 
 ### Set up Vast.ai

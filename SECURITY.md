@@ -10,7 +10,7 @@ Include steps to reproduce the issue, the affected command or Python API, and yo
 
 ## Supported versions
 
-Forge does not have a tagged release or PyPI package yet. Security fixes are applied to the current `main` branch (version `0.1.0`).
+Only the newest release on PyPI gets security fixes. Each fix comes as a new release.
 
 ## Scope note
 
