@@ -181,7 +181,7 @@ weight=3
 
 Forge saves only the folder you pass to `ModelExport`. Scratch files elsewhere in `context.workdir` stay out of the artifact.
 
-Calling `context.log(...)` records a log message for `forge logs`. Calling `context.check_cancelled()` stops the step cleanly after a cancel request.
+Calling `context.log(...)` records a log message for `forge logs`. In a step without `compute`, calling `context.check_cancelled()` stops the step cleanly after a cancel request.
 
 If you run `python publish.py --empty`, the script stops with `ValueError: Model export is empty`. The failed attempt saves no new artifact, and any earlier saved artifact in `model-runs` stays intact.
 

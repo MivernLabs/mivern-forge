@@ -224,7 +224,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy. `None` inherits the operation default. |
 | `code_dependencies` | `Sequence[Path]` | `()` | Extra files counted as whole files for [code identity](https://docs.mivern.ai/forge/concepts/identity). Resolved from the current directory at construction. |
-| `packages` | `Sequence[str]` | `()` | Distribution names that the step needs. Forge checks them while planning, and for a Modal step on the worker. Every installed package counts toward environment identity. |
+| `packages` | `Sequence[str]` | `()` | Distribution names that the step needs. Forge checks them while planning. It does not check them for a Modal step, so the image must have them. Every installed package counts toward environment identity. |
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |

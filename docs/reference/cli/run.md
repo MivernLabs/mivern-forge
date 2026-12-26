@@ -14,7 +14,7 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--prof
 | Argument or option | Description |
 | --- | --- |
 | `<pipeline>` | Path to a `mivern.forge/v1` YAML pipeline file. |
-| `--run-id ID` | Name for this run in the workspace. Defaults to `run-` plus the first 24 hex characters of `plan_key`. Forge adds 8 more characters if a source file changed after Python loaded it. |
+| `--run-id ID` | Name for this run in the workspace. Defaults to `run-` plus the first 24 hex characters of `plan_key`. Forge adds `-` and 8 more characters if a source file changed after Python started. |
 | `--resume` | Continue a run that failed, was cancelled, or was interrupted. Pair with `--run-id` if you chose a custom ID. |
 | `--workspace DIR` | Folder where Forge stores SQLite state, work folders, and local artifacts. |
 | `--json` | Print the run result as one JSON line on stdout even at a terminal. |

@@ -205,7 +205,7 @@ Workspace.publishes(release_id: str | None = None) -> tuple[PublishRecord, ...]
 | `publish(preview)` | `PublishPreview` | Required | Returns `PublishReceipt`. Uploads exactly what `preview` shows without prompting again. |
 | `publishes(release_id)` | `str \| None` | `None` | Returns `tuple[PublishRecord, ...]`, oldest first. Pass a full release ID to filter to one release. |
 
-`preview_publish` returns the findings that block a publish in `preview.findings`. Check them before you call `publish`, which raises `ValueError` if one is left. Both raise `ValueError` for a missing `hub` extra, public-repository mismatches, over 100 changed files, Hub errors or any change between preview and publish. After an interruption, pass the same preview to `publish` again. Forge then checks what reached the Hub and finishes the upload.
+`preview_publish` returns the findings that block a publish in `preview.findings`. Check them before you call `publish`, which raises `ValueError` if one is left. Both raise `ValueError` for a missing `hub` extra, public-repository mismatches, over 100 changed files, Hub errors or any change between preview and publish. After an interruption, pass the same preview to `publish` again. Forge then checks what reached the Hub and finishes the upload. In a new process, call `preview_publish` again and read `preview.notices`. They say whether the publish goes on or is already on `main`.
 
 | Type | Public fields and properties |
 | --- | --- |

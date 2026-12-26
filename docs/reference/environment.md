@@ -31,7 +31,7 @@ Forge sets these variables inside every local compute step process and every Mod
 | `FORGE_MAIN_PORT` | Set by Forge | Allocated local TCP port for distributed launchers, when assigned. |
 | `FORGE_PROCS_PER_NODE`, `FORGE_WORLD_SIZE` | Set by Forge | Process count on the node (`max(1, gpus)`) and total world size for the step. |
 | `FORGE_EXECUTION_KEY` | Set by Forge | Attempt execution key used by Forge to identify and stop processes belonging to the attempt. |
-| `PYTHONPATH` | Extended by Forge on Modal | Holds the step's code folders and the bundled Forge package, so that processes that the step starts can import them. Local compute steps get only `sys.path`. |
+| `PYTHONPATH` | Extended by Forge on Modal | Holds the step's code folders and the bundled Forge package, so that processes that the step starts can import them. Forge does not change it for a local compute step. That step gets the `sys.path` of the process that runs Forge, but Python processes that it starts do not. |
 
 ## Hugging Face Hub and Modal SDKs
 

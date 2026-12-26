@@ -106,7 +106,7 @@ In YAML, `python` names the adapter class (explicit Python references are truste
 
 | Hook | When to use it |
 | --- | --- |
-| `packages` | Name third-party libraries. Forge stops early if one is missing. |
+| `packages` | Name third-party libraries. Planning fails if one is missing. Forge does not check them for a step on Modal. |
 | `bind(...)` | Resolve local paths without putting machine paths into step identity. |
 | `requirements(...)` | Declare dataset role checks for `DatasetBinding`. |
 | `declaration()` | Needed for `to_document()`, and for steps with `compute` when you create the adapter in Python. |

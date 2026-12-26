@@ -61,10 +61,10 @@ forge run pipeline.yaml --run-id <run> --resume
 forge: <place> holds a path in the workspace <workspace>, which a remote worker cannot reach. Pass the file as an input
 ```
 
-A step targeting Modal references a path inside the local workspace, which does not exist on the remote worker. Return the file from an upstream step via `FileExport` or `DirectoryExport`, wire it through `inputs`, and plan again. `forge plan` checks only where the steps run. Forge looks for such paths when it prepares the job:
+A step targeting Modal references a path inside the local workspace, which does not exist on the remote worker. Return the file from an upstream step via `FileExport` or `DirectoryExport`, wire it through `inputs`, and run again. `forge plan` does not find this problem, because Forge looks for such paths when it prepares the job:
 
 ```bash
-forge plan pipeline.yaml --profile modal.yaml
+forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
 ```
 
 ## `holds the value of HF_TOKEN`
@@ -73,10 +73,10 @@ forge plan pipeline.yaml --profile modal.yaml
 forge: <place> holds the value of HF_TOKEN. Forge does not send a token to a remote worker. Remove it from the step
 ```
 
-Step inputs or bundled source files contain the value of `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, which Forge refuses to upload to Modal. Fetch private or gated Hub repositories in a local step without `compute`, remove the token from step inputs, and plan again. `forge plan` checks only where the steps run. Forge looks for tokens when it prepares the job:
+Step inputs or bundled source files contain the value of `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, which Forge refuses to upload to Modal. Fetch private or gated Hub repositories in a local step without `compute`, remove the token from step inputs, and run again. `forge plan` does not find this problem, because Forge looks for tokens when it prepares the job:
 
 ```bash
-forge plan pipeline.yaml --profile modal.yaml
+forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
 ```
 
 ## `Hub verification failed`

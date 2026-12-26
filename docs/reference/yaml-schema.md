@@ -118,7 +118,7 @@ Specify exactly one of `type` or `python`.
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"` or `null` (inherits the operation default). |
 | `replay_safe` | `bool` | `false` | Permits automatic replay for callable steps. An adapter method whose own default is `true` stays `true` even when this field is `false`. |
 | `code_dependencies` | `list[str]` | `[]` | File paths resolved relative to the YAML file that count as whole files toward callable code identity. See [Identity](https://docs.mivern.ai/forge/concepts/identity). |
-| `packages` | `list[str]` | `[]` | Distribution names that a callable step needs. Forge checks them while planning, and for a Modal step on the worker. Every installed distribution counts toward environment identity. |
+| `packages` | `list[str]` | `[]` | Distribution names that a callable step needs. Forge checks them while planning. It does not check them for a Modal step, so the image must have them. Every installed distribution counts toward environment identity. |
 | `limits` | `Limits \| null` | `null` | Publication limits for a callable returning `FileExport`, `DirectoryExport` or `ModelExport`. Rejected on other steps. |
 | `compute` | `Compute \| null` | `null` | Compute request run in a separate local process or on Modal when a profile is supplied. `compute: {}` runs in a separate local CPU process; `null` runs inside the Forge process. |
 

@@ -283,5 +283,5 @@ def test_shown_commands_use_real_flags(page: Path) -> None:
             command = COMMANDS.get(words[1])
             known = ROOT_FLAGS if command is None else (*command.flags, *GENERAL)
             assert command is not None or words[1].startswith("-"), (page, line)
-            flags = {word for word in words if word.startswith("-")}
+            flags = {word.split("=", 1)[0] for word in words if word.startswith("-")}
             assert flags <= {flag for item in known for flag in item.flags}, (page, line)
