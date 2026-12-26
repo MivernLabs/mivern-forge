@@ -384,6 +384,16 @@ class FakeProvider:
             if _Job.model_validate_json(path.read_bytes()).execution_key == execution_key
         ]
 
+    def gpus(self, *models: str) -> None:
+        """Give every container these GPUs."""
+        tools = self.root / "bin"
+        tools.mkdir()
+        lines = "".join(f"echo '{i}, GPU-{i}, NVIDIA {m}'\n" for i, m in enumerate(models))
+        (tools / "nvidia-smi").write_text(f"#!/bin/sh\n{lines}")
+        (tools / "nvidia-smi").chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        self.change(environment={"PATH": path})
+
     def start_again(self, call: str) -> None:
         """Start one more container or cluster, while the others go on."""
         self._request(call, "start")

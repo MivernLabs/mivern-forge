@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Lock
 
 from mivern_forge.cli_logs import log_command
+from mivern_forge.cli_output import gpu_label
 from mivern_forge.compute.modal import APP_KIND
 from mivern_forge.compute.provider_rules import MODAL_RULES, provider_rules
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
@@ -299,9 +300,7 @@ def _started(event: RunEvent) -> str:
     request = event.request or {}
     count = request.get("gpus_per_node")
     if isinstance(count, int) and count:
-        device = request.get("device_type")
-        hardware = f"{device} " if device else ""
-        where += f", {count} {hardware}GPU{'s' if count > 1 else ''}"
+        where += f", {gpu_label(request.get('nodes'), count, request.get('device_type'))}"
     limit = request.get("max_duration")
     if isinstance(limit, (int, float)):
         minutes, seconds = divmod(limit, 60)

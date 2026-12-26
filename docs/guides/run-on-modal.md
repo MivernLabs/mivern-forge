@@ -166,13 +166,191 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
 - Run from Python with `load_profile("modal.yaml")` and read `result["model"].value` or `.path`.
 - Run `forge show first --workspace modal-runs --all` to find the Volume path, then fetch files with `modal volume get`.
 
+## Train on several machines
+
+A step can run on 2 to 32 Modal machines at once. Forge calls them nodes. Set `nodes` in `compute`, and start your own launcher in the step, such as `torchrun`.
+
+> A run of Forge on several Modal nodes is `unverified`. The tests cover it with a stubbed Modal server and with nodes that are processes on one machine. A [separate probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-cluster-probe.md) on two real nodes covered what Modal itself does.
+
+Copy `examples/how-to/train-on-several-machines` to a working folder. It has a step that starts `torchrun`, and the training loop that `torchrun` runs.
+
+[`examples/how-to/train-on-several-machines/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-on-several-machines/train.py)
+```python
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from mivern_forge import FileExport, current_task_context
+
+
+def load() -> list[float]:
+    return [1.0, 2.0, 3.0, 6.0]
+
+
+def fit(values: list[float], steps: int) -> FileExport:
+    """Train on every node. Forge calls this once on each of them."""
+    env = os.environ
+    workdir = current_task_context().workdir
+    data, model = workdir / "values.json", workdir / "model.pt"
+    data.write_text(json.dumps(values), encoding="utf-8")
+    launcher = [
+        *(sys.executable, "-m", "torch.distributed.run"),
+        f"--nnodes={env['FORGE_NUM_NODES']}",
+        f"--node-rank={env['FORGE_NODE_RANK']}",
+        f"--nproc-per-node={env['FORGE_PROCS_PER_NODE']}",
+        f"--master-addr={env['FORGE_MAIN_ADDR']}",
+        f"--master-port={env['FORGE_MAIN_PORT']}",
+    ]
+    loop = str(Path(__file__).with_name("loop.py"))
+    subprocess.run([*launcher, loop, str(data), str(model), str(steps)], check=True)
+    # Only node 0 has the file, and Forge keeps only what node 0 returns.
+    return FileExport(model)
+```
+
+[`examples/how-to/train-on-several-machines/loop.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-on-several-machines/loop.py)
+```python
+"""The training loop. torchrun starts one process of it for each GPU of each node."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import torch
+import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel
+
+from mivern_forge import complete_checkpoint
+
+
+def main(data: Path, model_file: Path, steps: int) -> None:
+    gpu = torch.cuda.is_available()
+    dist.init_process_group("nccl" if gpu else "gloo")
+    rank, world_size = dist.get_rank(), dist.get_world_size()
+    local_rank = int(os.environ["LOCAL_RANK"])
+    device = torch.device("cuda", local_rank) if gpu else torch.device("cpu")
+    values = json.loads(data.read_text(encoding="utf-8"))
+    target = torch.tensor([values[rank % len(values)]], device=device)
+
+    model = DistributedDataParallel(torch.nn.Linear(1, 1, bias=False).to(device))
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    start = 0
+    if resume := os.environ.get("FORGE_RESUME_DIR"):
+        state = torch.load(Path(resume, f"rank-{rank}.pt"), map_location=device)
+        model.module.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        start = state["step"]
+    print(f"Process {rank} of {world_size} starts after step {start}")
+
+    for step in range(start + 1, steps + 1):
+        optimizer.zero_grad()
+        loss = (model(torch.ones(1, device=device)) - target).square().mean()
+        loss.backward()
+        optimizer.step()
+        if step % 50 == 0:
+            state = {"model": model.module.state_dict(), "optimizer": optimizer.state_dict()}
+            save({**state, "step": step}, rank, local_rank)
+
+    if rank == 0:
+        torch.save(model.module.state_dict(), model_file)
+    dist.destroy_process_group()
+
+
+def save(state: dict[str, object], rank: int, local_rank: int) -> None:
+    """Write one file for each process, then complete the checkpoint once on each node."""
+    folder = Path(os.environ["FORGE_CHECKPOINT_DIR"], f"step-{state['step']}")
+    folder.mkdir(exist_ok=True)
+    torch.save(state, folder / f"rank-{rank}.pt")
+    dist.barrier()  # Every process on every node has written its file.
+    if local_rank == 0:
+        complete_checkpoint(folder)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]))
+```
+
+[`examples/how-to/train-on-several-machines/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-on-several-machines/train.yaml)
+```yaml
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: two-node-train
+steps:
+  data:
+    operation: {python: ./train.py:load}
+  model:
+    operation: {python: ./train.py:fit}
+    inputs: {values: step://data/result, steps: 100}
+    # torchrun starts loop.py by its path, so Forge has to know the file.
+    code_dependencies: [loop.py]
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    compute: {nodes: 2, gpus: 4, device_type: a10, max_duration: 1h}
+```
+
+[`examples/how-to/train-on-several-machines/modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-on-several-machines/modal.yaml)
+```yaml
+provider: modal
+volume: my-forge-files
+image: example.invalid/train@sha256:0000000000000000000000000000000000000000000000000000000000000000
+max_queue_time: 1h
+```
+
+Put an image with PyTorch in `modal.yaml`, then plan the pipeline:
+
+```bash
+forge plan train.yaml --profile modal.yaml
+```
+
+```text
+forge: model runs on Modal, with its files in Volume my-forge-files (2 nodes with 4 a10 GPUs each)
+forge: Forge uploads input values of model to the Volume, unless it is there
+```
+
+### What to request
+
+- `gpus` and every other amount in `compute` is for one node.
+- `gpus` has to be the full GPU count of a node. That is `4` for `a10` and `8` for the other models. Modal [requires this](https://modal.com/docs/guide/multi-node-clusters).
+- `rtx-pro-6000` and steps without a GPU run on one node only.
+- Registered operations, training adapters and steps on your own machine run on one node only.
+- Each node bills all its GPUs for the whole attempt. Two nodes with 4 GPUs cost as much as 8 GPUs. Modal also [limits the GPUs](https://modal.com/pricing) that an account can use at once, 10 on the Starter plan and 50 on the Team plan.
+
+### What the step gets
+
+Forge calls the step function once on each node, with the same inputs. These [environment variables](https://docs.mivern.ai/forge/reference/environment) tell the nodes apart:
+
+| Variable | Value in this example |
+| --- | --- |
+| `FORGE_NUM_NODES` | `2` |
+| `FORGE_NODE_RANK` | `0` on the first node and `1` on the second |
+| `FORGE_PROCS_PER_NODE` | `4` |
+| `FORGE_WORLD_SIZE` | `8` |
+| `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT` | The address and port of node 0 |
+| `FORGE_NODE_ADDRS` | The addresses of all nodes in the order of their ranks, joined by commas |
+
+The addresses are private IPv6 addresses. `torchrun` takes one as it is. In a URL such as `tcp://[ADDRESS]:PORT`, an IPv6 address needs the brackets.
+
+Forge keeps only what the function returns on node 0. It ignores the return value of the other nodes, so they do not need the file. The step succeeds when the function has returned on every node. If it fails on one node, Forge ends the attempt on all of them, and the error names the node.
+
+### Checkpoints of several nodes
+
+Call `complete_checkpoint` once on every node, with the same folder name, after a barrier over all processes. The barrier makes sure that every process has written its files. A node without files of its own calls it too. Forge joins the files of all nodes into one checkpoint, and each node finds all of them in `FORGE_RESUME_DIR`.
+
+If only node 0 calls `complete_checkpoint`, Forge saves no checkpoint. The log then names the missing nodes.
+
+### Logs of several nodes
+
+`forge logs RUN --step model --output --follow` shows the output of all nodes while the step runs. Lines of the other nodes start with `[node 1]`, `[node 2]` and so on. After the step has ended, the same command without `--follow` shows the log of node 0 and names the files of the others on the Volume. Read one of them with `modal volume get`.
+
 ## Costs, limits, and what stays on the Volume
 
 ### When money is spent
 
 `forge plan` starts nothing on Modal, and `forge run` needs `--allow-modal`. In Python, passing a profile to `Pipeline.run` is that permission. Modal then bills:
 
-- GPU and CPU runtime while containers run.
+- GPU and CPU runtime while containers run, for every node of a step.
 - New image imports, even if Modal later refuses the job.
 - Volume storage and outgoing network traffic for checkpoints and outputs written to the Volume. See [Modal's prices](https://modal.com/pricing).
 - Extra memory billed when requesting `local_disk`, plus `placement.region` price multipliers.

@@ -101,7 +101,7 @@ shows what version 2 puts in each part.
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 318 to 360](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L318-L360)). A plan that has only registered
+lines 339 to 381](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L339-L381)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Carried results
@@ -393,12 +393,12 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L255),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L326))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L347))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
 other packages out of that key.
-([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L109),
+([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L138),
 [test_modal_compute_request.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute_request.py))
 
 ## Moving from version 1

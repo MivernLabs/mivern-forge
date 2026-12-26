@@ -163,6 +163,17 @@ def test_parts_at_the_provider_feed_steps_there_and_here(
     assert project.jobs() == 3
 
 
+def test_each_part_runs_on_several_nodes(project: Project, forge: Forge) -> None:
+    project.provider.gpus(*["A10"] * 4)
+    compute = {"nodes": 2, "gpus": 4, "device_type": "a10", "max_duration": 60}
+    project.pipeline(concurrency=2, clean=_clean(project, "aba", compute=compute), report=JOINED)
+    forge.run()
+    assert project.value("report") == "A,B,A"
+    assert _causes(project) == {"clean:0": OK, "clean:1": OK}
+    calls = [path.name for path in (project.provider.root / "jobs").iterdir()]
+    assert [project.provider.containers(call) for call in calls] == [2, 2]
+
+
 @pytest.mark.parametrize("at", [True, False])
 def test_one_step_reads_parts_from_here_and_from_the_provider(
     project: Project, forge: Forge, at: bool

@@ -12,7 +12,8 @@ current installation instructions. JSON receipts retain their historical bytes.
   and [live Modal validation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-modal-validation.md).
 - [Interruption/recovery protocol](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-validation.md) and
   [completed live exercise](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-live-validation.md).
-- [Modal Volume and restart probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md).
+- [Modal Volume and restart probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md)
+  and [Modal cluster probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-cluster-probe.md).
 - [First GPU run with a compute profile](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md),
   [training, stopping and resuming a small Qwen model](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md),
   [training Qwen and publishing it to the Hub](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md), and

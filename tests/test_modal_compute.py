@@ -23,12 +23,13 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 from remote_fakes import FakeProvider
-from test_remote_steps import Forge, remote, until, waiting
+from test_remote_steps import NUMBERS, VALUES, Forge, remote, until, waiting
 from test_remote_steps import Project as Runs
 from test_remote_worker import IMAGE, Project
 
 from mivern_forge.cli import main
 from mivern_forge.cli_logs import write_log_commands
+from mivern_forge.cli_output import show_run
 from mivern_forge.compute.modal import (
     APP_KIND,
     CALL_KIND,
@@ -37,7 +38,7 @@ from mivern_forge.compute.modal import (
     read_call_log,
 )
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile
-from mivern_forge.compute.records import AttemptIdentity, StartMarker
+from mivern_forge.compute.records import AttemptIdentity, StartMarker, Topology
 from mivern_forge.compute.remote import (
     ProviderRefused,
     ProviderUnavailable,
@@ -222,12 +223,15 @@ def project(tmp_path: Path) -> Iterator[Project]:
         case.provider.close()
 
 
-def _job(project: Project, *, gpu: bool = False, sized: bool = True) -> RemoteJob:
+def _job(
+    project: Project, *, gpu: bool = False, sized: bool = True, **settings: object
+) -> RemoteJob:
     request: dict[str, object] = {"device_type": "cpu"}
     if gpu:
         request = {"gpus_per_node": 2, "device_type": "h100"}
     if sized:
         request |= {"cpu": 2.5, "memory": 512, "local_disk": 3}
+    request |= settings
     project.write("train_job.py", "def train() -> int:\n    return 1\n")
     step = project.step("train", "train_job.py")
     launch = project.launch(step, None, **request)
@@ -398,6 +402,114 @@ def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending
     )
     transport.app_state = a.APP_STATE_DETACHED
     assert ModalProvider(PROFILE).status(ids, False).status == "queued"
+
+
+def _submitted(
+    transport: Transport, job: RemoteJob
+) -> tuple[api.Function, api.FunctionPrecreateRequest, tuple[object, ...]]:
+    """Return the function that Modal gets for a job, and the arguments of its call."""
+    from modal._serialization import deserialize_data_format
+    from modal_proto import api_pb2 as a
+
+    functions: list[api.Function] = []
+    announced: list[api.FunctionPrecreateRequest] = []
+    calls: list[tuple[object, ...]] = []
+
+    def precreate(request: api.FunctionPrecreateRequest) -> api.FunctionPrecreateResponse:
+        announced.append(request)
+        return a.FunctionPrecreateResponse(function_id="fu-worker")
+
+    def create(request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+        functions.append(request.function)
+        return _created(request.function)
+
+    def spawn(request: api.FunctionMapRequest) -> api.FunctionMapResponse:
+        (item,) = request.pipelined_inputs
+        args, kwargs = deserialize_data_format(item.input.args, item.input.data_format, None)
+        assert not kwargs
+        calls.append(tuple(args))
+        return a.FunctionMapResponse(
+            function_call_id=CALL, pipelined_inputs=[a.FunctionPutInputsResponseItem()]
+        )
+
+    _bind_submission(transport)
+    transport.bind("FunctionPrecreate", precreate)
+    transport.bind("FunctionCreate", create)
+    transport.bind("FunctionMap", spawn)
+    ModalProvider(PROFILE).submit(job, lambda kind, value: None)
+    ((function,), (request,), (call,)) = functions, announced, calls
+    return function, request, call
+
+
+def test_several_nodes_are_one_cluster(transport: Transport, project: Project) -> None:
+    """A step on one node sends what it sent before Forge could ask for several nodes."""
+    one = _job(project, gpu=True, gpus_per_node=8)
+    two = replace(one, request=one.request.model_copy(update={"nodes": 2}))
+    function, announced, call = _submitted(transport, one)
+    assert function._experimental_group_size == 0 and not function.i6pn_enabled
+    assert function.autoscaler_settings.max_containers == 1
+    assert call == (one.task, VOLUME, "training", "/forge-job/forge")
+
+    cluster, announced_cluster, cluster_call = _submitted(transport, two)
+    assert cluster._experimental_group_size == 2 and cluster.i6pn_enabled
+    assert cluster.autoscaler_settings.max_containers == 2
+    assert cluster.resources.gpu_config.count == 8
+    assert cluster_call == call and announced_cluster == announced
+    for changed in (function, cluster):
+        changed.ClearField("_experimental_group_size")
+        changed.ClearField("i6pn_enabled")
+        changed.ClearField("autoscaler_settings")
+        changed.ClearField("concurrency_limit")
+    assert cluster == function
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_worker_gets_the_topology_of_its_cluster(
+    transport: Transport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rank: int
+) -> None:
+    from modal import _cluster
+    from modal._runtime.execution_context import _set_current_context_ids
+    from modal_proto import api_pb2 as a
+
+    from mivern_forge.compute import remote_worker
+    from mivern_forge.compute.modal import _run_in_container
+
+    def cluster_get(request: api.ClusterGetRequest) -> api.ClusterGetResponse:
+        assert request.cluster_id == "cu-one"
+        return a.ClusterGetResponse(
+            cluster=a.ClusterStats(cluster_id="cu-one", task_ids=["ta-main", "ta-other"])
+        )
+
+    seen: list[Topology | None] = []
+
+    def capture(*arguments: object, topology: Topology | None, **options: object) -> None:
+        seen.append(topology)
+
+    monkeypatch.setattr(remote_worker, "run_attempt", capture)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setenv("MODAL_ALLOW_PICKLE", "0")
+    transport.bind("ClusterGet", cluster_get)
+    context = _cluster.ClusterContext(
+        rank=rank,
+        cluster_id="cu-one",
+        container_ips=["fdaa::1", "fdaa::2"],
+        container_ipv4_ips=["10.100.0.1", "10.100.0.2"],
+        fabric_ids=[],
+    )
+    monkeypatch.setattr(_cluster, "current_cluster_context", context)
+    reset = _set_current_context_ids(["in-dry"], [CALL], ["attempt-dry"])
+    try:
+        _run_in_container("task", VOLUME, "training", str(tmp_path))
+    finally:
+        reset()
+    assert seen == [
+        Topology(
+            rank=rank,
+            addresses=("fdaa::1", "fdaa::2"),
+            cluster_id="cu-one",
+            container_ids=("ta-main", "ta-other"),
+        )
+    ]
 
 
 def test_request_without_sizes_leaves_them_to_modal(transport: Transport, project: Project) -> None:
@@ -931,8 +1043,10 @@ def test_g13_worker_bootstrap_filters_step_environment(
         *,
         clock: Callable[[], datetime],
         environment: Mapping[str, str],
+        topology: Topology | None,
     ) -> None:
         assert task == "task" and call_id == CALL
+        assert topology is None
         assert sys.path[0] == forge_path
         assert files.mount == Path("/forge-volume")
         assert environment["TRAINER_SETTING"] == "from the image"
@@ -1056,6 +1170,41 @@ class Server:
 
     def _stop(self, request: api.AppStopRequest) -> None:
         self._transport.app_state = self._transport.api.APP_STATE_STOPPED
+
+
+def test_run_sends_a_step_to_two_modal_nodes(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server = Server(transport, runs.provider, monkeypatch)
+    runs.provider.gpus(*["A10"] * 4)
+    runs.profile(volume="files", environment="training", registry_secret="registry")
+    compute = {"nodes": 2, "gpus": 4, "device_type": "a10", "max_duration": 60}
+    runs.pipeline(data=NUMBERS, fit={"operation": "total", **VALUES, "compute": compute})
+    forge = Forge(runs, capsys)
+    assert "on Modal, 2 nodes with 4 a10 GPUs each, at most 1m" in forge.run()
+    assert runs.value("fit") == 3
+    (function,) = server.created
+    assert function._experimental_group_size == 2
+    assert function.resources.gpu_config.count == 4
+    assert transport.events.count("FunctionMap") == 1
+    assert transport.app_state == transport.api.APP_STATE_STOPPED
+
+    workspace = ("--workspace", str(runs.workspace))
+    screen = StringIO()
+    show_run(Terminal(screen), Workspace(runs.workspace).run("one"), workspace="runs")
+    assert "2 nodes with 4 a10 GPUs each" in " ".join(screen.getvalue().split())
+    shown = json.loads(forge("show", "one", "--json", *workspace))
+    (attempt,) = shown["steps"]["fit"]["attempts"]
+    assert (attempt["request"]["nodes"], attempt["request"]["gpus_per_node"]) == (2, 4)
+    profile = ("--profile", str(runs.root / "profile.yaml"), "--allow-modal")
+    logs = forge("logs", "one", "--step", "fit", "--output", *profile, *workspace)
+    assert "[node 1]" not in logs
+    folder = Path(runs.result("fit").outputs["result"].path).parents[1]
+    path = f"{folder}/nodes/1/log.txt"
+    assert f"forge: The log of node 1 is in the Modal Volume at {path}.\n" in logs
 
 
 @pytest.fixture
@@ -1776,6 +1925,44 @@ def test_logs_read_only_the_accepted_generation(
     volume_logs[f"attempts/{KEY}/gen-second/log.txt"] = b"second\n"
     assert main(command) == 0
     assert capsys.readouterr().out == "second\n"
+
+
+def test_logs_name_the_logs_of_the_other_nodes(
+    tmp_path: Path,
+    call_log: _CallLog,
+    volume_logs: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state, command = _saved_log_attempt(tmp_path)
+    identity = AttemptIdentity(
+        run_id="run", step="train", result_key="0" * 64, execution_key=KEY, generation="second"
+    )
+    outcome = identity.model_dump(mode="json")
+    call_log.on_first_read = lambda: state.fail_attempt(
+        "run", "train", KEY, "failed", outcome=outcome
+    )
+    call_log.pages = [[(0, "a\n")], [(0, "a\n"), (1, "[node 1] b\n")]]
+    root = f"attempts/{KEY}"
+    names = ["nodes/1/log.txt", "nodes/2/log.txt", "nodes/2/report.json", "work/nodes/1/log.txt"]
+    volume_logs.update({f"{root}/gen-second/{name}": b"other\n" for name in names})
+    volume_logs[f"{root}/gen-first/nodes/3/log.txt"] = b"an older start\n"
+    note = (
+        "The logs of nodes 1, 2 are in the Modal Volume at "
+        f"{root}/gen-second/nodes/<node>/log.txt.\n"
+    )
+    with controller_lock(tmp_path, run_id="run"):
+        assert main([*command, "--follow"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "a\n[node 1] b\n"
+    assert "The saved log.txt is gone" in captured.err and f"forge: {note}" in captured.err
+
+    # Node 0 has saved no log, and the others have.
+    assert main(command) == 1
+    assert note.removesuffix(".\n") in capsys.readouterr().err
+    volume_logs[f"{root}/gen-second/log.txt"] = b"main\n"
+    assert main(command) == 0
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("main\n", f"forge: {note}")
 
 
 def test_logs_say_when_the_step_started_another_attempt(

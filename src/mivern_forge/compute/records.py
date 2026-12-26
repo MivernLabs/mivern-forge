@@ -151,7 +151,8 @@ class ComputeRequest(ComputeRecord):
 class Compute(BaseModel):
     """Compute request for a step run in its own process or at a provider.
 
-    ``cpu`` is in cores, ``memory`` is in MiB and ``local_disk`` is in GiB. Local
+    ``nodes`` is the number of machines that run the step together. Every other amount is for one
+    of them. ``cpu`` is in cores, ``memory`` is in MiB and ``local_disk`` is in GiB. Local
     planning checks them as lower limits on this machine, and a profile sends them to
     the provider. ``max_duration`` is a positive wall-clock limit in seconds or text
     such as ``4h``. ``image`` pins a container image by digest and needs a profile.
@@ -160,6 +161,7 @@ class Compute(BaseModel):
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", allow_inf_nan=False)
 
+    nodes: int = Field(default=1, ge=1)
     gpus: int = Field(default=0, ge=0)
     device_type: str | None = Field(default=None, min_length=1)
     precision: str | None = Field(default=None, min_length=1)

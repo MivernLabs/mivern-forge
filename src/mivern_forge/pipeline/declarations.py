@@ -358,7 +358,11 @@ class _Exporter:
                 raise ValueError("limits must be an ArtifactLimits value")
             entry["limits"] = step.limits.model_dump(mode="json")
         if step.compute is not None:
-            entry["compute"] = step.compute.model_dump(mode="json", exclude_none=True)
+            entry["compute"] = step.compute.model_dump(
+                mode="json",
+                exclude_none=True,
+                exclude={"nodes"} if step.compute.nodes == 1 else None,
+            )
         return entry
 
     def export(self) -> dict[str, JsonValue]:

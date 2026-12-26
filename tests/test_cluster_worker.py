@@ -950,10 +950,11 @@ def test_readers_skip_the_files_of_the_nodes(cluster: Cluster) -> None:
     target = RemoteTarget(cluster.provider, cluster.project.files, FINISH_MARGIN_SECONDS)
     attempt = SimpleNamespace(attempt_id=key, outcome=None)
     view = SimpleNamespace(attempt=attempt, receipt=receipt.model_dump(mode="json"))
-    path = f"attempts/{key}/gen-{receipt.generation}/log.txt"
-    assert _volume_logs(target, cast(LogView, view)) == [path]
+    folder = f"attempts/{key}/gen-{receipt.generation}"
+    logs = ([f"{folder}/log.txt"], [f"{folder}/nodes/1/log.txt"])
+    assert _volume_logs(target, cast(LogView, view)) == logs
     view.receipt = None
-    assert _volume_logs(target, cast(LogView, view)) == [path]
+    assert _volume_logs(target, cast(LogView, view)) == logs
 
 
 # One node.
