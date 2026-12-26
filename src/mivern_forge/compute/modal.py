@@ -35,6 +35,7 @@ from mivern_forge.compute.remote import (
     FORGE_FOLDER,
     Content,
     JobStatus,
+    Note,
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
@@ -424,7 +425,7 @@ class ModalProvider:
         self._profile = profile
         self.files = ModalVolume(profile)
 
-    def submit(self, job: RemoteJob, save_id: SaveId) -> None:
+    def submit(self, job: RemoteJob, save_id: SaveId, note: Note) -> None:
         import modal
         from modal.exception import ExecutionError, InvalidError, NotFoundError
 

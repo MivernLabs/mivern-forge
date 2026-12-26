@@ -29,6 +29,8 @@ from mivern_forge.compute.modal_logs import LogView
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import ComputeRequest
 from mivern_forge.compute.remote import (
+    JobNotStarted,
+    Note,
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
@@ -610,16 +612,46 @@ def test_g7_no_connection_and_no_job_is_tried_again(
     project.pipeline(fit=remote("numbers", replay_safe=True))
     submit, calls = project.provider.submit, []
 
-    def fail_once(job: RemoteJob, save_id: SaveId) -> None:
+    def fail_once(job: RemoteJob, save_id: SaveId, note: Note) -> None:
         calls.append(job.execution_key)
         if len(calls) == 1:
             raise ConnectionError("No network, so no job started")
-        submit(job, save_id)
+        submit(job, save_id, note)
 
     monkeypatch.setattr(project.provider, "submit", fail_once)
     forge.run()
     assert project.causes() == [("first", "failed"), ("automatic", "succeeded")]
     assert project.jobs() == 1
+
+
+@pytest.mark.parametrize("again", [True, False])
+def test_g7_a_provider_without_a_job_says_whether_to_try_again(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch, again: bool
+) -> None:
+    """The provider saved an ID before it asked, so an ID alone does not mean that a job exists."""
+    project.pipeline(fit=remote("numbers", replay_safe=True))
+    submit = project.provider.submit
+    saved: list[dict[str, str]] = []
+
+    def refuse_once(job: RemoteJob, save_id: SaveId, note: Note) -> None:
+        if saved:
+            note("The provider chose a machine")
+            submit(job, save_id, note)
+            return
+        save_id(APP_KIND, "ap-refused")
+        (attempt,) = StateStore(project.workspace).open_attempts("remote")
+        assert (attempt.start_by, attempt.deadline) == (job.limits.start_by, job.limits.deadline)
+        saved.append(attempt.provider_ids)
+        raise JobNotStarted("The machine is gone", again=again)
+
+    monkeypatch.setattr(project.provider, "submit", refuse_once)
+    output = forge.run(code=0 if again else 1)
+    assert saved == [{APP_KIND: "ap-refused"}]
+    assert "The machine is gone" in output
+    assert project.causes()[0] == ("first", "failed")
+    assert project.causes()[1:] == [("automatic", "succeeded")] * again
+    assert project.jobs() == int(again)
+    assert ("The provider chose a machine" in project.events("waiting")) is again
 
 
 @pytest.mark.parametrize("concurrency", [1, 2])
@@ -634,11 +666,11 @@ def test_g7_retry_of_another_step_starts_nothing_after_it(
     project.pipeline(**steps)
     submit = project.provider.submit
 
-    def lose(job: RemoteJob, save_id: SaveId) -> None:
+    def lose(job: RemoteJob, save_id: SaveId, note: Note) -> None:
         if json.loads(job.task)["attempt"]["step"] == "lost":
             save_id(APP_KIND, "ap-lost")
             raise ProviderUnavailable("No answer")
-        submit(job, save_id)
+        submit(job, save_id, note)
 
     with monkeypatch.context() as patch:
         patch.setattr(project.provider, "submit", lose)

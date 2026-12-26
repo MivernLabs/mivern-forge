@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from mivern_forge.compute.acceptance import (
@@ -22,6 +22,7 @@ from mivern_forge.compute.acceptance import (
 from mivern_forge.compute.records import AttemptIdentity, ComputeRequest, Outcome
 from mivern_forge.compute.remote import (
     FileLocation,
+    JobNotStarted,
     JobStatus,
     ProviderRefused,
     ProviderUnavailable,
@@ -40,6 +41,10 @@ LOOKUP_SECONDS = 60.0
 SILENCE_SECONDS = 600.0
 # How long a job can go on after the provider took the request to stop it.
 STOP_SECONDS = 600.0
+# For a provider that does not end jobs itself. How long after max_queue_time the start of a worker
+# can take to show up, and how long Forge waits for the end of a job that saved its receipt.
+START_SECONDS = 60.0
+GONE_SECONDS = 60.0
 # How soon Forge acts on Ctrl-C or a cancel request.
 SLICE_SECONDS = 0.25
 _FIRST_POLL_SECONDS = 0.5
@@ -128,7 +133,8 @@ class JobFollower:
     """Watch one attempt. The caller calls ``advance`` until it returns an end.
 
     ``save_id`` and ``save_cancel_reason`` have to save before they return. ``observe`` gets each
-    status of the provider, and ``notify`` what a person has to know.
+    status of the provider, and ``notify`` what a person has to know. ``clock`` measures waits in
+    seconds, and ``now`` is the time that the limits of the attempt refer to.
     """
 
     def __init__(
@@ -140,6 +146,8 @@ class JobFollower:
         save_cancel_reason: Callable[[CancelReason], None],
         observe: Callable[[str], None],
         notify: Callable[[str], None],
+        clock: Callable[[], float] = lambda: time.monotonic(),
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.attempt = attempt
         # Why the last look did not say how the job is doing, if it did not.
@@ -151,14 +159,22 @@ class JobFollower:
         self._save_cancel_reason = save_cancel_reason
         self._observe = observe
         self._notify = notify
+        self._clock = clock
+        self._now = now
         self._ids = dict(attempt.provider_ids)
         self._found: tuple[str, ...] = ()
         self._cancel_reason = attempt.cancel_reason
         self._cancel_sent_at: float | None = None
         self._interval = _FIRST_POLL_SECONDS
         self._next_look = 0.0
-        self._heard_at, self._told = time.monotonic(), False
+        self._heard_at, self._told = clock(), False
         self._ended_at = attempt.ended_at
+        self._looking_since = attempt.created_at
+        # Why Forge stopped a job that it did not cancel.
+        self._stop_message: str | None = None
+        # The end with a receipt, while Forge waits until the job is gone.
+        self._finished: AttemptEnd | None = None
+        self._gone_by = 0.0
         operation = attempt.operation
         self._request = ComputeRequest.model_validate_json(attempt.request_json)
         self._outputs = {n: Port.model_validate(port) for n, port in operation["outputs"].items()}
@@ -178,10 +194,13 @@ class JobFollower:
     def submit(self, job: RemoteJob) -> None:
         """Start the job. A lost answer is no failure, because the provider can have the job.
 
-        Any other error without an ID means that the provider has nothing that could run.
+        JobNotStarted, or any other error without an ID, means that the provider has nothing that
+        could run.
         """
         try:
-            self._target.provider.submit(job, self._keep_id)
+            self._target.provider.submit(job, self._keep_id, self._notify)
+        except JobNotStarted:
+            raise
         except ProviderUnavailable as error:
             self._notify(
                 f"The provider did not confirm the start of the job ({self.names}). {error}"
@@ -193,6 +212,9 @@ class JobFollower:
             self._notify(
                 f"The provider did not confirm the start of the job ({self.names}). {error}"
             )
+        if not self._target.provider_ends_jobs:
+            # The search for a machine can take longer than the time to look for a job.
+            self._looking_since = self._now()
 
     def cancel(self, reason: CancelReason) -> None:
         """Ask the provider to stop the job. The next look sends the request."""
@@ -206,17 +228,17 @@ class JobFollower:
 
         Raise LostJob if Forge has to stop before it knows the end.
         """
-        if time.monotonic() < self._next_look:
+        if self._clock() < self._next_look:
             return None
         self.silence, self.running, self._files_read = None, False, False
-        self._next_look = time.monotonic() + self._interval
+        self._next_look = self._clock() + self._interval
         self._interval = min(self._interval * 1.5, _MAX_POLL_SECONDS)
         try:
-            end = self._look()
+            end = self._look() if self._finished is None else self._wait_until_gone(self._finished)
         except ProviderUnavailable as error:
             return self._keep_silence(str(error))
         if self.silence is None:
-            self._heard_at, self._told = time.monotonic(), False
+            self._heard_at, self._told = self._clock(), False
         return end
 
     def _look(self) -> AttemptEnd | None:
@@ -232,12 +254,12 @@ class JobFollower:
                     raise LostJob("unresolved", f"{problem} ({self.names})")
             if self._ids:
                 provider.cancel(self._ids)
-            self._cancel_sent_at = time.monotonic()
+            self._cancel_sent_at = self._clock()
         unread: Exception | None = None
         try:
             same_files = same_storage(self._target, self.attempt.location)
             if same_files and (end := self._accepted(self._records())) is not None:
-                return end
+                return self._finish(end)
             self._files_read = True
         except Exception as error:  # noqa: BLE001 - the job has to stop at its deadline anyway
             unread = error  # Forge reads the files again when the job has ended.
@@ -250,15 +272,24 @@ class JobFollower:
             raise unread from None  # The files can hold the receipt of a job without an ID.
         if status is None:
             return None
+        if status.status == "cancelled" and self._can_still_start():
+            return None
         self._observe(status.status)
+        ends_jobs = self._target.provider_ends_jobs
         if status.status == "unknown":
+            if not ends_jobs and self._cancel_sent_at is None and self._past_deadline():
+                self.cancel("deadline")
+                self.silence = status.provider
+                return None
             return self._keep_silence(status.provider)
         if status.status not in ("exited", "timed_out", "cancelled"):
             self.running = True
             if self._past_deadline():
                 self.cancel("deadline")
+            elif not ends_jobs and status.status == "queued":
+                self._stop_late_job()
             sent = self._cancel_sent_at
-            if sent is not None and time.monotonic() - sent >= STOP_SECONDS:
+            if sent is not None and self._clock() - sent >= STOP_SECONDS:
                 raise LostJob(
                     "unknown",
                     f"The provider took the request to stop the job, but {STOP_SECONDS / 60:.0f} "
@@ -266,7 +297,7 @@ class JobFollower:
                 )
             return None
         if self._ended_at is None:
-            self._ended_at = datetime.now(UTC)
+            self._ended_at = self._now()
             self._interval = _FIRST_POLL_SECONDS  # The last upload shows up soon.
         try:
             if not same_storage(self._target, self.attempt.location):
@@ -284,7 +315,7 @@ class JobFollower:
             message = f"The job ended, but Forge cannot read its files. {error}"
             return AttemptEnd(None, "unknown", message)
         if (end := self._accepted(records)) is not None:
-            return end
+            return self._finish(end)
         wait = self._settle_seconds
         if wait is None:
             message = (
@@ -292,9 +323,9 @@ class JobFollower:
                 f"this storage can take. The provider said: {status.provider}"
             )
             return AttemptEnd(None, "unknown", message)
-        left = wait - (datetime.now(UTC) - self._ended_at).total_seconds()
+        left = wait - (self._now() - self._ended_at).total_seconds()
         if left > 0:
-            self._next_look = min(self._next_look, time.monotonic() + left)
+            self._next_look = min(self._next_look, self._clock() + left)
             return None
         return self._classify(records, status)
 
@@ -324,21 +355,70 @@ class JobFollower:
         accepted = records.accepted
         if accepted is None:
             return None
-        self._stop_finished_job()
         return AttemptEnd(accepted.receipt, None, "")
 
-    def _stop_finished_job(self) -> None:
+    def _finish(self, end: AttemptEnd) -> AttemptEnd | None:
         """Stop what is left of a job that saved its receipt, which is the last file it uploads."""
+        if self._target.provider_ends_jobs:
+            self._stop_finished_job()
+            return end
+        if not self._ids or self._ended_at is not None:
+            return end
+        self._finished = end
+        self._gone_by = self._clock() + GONE_SECONDS
+        self._interval = _FIRST_POLL_SECONDS
+        return self._wait_until_gone(end)
+
+    def _wait_until_gone(self, end: AttemptEnd) -> AttemptEnd | None:
+        """Return the end once the job is gone, or after ``GONE_SECONDS`` with a warning."""
+        try:
+            # After a cancel request, a provider that does not end jobs stops what it still finds.
+            status = self._target.provider.status(self._ids, True)
+            if status.status in ("exited", "cancelled"):
+                return end
+            problem = status.provider
+        except Exception as error:  # noqa: BLE001 - the result counts, whatever the provider says
+            problem = str(error)
+        if self._clock() < self._gone_by:
+            return None
+        self._warn_about_finished_job(problem)
+        return end
+
+    def _warn_about_finished_job(self, problem: str) -> None:
+        self._notify(
+            f"The step finished, but Forge could not stop its job ({self.names}). It can cost "
+            f"money until its time limit. {problem}"
+        )
+
+    def _stop_late_job(self) -> None:
+        """Stop a job whose worker did not start in time, because the user pays while it waits."""
+        start_by = self.attempt.start_by
+        if start_by is None or self._now() < start_by + timedelta(seconds=START_SECONDS):
+            return
+        self._stop_message = (
+            "The worker did not start within max_queue_time, so Forge stopped the job. A longer "
+            "one gives it more time"
+        )
+        self._target.provider.cancel(self._ids)
+
+    def _can_still_start(self) -> bool:
+        """Say whether a request to start the job can still be on its way after a cancel.
+
+        A Forge process that was killed can have sent it, after it saved the first ID.
+        """
+        sent, target = self._cancel_sent_at, self._target
+        if target.provider_ends_jobs or not self._ids or target.provider.job_kind in self._ids:
+            return False
+        return sent is not None and self._clock() - sent < LOOKUP_SECONDS
+
+    def _stop_finished_job(self) -> None:
         stopped = self._ended_at is not None or self._cancel_sent_at is not None
         if not self._ids or stopped:
             return
         try:
             self._target.provider.cancel(self._ids)
         except Exception as error:  # noqa: BLE001 - the result counts, whatever the provider says
-            self._notify(
-                f"The step finished, but Forge could not stop its job ({self.names}). It can cost "
-                f"money until its time limit. {error}"
-            )
+            self._warn_about_finished_job(str(error))
 
     def _status(self) -> JobStatus | None:
         """Ask for the status, or look for a job whose ID Forge does not have."""
@@ -351,7 +431,7 @@ class JobFollower:
             if self._past_deadline():
                 self.cancel("deadline")
                 return None
-            age = (datetime.now(UTC) - self.attempt.created_at).total_seconds()
+            age = (self._now() - self._looking_since).total_seconds()
             if age >= LOOKUP_SECONDS:
                 raise LostJob("unresolved", f"{problem} ({self.names})")
             return None
@@ -378,7 +458,7 @@ class JobFollower:
 
     def _past_deadline(self) -> bool:
         deadline = self.attempt.deadline
-        return deadline is not None and datetime.now(UTC) >= deadline
+        return deadline is not None and self._now() >= deadline
 
     def _keep_silence(self, problem: str) -> AttemptEnd | None:
         """Keep an attempt that Forge cannot see now. A missing answer is no failure."""
@@ -387,7 +467,7 @@ class JobFollower:
             if self._files_read:
                 self.silence = None  # The files are all that an ended job left.
             return AttemptEnd(None, "unknown", self.attempt.error or problem)
-        silent = time.monotonic() - self._heard_at
+        silent = self._clock() - self._heard_at
         if self._past_deadline() and silent >= SILENCE_SECONDS:
             raise LostJob("unknown", f"The provider does not say how the job ended. {problem}")
         if not self._told:
@@ -417,7 +497,9 @@ class JobFollower:
             message = outcome.message
         else:
             message = (
-                reason or f"The job ended without a receipt. The provider said: {status.provider}"
+                self._stop_message
+                or reason
+                or f"The job ended without a receipt. The provider said: {status.provider}"
             )
         return AttemptEnd(None, failure, message, outcome)
 
@@ -436,6 +518,7 @@ def follow_jobs(
     check: Callable[[], None],
     reason: Callable[[Exception], CancelReason],
     finish: Callable[[OpenAttempt, AttemptEnd | LostJob], Exception | None],
+    wait: Callable[[float], None] = lambda seconds: time.sleep(seconds),
 ) -> Exception | None:
     """Follow jobs until Forge knows the end of each, and return the error that stopped them.
 
@@ -473,5 +556,5 @@ def follow_jobs(
                 if (failure := finish(follower.attempt, end)) is not None:
                     stop(failure)
         if left:
-            time.sleep(SLICE_SECONDS)
+            wait(SLICE_SECONDS)
     return stopped

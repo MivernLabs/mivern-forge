@@ -126,6 +126,13 @@ class VastStandIn:
         # Whether a list follows its filter for labels.
         self.filters = True
         self.listed_fields: tuple[str, ...] = _LISTED_FIELDS
+        # What a new instance shows other than its request.
+        self.new_instance: dict[str, object] = {}
+        # Instances that the list does not have, and those that Vast.ai does not find by their ID.
+        self.unlisted: set[int] = set()
+        self.unshown: set[int] = set()
+        # Instances that stay after Vast.ai took the request to destroy them.
+        self.keep: set[int] = set()
         self.lock = Lock()
         self.closing = Event()
         self._next_id = 38249
@@ -137,7 +144,7 @@ class VastStandIn:
         self._next_id += 1
         return self._next_id
 
-    def add_instance(self, label: str | None, **changes: object) -> int:
+    def add_instance(self, label: object, **changes: object) -> int:
         number = self.new_id()
         self.instances[number] = {
             "id": number,
@@ -176,15 +183,19 @@ class VastStandIn:
                 assert set(body) == _CREATE_FIELDS, set(body) ^ _CREATE_FIELDS
                 if number not in {item["id"] for item in self.offers}:
                     raise Refused(404, "no_such_ask")
-                return {"success": True, "new_contract": self.add_instance(body["label"])}
+                instance = self.add_instance(**{"label": body["label"], **self.new_instance})
+                return {"success": True, "new_contract": instance}
             case "show":
                 assert request.query == {"owner": "me"}
-                return {"instances": self.instances.get(number)}
+                shown = None if number in self.unshown else self.instances.get(number)
+                return {"instances": shown}
             case "list":
                 return self._list(request.query)
             case "destroy":
-                if self.instances.pop(number, None) is None:
+                if number not in self.instances:
                     raise Refused(404, "not_found")
+                if number not in self.keep:
+                    del self.instances[number]
                 return {"success": True}
             case "stop":
                 assert body == {"state": "stopped"}
@@ -215,19 +226,22 @@ class VastStandIn:
         assert json.loads(query["order_by"]) == [{"col": "id", "dir": "asc"}]
         label = json.loads(query.get("select_filters", "{}")).get("label", {}).get("eq")
         after = int(query.get("after_token", 0))
+        listed = {
+            number: item for number, item in self.instances.items() if number not in self.unlisted
+        }
         rows = [
             {name: item.get(name) for name in json.loads(query["select_cols"])}
-            for number, item in sorted(self.instances.items())
+            for number, item in sorted(listed.items())
             if number > after and (label in (None, item["label"]) or not self.filters)
         ]
         page = rows[: min(25, int(query["limit"]))]
         token = str(page[-1]["id"]) if len(page) < len(rows) else None
-        total = sum(label in (None, item["label"]) for item in self.instances.values())
+        total = sum(label in (None, item["label"]) for item in listed.values())
         return {
             "success": True,
             "instances": page,
             "instances_found": len(page),
-            "total_instances": total if self.filters else len(self.instances),
+            "total_instances": total if self.filters else len(listed),
             "next_token": token,
         }
 

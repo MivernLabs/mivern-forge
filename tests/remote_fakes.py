@@ -53,6 +53,7 @@ from mivern_forge.compute.remote import (
     FORGE_FOLDER,
     Content,
     JobStatus,
+    Note,
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
@@ -290,7 +291,7 @@ class FakeProvider:
         old = _control(self.root).model_dump() if path.exists() else {}
         write_atomic(path, Control.model_validate(old | values).model_dump_json().encode())
 
-    def submit(self, job: RemoteJob, save_id: SaveId) -> None:
+    def submit(self, job: RemoteJob, save_id: SaveId, note: Note) -> None:
         control = _answer(self.root, "submit")
         app, call = f"ap-{uuid.uuid4().hex}", f"fc-{uuid.uuid4().hex}"
         save_id(APP_KIND, app)

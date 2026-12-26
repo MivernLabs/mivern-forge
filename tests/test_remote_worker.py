@@ -269,7 +269,7 @@ class Project:
 
     def submit(self, launch: StepLaunch, *, margin: float = 0, late: float = 0) -> str:
         ids: dict[str, str] = {}
-        self.provider.submit(self.build(launch, margin=margin, late=late), ids.__setitem__)
+        self.provider.submit(self.build(launch, margin=margin, late=late), ids.__setitem__, print)
         assert ids.keys() == {APP_KIND, CALL_KIND}
         return ids[CALL_KIND]
 
@@ -1363,7 +1363,8 @@ def run_on_provider(launch: StepLaunch, provider_folder: str, workspace: str) ->
     launch = replace(launch, compute=replace(launch.compute, request=request))
     limits = AttemptLimits.at_submit(datetime.now(UTC), request, finish_margin=0)
     ids: dict[str, str] = {}
-    provider.submit(build_remote_job(launch, limits, workspace=Path(workspace)), ids.__setitem__)
+    job = build_remote_job(launch, limits, workspace=Path(workspace))
+    provider.submit(job, ids.__setitem__, print)
     status = provider.wait(ids[CALL_KIND])
     print(provider.output(ids[CALL_KIND]))
     assert status.succeeded
@@ -1437,7 +1438,7 @@ def test_fake_provider_follows_a_job_of_another_process(project: Project) -> Non
     key = launch.attempt.execution_key
     ids: dict[str, str] = {}
     with pytest.raises(ProviderUnavailable):
-        provider.submit(project.build(launch), ids.__setitem__)
+        provider.submit(project.build(launch), ids.__setitem__, print)
     assert ids.keys() == {APP_KIND}
 
     other = FakeProvider(provider.root)
@@ -1464,7 +1465,7 @@ def test_fake_provider_follows_a_job_of_another_process(project: Project) -> Non
     ids.clear()
     launch = project.launch(project.waiting())
     with pytest.raises(ProviderUnavailable):
-        provider.submit(project.build(launch), ids.__setitem__)
+        provider.submit(project.build(launch), ids.__setitem__, print)
     assert ids.keys() == {APP_KIND} and other.jobs(launch.attempt.execution_key) == []
     assert other.status(ids, False).status == "unknown"
 

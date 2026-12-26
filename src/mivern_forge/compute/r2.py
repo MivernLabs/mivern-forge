@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 from pydantic import JsonValue
 
+from mivern_forge.compute.r2_access import WorkerAccess, sign_worker_access
 from mivern_forge.compute.r2_credentials import ParentKey
 from mivern_forge.compute.r2_objects import R2Bucket, R2Objects
-from mivern_forge.compute.remote import Content
+from mivern_forge.compute.remote import Content, RemoteTask
 
 
 class R2Location:
@@ -29,6 +30,7 @@ class R2Location:
 
     def __init__(self, bucket: R2Bucket, key: ParentKey) -> None:
         self._bucket = bucket
+        self._key = key
         self._objects = R2Objects(bucket, key)
 
     @property
@@ -59,6 +61,10 @@ class R2Location:
     def sign_url(self, method: Literal["GET", "PUT"], path: str, expires: timedelta) -> str:
         """Return an address for one file, for a program without a key. It is a secret itself."""
         return self._objects.sign_url(method, path, expires)
+
+    def sign_worker_access(self, task: RemoteTask, now: datetime) -> WorkerAccess:
+        """Return temporary keys for the worker of one attempt, made from the key of the user."""
+        return sign_worker_access(task, self._bucket, self._key, now=now)
 
     def remove(self, path: str, *, recursive: bool = False) -> None:
         if recursive:

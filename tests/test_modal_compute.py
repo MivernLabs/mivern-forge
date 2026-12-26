@@ -39,6 +39,7 @@ from mivern_forge.compute.modal import (
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile
 from mivern_forge.compute.records import AttemptIdentity, StartMarker
 from mivern_forge.compute.remote import (
+    Note,
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
@@ -372,17 +373,17 @@ def test_g6_ids_saved_before_wait(transport: Transport, project: Project, ending
     if ending == "lost":
         # With its output on, the SDK swallows a lost connection of a detached app.
         with modal.enable_output(), pytest.raises(ProviderUnavailable):
-            provider.submit(job, save_id)
+            provider.submit(job, save_id, print)
         assert ids == {APP_KIND: APP}
         assert ModalProvider(PROFILE).lookup(KEY) == (CALL,)
         assert transport.events.count("FunctionMap") == 1
         return
     if ending == "interrupted":
         with pytest.raises(KeyboardInterrupt):
-            provider.submit(job, save_id)
+            provider.submit(job, save_id, print)
         assert ids == {APP_KIND: APP}
         return
-    provider.submit(job, save_id)
+    provider.submit(job, save_id, print)
     assert ids == {APP_KIND: APP, CALL_KIND: CALL}
     assert transport.events.count("FunctionMap") == 1
     assert transport.events.index(CALL_KIND) < transport.events.index("AppClientDisconnect")
@@ -425,7 +426,7 @@ def test_request_without_sizes_leaves_them_to_modal(transport: Transport, projec
     transport.bind("FunctionCreate", define)
     profile = PROFILE.model_copy(update={"placement": None, "registry_secret": "registry"})
     with pytest.raises(ConnectionError, match="no job started"):
-        ModalProvider(profile).submit(_job(project, sized=False), lambda kind, value: None)
+        ModalProvider(profile).submit(_job(project, sized=False), lambda kind, value: None, print)
     assert secrets == ["registry"] and "FunctionCreate" in transport.events
 
 
@@ -541,7 +542,7 @@ def test_lost_connection_during_an_image_build(
     transport.stub.ImageJoinStreaming = SimpleNamespace(unary_stream=join)
     ids: dict[str, str] = {}
     with pytest.raises(ConnectionError, match="no job started"):
-        ModalProvider(PROFILE).submit(_job(project), ids.__setitem__)
+        ModalProvider(PROFILE).submit(_job(project), ids.__setitem__, print)
     assert ids == {} and "FunctionMap" not in transport.events
 
 
@@ -900,7 +901,7 @@ def test_submit_requires_existing_v2_volume(
     transport.bind("VolumeGetOrCreate", bad_volume)
     ids: dict[str, str] = {}
     with pytest.raises(ValueError, match="does not exist|version v1"):
-        ModalProvider(PROFILE).submit(_job(project), ids.__setitem__)
+        ModalProvider(PROFILE).submit(_job(project), ids.__setitem__, print)
     assert ids == {}
     assert transport.events == ["VolumeGetOrCreate"]
 
@@ -967,9 +968,9 @@ class Server:
         self.created: list[api.Function] = []
         submit = ModalProvider.submit
 
-        def keep_job(provider: ModalProvider, job: RemoteJob, save_id: SaveId) -> None:
+        def keep_job(provider: ModalProvider, job: RemoteJob, save_id: SaveId, note: Note) -> None:
             self._job, transport.key = job, job.execution_key
-            submit(provider, job, save_id)
+            submit(provider, job, save_id, note)
 
         monkeypatch.setattr(ModalProvider, "submit", keep_job)
         monkeypatch.setattr(ModalVolume, "settle_seconds", 1.0)
@@ -1012,7 +1013,7 @@ class Server:
         if self.lose_answer:
             # A receipt settles the step without a lookup, so it has to come after the lookup.
             self._worker.change(hold_upload="receipt.json")
-        self._worker.submit(self._job, lambda kind, value: None)
+        self._worker.submit(self._job, lambda kind, value: None, print)
         self._transport.containers = 1
         if self.lose_answer:
             raise ConnectionError("the call was accepted but the reply was lost")
@@ -1218,7 +1219,7 @@ def test_refused_job_is_a_refusal(transport: Transport, project: Project, name: 
 
     transport.bind("FunctionCreate", refuse)
     with pytest.raises(ProviderRefused, match="there is no such thing"):
-        ModalProvider(PROFILE).submit(_job(project), lambda kind, value: None)
+        ModalProvider(PROFILE).submit(_job(project), lambda kind, value: None, print)
 
 
 def test_expired_login_leaves_the_job_running(
