@@ -92,6 +92,6 @@ Behavior details:
 - Equal values share the part at the first position. If you give a later position with the same value, Forge shows that first part and says so on stderr.
 - For local compute steps, `--output` streams raw bytes in a pipe and strips terminal control sequences at a terminal.
 - For a running Modal step, Forge polls the Modal function call log every 2 seconds. Lines delivered late by Modal can appear out of order. For a finished Modal step, Forge reads `log.txt` from the Modal Volume named in `--profile`. If a killed worker left no `log.txt`, Forge prints the `modal app logs` command for that call.
-- For a step on several nodes, the log of the running step has the lines of all nodes, and those of the others than node 0 start with a prefix such as `[node 1]`. After the step has ended, Forge shows the log of node 0 and names the other logs on the Volume on stderr.
+- While a step runs on several nodes, its log has the lines of every node. Lines from nodes other than 0 start with a prefix such as `[node 1]`. After the step ends, Forge prints the log of node 0 and writes the Volume paths of the other logs to stderr.
 - With `--output --follow`, watching ends when the watched attempt ends. If Forge started a newer attempt, stderr tells you to run the command again.
 - To see why a step ran or reused a result instead of its logs, use [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain).

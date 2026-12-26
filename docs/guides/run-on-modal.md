@@ -170,7 +170,7 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
 
 A step can run on 2 to 32 Modal machines at once. Forge calls them nodes. Set `nodes` in `compute`, and start your own launcher in the step, such as `torchrun`.
 
-> A run of Forge on several Modal nodes is `unverified`. The tests cover it with a stubbed Modal server and with nodes that are processes on one machine. A [separate probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-cluster-probe.md) on two real nodes covered what Modal itself does.
+> A run of Forge on several Modal nodes is `unverified`. The tests use a stubbed Modal server and local processes in place of the nodes. A [separate probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-cluster-probe.md) on two real nodes covered what Modal itself does.
 
 Copy `examples/how-to/train-on-several-machines` to a working folder. It has a step that starts `torchrun`, and the training loop that `torchrun` runs.
 
@@ -226,11 +226,15 @@ from mivern_forge import complete_checkpoint
 
 
 def main(data: Path, model_file: Path, steps: int) -> None:
-    gpu = torch.cuda.is_available()
-    dist.init_process_group("nccl" if gpu else "gloo")
-    rank, world_size = dist.get_rank(), dist.get_world_size()
     local_rank = int(os.environ["LOCAL_RANK"])
-    device = torch.device("cuda", local_rank) if gpu else torch.device("cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda", local_rank)
+        torch.cuda.set_device(device)
+        dist.init_process_group("nccl", device_id=device)
+    else:
+        device = torch.device("cpu")
+        dist.init_process_group("gloo")
+    rank, world_size = dist.get_rank(), dist.get_world_size()
     values = json.loads(data.read_text(encoding="utf-8"))
     target = torch.tensor([values[rank % len(values)]], device=device)
 
@@ -315,7 +319,9 @@ forge: Forge uploads input values of model to the Volume, unless it is there
 - `gpus` has to be the full GPU count of a node. That is `4` for `a10` and `8` for the other models. Modal [requires this](https://modal.com/docs/guide/multi-node-clusters).
 - `rtx-pro-6000` and steps without a GPU run on one node only.
 - Registered operations, training adapters and steps on your own machine run on one node only.
-- Each node bills all its GPUs for the whole attempt. Two nodes with 4 GPUs cost as much as 8 GPUs. Modal also [limits the GPUs](https://modal.com/pricing) that an account can use at once, 10 on the Starter plan and 50 on the Team plan.
+- Each node bills all its GPUs for the whole attempt. Two nodes with 4 GPUs cost as much as 8 GPUs. Modal also [limits the GPUs](https://modal.com/pricing) that an account can use at once, to 10 on the Starter plan and 50 on the Team plan.
+- If a node fails before Forge starts on it, node 0 waits until the time limit of the step, and Modal bills the nodes that still run.
+- The nodes use Modal's private network without RDMA.
 
 ### What the step gets
 
@@ -342,7 +348,7 @@ If only node 0 calls `complete_checkpoint`, Forge saves no checkpoint. The log t
 
 ### Logs of several nodes
 
-`forge logs RUN --step model --output --follow` shows the output of all nodes while the step runs. Lines of the other nodes start with `[node 1]`, `[node 2]` and so on. After the step has ended, the same command without `--follow` shows the log of node 0 and names the files of the others on the Volume. Read one of them with `modal volume get`.
+`forge logs RUN --step model --output --follow` shows the output of all nodes while the step runs. Lines of the other nodes start with `[node 1]`, `[node 2]` and so on. After the step ends, run the same command without `--follow`. It shows the log of node 0 and names the log files of the other nodes on the Volume. Read one of them with `modal volume get`.
 
 ## Costs, limits, and what stays on the Volume
 

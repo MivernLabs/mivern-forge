@@ -193,6 +193,13 @@ def test_modal_limits_of_several_nodes(
     assert field == problem[0] and problem[1] in reason
 
 
+def test_each_field_of_a_cluster_request_has_one_problem() -> None:
+    profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
+    request = ComputeRequest(nodes=2, device_type="rtx-pro-6000", max_duration=3600)
+    fields = [field for field, _ in check_modal_request(request, profile).reasons]
+    assert sorted(fields) == ["device_type", "nodes"]
+
+
 def test_modal_cpu_bounds_and_time_margin() -> None:
     duration = 86400 - FINISH_MARGIN_SECONDS
     queue = 6 * 86400
@@ -305,6 +312,9 @@ class _Trainer(TrainingAdapter):
     def train(self, request: TrainingRequest) -> ModelExport:
         raise AssertionError("This test only plans")
 
+    def fine_tune(self, epochs: int) -> int:
+        raise AssertionError("This test only plans")
+
 
 def test_kinds_of_steps_that_run_on_one_node(tmp_path: Path) -> None:
     profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
@@ -316,13 +326,15 @@ def test_kinds_of_steps_that_run_on_one_node(tmp_path: Path) -> None:
     request = TrainingRequest(dataset=data.output, recipe={})
     training = Step("train", _Trainer().train, inputs={"request": request}, compute=compute)
     pipeline = Pipeline("training", [data, training])
+    tuning = Step("tune", _Trainer().fine_tune, inputs={"epochs": 1}, compute=compute)
     for target in (profile, None):
         with pytest.raises(ValueError, match="nodes: A registered operation runs on one") as error:
             compile_pipeline_spec(spec, tmp_path, registry, profile=target)
         assert str(error.value).count("nodes:") == 1
-        with pytest.raises(ValueError, match="nodes: A training adapter runs on one") as error:
-            pipeline.plan(tmp_path, profile=target)
-        assert str(error.value).count("nodes:") == 1
+        for training_pipeline in (pipeline, Pipeline("tuning", [tuning])):
+            with pytest.raises(ValueError, match="nodes: A training adapter runs on one") as error:
+                training_pipeline.plan(tmp_path, profile=target)
+            assert str(error.value).count("nodes:") == 1
 
     here = Pipeline("training", [Step("score", score, compute=Compute(nodes=2))])
     with pytest.raises(ValueError, match="nodes: This machine is one node. Remove nodes or plan"):

@@ -743,7 +743,7 @@ def _start_nodes(job: Path, first: int, nodes: int, control: Control) -> _Start:
     if nodes == 1:
         return _Start({0: _start_container(job, first, control)}, time.monotonic())
     cluster, ids = f"cu-{uuid.uuid4().hex}", tuple(f"ta-{uuid.uuid4().hex}" for _ in range(nodes))
-    addresses = ("127.0.0.1", *(f"fd00::{rank}" for rank in range(1, nodes)))
+    addresses = ("::1", *(f"fd00::{rank}" for rank in range(1, nodes)))
     containers = {}
     for rank in range(nodes):
         topology = Topology(rank=rank, addresses=addresses, cluster_id=cluster, container_ids=ids)

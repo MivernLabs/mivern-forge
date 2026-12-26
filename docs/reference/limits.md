@@ -115,7 +115,7 @@ See [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-comput
 
 | Limit | Value | Unit | Beyond the limit |
 | --- | --- | --- | --- |
-| Nodes per step | `32` | nodes | Planning fails with `ValueError`. A step without a GPU, a step with `rtx-pro-6000`, a registered operation and a training adapter run on `1` node. |
+| Nodes per step | `32` | nodes | Planning fails with `ValueError`. CPU steps, `rtx-pro-6000` steps, registered operations and training adapters are limited to `1` node. |
 | Modal `a10` GPUs per node | `4` | GPUs | Planning fails with `ValueError`. A step on several nodes needs exactly this count. |
 | Other allowed Modal GPUs per node | `8` | GPUs | Planning fails with `ValueError`. A step on several nodes needs exactly this count. Allowed models are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`. |
 | CPU cores (all Modal steps / CPU-only max) | `0.125` min, `64` max (CPU-only) | cores | Planning fails with `ValueError`. |

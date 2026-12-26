@@ -13,11 +13,15 @@ from mivern_forge import complete_checkpoint
 
 
 def main(data: Path, model_file: Path, steps: int) -> None:
-    gpu = torch.cuda.is_available()
-    dist.init_process_group("nccl" if gpu else "gloo")
-    rank, world_size = dist.get_rank(), dist.get_world_size()
     local_rank = int(os.environ["LOCAL_RANK"])
-    device = torch.device("cuda", local_rank) if gpu else torch.device("cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda", local_rank)
+        torch.cuda.set_device(device)
+        dist.init_process_group("nccl", device_id=device)
+    else:
+        device = torch.device("cpu")
+        dist.init_process_group("gloo")
+    rank, world_size = dist.get_rank(), dist.get_world_size()
     values = json.loads(data.read_text(encoding="utf-8"))
     target = torch.tensor([values[rank % len(values)]], device=device)
 

@@ -68,7 +68,7 @@ def _cluster_problems(request: ComputeRequest, full_node: int) -> list[tuple[str
         problems.append(
             ("nodes", "Modal runs a step without a GPU on one node. Set gpus or remove nodes")
         )
-    if request.device_type == "rtx-pro-6000":
+    if request.gpus_per_node and request.device_type == "rtx-pro-6000":
         problems.append(
             (
                 "device_type",

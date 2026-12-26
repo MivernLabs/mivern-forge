@@ -27,7 +27,7 @@ Forge sets these variables inside every local compute step process and every Mod
 | `FORGE_RESUME_DIR` | Set by Forge | Path to the read-only folder containing the verified checkpoint to resume from. Unset when starting without a checkpoint. |
 | `FORGE_PRECISION` | Set by Forge | Requested `precision` string from `Compute`, when set. Unset otherwise. |
 | `FORGE_NUM_NODES`, `FORGE_NODE_RANK` | Set by Forge | Number of nodes of the step, and the rank of this node from `0`. They are `1` and `0` for a step on one node. |
-| `FORGE_MAIN_ADDR`, `FORGE_NODE_ADDRS` | Set by Forge | Address of node 0, and the addresses of all nodes in the order of their ranks, joined by commas. Both are `127.0.0.1` for a step on one node, and private IPv6 addresses for several Modal nodes. |
+| `FORGE_MAIN_ADDR`, `FORGE_NODE_ADDRS` | Set by Forge | The address of node 0, and a comma-separated list of all node addresses in rank order. Both are `127.0.0.1` for a step on one node, and private IPv6 addresses for several Modal nodes. |
 | `FORGE_MAIN_PORT` | Set by Forge | TCP port on node 0 for distributed launchers, when assigned. It is the same on every node. |
 | `FORGE_PROCS_PER_NODE`, `FORGE_WORLD_SIZE` | Set by Forge | Process count on the node (`max(1, gpus)`) and total world size for the step. |
 | `FORGE_EXECUTION_KEY` | Set by Forge | Attempt execution key used by Forge to identify and stop processes belonging to the attempt. |

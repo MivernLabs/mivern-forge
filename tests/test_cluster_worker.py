@@ -294,8 +294,8 @@ def test_topology_of_each_node(cluster: Cluster) -> None:
         } == {
             "NODE_RANK": str(rank),
             "NUM_NODES": "3",
-            "NODE_ADDRS": "127.0.0.1,fd00::1,fd00::2",
-            "MAIN_ADDR": "127.0.0.1",
+            "NODE_ADDRS": "::1,fd00::1,fd00::2",
+            "MAIN_ADDR": "::1",
             "WORLD_SIZE": "3",
         }
     assert len(ports) == 1

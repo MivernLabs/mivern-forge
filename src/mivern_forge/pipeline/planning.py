@@ -26,6 +26,8 @@ from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 class ComputeSource:
     request: ComputeRequest
     step: StepSource
+    # Whether the step calls a training adapter, with any of its methods.
+    training_adapter: bool = False
 
 
 class StepSpec(Record):
@@ -207,7 +209,7 @@ def compile_pipeline(
 
 def _one_node_reason(source: ComputeSource, operation: Operation) -> str | None:
     """Say why a kind of step runs on one node only, whatever the target is."""
-    if source.step.training:
+    if source.training_adapter:
         # An adapter does not know of the other nodes, so each node would train a model of its own.
         return (
             "A training adapter runs on one node. Remove nodes, or start the training on every "
