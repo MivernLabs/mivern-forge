@@ -38,6 +38,7 @@ class RunProgress:
         self._started: set[str] = set()
         self._done: set[str] = set()
         self._reused: set[str] = set()
+        self._carried: set[str] = set()
 
     def close(self) -> None:
         """Print the end of the run, and no line after it."""
@@ -121,12 +122,14 @@ class RunProgress:
             return
         elapsed = duration(self._started_at, event.time)
         when = f" in {elapsed}" if elapsed else ""
-        reused, done = len(self._reused), len(self._done)
-        steps = "step" if (reused or done) == 1 else "steps"
-        counts = f"{done} {steps} done"
-        if reused:
-            counts = f"{reused} {steps} reused" + (f" and {done} done" if done else "")
-        self._write(f"{line}{when}, {counts}")
+        groups = (("carried", self._carried), ("reused", self._reused), ("done", self._done))
+        counts = [(len(steps), word) for word, steps in groups if steps] or [(0, "done")]
+        count, word = counts[0]
+        parts = [f"{count} {'step' if count == 1 else 'steps'} {word}"]
+        parts += [f"{count} {word}" for count, word in counts[1:]]
+        *others, last = parts
+        text = f"{', '.join(others)} and {last}" if others else last
+        self._write(f"{line}{when}, {text}")
 
     def _step_line(self, event: RunEvent) -> None:
         assert event.step is not None
@@ -149,6 +152,9 @@ class RunProgress:
                 if event.origin != event.run_id and event.origin
                 else "verified result of this run"
             )
+        elif state == "carried":
+            self._carried.add(event.step)
+            text = f"from run {event.origin}"
         elif state in {"succeeded", "failed", "cancelled"}:
             started = event.step in self._started
             elapsed = duration(event.started_at, event.time) if started else ""

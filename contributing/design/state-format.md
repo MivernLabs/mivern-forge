@@ -451,6 +451,15 @@ artifact store's `copies/<artifact_id>/` directory.
 The record has a `body` with API version `mivern.release/v1`. It contains the
 accepted result's identity, the file selection and digests, the input card
 digest and generator version, lineage, optional evaluation and findings.
+If the user [carried](identity.md#carried-results) the released step or the
+evaluation step, `carried` names it. Each entry has the run and step that
+made the result, the planned code and environment digests, and the reason.
+A release without a carried step has no such field, so its ID stays the
+same. An older Forge refuses a release that has the field. The card does
+not show these details. It says that an earlier version of the code or
+packages made the model or the dataset, if a digest differs from the planned
+one. This is Done ([test_carry_reports.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry_reports.py)).
+
 The release ID covers the canonical JSON body only. The generated
 `README.md` embeds that ID and has its own checksum. The creation time and
 card checksum sit alongside the body digest. The local record keeps the

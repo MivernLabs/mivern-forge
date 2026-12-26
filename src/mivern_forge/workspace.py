@@ -16,6 +16,7 @@ from pydantic import JsonValue, TypeAdapter
 from mivern_forge.comparison import RunComparison, compare_runs
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
+from mivern_forge.pipeline.planning import CarriedResult
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
     ControllerBusy,
@@ -121,6 +122,21 @@ class RunRecord(RunSummary):
     source: dict[str, str] | None
     details: dict[str, JsonValue] | None
     steps: dict[str, StepRecord]
+
+    def plan_entry(self, step: str) -> dict[str, JsonValue] | None:
+        """Read what the saved plan says about a step."""
+        steps = self.plan.get("steps")
+        entry = steps.get(step) if isinstance(steps, dict) else None
+        return entry if isinstance(entry, dict) else None
+
+    def carry_choice(self, step: str) -> CarriedResult | None:
+        """Read the result that the user chose for a step instead of a run of the step."""
+        choice = (self.plan_entry(step) or {}).get("carried")
+        return None if choice is None else CarriedResult.model_validate(choice)
+
+    def carried(self, step: str) -> CarriedResult | None:
+        """Read which carried result a step has, with the run that made it, or None."""
+        return None if self.steps[step].result is None else self.carry_choice(step)
 
     def steps_in_plan_order(self) -> tuple[StepRecord, ...]:
         """Recover the compiler's sorted dependency layers from the saved plan."""

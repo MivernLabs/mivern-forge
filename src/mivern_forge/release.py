@@ -32,6 +32,7 @@ from mivern_forge.pipeline.artifacts import (
 from mivern_forge.pipeline.evaluation import EVALUATION_PORT, read_evaluation, validate_evaluation
 from mivern_forge.pipeline.state import StateStore, controller_lock, now
 from mivern_forge.pipeline.storage import _sync_directory
+from mivern_forge.pipeline.tasks import OperationIdentity
 from mivern_forge.release_card import (
     CARD_GENERATOR_VERSION,
     LICENCE_RULES_VERSION,
@@ -79,6 +80,21 @@ class ReleaseOrigin(Record):
     git_dirty: bool | None
 
 
+class ReleaseCarried(Record):
+    """A result that the user carried into the released run from the run that made it.
+
+    ``source`` has the code and packages that made a released file. The planned digests are those
+    that the step has in the released run.
+    """
+
+    step: str
+    run_id: str
+    made_by_step: str
+    planned_code_sha256: _Sha256
+    planned_environment_sha256: _Sha256
+    reason: str
+
+
 class ReleaseFile(Record):
     path: str
     size_bytes: int = Field(ge=0)
@@ -122,6 +138,9 @@ class ReleaseBody(Record):
     findings: tuple[Finding, ...]
     licence_rules_version: str
     secret_rules_version: str
+    # The released step and the evaluation step, if they were carried. Without one the field is
+    # left out, so that it does not change the ID of a release.
+    carried: tuple[ReleaseCarried, ...] = Field(default=(), exclude_if=lambda value: not value)
 
 
 class ReleaseBundle(Record):
@@ -245,6 +264,27 @@ def _evaluation(
     )
 
 
+def _carried(run: RunRecord, steps: Sequence[str]) -> tuple[ReleaseCarried, ...]:
+    found = []
+    for step in steps:
+        carried = run.carried(step)
+        if carried is None:
+            continue
+        entry = run.plan_entry(step) or {}
+        planned = OperationIdentity.model_validate(entry.get("operation"))
+        found.append(
+            ReleaseCarried(
+                step=step,
+                run_id=carried.run_id,
+                made_by_step=carried.step,
+                planned_code_sha256=planned.code_sha256,
+                planned_environment_sha256=planned.environment_sha256,
+                reason=carried.reason,
+            )
+        )
+    return tuple(found)
+
+
 def scan_release(root: Path, payload: tuple[ReleaseFile, ...], card: bytes) -> tuple[Finding, ...]:
     files: dict[str, Path | bytes] = {file.path: root / file.path for file in payload}
     files[CARD_PATH] = card
@@ -346,6 +386,13 @@ def build_release(
             git_commit=None if git is None else git.commit,
             git_dirty=None if git is None else git.dirty,
         )
+        carried = _carried(run, (step,) if evaluation is None else (step, evaluation))
+        made_with = (manifest.producer.code_sha256, manifest.producer.environment_sha256)
+        planned = {
+            item.step: (item.planned_code_sha256, item.planned_environment_sha256)
+            for item in carried
+        }
+        earlier_version = planned.get(step, made_with) != made_with
         payload = tuple(_release_file(root, file) for file in selected)
         forge_version = version("mivern-forge")
 
@@ -360,6 +407,7 @@ def build_release(
                 bases=bases,
                 benchmark=None if scores is None else scores.benchmark_sha256,
                 scores=() if scores is None else scores.scores,
+                earlier_version=earlier_version,
             )
 
         findings = licence_findings(user_card.licence, sources, bases) + scan_release(
@@ -383,6 +431,7 @@ def build_release(
             findings=findings,
             licence_rules_version=LICENCE_RULES_VERSION,
             secret_rules_version=str(RULES_VERSION),
+            carried=carried,
         )
         release_id = digest(body.model_dump(mode="json"))
         return _save_bundle(state.workspace, body, release_id, render(release_id))

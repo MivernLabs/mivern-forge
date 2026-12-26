@@ -21,6 +21,7 @@ _STATES = {
     "succeeded": GREEN,
     "done": GREEN,
     "reused": GREEN,
+    "carried": GREEN,
     "published": GREEN,
     "failed": RED,
     "invalid": RED,
