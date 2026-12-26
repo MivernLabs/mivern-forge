@@ -48,6 +48,7 @@ def load_profile(path: str | Path) -> ModalProfile:
 
     Raise ValueError if the profile is invalid.
     """
+    from mivern_forge.compute.provider_rules import MODAL_RULES, provider_rules
     from mivern_forge.config import _UniqueKeyLoader
 
     path = Path(path)
@@ -55,8 +56,11 @@ def load_profile(path: str | Path) -> ModalProfile:
         raw: object = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
     except (OSError, UnicodeError, ValueError, yaml.YAMLError) as error:
         raise ValueError(f"{path}: write a valid YAML profile. {error}") from error
+    provider = raw.get("provider") if isinstance(raw, dict) else None
+    rules = provider_rules(provider) if isinstance(provider, str) else None
+    rules = rules or MODAL_RULES  # Keep the literal-field validation for invalid provider values.
     try:
-        return ModalProfile.model_validate(raw)
+        return rules.profile_type.model_validate(raw)
     except ValidationError as error:
         problems = []
         for detail in error.errors(include_url=False, include_input=False):
@@ -71,4 +75,6 @@ def load_profile(path: str | Path) -> ModalProfile:
             elif detail["type"] == "value_error":
                 message = message.removeprefix("Value error, ")
             problems.append(f"  {field}: {message}")
-        raise ValueError(f"{path}: invalid Modal profile\n" + "\n".join(problems)) from error
+        raise ValueError(
+            f"{path}: invalid {rules.label} profile\n" + "\n".join(problems)
+        ) from error

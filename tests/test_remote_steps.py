@@ -10,23 +10,35 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import yaml
-from remote_fakes import APP_KIND, CALL_KIND, FakeFiles, FakeProvider
+from pydantic import JsonValue
+from remote_fakes import APP_KIND, CALL_KIND, FakeFiles, FakeProvider, install_fake_location
 
 from mivern_forge import Workspace
 from mivern_forge.cli import main
-from mivern_forge.compute import remote_follow, targets
+from mivern_forge.compute import provider_rules, remote_follow, targets
+from mivern_forge.compute.inventory import RequestCheck
+from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
+from mivern_forge.compute.modal_logs import LogView
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, RemoteJob, SaveId
-from mivern_forge.compute.targets import RemoteTarget
+from mivern_forge.compute.records import ComputeRequest
+from mivern_forge.compute.remote import (
+    ProviderRefused,
+    ProviderUnavailable,
+    RemoteJob,
+    RemoteTarget,
+    SaveId,
+)
+from mivern_forge.compute.targets import open_profile as dispatch_profile
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline import runner
-from mivern_forge.pipeline.state import StateStore
+from mivern_forge.pipeline.state import Location, StateStore
 from mivern_forge.workspace import AttemptRecord, ResultRecord
 
 IMAGE = f"registry.example/trainer@sha256:{'a' * 64}"
@@ -104,7 +116,7 @@ class Project:
 
     def open_profile(self, profile: ModalProfile) -> RemoteTarget:
         provider = self.volume(profile.volume)
-        return RemoteTarget(provider, provider.files)
+        return RemoteTarget(provider, provider.files, FINISH_MARGIN_SECONDS)
 
     def close(self) -> None:
         for provider in self._opened.values():
@@ -255,6 +267,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Project
     for name in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     project = Project(tmp_path)
+    install_fake_location(monkeypatch)
     monkeypatch.setattr(targets, "open_profile", project.open_profile)
     monkeypatch.setattr(remote_follow, "LOOKUP_SECONDS", 1)
     yield project
@@ -1306,6 +1319,266 @@ def test_missing_provider_does_not_stop_a_local_run(
     assert project.status() != "cancelled"
 
 
+def _save_remote_attempt(project: Project, location: Location) -> StateStore:
+    state = StateStore(project.workspace)
+    state.initialize()
+    plan = {"steps": {"fit": {"operation": "earlier", "inputs": {}}}}
+    state.register("one", "key", plan, ["fit"], pipeline="earlier")
+    state.begin_run("one")
+    state.start_attempt(
+        "one",
+        "fit",
+        "result",
+        "a" * 32,
+        inputs={},
+        store=Location("local", None),
+        location=location,
+        adapter="earlier",
+        request={"reusable": False, "replaced": {}},
+    )
+    return state
+
+
+def test_unknown_saved_kind_leaves_cancel_pending(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place = Location("new-store", '{"volume":"data"}')
+    state = _save_remote_attempt(project, place)
+
+    def refuse(profile: ModalProfile) -> RemoteTarget:
+        pytest.fail(f"Forge opened a provider for an unsupported location: {profile.provider}")
+
+    monkeypatch.setattr(targets, "open_profile", refuse)
+    workspace = ("--workspace", str(project.workspace))
+    assert "new-store" in forge("show", "one", "--json", *workspace)
+    problem = "This Forge cannot open saved location kind 'new-store'"
+    logs = forge("logs", "one", "--step", "fit", "--output", *workspace, code=1)
+    assert problem in logs and "Use the Forge version that wrote it" in logs
+    cancel = forge("cancel", "one", *workspace, code=1)
+    assert problem in cancel and "Use the Forge version that wrote it" in cancel
+    assert "Forge did not stop the job of step fit, which can still cost money." in cancel
+    assert state.pending_cancels() == ["one"]
+
+    project.pipeline("local", data=NUMBERS)
+    forge.run("two", name="local", remote=False)
+    assert project.status("two") == "succeeded"
+    assert state.pending_cancels() == ["one"]
+    assert project.attempts()[0].ended_at is None
+
+
+def test_cancel_finishes_known_jobs_before_reporting_unknown_jobs(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(
+        fit=waiting(project),
+        first={**NUMBERS, "needs": ["fit"]},
+        second={**NUMBERS, "needs": ["fit"]},
+    )
+    project.die(CALL_KIND)
+    state = StateStore(project.workspace)
+    for step, key in (("first", "a" * 32), ("second", "b" * 32)):
+        state.start_attempt(
+            "one",
+            step,
+            "result",
+            key,
+            inputs={},
+            store=Location("local", None),
+            location=Location(f"new-{step}", "{}"),
+            adapter="earlier",
+            request={"reusable": False, "replaced": {}},
+        )
+    cancel = project.provider.cancel
+    calls = 0
+
+    def lose_first_answer(ids: Mapping[str, str]) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProviderUnavailable("The first cancel got no answer")
+        cancel(ids)
+
+    monkeypatch.setattr(project.provider, "cancel", lose_first_answer)
+    shown = forge("cancel", "one", "--workspace", str(project.workspace), code=1)
+    assert calls == 2
+    assert project.attempts("fit")[0].status == "cancelled"
+    for step in ("first", "second"):
+        assert f"did not stop the job of step {step}, which can still cost money" in shown
+        assert project.attempts(step)[0].ended_at is None
+    assert state.pending_cancels() == ["one"]
+
+    shown = forge.run(code=1)
+    assert "This Forge cannot open saved location kind 'new-first'" in shown
+    assert "Use the Forge version that wrote it" in shown
+    assert "None" not in shown and "forge retry" not in shown
+
+
+def test_another_run_repeats_a_refused_cancel(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(fit=waiting(project))
+    project.die(CALL_KIND)
+    StateStore(project.workspace).cancel("one")
+    cancel = project.provider.cancel
+    calls = 0
+
+    def refuse_once(ids: Mapping[str, str]) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ProviderRefused("The login has expired")
+        cancel(ids)
+        project.go()  # Run two can end now.
+
+    monkeypatch.setattr(project.provider, "cancel", refuse_once)
+    forge.run("two")
+    assert (project.status("one"), project.status("two")) == ("cancelled", "succeeded")
+
+
+def test_unknown_result_keeps_a_finished_run_and_blocks_shared_reuse(
+    project: Project, forge: Forge
+) -> None:
+    project.pipeline(fit=remote("numbers", cache="reuse"))
+    forge.run()
+    state = StateStore(project.workspace)
+    made = project.result()
+    with state.connection(write=True) as db:
+        location = db.execute(
+            "INSERT INTO locations (kind, identity_json) VALUES (?, ?)", ("new-store", "{}")
+        ).lastrowid
+        db.execute("UPDATE results SET location_id=? WHERE result_id=?", (location, made.result_id))
+
+    problem = "This Forge cannot open saved location kind 'new-store'"
+    assert problem in forge.run(code=1)
+    assert project.status() == "succeeded"
+    assert project.result().result_id == made.result_id
+    assert len(project.attempts()) == 1
+
+    shown = forge.run("two", code=1)
+    assert f"Step fit: {problem}" in shown
+    assert "Use the Forge version that wrote it" in shown and "cache: never" in shown
+    assert project.attempts(run_id="two") == ()
+    assert project.status() == "succeeded"
+    assert project.jobs() == 1
+
+    project.pipeline(fit=remote("numbers", cache="never"))
+    forge.run("three")
+    assert project.value(run_id="three") == [1, 2]
+
+
+def test_saved_files_and_logs_use_their_location_entry(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BucketFiles(FakeFiles):
+        kind = "test-bucket"
+
+        @property
+        def identity(self) -> Mapping[str, JsonValue]:
+            volume = super().identity
+            return {"bucket": volume["volume"], "id": volume["id"]}
+
+    class BucketProfile(ModalProfile):
+        provider: Literal["test-bucket"]  # type: ignore[assignment]  # A test provider's discriminator.
+
+    def open_saved(fields: Mapping[str, JsonValue]) -> RemoteTarget:
+        assert fields["bucket"] == "data"
+        return RemoteTarget(project.provider, files, FINISH_MARGIN_SECONDS)
+
+    opened: list[ModalProfile] = []
+
+    def open_target(profile: ModalProfile) -> RemoteTarget:
+        assert isinstance(profile, BucketProfile)
+        opened.append(profile)
+        return open_saved({"bucket": profile.volume})
+
+    def matches(fields: Mapping[str, JsonValue], profile: ModalProfile) -> bool:
+        assert isinstance(profile, BucketProfile)
+        return fields.get("bucket") == profile.volume
+
+    checked: list[ComputeRequest] = []
+
+    def check(request: ComputeRequest, profile: ModalProfile) -> RequestCheck:
+        assert isinstance(profile, BucketProfile)
+        checked.append(request)
+        return provider_rules.MODAL_RULES.check_request(request, profile)
+
+    def read_log(
+        view: LogView,
+        target: RemoteTarget,
+        write: Callable[[bytes], None],
+        note: Callable[[str], None],
+        *,
+        follow: bool,
+    ) -> list[str]:
+        assert target.location == location
+        assert view.attempt.step == "fit"
+        write(b"log from the saved bucket\n")
+        return []
+
+    files = BucketFiles(project.provider.root)
+    project.provider.files = files
+    location = Location(files.kind, json.dumps(dict(files.identity), sort_keys=True))
+    rules = provider_rules.require_location_rules(FakeFiles.kind)
+    provider = replace(
+        provider_rules.MODAL_RULES,
+        profile_type=BucketProfile,
+        label="Test Compute",
+        approval_flag="--allow-test-compute",
+        check_request=check,
+        placement_label=lambda _, devices: f"on Test Compute ({devices})",
+        open_target=open_target,
+    )
+    monkeypatch.setitem(provider_rules._PROVIDERS, files.kind, provider)
+    monkeypatch.setitem(
+        provider_rules._LOCATIONS,
+        files.kind,
+        replace(
+            rules,
+            provider=provider,
+            open_saved=open_saved,
+            matches_profile=matches,
+            read_log=read_log,
+            missing_storage=lambda fields, label: (
+                f"The test bucket {fields['bucket']} lost the {label}"
+            ),
+            display_label=lambda fields: f"Test bucket {fields['bucket']}",
+        ),
+    )
+    monkeypatch.setattr(targets, "open_profile", dispatch_profile)
+    bucket_profile = project.root / "bucket.yaml"
+    bucket_profile.write_text(
+        yaml.safe_dump({"provider": files.kind, "volume": "data", "image": IMAGE})
+    )
+    project.pipeline(fit=remote("numbers"))
+    planned = forge("plan", str(project.root / "x.yaml"), "--profile", str(bucket_profile))
+    assert "fit runs on Test Compute (CPU only)" in planned
+    assert len(checked) == 1 and not opened
+
+    _save_remote_attempt(project, location)
+    assert targets.Targets().saved(location).location == location
+    command = (
+        "logs",
+        "one",
+        "--step",
+        "fit",
+        "--output",
+        "--workspace",
+        str(project.workspace),
+    )
+    denial = forge(*command, code=1)
+    assert "allow_test_compute" in denial and "--allow-test-compute" in denial
+    wrong = forge(
+        *command, "--profile", str(project.root / "profile.yaml"), "--allow-modal", code=1
+    )
+    assert "saved location is on Test Compute, and the profile is for Modal" in wrong
+    assert not opened
+    args = (*command, "--profile", str(bucket_profile), "--allow-modal")
+    assert "log from the saved bucket" in forge(*args)
+    assert len(opened) == 1
+    (project.provider.root / "volume-id").write_text("vo-replaced")
+    assert "The test bucket data lost the output of step" in forge(*args, code=1)
+
+
 def test_python_result_downloads_on_request(project: Project) -> None:
     project.pipeline(fit=remote("numbers"))
     pipeline = load_pipeline(project.root / "x.yaml")
@@ -1340,7 +1613,7 @@ def test_runner_uses_the_settings_of_each_profile(monkeypatch: pytest.MonkeyPatc
 
     def open_profile(profile: ModalProfile) -> RemoteTarget:
         opened.append(profile)
-        return RemoteTarget(None, None)  # type: ignore[arg-type]  # Only the profile counts here.
+        return RemoteTarget(None, None, FINISH_MARGIN_SECONDS)  # type: ignore[arg-type]  # Only the profile counts here.
 
     monkeypatch.setattr(targets, "open_profile", open_profile)
     known = targets.Targets()

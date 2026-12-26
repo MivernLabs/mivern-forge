@@ -34,8 +34,12 @@ from mivern_forge.cli_output import (
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
 from mivern_forge.comparison import RunComparison
-from mivern_forge.compute.modal import CALL_KIND
 from mivern_forge.compute.profile import ModalProfile, load_profile
+from mivern_forge.compute.provider_rules import (
+    MODAL_RULES,
+    find_location_rules,
+    require_provider_rules,
+)
 from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
@@ -261,11 +265,8 @@ def _show_explanation(record: StepExplanation) -> None:
 
 def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
     """Say where each step with a compute request runs, and which files that moves."""
-    where = "on this machine in its own process"
-    if plan.profile is not None:
-        environment = plan.profile.environment
-        place = f" of environment {environment}" if environment else ""
-        where = f"on Modal, with its files in Volume {plan.profile.volume}{place}"
+    profile = plan.profile
+    rules = None if profile is None else require_provider_rules(profile.provider)
     remote = {
         step.name for step in plan.steps if plan.profile is not None and step.compute is not None
     }
@@ -283,7 +284,12 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
             devices = f"{count} {request.device_type} GPU{'s' if count > 1 else ''}"
             if not count:
                 devices = "CPU only"
-            print(f"forge: {step.name} runs {where} ({devices})", file=sys.stderr)
+            where = (
+                rules.placement_label(profile, devices)
+                if profile is not None and rules is not None
+                else f"on this machine in its own process ({devices})"
+            )
+            print(f"forge: {step.name} runs {where}", file=sys.stderr)
         for note in step.notes:
             print(f"forge: Note for step {step.name}. {note}", file=sys.stderr)
         for copy in _copies(step, remote):
@@ -683,8 +689,8 @@ def _profile_path(arguments: argparse.Namespace) -> Path | None:
         return None
     if arguments.command != "plan" and not arguments.allow_modal:
         raise ValueError(
-            f"With the profile {path}, steps run on Modal and cost money. Add --allow-modal to "
-            "allow that"
+            f"With the profile {path}, steps run on {MODAL_RULES.label} and cost money. "
+            f"Add {MODAL_RULES.approval_flag} to allow that"
         )
     return Path(path).absolute()
 
@@ -769,7 +775,7 @@ def _profile_options(profile_path: Path | None) -> list[str]:
     return (
         []
         if profile_path is None
-        else [*_option_words("--profile", str(profile_path)), "--allow-modal"]
+        else [*_option_words("--profile", str(profile_path)), MODAL_RULES.approval_flag]
     )
 
 
@@ -886,7 +892,7 @@ def _dispatch(
         with contextlib.redirect_stdout(sys.stderr):
             pipeline = _load(pipeline_path, profile_path, diagnostics)
             if arguments.allow_modal and profile_path is None:
-                raise ValueError("--allow-modal requires --profile FILE")
+                raise ValueError(f"{MODAL_RULES.approval_flag} requires --profile FILE")
             if arguments.command == "plan":
                 carry_preview = None
                 if arguments.carry is not None:
@@ -1140,9 +1146,17 @@ def _show_step_errors(
                 if failed and len(unfinished) == 1:
                     only_part = part_position(failed[0].name)
             attempt = shown.attempts[-1] if shown and shown.attempts else None
+            location = attempt.location if attempt else None
+            rules = find_location_rules(location.get("kind")) if location else None
             if attempt and (
                 attempt.log_path
-                or any(entry["kind"] == CALL_KIND for entry in attempt.provider_ids or ())
+                or (
+                    rules is not None
+                    and any(
+                        entry["kind"] == rules.provider.job_kind
+                        for entry in attempt.provider_ids or ()
+                    )
+                )
             ):
                 _error_command(
                     errors,
@@ -1151,6 +1165,7 @@ def _show_step_errors(
                         attempt.step,
                         workspace,
                         profile=(str(profile) if profile else "FILE") if attempt.location else None,
+                        approval_flag=rules.provider.approval_flag if rules else None,
                     ),
                 )
             else:

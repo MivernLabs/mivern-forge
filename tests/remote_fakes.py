@@ -26,16 +26,21 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from unittest.mock import patch
 
 from pydantic import JsonValue
+from pytest import MonkeyPatch
 from remote_file_guard import FileGuard
 
+from mivern_forge.compute import targets
 from mivern_forge.compute.local import LocalLaunch, ProcessGroup, process_group
+from mivern_forge.compute.modal import ModalVolume
+from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.provider_rules import _LOCATIONS, require_location_rules
 from mivern_forge.compute.records import (
     ComputeRecord,
     StartMarker,
@@ -51,6 +56,7 @@ from mivern_forge.compute.remote import (
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
+    RemoteTarget,
     SaveId,
 )
 from mivern_forge.pipeline.artifacts import relative_path
@@ -240,6 +246,26 @@ class FakeFiles:
             shutil.rmtree(target, ignore_errors=True)
         else:
             target.unlink(missing_ok=True)
+
+
+def install_fake_location(monkeypatch: MonkeyPatch) -> None:
+    modal = require_location_rules(ModalVolume.kind)
+
+    def open_saved(fields: Mapping[str, JsonValue]) -> RemoteTarget:
+        profile = ModalProfile.model_validate(
+            {
+                "provider": "modal",
+                "volume": fields["volume"],
+                "environment": fields.get("environment"),
+            }
+        )
+        return targets.open_profile(profile)
+
+    monkeypatch.setitem(
+        _LOCATIONS,
+        FakeFiles.kind,
+        replace(modal, open_saved=open_saved, display_label=lambda _: None),
+    )
 
 
 class FakeProvider:

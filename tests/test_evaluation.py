@@ -13,6 +13,7 @@ from typing import TypedDict
 import pandas as pd
 import pytest
 import yaml
+from remote_fakes import install_fake_location
 from test_remote_steps import Project
 
 from mivern_forge import DatasetBinding, Evaluation, Metric, Pipeline, Score, Step, Workspace
@@ -610,6 +611,7 @@ def test_a_remote_evaluation_is_checked_before_it_is_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project(tmp_path)
+    install_fake_location(monkeypatch)
     monkeypatch.setattr("mivern_forge.compute.targets.open_profile", project.open_profile)
     profile = project.root / "profile.yaml"
     try:
