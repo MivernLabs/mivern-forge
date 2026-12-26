@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import ssl
+import time
 import traceback
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -68,6 +69,19 @@ def client(vast: VastStandIn, waits: list[float]) -> VastClient:
     return VastClient(VastKey(KEY), endpoint=vast.endpoint, wait=waits.append)
 
 
+def chain(error: BaseException | None) -> list[BaseException]:
+    """Return an error with all of its causes and contexts."""
+    if error is None:
+        return []
+    return [error, *chain(error.__cause__), *chain(error.__context__)]
+
+
+def assert_own_errors(error: BaseException) -> None:
+    """Check that no error of a library is kept, because it can hold what Vast.ai sent."""
+    kinds = {type(item).__module__ for item in chain(error)}
+    assert kinds <= {"mivern_forge.compute.vast_client", "mivern_forge.compute.remote"}
+
+
 def test_the_key_comes_from_the_places_of_the_command_line_of_vast(tmp_path: Path) -> None:
     default, moved = tmp_path / ".config", tmp_path / "moved"
     old = tmp_path / ".vast_api_key"
@@ -94,7 +108,14 @@ def test_a_key_that_cannot_be_sent_is_refused_without_its_value(tmp_path: Path, 
     for environment in ({}, {"VAST_API_KEY": value}):
         with pytest.raises(RuntimeError, match="does not hold a Vast.ai API key") as caught:
             VastKey.find(environment, tmp_path)
-        assert value not in str(caught.value)
+        assert all(value not in repr(error) for error in chain(caught.value))
+
+
+@pytest.mark.parametrize("value", ["", "two words", "two\nlines", "a\x00b", "clé"])
+def test_every_key_is_checked(value: str) -> None:
+    with pytest.raises(ValueError, match="cannot be empty or have a space") as caught:
+        VastKey(value)
+    assert not value or value not in str(caught.value)
 
 
 def test_a_search_sends_the_query_and_returns_the_offers(
@@ -109,6 +130,30 @@ def test_a_search_sends_the_query_and_returns_the_offers(
         "Quebec, CA",
     )
     assert vast.requests[0].body == query
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("dph_total", None),
+        ("dph_total", True),
+        ("dph_total", "0.1"),
+        ("gpu_ram", None),
+        ("gpu_total_ram", False),
+        ("num_gpus", True),
+        ("inet_up_cost", None),
+        ("inet_down_cost", None),
+        ("duration", None),
+        ("duration", False),
+    ],
+)
+def test_an_offer_without_a_usable_number_is_left_out(
+    vast: VastStandIn, client: VastClient, name: str, value: object
+) -> None:
+    missing = offer(4)
+    del missing[name]
+    vast.offers = [offer(1), offer(3, **{name: value}), missing, offer(2)]
+    assert [item.id for item in client.search_offers({})] == [1, 2]
 
 
 def test_a_new_instance_gets_the_whole_request(vast: VastStandIn, client: VastClient) -> None:
@@ -163,6 +208,9 @@ def test_an_error_after_a_create_request_says_whether_an_instance_can_exist(
         Fault("create", "after", status=200, body=b"<html>"),
         Fault("create", "after", status=200, body=b"[]"),
         Fault("create", "after", status=200, body=b'{"success": false}'),
+        Fault("create", "after", status=200, body=b'{"success": false, "new_contract": 5}'),
+        Fault("create", "after", status=200, body=b"[" * 200_000),
+        Fault("create", "after", status=302, headers={"Location": "http://["}),
         Fault("create", "after", status=200, body=b'{"new_contract": true}'),
         Fault("create", "after", status=502),
         Fault("create", "after", silent=True),
@@ -171,7 +219,7 @@ def test_an_error_after_a_create_request_says_whether_an_instance_can_exist(
 def test_a_lost_answer_leaves_an_instance_that_the_label_finds(
     vast: VastStandIn, fault: Fault
 ) -> None:
-    client = VastClient(VastKey(KEY), endpoint=vast.endpoint, timeout_seconds=0.3)
+    client = VastClient(VastKey(KEY), endpoint=vast.endpoint, timeout_seconds=0.5)
     vast.faults = [fault]
     vast.add_instance("another-tool")
     with pytest.raises(ProviderUnavailable):
@@ -229,13 +277,48 @@ def test_a_busy_service_ends_the_call_after_three_waits(
     assert (vast.count("create"), vast.count("destroy")) == (4, 4)
 
 
-def test_a_long_wait_that_vast_asks_for_ends_the_call(
-    vast: VastStandIn, client: VastClient, waits: list[float]
-) -> None:
-    vast.faults = [Fault("list", status=429, headers={"Retry-After": "31"})]
+def test_all_waits_of_a_call_have_one_limit(vast: VastStandIn) -> None:
+    now, waits = [100.0], []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        now[0] += seconds
+
+    client = VastClient(
+        VastKey(KEY), endpoint=vast.endpoint, timeout_seconds=60, clock=lambda: now[0], wait=wait
+    )
+    vast.faults = [Fault("list", status=429, headers={"Retry-After": "25"})] * 3
     with pytest.raises(VastBusy):
         client.list_instances()
-    assert (waits, vast.count("list")) == ([], 1)
+    assert (waits, vast.count("list")) == ([25, 25], 3)
+
+
+@pytest.mark.parametrize(
+    ("slow", "expected"),
+    [
+        (b"HTTP/1.1 ", ProviderUnavailable),
+        (b"HTTP/1.1 200 OK\r\nX-Slow: ", ProviderUnavailable),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 60000\r\n\r\n", ProviderUnavailable),
+        # The status says enough without the rest of the answer.
+        (b"HTTP/1.1 403 No\r\nContent-Length: 60000\r\n\r\n", VastRefused),
+    ],
+)
+def test_an_answer_that_arrives_byte_by_byte_ends(
+    vast: VastStandIn, slow: bytes, expected: type[Exception]
+) -> None:
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 1  # Each look at the clock comes a second later.
+        return now[0]
+
+    client = VastClient(VastKey(KEY), endpoint=vast.endpoint, timeout_seconds=20, clock=clock)
+    vast.faults = [Fault("destroy", slow=slow)]
+    started = time.monotonic()
+    with pytest.raises(expected):
+        client.destroy_instance(7)
+    assert time.monotonic() - started < 5
+    assert now[0] > 20
 
 
 def test_a_used_up_search_quota_is_not_repeated(
@@ -245,6 +328,43 @@ def test_a_used_up_search_quota_is_not_repeated(
     with pytest.raises(VastRefused, match="midnight UTC"):
         client.search_offers({})
     assert (waits, vast.count("search")) == ([], 1)
+
+
+def test_a_used_up_quota_at_a_create_request_means_that_nothing_was_rented(
+    vast: VastStandIn, client: VastClient
+) -> None:
+    vast.faults = [Fault("create", status=429, body=b'{"error": "search_quota_exceeded"}')]
+    with pytest.raises(VastRefused):
+        client.create_instance(1, REQUEST)
+    assert vast.instances == {}
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"instances": [{"id": 5}], "next_token": "again"},
+        {"instances": [{"id": 5}], "total_instances": 2},
+        {"instances": [{"id": 5}, {"id": 5}], "total_instances": 2, "next_token": None},
+        {"instances": [], "total_instances": 1, "next_token": ""},
+        {"success": False, "instances": []},
+    ],
+)
+def test_a_list_with_a_gap_is_no_list(
+    vast: VastStandIn, client: VastClient, page: dict[str, object]
+) -> None:
+    vast.faults = [Fault("list", status=200, body=json.dumps(page).encode())] * 3
+    with pytest.raises(ProviderUnavailable):
+        client.list_instances(LABEL)
+    assert vast.count("list") <= 2
+
+
+@pytest.mark.parametrize("rest", [{}, {"next_token": None}, {"total_instances": None}])
+def test_a_list_without_a_token_ends(
+    vast: VastStandIn, client: VastClient, rest: dict[str, object]
+) -> None:
+    body = json.dumps({"instances": [{"id": 5}], **rest}).encode()
+    vast.faults = [Fault("list", status=200, body=body)]
+    assert [item.id for item in client.list_instances()] == [5]
 
 
 def test_a_list_has_every_page_and_no_environment(vast: VastStandIn, client: VastClient) -> None:
@@ -283,6 +403,18 @@ def test_an_instance_that_is_gone_shows_as_none(vast: VastStandIn, client: VastC
     assert client.show_instance(number + 1) is None
 
 
+@pytest.mark.parametrize(
+    "body",
+    [b'{"instances": {"id": 8}}', b'{"success": false, "instances": null}', b"{}", b"null"],
+)
+def test_an_answer_about_something_else_does_not_say_that_an_instance_is_gone(
+    vast: VastStandIn, client: VastClient, body: bytes
+) -> None:
+    vast.faults = [Fault("show", status=200, body=body)]
+    with pytest.raises(ProviderUnavailable):
+        client.show_instance(7)
+
+
 def test_a_call_changes_only_the_instance_and_the_schedule_that_it_names(
     vast: VastStandIn, client: VastClient
 ) -> None:
@@ -309,15 +441,25 @@ def test_a_deletion_that_vast_did_not_do_is_an_error(vast: VastStandIn, client: 
         client.delete_schedule(8)
 
 
-def test_a_schedule_destroys_the_instance_every_hour(vast: VastStandIn, client: VastClient) -> None:
+@pytest.mark.parametrize("body", [b"[]", b"true", b'"gone"', b"null", b""])
+def test_only_an_object_confirms_a_deletion(
+    vast: VastStandIn, client: VastClient, body: bytes
+) -> None:
+    vast.faults = [Fault("destroy", status=200, body=body)]
+    with pytest.raises(ProviderUnavailable, match="cannot read the answer"):
+        client.destroy_instance(7)
+
+
+def test_a_schedule_asks_for_a_deletion_every_hour(vast: VastStandIn, client: VastClient) -> None:
     number = client.schedule_destroy(7, start=START, end=END)
     assert vast.schedules[number] == {
         "id": number,
+        "min_of_the_hour": None,
         "start_time": START.timestamp(),
         "end_time": END.timestamp(),
         "api_endpoint": "/api/v0/instances/7/",
         "request_method": "DELETE",
-        "request_body": {},
+        "request_body": {"instance_id": 7},
         "day_of_the_week": None,
         "hour_of_the_day": None,
         "frequency": "HOURLY",
@@ -339,9 +481,41 @@ def test_a_schedule_counts_only_when_vast_lists_it(vast: VastStandIn, client: Va
     vast.faults = [Fault("schedule", status=200)]
     with pytest.raises(ProviderUnavailable, match="does not list the schedule"):
         client.schedule_destroy(7, start=START, end=END)
-    vast.add_schedule(8, "PUT")
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("api_endpoint", "/api/v0/instances/8/"),
+        ("request_method", "PUT"),
+        ("instance_id", 8),
+        ("frequency", "DAILY"),
+        ("day_of_the_week", 0),
+        ("hour_of_the_day", 0),
+        ("end_time", END.timestamp() + 3600),
+        ("end_time", END.timestamp() - 1),
+    ],
+)
+def test_a_listed_schedule_that_differs_is_not_ours(
+    vast: VastStandIn, client: VastClient, name: str, value: object
+) -> None:
+    vast.listed_fields += ("request_method",)
+    number = client.schedule_destroy(7, start=START, end=END)
+    vast.schedules[number][name] = value
+    vast.faults = [Fault("schedule", status=422)]
     with pytest.raises(ProviderUnavailable, match="does not list the schedule"):
-        client.schedule_destroy(8, start=START, end=END)
+        client.schedule_destroy(7, start=START, end=END)
+
+
+def test_a_field_that_vast_does_not_list_is_no_reason_against_a_schedule(
+    vast: VastStandIn, client: VastClient
+) -> None:
+    end = END + timedelta(microseconds=600_000)
+    number = client.schedule_destroy(7, start=START, end=end)
+    vast.schedules[number]["end_time"] = int(end.timestamp())
+    assert client.schedule_destroy(7, start=START, end=end) == number
+    vast.listed_fields = ("id", "api_endpoint")
+    assert client.schedule_destroy(7, start=START, end=end) == number
 
 
 @pytest.mark.parametrize("action", CALLS)
@@ -378,6 +552,17 @@ def test_an_error_shows_neither_the_key_nor_the_answer(
     shown = "".join(traceback.format_exception(caught.value))
     assert PRIVATE not in shown
     assert KEY not in shown
+    assert_own_errors(caught.value)
+
+
+@pytest.mark.parametrize("action", CALLS)
+def test_an_answer_that_is_not_http_stays_out_of_the_error(
+    vast: VastStandIn, client: VastClient, action: str
+) -> None:
+    vast.faults = [Fault(action, slow=f"{PRIVATE}\r\n".encode())]
+    with pytest.raises(ProviderUnavailable, match="BadStatusLine") as caught:
+        CALLS[action](client)
+    assert_own_errors(caught.value)
 
 
 def test_the_code_of_a_refusal_is_shown(vast: VastStandIn, client: VastClient) -> None:

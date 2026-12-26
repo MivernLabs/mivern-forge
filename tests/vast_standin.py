@@ -42,6 +42,18 @@ _SCHEDULE_FIELDS = {
     "frequency",
     "instance_id",
 }
+# What the command line of Vast.ai shows of a schedule. The request method is not there.
+_LISTED_FIELDS = (
+    "id",
+    "instance_id",
+    "api_endpoint",
+    "start_time",
+    "end_time",
+    "day_of_the_week",
+    "hour_of_the_day",
+    "min_of_the_hour",
+    "frequency",
+)
 _ACTIONS = {
     ("POST", r"/api/v0/bundles/"): "search",
     ("PUT", r"/api/v0/asks/(\d+)/"): "create",
@@ -66,6 +78,8 @@ class Fault:
     headers: Mapping[str, str] = field(default_factory=dict)
     # Keep the connection open without an answer.
     silent: bool = False
+    # Begin an answer with these bytes, and go on with one byte at a time for at least 5 seconds.
+    slow: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -110,6 +124,7 @@ class VastStandIn:
         self.faults: list[Fault] = []
         # Whether a list follows its filter for labels.
         self.filters = True
+        self.listed_fields: tuple[str, ...] = _LISTED_FIELDS
         self.lock = Lock()
         self.closing = Event()
         self._next_id = 38249
@@ -175,10 +190,13 @@ class VastStandIn:
                 if any(item["instance_id"] == body["instance_id"] for item in self._scheduled()):
                     raise Refused(422)
                 number = self.new_id()
-                self.schedules[number] = {"id": number, **body}
+                self.schedules[number] = {"id": number, "min_of_the_hour": None, **body}
                 return {"success": True}
             case "schedules":
-                return self._scheduled()
+                return [
+                    {name: item[name] for name in self.listed_fields if name in item}
+                    for item in self._scheduled()
+                ]
             case "unschedule":
                 if self.schedules.pop(number, None) is None:
                     raise Refused(404, "not_found")
@@ -199,7 +217,14 @@ class VastStandIn:
         ]
         page = rows[: min(25, int(query["limit"]))]
         token = str(page[-1]["id"]) if len(page) < len(rows) else None
-        return {"success": True, "instances": page, "next_token": token}
+        total = sum(label in (None, item["label"]) for item in self.instances.values())
+        return {
+            "success": True,
+            "instances": page,
+            "instances_found": len(page),
+            "total_instances": total if self.filters else len(self.instances),
+            "next_token": token,
+        }
 
 
 def _received(method: str, target: str, content: bytes) -> Received:
@@ -241,6 +266,13 @@ def serve_vast() -> Iterator[VastStandIn]:
             if fault is not None:
                 if fault.silent:
                     vast.closing.wait(10)
+                if fault.slow:
+                    self.close_connection = True
+                    self.wfile.write(fault.slow)
+                    for _ in range(1000):
+                        if vast.closing.wait(0.005):
+                            break
+                        self.wfile.write(b"1")
                 if not fault.status:
                     self.close_connection = True
                     return

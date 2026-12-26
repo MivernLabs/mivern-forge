@@ -9,34 +9,40 @@ import socket
 import ssl
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
-from http.client import HTTPException, HTTPMessage
+from http.client import HTTPConnection, HTTPMessage, HTTPResponse, HTTPSConnection
+from io import BufferedReader, RawIOBase
 from pathlib import Path
-from typing import IO, Annotated, TypeVar
+from types import SimpleNamespace
+from typing import IO, Annotated, Any, NamedTuple, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable
 
 ENDPOINT = "https://console.vast.ai"
 API_KEY_ENV = "VAST_API_KEY"
-TIMEOUT_SECONDS = 30.0
+# For a whole call, with the waits before it is repeated.
+TIMEOUT_SECONDS = 60.0
 # Vast.ai documents a shortest time between two calls of one endpoint, without its length.
 BUSY_WAIT_SECONDS = 5.0
 BUSY_WAITS = 3
-LONGEST_BUSY_WAIT_SECONDS = 30.0
 _PAGE_SIZE = 25
 
-# With these answers to a create request, Vast.ai has not rented anything.
-_NOTHING_RENTED = (400, 401, 403, 404, 410)
+# With these answers to a create request, Vast.ai has not rented anything. 429 is a used-up quota.
+_NOTHING_RENTED = (400, 401, 403, 404, 410, 429)
 _OFFER_GONE = (404, 410)
 
+Clock = Callable[[], float]
 Wait = Callable[[float], None]
 Id = Annotated[int, Field(gt=0, strict=True)]
+# Strict, because Pydantic otherwise reads true as 1.
+Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
 class VastRefused(ProviderRefused):
@@ -55,6 +61,10 @@ class VastBusy(ProviderUnavailable):
     """Vast.ai turned a call away because of its rate limit, so the call had no effect."""
 
 
+class _NeverConnected(ProviderUnavailable):
+    """The connection failed before Vast.ai could read the request."""
+
+
 class NothingRented(OSError):
     """A create request did not reach Vast.ai or was turned away, so no instance exists."""
 
@@ -64,6 +74,14 @@ class VastKey:
     """The API key of the user. It stays on the Forge machine and out of messages and records."""
 
     value: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        # The HTTP library repeats a header that it cannot send in its error, with the key.
+        if re.fullmatch(r"[!-~]+", self.value) is None:
+            raise ValueError(
+                "A Vast.ai API key cannot be empty or have a space, a line break or a character "
+                "outside of ASCII"
+            )
 
     @classmethod
     def find(cls, environment: Mapping[str, str] = os.environ, home: Path | None = None) -> VastKey:
@@ -75,28 +93,25 @@ class VastKey:
         config = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
         files = (config / "vastai" / "vast_api_key", home / ".vast_api_key")
         if value := environment.get(API_KEY_ENV, "").strip():
-            return cls._checked(value, API_KEY_ENV)
+            return cls._found(value, API_KEY_ENV)
         for path in files:
             try:
                 value = path.read_text(encoding="ascii", errors="replace").strip()
             except FileNotFoundError:
                 continue
             if value:
-                return cls._checked(value, str(path))
+                return cls._found(value, str(path))
         raise RuntimeError(
             f"Vast.ai needs an API key. Set {API_KEY_ENV}, or save the key with "
             f"'vastai set api-key', which writes {files[0]}"
         )
 
     @classmethod
-    def _checked(cls, value: str, place: str) -> VastKey:
-        # The HTTP library repeats a header that it cannot send in its error, with the key.
-        if re.fullmatch(r"[!-~]+", value) is None:
-            raise RuntimeError(
-                f"{place} does not hold a Vast.ai API key, because it has a space, a line break or "
-                "another character that a key cannot have"
-            )
-        return cls(value)
+    def _found(cls, value: str, place: str) -> VastKey:
+        try:
+            return cls(value)
+        except ValueError as error:
+            raise RuntimeError(f"{place} does not hold a Vast.ai API key. {error}") from error
 
 
 class _Answer(BaseModel):
@@ -110,15 +125,15 @@ class VastOffer(_Answer):
 
     id: Id
     gpu_name: str
-    num_gpus: int
+    num_gpus: int = Field(strict=True)
     # In MB, for one GPU and for all of them.
-    gpu_ram: FiniteFloat
-    gpu_total_ram: FiniteFloat
-    dph_total: FiniteFloat
-    inet_up_cost: FiniteFloat
-    inet_down_cost: FiniteFloat
+    gpu_ram: Number
+    gpu_total_ram: Number
+    dph_total: Number
+    inet_up_cost: Number
+    inet_down_cost: Number
     # How many seconds the machine can still be rented.
-    duration: FiniteFloat
+    duration: Number
     geolocation: str | None = None
 
 
@@ -129,17 +144,23 @@ class VastInstance(_Answer):
     label: str | None = None
     # None until the machine has reported for the first time.
     actual_status: str | None = None
-    dph_total: FiniteFloat | None = None
+    dph_total: Number | None = None
 
 
 class _Schedule(_Answer):
     id: Id
     api_endpoint: str | None = None
-    request_method: str | None = None
+    # The source of Vast.ai's command line does not show this one in a list.
+    request_method: JsonValue = None
+    instance_id: JsonValue = None
+    frequency: JsonValue = None
+    day_of_the_week: JsonValue = None
+    hour_of_the_day: JsonValue = None
+    end_time: Number | None = None
 
 
 class _Offers(_Answer):
-    offers: tuple[VastOffer, ...]
+    offers: tuple[JsonValue, ...]
 
 
 class _Created(_Answer):
@@ -153,7 +174,9 @@ class _Shown(_Answer):
 
 class _Listed(_Answer):
     instances: tuple[VastInstance, ...]
-    next_token: str | None
+    next_token: str | None = None
+    # How many instances match on all pages.
+    total_instances: int | None = None
 
 
 class _Schedules(_Answer):
@@ -175,6 +198,60 @@ class InstanceRequest:
     environment: Mapping[str, str] = field(repr=False)
 
 
+class _Reply(NamedTuple):
+    status: int
+    content: bytes
+    retry_after: str | None = None
+
+
+class _TimedReader(RawIOBase):
+    """Read from a socket until ``left`` raises, however slowly the bytes arrive."""
+
+    def __init__(self, connected: socket.socket, left: Clock) -> None:
+        self._socket = connected
+        self._raw: Any = connected.makefile("rb", buffering=0)  # Its type has no readinto.
+        self._left = left
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int | None:
+        self._socket.settimeout(self._left())
+        count: int | None = self._raw.readinto(buffer)
+        return count
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
+class _TimedConnections(HTTPHandler, HTTPSHandler):
+    """Open connections whose answers, with their first line and headers, end in time."""
+
+    def __init__(self, left: Clock) -> None:
+        HTTPSHandler.__init__(self)
+        self._left = left
+
+    def http_open(self, req: Request) -> HTTPResponse:
+        return self.do_open(self._timed(HTTPConnection), req)
+
+    def https_open(self, req: Request) -> HTTPResponse:
+        return self.do_open(self._timed(HTTPSConnection), req)
+
+    def _timed(self, kind: type[HTTPConnection]) -> Any:
+        def answer(connected: socket.socket, **options: Any) -> HTTPResponse:
+            reader = BufferedReader(_TimedReader(connected, self._left))
+            source: Any = SimpleNamespace(makefile=lambda mode: reader)
+            return HTTPResponse(source, **options)
+
+        def connect(host: str, **options: Any) -> HTTPConnection:
+            connection: Any = kind(host, **options)
+            connection.response_class = answer
+            return connection  # type: ignore[no-any-return]  # Its type has no response_class.
+
+        return connect
+
+
 class _NoRedirects(HTTPRedirectHandler):
     """Report a redirect as an answer, because urllib would send the key to the new address."""
 
@@ -188,7 +265,11 @@ class VastClient:
     """Each method is one call, which is repeated only when Vast.ai turned it away as too frequent.
 
     A method raises VastRefused for a refusal and ProviderUnavailable without a usable answer. The
-    call may then have had an effect. ``wait`` is what passes the time before a repeated call.
+    call may then have had an effect. The errors of the HTTP library, the JSON reader and Pydantic
+    are not a cause or context of these, because they can hold an answer with parts of the job.
+
+    ``timeout_seconds`` limits a whole call by ``clock``, with its waits and the reading of the
+    answer. ``wait`` is what passes the time before a repeated call.
     """
 
     def __init__(
@@ -197,23 +278,31 @@ class VastClient:
         *,
         endpoint: str = ENDPOINT,
         timeout_seconds: float = TIMEOUT_SECONDS,
+        clock: Clock = time.monotonic,
         wait: Wait = time.sleep,
     ) -> None:
         self._key = key
         self._endpoint = endpoint
         self._timeout_seconds = timeout_seconds
+        self._clock = clock
         self._wait = wait
-        self._opener = build_opener(_NoRedirects)
 
     def search_offers(self, query: Mapping[str, JsonValue]) -> tuple[VastOffer, ...]:
-        """Return the offers for a query of Vast.ai's search, in the order of its answer."""
+        """Return the offers for a query of Vast.ai's search, in the order of its answer.
+
+        An offer without a usable price, size or duration cannot be compared, so it is left out.
+        """
         try:
             answer = self._call("POST", "/api/v0/bundles/", "search for offers", query)
         except VastRefused as error:
             if error.status != 404:
                 raise
             raise VastRefused(_refusal("search for offers", 401, ""), status=401) from error
-        return _decode(_Offers, answer, "search for offers").offers
+        found: list[VastOffer] = []
+        for item in _decode(_Offers, answer, "search for offers").offers:
+            with suppress(ValidationError):
+                found.append(VastOffer.model_validate(item))
+        return tuple(found)
 
     def create_instance(self, offer_id: int, request: InstanceRequest) -> int:
         """Rent an offer once, and return the ID of the instance.
@@ -244,22 +333,26 @@ class VastClient:
             raise ProviderUnavailable(
                 f"{error}. Forge does not know whether an instance exists"
             ) from error
-        except VastBusy as error:
+        except (VastBusy, _NeverConnected) as error:
             raise NothingRented(str(error)) from error
-        except ProviderUnavailable as error:
-            if _never_connected(error.__cause__):
-                raise NothingRented(str(error)) from error
-            raise
         return _decode(_Created, answer, action).new_contract
 
     def show_instance(self, instance_id: int) -> VastInstance | None:
         """Return an instance, or None if Vast.ai says that there is none."""
         action = f"show instance {instance_id}"
         answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
-        return _decode(_Shown, answer, action).instances
+        shown = _decode(_Shown, answer, action).instances
+        if shown is not None and shown.id != instance_id:
+            raise ProviderUnavailable(
+                f"Vast.ai sent another instance after the request to {action}"
+            )
+        return shown
 
     def list_instances(self, label: str | None = None) -> tuple[VastInstance, ...]:
-        """Return all instances of the account, or those with a label."""
+        """Return all instances of the account, or those with a label.
+
+        Raise ProviderUnavailable for a list with a gap, because a missing instance counts as gone.
+        """
         action = "list the instances"
         query = {
             "limit": str(_PAGE_SIZE),
@@ -269,14 +362,22 @@ class VastClient:
         }
         if label is not None:
             query["select_filters"] = json.dumps({"label": {"eq": label}})
-        found: list[VastInstance] = []
+        found: dict[int, VastInstance] = {}
+        tokens: set[str] = set()
         while True:
             path = f"/api/v1/instances/?{urlencode(query)}"
             page = _decode(_Listed, self._call("GET", path, action), action)
-            found.extend(item for item in page.instances if label in (None, item.label))
-            if not page.next_token:
-                return tuple(found)
-            query["after_token"] = page.next_token
+            found.update((item.id, item) for item in page.instances)
+            token = page.next_token
+            if not token:
+                break
+            if token in tokens:
+                raise ProviderUnavailable("Vast.ai sent a page of the list of instances twice")
+            tokens.add(token)
+            query["after_token"] = token
+        if len(found) < (total := page.total_instances or 0):
+            raise ProviderUnavailable(f"Vast.ai sent {len(found)} of {total} instances")
+        return tuple(item for item in found.values() if label in (None, item.label))
 
     def destroy_instance(self, instance_id: int) -> bool:
         """Destroy an instance. Return False if Vast.ai does not find it.
@@ -290,7 +391,7 @@ class VastClient:
         """Let Vast.ai destroy an instance itself, once an hour from ``start`` to ``end``.
 
         Return the ID of the schedule after reading it back. An instance that already has this
-        schedule keeps it, so a call without an answer can be repeated.
+        schedule keeps it, so a call without an answer can be repeated with the same ``end``.
         """
         action = f"schedule the end of instance {instance_id}"
         endpoint = f"/api/v0/instances/{instance_id}/"
@@ -299,7 +400,8 @@ class VastClient:
             "end_time": end.timestamp(),
             "api_endpoint": endpoint,
             "request_method": "DELETE",
-            "request_body": {},
+            # As the calls that Vast.ai's command line schedules.
+            "request_body": {"instance_id": instance_id},
             "day_of_the_week": None,
             "hour_of_the_day": None,
             "frequency": "HOURLY",
@@ -311,7 +413,7 @@ class VastClient:
             if error.status != 422:  # Vast.ai says so when the instance has a schedule.
                 raise
         for schedule in self._schedules():
-            if schedule.api_endpoint == endpoint and schedule.request_method in (None, "DELETE"):
+            if _is_schedule(schedule, body):
                 return schedule.id
         raise ProviderUnavailable(
             f"Vast.ai does not list the schedule after the request to {action}"
@@ -334,8 +436,7 @@ class VastClient:
             if error.status != 404:
                 raise
             return False
-        if isinstance(answer, dict) and answer.get("success") is False:
-            raise ProviderUnavailable(f"Vast.ai did not {action}")
+        _decode(_Answer, answer, action)
         return True
 
     def _call(
@@ -353,38 +454,75 @@ class VastClient:
             },
             method=method,
         )
+        end = self._clock() + self._timeout_seconds
         waits = 0
         while True:
-            try:
-                with self._opener.open(request, timeout=self._timeout_seconds) as response:
-                    content: bytes = response.read()
+            reply = self._send(request, action, end)
+            if reply.status < 300:
                 break
-            except HTTPError as error:
-                code = _error_code(error)
-                if error.code != 429:
-                    raise _problem(action, error.code, code) from error
-                if code == "search_quota_exceeded":
-                    raise VastRefused(
-                        "Vast.ai allows no more searches today. The limit ends at midnight UTC",
-                        status=429,
-                    ) from error
-                seconds = _busy_wait(error.headers.get("Retry-After"))
-                if waits == BUSY_WAITS or seconds > LONGEST_BUSY_WAIT_SECONDS:
-                    raise VastBusy(
-                        f"Vast.ai did not {action}, because it got too many requests. Try again "
-                        "later"
-                    ) from error
-            except (OSError, HTTPException) as error:
-                raise ProviderUnavailable(
-                    f"Vast.ai did not answer the request to {action} ({_reason(error)})"
-                ) from error
+            code = _error_code(reply.content)
+            if reply.status != 429:
+                raise _problem(action, reply.status, code)
+            if code == "search_quota_exceeded":
+                raise VastRefused(
+                    "Vast.ai allows no more searches today. The limit ends at midnight UTC",
+                    status=429,
+                )
+            seconds = _busy_wait(reply.retry_after)
+            if waits == BUSY_WAITS or self._clock() + seconds >= end:
+                raise VastBusy(
+                    f"Vast.ai did not {action}, because it got too many requests. Try again later"
+                )
             waits += 1
             self._wait(seconds)
-        try:
-            answer: object = json.loads(content)
-        except ValueError as error:
-            raise ProviderUnavailable(_unreadable(action)) from error
+        answer = _read_json(reply.content)
+        if answer is None:
+            raise ProviderUnavailable(_unreadable(action))
+        if isinstance(answer, dict) and answer.get("success") is False:
+            raise ProviderUnavailable(f"Vast.ai did not {action}")
         return answer
+
+    def _send(self, request: Request, action: str, end: float) -> _Reply:
+        """Send a request once, and read its answer until ``end``."""
+
+        def left() -> float:
+            seconds = end - self._clock()
+            if seconds <= 0:
+                raise TimeoutError
+            return seconds
+
+        try:
+            opener = build_opener(_TimedConnections(left), _NoRedirects)
+            with opener.open(request, timeout=left()) as response:
+                return _Reply(response.status, response.read())
+        except HTTPError as error:
+            content = b""
+            with error, suppress(Exception):  # The status alone says what happened.
+                content = error.read()
+            return _Reply(error.code, content, error.headers.get("Retry-After"))
+        except Exception as error:  # noqa: BLE001 - after any error, Vast.ai can have the request
+            kind = _NeverConnected if _never_connected(error) else ProviderUnavailable
+            failure = kind(f"Vast.ai did not answer the request to {action} ({_reason(error)})")
+        # Outside of the handler, so that the new error does not keep the one with the answer.
+        raise failure
+
+
+def _is_schedule(schedule: _Schedule, body: Mapping[str, JsonValue]) -> bool:
+    """Tell whether a schedule is the one of a request. A field that is not listed is no reason."""
+    end, expected = schedule.end_time, _Schedule.model_validate({"id": schedule.id, **body})
+    fields = (
+        "request_method",
+        "instance_id",
+        "frequency",
+        "day_of_the_week",
+        "hour_of_the_day",
+    )
+    return (
+        schedule.api_endpoint == expected.api_endpoint
+        and all(getattr(schedule, name) in (None, getattr(expected, name)) for name in fields)
+        # Vast.ai may keep whole seconds.
+        and (end is None or expected.end_time is None or abs(end - expected.end_time) < 1)
+    )
 
 
 def _busy_wait(retry_after: str | None) -> float:
@@ -394,13 +532,18 @@ def _busy_wait(retry_after: str | None) -> float:
     return max(float(retry_after), BUSY_WAIT_SECONDS)
 
 
-def _error_code(error: HTTPError) -> str:
-    """Return Vast.ai's short code for an error. Its message can repeat parts of the request."""
+def _read_json(content: bytes) -> object:
+    """Return the value, or None for null and for what is not JSON."""
     try:
-        with error:
-            answer = json.loads(error.read())
-    except (OSError, HTTPException, ValueError):
-        return ""
+        value: object = json.loads(content)
+    except (ValueError, RecursionError):
+        return None
+    return value
+
+
+def _error_code(content: bytes) -> str:
+    """Return Vast.ai's short code for an error. Its message can repeat parts of the request."""
+    answer = _read_json(content)
     code = answer.get("error") if isinstance(answer, dict) else None
     return code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code) else ""
 
@@ -424,8 +567,7 @@ def _reason(error: Exception) -> str:
     return type(cause).__name__ if isinstance(cause, Exception) else type(error).__name__
 
 
-def _never_connected(error: BaseException | None) -> bool:
-    """Tell whether an error came before Vast.ai could read the request."""
+def _never_connected(error: Exception) -> bool:
     cause = error.reason if isinstance(error, URLError) else None
     return isinstance(
         cause, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)
@@ -439,5 +581,6 @@ def _unreadable(action: str) -> str:
 def _decode(model: type[AnswerT], answer: object, action: str) -> AnswerT:
     try:
         return model.model_validate(answer)
-    except ValidationError as error:
-        raise ProviderUnavailable(_unreadable(action)) from error
+    except ValidationError:
+        pass
+    raise ProviderUnavailable(_unreadable(action))
