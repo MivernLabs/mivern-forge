@@ -10,7 +10,7 @@ from pathlib import Path
 from mivern_forge.compute.r2_access import WorkerAccess
 from mivern_forge.compute.r2_objects import R2Objects
 from mivern_forge.compute.records import StartMarker, decode_record, encode_record
-from mivern_forge.compute.remote import Content, ProviderRefused
+from mivern_forge.compute.remote import Content, ProviderRefused, ProviderUnavailable
 from mivern_forge.pipeline.artifacts import relative_path
 
 
@@ -35,17 +35,21 @@ class R2WorkerFiles:
         The copies and their folders are read-only, which stops a mistake of a step that does not
         run as root. The check of the inputs after the step finds a change in any case.
         """
+        if check is not None:
+            check()
+        by_key: dict[R2Objects, dict[str, Path]] = {}
+        for path in paths:
+            if path not in self._fetched:
+                copies = by_key.setdefault(self._objects(path), {})
+                copies[path] = self.mount / relative_path(path)
+        if self._ready and not by_key:
+            return
         if not self._ready:
             if self.mount.exists():
                 self._set_folders(0o755)
                 shutil.rmtree(self.mount)
             self.mount.mkdir(parents=True)
             self._ready = True
-        by_key: dict[R2Objects, dict[str, Path]] = {}
-        for path in paths:
-            if path not in self._fetched:
-                copies = by_key.setdefault(self._objects(path), {})
-                copies[path] = self.mount / relative_path(path)
         self._set_folders(0o755)
         try:
             for objects, copies in by_key.items():
@@ -87,7 +91,8 @@ class R2StartMarkers:
         path = f"attempts/{execution_key}/start.json"
         try:
             self._objects.upload({path: encode_record(marker)})
-        except FileExistsError:
+        except (FileExistsError, ProviderUnavailable):
+            # A marker whose answer was lost can be there, and it can be the one of this start.
             content = self._objects.read(path)
             return None if content is None else decode_record(content, StartMarker).record
         return marker

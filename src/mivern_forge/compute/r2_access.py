@@ -18,7 +18,7 @@ from pydantic import ConfigDict
 
 from mivern_forge.compute.r2_credentials import ParentKey, SignedKey
 from mivern_forge.compute.r2_objects import R2Bucket
-from mivern_forge.compute.records import ComputeRecord
+from mivern_forge.compute.records import ComputeRecord, PathPart
 from mivern_forge.compute.remote import RemoteTask
 
 _READ_ACTIONS = ("GetObject", "HeadObject", "ListObjectsV2")
@@ -49,7 +49,7 @@ class WorkerAccess(ComputeRecord):
     model_config = ConfigDict(hide_input_in_errors=True)
 
     bucket: R2Bucket
-    execution_key: str
+    execution_key: PathPart
     write: SignedKey
     read: SignedKey | None
 

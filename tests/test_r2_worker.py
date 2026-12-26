@@ -327,11 +327,11 @@ def test_marker_without_an_answer(project: R2Project) -> None:
     access, key = project.access(launch), launch.attempt.execution_key
     mine, faults = _marker(launch, "g1"), project.server.faults
     faults[:] = [Fault("PutObject")] * 3
-    with pytest.raises(ProviderUnavailable):
-        R2StartMarkers(access).claim(key, mine)
-    # R2 kept the marker, and boto3 sends it again after the lost answer.
-    faults[:] = [Fault("PutObject", "after")]
+    assert R2StartMarkers(access).claim(key, mine) is None
+    # R2 keeps the marker, and every answer is lost.
+    faults[:] = [Fault("PutObject", "after")] * 3
     assert R2StartMarkers(access).claim(key, mine) == mine
+    assert not faults
     faults[:] = [Fault("GetObject")] * 3
     with pytest.raises(ProviderUnavailable):
         R2StartMarkers(access).claim(key, _marker(launch, "g2"))
@@ -378,9 +378,18 @@ def test_worker_keeps_read_only_copies(project: R2Project) -> None:
     def check() -> None:
         raise Stop
 
-    project.files.upload({"artifacts/a/newer": b"x"})
     with pytest.raises(Stop):
-        files.fetch(("artifacts/a/newer",), check)
+        files.fetch(paths, check)
+    project.files.upload({"artifacts/a/newer": b"x"})
+    calls = iter((None, Stop))
+
+    def check_during_the_download() -> None:
+        if (stop := next(calls, Stop)) is not None:
+            raise stop
+
+    with pytest.raises(Stop):
+        files.fetch(("artifacts/a/newer",), check_during_the_download)
+    assert next(calls, None) is None and not (files.mount / "artifacts/a/newer").exists()
     with pytest.raises(Stop):
         files.upload({f"{own}.2": b"x"}, check)
     with pytest.raises(FileExistsError):
