@@ -140,7 +140,7 @@ profile asks no provider, so it needs no such flag.
   `preemptible` and `max_queue_time`. The profile's `registry_secret` names the Modal Secret
   for pulling a private image. A step can override only `image` from those settings.
   ([profile.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L21),
-  [records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L169))
+  [records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L172))
 - A step with no `compute` runs on the Forge machine, with or without a profile.
 - A step with `compute` and no profile also runs on the Forge machine. If that machine cannot meet
   the request, `forge plan` says so and nothing runs. Forge never picks a paid provider on its
