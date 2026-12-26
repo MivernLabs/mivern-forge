@@ -118,7 +118,7 @@ class Control(ComputeRecord):
     surviving_nodes: tuple[int, ...] = ()
     # What the wrapper uses for its 5 seconds between two looks and its 30 seconds after a failure.
     look_seconds: float = 0.1
-    # The only node of a cluster that ``hold_fetch`` stops. None stops all of them.
+    # The only node of a cluster that ``hold_fetch`` and ``hold_upload`` stop. None stops them all.
     held_node: int | None = None
     failure_wait: float = 1
     # The time limit for each container. The limits of the job apply without it.
@@ -385,6 +385,16 @@ class FakeProvider:
             if _Job.model_validate_json(path.read_bytes()).execution_key == execution_key
         ]
 
+    def gpus(self, *models: str) -> None:
+        """Give every container these GPUs."""
+        tools = self.root / "bin"
+        tools.mkdir()
+        lines = "".join(f"echo '{i}, GPU-{i}, NVIDIA {m}'\n" for i, m in enumerate(models))
+        (tools / "nvidia-smi").write_text(f"#!/bin/sh\n{lines}")
+        (tools / "nvidia-smi").chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        self.change(environment={"PATH": path})
+
     def start_again(self, call: str) -> None:
         """Start one more container or cluster, while the others go on."""
         self._request(call, "start")
@@ -435,6 +445,14 @@ class FakeProvider:
             raise AssertionError(violation.read_text())
 
 
+def _holds(control: Control, text: str | None, paths: Iterable[str]) -> bool:
+    """Say whether a call of this container has to wait."""
+    node = control.held_node
+    if text is None or (node is not None and os.environ.get("FAKE_NODE") != str(node)):
+        return False
+    return any(text in path for path in paths)
+
+
 class _WorkerFiles:
     """The file location, seen from a container. ``mount`` is a copy without write permission."""
 
@@ -469,10 +487,7 @@ class _WorkerFiles:
     def _wait_to_fetch(self, paths: Sequence[str], check: Callable[[], None] | None) -> None:
         self._record("fetch", paths)
         control = _control(self._root)
-        node = None if control.held_node is None else str(control.held_node)
-        if node is not None and os.environ.get("FAKE_NODE") != node:
-            return
-        while control.hold_fetch is not None and any(control.hold_fetch in path for path in paths):
+        while _holds(control, control.hold_fetch, paths):
             (self._root / "fetch-held").touch()
             if check is not None:
                 check()
@@ -507,7 +522,7 @@ class _WorkerFiles:
         if check is None:
             self._loaded = False
         control = _answer(self._root, "worker-upload")
-        while control.hold_upload is not None and any(control.hold_upload in p for p in files):
+        while _holds(control, control.hold_upload, files):
             (self._root / "held").touch()
             if check is not None:
                 try:
@@ -729,7 +744,7 @@ def _start_nodes(job: Path, first: int, nodes: int, control: Control) -> _Start:
     if nodes == 1:
         return _Start({0: _start_container(job, first, control)}, time.monotonic())
     cluster, ids = f"cu-{uuid.uuid4().hex}", tuple(f"ta-{uuid.uuid4().hex}" for _ in range(nodes))
-    addresses = ("127.0.0.1", *(f"fd00::{rank}" for rank in range(1, nodes)))
+    addresses = ("::1", *(f"fd00::{rank}" for rank in range(1, nodes)))
     containers = {}
     for rank in range(nodes):
         topology = Topology(rank=rank, addresses=addresses, cluster_id=cluster, container_ids=ids)

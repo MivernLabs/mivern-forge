@@ -142,16 +142,18 @@ trainer.train(resume_from_checkpoint=os.environ.get("FORGE_RESUME_DIR"))
 
 `save_total_limit` deletes only the trainer's working folders, not checkpoints Forge already saved. Write the final exported model to a separate folder.
 
-For multi-process PyTorch, write one file per rank into a shared step folder and sync with `dist.barrier()`. Call `complete_checkpoint` on rank 0 only (verified on CPU with 2-process `torchrun` and `gloo`):
+For multi-process PyTorch, write one file per rank into a shared step folder and sync with `dist.barrier()`. Call `complete_checkpoint` from local rank 0 on each machine (verified on CPU with 2-process `torchrun` and `gloo`):
 
 ```python
 folder = Path(os.environ["FORGE_CHECKPOINT_DIR"], f"step-{step}")
 folder.mkdir(exist_ok=True)
 torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step}, folder / f"rank-{rank}.pt")
 dist.barrier()
-if rank == 0:
+if int(os.environ["LOCAL_RANK"]) == 0:
     complete_checkpoint(folder)
 ```
+
+On one machine, this is the same as global rank 0. A step on [several Modal machines](https://docs.mivern.ai/forge/guides/run-on-modal#train-on-several-machines) needs the call on every machine, so check `state.is_local_process_zero` in a `Trainer` callback.
 
 On resume, load each rank's file from `FORGE_RESUME_DIR` with the same number of processes.
 

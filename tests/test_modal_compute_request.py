@@ -1,12 +1,15 @@
 """Offline planning for individual compute steps on Modal."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from forge_number_fixture import FIXTURES, fixture_registry, unexpected_execution
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
-from mivern_forge import Compute, Pipeline, Step
+from mivern_forge import Compute, ModelExport, Pipeline, Step
+from mivern_forge.adapters.base import TrainingAdapter
+from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.compute.inventory import Inventory, parse_nvidia_smi
 from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS, check_modal_request, modal_gpu
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile, load_profile
@@ -15,10 +18,23 @@ from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline import planning
 from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.planning import ComputeSource, PipelineSpec, compile_pipeline_spec
+from mivern_forge.pipeline.planning import (
+    CompiledPlan,
+    ComputeSource,
+    PipelineSpec,
+    compile_pipeline_spec,
+)
 
 _IMAGE = "registry.example/worker@sha256:" + "a" * 64
 _OTHER_IMAGE = "registry.example/worker@sha256:" + "b" * 64
+_REGISTERED = StepSource(
+    document={},
+    code_dependencies=(),
+    arguments={},
+    dataset_checks={},
+    input_lists={},
+    training=False,
+)
 
 
 def score() -> int:
@@ -110,7 +126,7 @@ def test_worker_recognizes_the_card_that_the_plan_names(card: str, device: str |
 
 def test_modal_rejections_name_each_field() -> None:
     request = ComputeRequest(
-        nodes=2,
+        nodes=33,
         gpus_per_node=5,
         device_type="a10",
         precision="fp64",
@@ -143,6 +159,45 @@ def test_modal_rejections_name_each_field() -> None:
     assert "us-east, " in fields["profile.placement.region"]
     assert "4 GPUs" in fields["gpus_per_node"]
     assert check.request is None and check.device is None
+
+
+@pytest.mark.parametrize(
+    ("nodes", "device_type", "gpus", "problem"),
+    [
+        (2, "a10", 4, None),
+        (32, "h100", 8, None),
+        (33, "h100", 8, ("nodes", "Write at most 32 nodes for Modal")),
+        (2, None, 0, ("nodes", "Set gpus or remove nodes")),
+        (2, "h100", 4, ("gpus_per_node", "Write 8, because")),
+        (2, "a10", 1, ("gpus_per_node", "Write 4, because")),
+        (2, "a10", 8, ("gpus_per_node", "at most 4 GPUs")),
+        (2, "rtx-pro-6000", 8, ("device_type", "Choose another model or remove nodes")),
+        (2, "h1000", 1, ("device_type", "Choose a Modal GPU model from")),
+        (2, None, 8, ("device_type", "Choose an exact GPU model for Modal")),
+    ],
+)
+def test_modal_limits_of_several_nodes(
+    nodes: int, device_type: str | None, gpus: int, problem: tuple[str, str] | None
+) -> None:
+    request = ComputeRequest(
+        nodes=nodes, device_type=device_type, gpus_per_node=gpus, max_duration=3600
+    )
+    profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
+    check = check_modal_request(request, profile)
+    if problem is None:
+        assert check.request is not None and check.device is not None
+        assert check.request.nodes == nodes
+        assert check.device.count == gpus and check.device.world_size == nodes * gpus <= 256
+        return
+    ((field, reason),) = check.reasons
+    assert field == problem[0] and problem[1] in reason
+
+
+def test_each_field_of_a_cluster_request_has_one_problem() -> None:
+    profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
+    request = ComputeRequest(nodes=2, device_type="rtx-pro-6000", max_duration=3600)
+    fields = [field for field, _ in check_modal_request(request, profile).reasons]
+    assert sorted(fields) == ["device_type", "nodes"]
 
 
 def test_modal_cpu_bounds_and_time_margin() -> None:
@@ -219,6 +274,73 @@ def test_g4_placement_does_not_change_result_key(tmp_path: Path) -> None:
     assert key(cpu, east) != key(cpu, None)
 
 
+def test_one_node_keeps_its_keys(tmp_path: Path) -> None:
+    """The number of processes is in the keys, and the number of nodes is not."""
+    profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
+
+    def plan(compute: Compute) -> CompiledPlan:
+        return Pipeline("training", [Step("score", score, compute=compute)]).plan(
+            tmp_path, profile=profile
+        )
+
+    settings: dict[str, Any] = {"device_type": "a10", "max_duration": "1h"}
+    one = plan(Compute(gpus=4, **settings))
+    assert one.snapshot["steps"]["score"]["compute"] == {
+        "device_type": "a10",
+        "precision": None,
+        "world_size": 4,
+    }
+    same = plan(Compute(nodes=1, gpus=4, **settings))
+    assert same.key == one.key
+    assert same.steps[0].task_key({}) == one.steps[0].task_key({})
+    two = plan(Compute(nodes=2, gpus=4, **settings))
+    assert two.snapshot["steps"]["score"]["compute"]["world_size"] == 8
+    assert two.steps[0].task_key({}) != one.steps[0].task_key({})
+
+
+class _Trainer(TrainingAdapter):
+    @property
+    def model_capability(self) -> str:
+        return "embedding"
+
+    def configuration(self) -> dict[str, JsonValue]:
+        return {}
+
+    def declaration(self) -> dict[str, JsonValue]:
+        return {"python": f"{__file__}:_Trainer", "config": {}}
+
+    def train(self, request: TrainingRequest) -> ModelExport:
+        raise AssertionError("This test only plans")
+
+    def fine_tune(self, epochs: int) -> int:
+        raise AssertionError("This test only plans")
+
+
+def test_kinds_of_steps_that_run_on_one_node(tmp_path: Path) -> None:
+    profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
+    compute = Compute(nodes=2, gpus=4, device_type="a10", max_duration="1h")
+    registry = fixture_registry(unexpected_execution)
+    spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
+    spec._compute = {"number": ComputeSource(compute.request(), _REGISTERED)}
+    data = Step("data", score)
+    request = TrainingRequest(dataset=data.output, recipe={})
+    training = Step("train", _Trainer().train, inputs={"request": request}, compute=compute)
+    pipeline = Pipeline("training", [data, training])
+    tuning = Step("tune", _Trainer().fine_tune, inputs={"epochs": 1}, compute=compute)
+    for target in (profile, None):
+        with pytest.raises(ValueError, match="nodes: A registered operation runs on one") as error:
+            compile_pipeline_spec(spec, tmp_path, registry, profile=target)
+        assert str(error.value).count("nodes:") == 1
+        for training_pipeline in (pipeline, Pipeline("tuning", [tuning])):
+            with pytest.raises(ValueError, match="nodes: A training adapter runs on one") as error:
+                training_pipeline.plan(tmp_path, profile=target)
+            assert str(error.value).count("nodes:") == 1
+
+    here = Pipeline("training", [Step("score", score, compute=Compute(nodes=2))])
+    with pytest.raises(ValueError, match="nodes: This machine is one node. Remove nodes or plan"):
+        here.plan(tmp_path)
+
+
 def test_profile_checks_all_steps_without_local_inventory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -292,15 +414,7 @@ steps:
 def test_registered_environment_includes_operation_digest(tmp_path: Path) -> None:
     registry = fixture_registry(unexpected_execution)
     spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
-    source = StepSource(
-        document={},
-        code_dependencies=(),
-        arguments={},
-        dataset_checks={},
-        input_lists={},
-        training=False,
-    )
-    spec._compute = {"number": ComputeSource(ComputeRequest(max_duration=3600), source)}
+    spec._compute = {"number": ComputeSource(ComputeRequest(max_duration=3600), _REGISTERED)}
     profile = ModalProfile(provider="modal", volume="files", image=_IMAGE)
     plan = compile_pipeline_spec(spec, tmp_path, registry, profile=profile)
     (step,) = plan.steps

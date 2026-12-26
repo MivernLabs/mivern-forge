@@ -51,7 +51,7 @@ This section is Done.
   ([state.py, lines 129 to 134](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L129-L134)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 364](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L364)), so state cannot
+  ([planning.py, line 387](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L387)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -309,11 +309,13 @@ attempts/<execution key>/gen-<id>/
   outputs/<output>/artifact.json    manifest, as today
   outputs/<output>/payload/...      files, as today
   checkpoints/<checkpoint id>/files/...        files of the trainer
+  checkpoints/<checkpoint id>/parts/<rank>.json  several nodes only, the files of another node
   checkpoints/<checkpoint id>/checkpoint.json  last, once the files are saved (G12)
   log.txt                           what the step printed
   receipt.json                      last, only on success
   outcome.json                      last, only without a receipt
   cluster.json                      several nodes only, what node 0 decided before the step
+  saves/<number>.json               several nodes only, which checkpoint to save next
   nodes/<rank>/log.txt              several nodes only, what the step printed on another node
   nodes/<rank>/report.json          several nodes only, last on that node
 ```
@@ -337,8 +339,8 @@ attempt directory while it runs, so the next Forge can wait until it has ended
 
 ### How each record proves it is whole
 
-The receipt, the outcome, the checkpoint record and the two records of a step on several nodes share
-one shape. `sha256` is the digest of the
+The receipt, the outcome, the checkpoint record and the records of a step on several nodes share one
+shape. `sha256` is the digest of the
 canonical JSON of `body`, which Forge computes today for other records
 ([artifacts.py, lines 16 to 23](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L23)).
 
@@ -417,8 +419,8 @@ so Forge adds no limit of its own. If SQLite refuses a receipt, the attempt fail
 
 ### Records of several nodes
 
-Only the nodes of one start read these two records. Forge decides from the receipt or the outcome,
-which node 0 writes. Both records name the attempt as the receipt does.
+Only the nodes of one start read these records. Forge decides from the receipt or the outcome, which
+node 0 writes. All of them name the attempt as the receipt does.
 
 `cluster.json` has the `api_version` `mivern.cluster-start/v1`.
 
@@ -436,8 +438,28 @@ which node 0 writes. Both records name the attempt as the receipt does.
 | `rank` | The node, from 1. |
 | `failure` | An outcome record without its digest, or nothing after a success. |
 | `interrupted` | Whether the provider told the node to stop. Such a report always has a `failure`. |
+| `stopped` | Whether the node ended a healthy step because node 0 asked for the last checkpoint. It has no `failure` then. |
 | `untraced_files` | As in the receipt, which gets those of all nodes. |
 | `device`, `started_at`, `finished_at`, `forge_version` | As in the receipt, for this node. |
+
+`saves/<number>.json` has the `api_version` `mivern.checkpoint-save/v1`. Node 0 writes it.
+
+| Field | Meaning |
+| --- | --- |
+| `number` | From 1. A number is missing if its upload failed. |
+| `checkpoint_id` | The checkpoint that every node saves. Only a last request can have none. |
+| `last` | Whether the attempt has failed. A node that still runs its step ends it. Only an earlier request can still show up later. |
+
+`checkpoints/<checkpoint id>/parts/<rank>.json` has the `api_version` `mivern.checkpoint-part/v1`. A
+node writes it after the last of its files.
+
+| Field | Meaning |
+| --- | --- |
+| `checkpoint_id`, `rank` | The checkpoint, and the node from 1. |
+| `files` | The entries of the node's completion manifest. There can be none. |
+| `problem` | Why the node cannot save its files, or nothing. The checkpoint gets no record then. |
+
+A search for checkpoints skips the parts, and `forge prune` deletes them with their checkpoint.
 
 ### Start marker
 
@@ -467,7 +489,7 @@ its own. `mivern_forge.complete_checkpoint` writes one, and a trainer can also d
 | Field | Meaning |
 | --- | --- |
 | `api_version` | `mivern.checkpoint/v1`. |
-| `files` | At least one entry. Each has `path`, `size_bytes` and `sha256`. The path is relative to the folder of the checkpoint, and no path appears twice. |
+| `files` | At least one entry, except on a node of a step on several nodes. Each has `path`, `size_bytes` and `sha256`. The path is relative to the folder of the checkpoint, and no path appears twice. |
 
 The wrapper refuses a manifest that names a path outside its folder, a link or a file that is not a
 regular one. The checkpoint ID is the name of the folder. It has letters, digits, dots, dashes and
@@ -482,7 +504,7 @@ The checkpoint record is `checkpoints/<checkpoint id>/checkpoint.json` in the at
 | `run_id`, `step`, `result_key`, `execution_key`, `generation` | As in the receipt. |
 | `checkpoint_id` | The name of the trainer's folder. |
 | `saved_at` | When the wrapper wrote the record. A resume takes the newest one first. |
-| `files` | The entries of the completion manifest. The files are in `files/` next to the record. |
+| `files` | The entries of the completion manifest, or those of all nodes in the order of their paths. The files are in `files/` next to the record. |
 
 A start uses a checkpoint only if its record is whole, names the folder that holds it, and has the
 run, step and result key of the start. Every file must have its size and digest.

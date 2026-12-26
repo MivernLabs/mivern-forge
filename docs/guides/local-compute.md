@@ -143,7 +143,7 @@ On an NVIDIA host, Forge reserves a free GPU by UUID and sets `CUDA_VISIBLE_DEVI
 | `gpus`, `device_type` | Reserves up to 8 NVIDIA GPUs. Set `device_type` on mixed hosts. |
 | `precision` | Passed to the step in `FORGE_PRECISION`. |
 
-Forge does not cap local CPU or RAM. It also starts one process per step, even when `gpus > 1`. Launch multi-GPU workers inside your step with `torchrun --nproc-per-node $FORGE_PROCS_PER_NODE`. See [Environment variables](https://docs.mivern.ai/forge/reference/environment) for worker variables and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for all `compute` fields.
+Forge does not cap local CPU or RAM. It also starts one process per step, even when `gpus > 1`. Launch multi-GPU workers inside your step with `torchrun --run-path --nproc-per-node $FORGE_PROCS_PER_NODE` and the absolute path of your script. Without `--run-path`, `torchrun` starts each worker in a process group of its own, and the workers go on after Forge stops the step. See [Environment variables](https://docs.mivern.ai/forge/reference/environment) for worker variables and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for all `compute` fields.
 
 ## Logs, failures, and limits
 
