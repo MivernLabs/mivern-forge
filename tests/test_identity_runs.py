@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import sqlite3
@@ -10,13 +11,16 @@ import sys
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from types import FunctionType
 
 import pytest
 import yaml
 from forge_state_fixture import version_1_workspace
 
 from mivern_forge import Workspace
+from mivern_forge.config import load_pipeline
 from mivern_forge.explanation import StepExplanation, explain_step
+from mivern_forge.pipeline import identity_callable, identity_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.preview import StepPreview
@@ -107,6 +111,122 @@ class Project:
 @pytest.fixture
 def project(tmp_path: Path) -> Project:
     return Project(tmp_path)
+
+
+@pytest.mark.parametrize("decorated", [False, True])
+def test_step_with_long_integer_literal_runs_and_reuses(
+    project: Project, decorated: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decorator = _WRAPPED + "\n@decorate\n" if decorated else ""
+    literal = "0x1" + "0" * 5000
+    project.write(
+        "steps.py",
+        f"{decorator}def count(value: int) -> int:\n    return ({literal}).bit_length() + value\n",
+    )
+    args = ("plan", "pipeline.yaml", "--workspace", str(project.workspace))
+    with monkeypatch.context() as patch:
+        patch.setenv("PYTHONINTMAXSTRDIGITS", "0")
+        unlimited = json.loads(project.forge(*args).stdout)
+    monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "4300")
+    limited = json.loads(project.forge(*args).stdout)
+    assert limited["plan_key"] == unlimited["plan_key"]
+    assert limited["reuse_preview"]["count"]["task_key"] is not None
+    assert limited["reuse_preview"] == unlimited["reuse_preview"]
+    for run_id in ("first", "second"):
+        assert (
+            project.python(
+                "from mivern_forge.config import load_pipeline\n"
+                "pipeline = load_pipeline('pipeline.yaml')\n"
+                f"print(pipeline.run('../runs', run_id={run_id!r})['count'].value)"
+            )
+            == "20002\n"
+        )
+    assert project.events("second") == ["reused"]
+
+
+_WRAPPED = """
+from functools import wraps
+
+def decorate(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return wrapper
+"""
+
+_CAPTURED = (
+    _WRAPPED
+    + """
+from helper import add
+
+def closure(value):
+    def count() -> int:
+        return add(value)
+    return count
+
+def nested(value):
+    def helper() -> int:
+        return add(value)
+    def count() -> int:
+        return helper()
+    return count
+
+class ClassCell:
+    @classmethod
+    def count(cls) -> str:
+        return __class__.__name__
+
+def cell(unset):
+    captured = None
+    def count() -> None:
+        return captured
+    if unset:
+        del captured
+    return count
+
+closed = closure(1)
+inner = nested(2)
+wrapped = decorate(closed)
+method = ClassCell.count
+none = cell(False)
+empty = cell(True)
+"""
+)
+
+
+def test_closure_inspection_preserves_plan_and_task_keys(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.write("steps.py", _CAPTURED)
+    project.pipeline(
+        {
+            name: {"operation": {"python": f"./steps.py:{name}"}, "cache": "reuse"}
+            for name in ("closed", "inner", "wrapped", "method", "none")
+        }
+    )
+    current = load_pipeline(project.root / "pipeline.yaml").plan(project.workspace)
+
+    def old_nonlocals(function: FunctionType) -> dict[str, object]:
+        return dict(inspect.getclosurevars(function).nonlocals)
+
+    def old_globals(function: FunctionType) -> dict[str, object]:
+        return dict(inspect.getclosurevars(function).globals)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(identity_code, "closure_values", old_nonlocals)
+        patch.setattr(identity_callable, "closure_values", old_nonlocals)
+        patch.setattr(identity_code, "referenced_globals", old_globals)
+        baseline = load_pipeline(project.root / "pipeline.yaml").plan(project.workspace)
+        project.pipeline({"empty": {"operation": {"python": "./steps.py:empty"}}})
+        with pytest.raises(ValueError, match="Cell is empty"):
+            load_pipeline(project.root / "pipeline.yaml").plan(project.workspace)
+
+    assert current.key == baseline.key
+    assert {step.name: step.task_key({}) for step in current.steps} == {
+        step.name: step.task_key({}) for step in baseline.steps
+    }
+    with pytest.raises(ValueError, match="Cell is empty"):
+        load_pipeline(project.root / "pipeline.yaml").plan(project.workspace)
 
 
 def _move(project: Project) -> None:

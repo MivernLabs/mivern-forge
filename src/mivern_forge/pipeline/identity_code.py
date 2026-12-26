@@ -89,6 +89,27 @@ def python_function(function: Callable[..., object]) -> FunctionType:
     return target
 
 
+def closure_values(function: FunctionType) -> dict[str, object]:
+    return {
+        name: cell.cell_contents
+        for name, cell in zip(
+            function.__code__.co_freevars, function.__closure__ or (), strict=True
+        )
+    }
+
+
+def referenced_globals(function: FunctionType) -> Mapping[str, object]:
+    # Python versions differ in which names getclosurevars reports. Keep that lookup but give
+    # the disassembler harmless placeholders so it never formats the step's constants.
+    code = function.__code__
+    probe = FunctionType(
+        code.replace(co_consts=(None,) * len(code.co_consts)),
+        function.__globals__,
+        closure=function.__closure__,
+    )
+    return inspect.getclosurevars(probe).globals
+
+
 def _function_path(function: FunctionType) -> Path:
     path = Path(function.__code__.co_filename).resolve()
     if path.suffix != ".py" or not path.is_file():
@@ -324,9 +345,10 @@ class _Trace:
             self.scopes[path] = (package if isinstance(package, str) else "", script)
         self.words.add(function.__code__.co_qualname.split(".")[0])
         self.enter(path)
-        closure = self._add_held(function)
+        globals_used = referenced_globals(function)
+        self._add_held(function)
         # The source names the other globals, but code can replace a function while it runs.
-        for value in closure.globals.values():
+        for value in globals_used.values():
             if isinstance(value, FunctionType):
                 self.add_function(value)
             elif isinstance(value, ModuleType):
@@ -335,11 +357,9 @@ class _Trace:
                     if isinstance(member, FunctionType):
                         self.add_function(member)
 
-    def _add_held(self, function: FunctionType) -> inspect.ClosureVars:
-        closure = inspect.getclosurevars(function)
-        for value in (function.__defaults__, function.__kwdefaults__, dict(closure.nonlocals)):
+    def _add_held(self, function: FunctionType) -> None:
+        for value in (function.__defaults__, function.__kwdefaults__, closure_values(function)):
             self.add_value(value)
-        return closure
 
     def _add_scope(self, path: Path, scope: dict[str, object]) -> None:
         if all(scope is not loaded for loaded in self.loaded[path]):
