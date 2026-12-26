@@ -91,6 +91,6 @@ forge run core.yaml --workspace ./yaml-runs --run-id first
 
 ## Documentation
 
-The documentation is at [docs.mivern.ai/forge](https://docs.mivern.ai/forge). The [roadmap](https://docs.mivern.ai/forge/roadmap) says what is in progress and what is planned.
+The documentation is at [docs.mivern.ai/forge](https://docs.mivern.ai/forge). The [roadmap](https://docs.mivern.ai/forge/roadmap) says what comes next.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to work on Forge, [CHANGELOG.md](CHANGELOG.md) for changes and [SECURITY.md](SECURITY.md) to report a vulnerability. Forge is licensed under the [Apache License 2.0](LICENSE).

@@ -404,6 +404,19 @@ def test_log_says_once_that_only_node_0_completes_checkpoints(nodes: Nodes) -> N
     ]
 
 
+def test_log_does_not_name_a_node_whose_files_come_soon(nodes: Nodes) -> None:
+    """Fast steps complete the next checkpoint before the files of the first one have arrived."""
+    nodes.main._look_seconds = 0.3
+    nodes.start()
+    nodes.complete("a", 0)
+    nodes.until(lambda: nodes.next == 2)
+    nodes.complete("b", 0)
+    time.sleep(0.5)
+    nodes.complete("a", 1)
+    nodes.until(lambda: "a" in nodes.saved())
+    assert not [note for note in nodes.notes[0] if "still needs the files" in note]
+
+
 @pytest.mark.parametrize("twice", [0, 1])
 def test_name_that_is_used_twice_is_refused(nodes: Nodes, twice: int) -> None:
     """One node could otherwise send the files of the first save, and another the later ones."""

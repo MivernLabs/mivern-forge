@@ -97,7 +97,7 @@ With `--profile FILE` and `--allow-modal` (for Modal) or `--allow-vast` (for Vas
 - A remote step runs detached from your terminal. Pressing Ctrl-C or closing your laptop leaves the Modal container or Vast.ai machine running and billing until it ends. After Ctrl-C, stderr prints the `--resume` command to follow it again and the `forge cancel` command to stop it.
 - You can change placement or storage settings in the profile before resuming with `--resume`. Any job already running keeps the settings it started with. Forge looks for checkpoints only in the Volume or R2 bucket of the new attempt, so keep the same storage if you need them.
 - If Forge cannot confirm whether a provider job still exists, the step enters `unresolved` and Forge starts no replacement automatically. Rerun the command to check again, or confirm a replacement with [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).
-- Modal automatic retries, cancellation, and preemption recovery are verified against a stubbed Modal server rather than live preemptions.
+- Automatic retries on Modal and recovery from a real preemption are verified only against a stubbed Modal server.
 
 ## Exit codes and option rules
 
