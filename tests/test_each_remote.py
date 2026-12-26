@@ -427,7 +427,8 @@ def test_a_retry_repeats_only_the_parts_without_a_result(project: Project, forge
     unknown = [("first", "unknown")]
     assert _causes(project) == {"clean:0": unknown, "clean:1": unknown}
     _mark(project, "hold", "cd", there=False)
-    assert "forge retry one clean --part 0 --workspace" in forge.resume(code=1)
+    # Forge names the part that it settles first.
+    assert re.search("forge retry one clean --part [01] --workspace", forge.resume(code=1))
     assert "Choose step clean with --part 0" in forge.retry(step="clean:0", code=1)
     shown = forge.retry(step="clean", code=1)
     assert "Step clean:0 ended" in shown and "Step clean:1 ended" in shown and "--yes" in shown
