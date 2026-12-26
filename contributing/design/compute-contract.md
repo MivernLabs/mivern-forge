@@ -721,7 +721,7 @@ when the program reads `path` or `value`.
 A step with `each` sends one job for each different value of its list, and the table applies to each
 of these parts. The one difference is a part that fails for its own reason. The other parts go on,
 and Forge cancels the running ones only after 10 different parts have failed. This is Done on a
-fake backend ([test_each_remote.py](../../tests/test_each_remote.py)).
+fake backend ([test_each_remote.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_each_remote.py)).
 
 The job of a step that reads the parts names every one of them in its request. For 10,000 parts,
 which is the most that `each` takes, the inputs alone are about 3.4 MB of JSON. Whether Modal
