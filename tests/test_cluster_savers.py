@@ -828,8 +828,8 @@ def test_last_request_without_an_upload_ends_the_save(nodes: Nodes) -> None:
 def test_only_the_wrapper_sends_the_last_request(nodes: Nodes) -> None:
     """The thread tries the last checkpoint only once, so a second upload could lose it."""
     nodes.start()
+    nodes.main.pause()  # Before the checkpoint, so that the thread cannot ask for it.
     nodes.complete("a")
-    nodes.main.pause()
     until(lambda: len(nodes.main._waiting) == 1)
     nodes.storage[0].broken = ("saves/", ProviderRefused("too many requests"))
     nodes.ask_last()

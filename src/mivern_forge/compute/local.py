@@ -58,8 +58,10 @@ from mivern_forge.compute.records import (
 from mivern_forge.compute.recovery import (
     EXECUTION_KEY_ENV,
     WRAPPER_LOCK,
+    Recovery,
     live_group,
     recover_group,
+    stop_detached,
 )
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef, Producer, file_digest
 from mivern_forge.pipeline.operations import Port
@@ -230,9 +232,12 @@ def local_job(root: Path, launch: LocalLaunch, *, gpus: tuple[GPU, ...] = ()) ->
     if directory.resolve() != directory:
         raise ValueError("Attempt directory must stay in the workspace")
     directory.mkdir(parents=True)
+    environment = step_environment(launch, os.environ, gpus)
+    # The search for processes of the step must not find the wrapper, which has to save the result.
+    del environment[EXECUTION_KEY_ENV]
     process = subprocess.Popen(
         (sys.executable, "-m", _MODULE, str(root)),
-        env=step_environment(launch, os.environ, gpus),
+        env=environment,
         start_new_session=True,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -270,10 +275,25 @@ def _confirm_end(directory: Path, group: int, execution_key: str) -> None:
         return  # The wrapper writes these only after the last process has ended.
     recovery = recover_group(group, execution_key)
     if recovery.state == "unknown":
-        problem = recovery.reason or "Processes of the step may still run"
-        if recovery.pids:
-            problem += f". Process IDs: {', '.join(map(str, recovery.pids))}"
-        raise LiveProcessesError(problem)
+        raise _live_processes(recovery)
+
+
+def _live_processes(recovery: Recovery) -> LiveProcessesError:
+    problem = recovery.reason or "Processes of the step may still run"
+    if recovery.pids:
+        problem += f". Process IDs: {', '.join(map(str, recovery.pids))}"
+    return LiveProcessesError(problem)
+
+
+@contextmanager
+def _no_detached_processes(execution_key: str) -> Iterator[None]:
+    """On exit, end the processes of the step that left its process group."""
+    try:
+        yield
+    finally:
+        recovery = stop_detached(execution_key)
+        if recovery.state == "unknown":
+            raise _live_processes(recovery)
 
 
 @contextmanager
@@ -402,7 +422,11 @@ def _run_group(
 ) -> tuple[StepEnding, datetime, CheckpointRef | None]:
     """Run the command. Return its ending, its start and the checkpoint that it resumed from."""
     started = datetime.now(UTC)
-    with process_group(launch, directory) as group:
+    key = launch.attempt.execution_key
+    with (
+        _no_detached_processes(key),
+        process_group(launch, directory, {**os.environ, EXECUTION_KEY_ENV: key}) as group,
+    ):
         print(group.pid, flush=True)
         if control.read(1) != b"1":
             return StepEnding("infrastructure-failure", _FORGE_STOPPED), started, None
@@ -586,6 +610,8 @@ def _supervise(root: Path, launch: LocalLaunch, directory: Path, control: Binary
     checkpoint = None
     try:
         ending, started, checkpoint = _run_group(root, launch, directory, control, saver)
+    except LiveProcessesError:
+        return 1  # Without a record, Forge confirms the end itself and names the processes.
     except (OSError, ValueError, subprocess.SubprocessError, TimeoutError):
         message = "The local wrapper could not supervise the process group"
         ending, started = StepEnding("infrastructure-failure", message), datetime.now(UTC)

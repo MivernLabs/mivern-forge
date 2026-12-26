@@ -187,12 +187,17 @@ When Forge stops, its local steps stop too. That includes Ctrl-C and a killed Fo
 covers remote jobs only.
 
 1. Forge saves the process group ID on the attempt row before step code runs. The wrapper puts the
-   execution key in the step's environment, and child processes inherit it.
+   execution key in the step's environment, and child processes inherit it. The wrapper itself does
+   not carry the key.
 2. The wrapper holds the read end of a pipe, and only Forge holds the write end. When the pipe
-   closes, the wrapper kills the step's process group.
+   closes, the wrapper kills the step's process group. After every end of a step, also a success, it
+   then kills each other process of the same user that carries the key. Plain `torchrun` needs that,
+   because it starts each training process in a session of its own. The wrapper saves the receipt or
+   the outcome only after that search has found no process any more.
 3. If the wrapper died as well, the next Forge looks at each process in the saved group and kills
    those that carry the execution key. The key tells them apart from an unrelated group that got
-   the same ID later. This works even when the first process of the group has exited.
+   the same ID later. This works even when the first process of the group has exited. It then does
+   the same search for processes outside the group.
 4. If Forge cannot read the environment of a process in that group, the attempt is `unknown`.
    Forge kills nothing, keeps the GPUs reserved, prints the process IDs and does not go on with that
    run.
@@ -204,8 +209,17 @@ A step whose receipt names a missing file stays `unknown` with free GPUs. A canc
 run, because no process is alive.
 
 Forge does not reuse the GPUs, start another attempt or give the run a final status until the old
-processes are gone. A process that leaves the group or clears its environment escapes this, and
-Forge does not look for it.
+processes are gone. A process outside the group escapes the search in these cases.
+
+- It was started without the execution key, or runs as another user.
+- Forge cannot read its environment. macOS hides the environment of the programs that come with the
+  system, such as `/bin/sleep`.
+- Its parent started it and ended while Forge listed the processes.
+- It belongs to a Forge run inside the step. That run ends its own steps as soon as it has lost its
+  Forge process, which can be a moment after the outer step has its receipt.
+
+Forge does not search on Modal and Vast.ai. There, such a process ends with its container or its
+machine.
 
 The provider tables below cover Modal and SkyPilot, because those are the two that Forge reaches
 over a network.
@@ -592,7 +606,7 @@ attempt, and a last line that says whether the step has a saved result. Tests co
 provider, and a [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
 showed it on Modal. See the
 [worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L394-L426),
-[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L283), and
+[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L303), and
 [receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L746-L762).
 
 A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) exercised the Volume primitives on a

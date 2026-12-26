@@ -54,7 +54,7 @@ Fitting 4 values, GPUs: none
 {'gpus': 'none', 'mean': 3.0}
 ```
 
-`data` has no `compute` block, so it runs inside Forge. `model` sets `compute`, so Forge runs it in its own local process group. Because `model` asks for no GPUs, Forge clears `CUDA_VISIBLE_DEVICES`. If `max_duration` expires, Forge kills the whole process group.
+`data` has no `compute` block, so it runs inside Forge. `model` sets `compute`, so Forge runs it in its own local process group. Because `model` asks for no GPUs, Forge clears `CUDA_VISIBLE_DEVICES`. If `max_duration` expires, Forge kills the processes of the step.
 
 ## Plan and run in YAML
 
@@ -139,11 +139,13 @@ On an NVIDIA host, Forge reserves a free GPU by UUID and sets `CUDA_VISIBLE_DEVI
 | Field | Local effect |
 | --- | --- |
 | `cpu`, `memory`, `local_disk` | Host minimums checked at plan time (cores, MiB, free GiB). |
-| `max_duration` | Kills the process group when time expires (`s`, `m`, `h`, or `d`). |
+| `max_duration` | Kills the processes of the step when time expires (`s`, `m`, `h`, or `d`). |
 | `gpus`, `device_type` | Reserves up to 8 NVIDIA GPUs. Set `device_type` on mixed hosts. |
 | `precision` | Passed to the step in `FORGE_PRECISION`. |
 
-Forge does not cap local CPU or RAM. It also starts one process per step, even when `gpus > 1`. Launch multi-GPU workers inside your step with `torchrun --run-path --nproc-per-node $FORGE_PROCS_PER_NODE` and the absolute path of your script. Without `--run-path`, `torchrun` starts each worker in a process group of its own, and the workers go on after Forge stops the step. See [Environment variables](https://docs.mivern.ai/forge/reference/environment) for worker variables and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for all `compute` fields.
+Forge does not cap local CPU or RAM. It also starts one process per step, even when `gpus > 1`. Launch multi-GPU workers inside your step with `torchrun --nproc-per-node $FORGE_PROCS_PER_NODE` and the absolute path of your script. See [Environment variables](https://docs.mivern.ai/forge/reference/environment) for worker variables and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for all `compute` fields.
+
+When a step ends, Forge also kills every process that the step started and that still runs. That includes background processes of a step that succeeded. Forge finds them by the variable `FORGE_EXECUTION_KEY`, which child processes inherit. A program goes on only if it has a process group of its own and was started without this variable.
 
 ## Logs, failures, and limits
 
