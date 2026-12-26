@@ -61,6 +61,7 @@ def _rows(terminal: Terminal, rows: Sequence[tuple[str, str]], *, alignment: int
             max(columns, 20),
             initial_indent=indent,
             subsequent_indent=" " * len(indent),
+            break_on_hyphens=False,
         ):
             terminal.write(line)
 
