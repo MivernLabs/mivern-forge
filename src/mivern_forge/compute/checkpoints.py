@@ -74,8 +74,9 @@ def complete_checkpoint(folder: str | Path) -> None:
 
     Call this in one process, after every process has written its files to ``folder``, which is a
     new folder directly in ``FORGE_CHECKPOINT_DIR``. It hashes the files and writes
-    ``checkpoint.json`` last. Raise ValueError if the folder has no file, or has a link or another
-    special file, and FileExistsError if the checkpoint is complete already.
+    ``checkpoint.json`` last. Raise FileNotFoundError if the folder does not exist, ValueError if
+    it has no files or contains a link or another special file, and FileExistsError if the
+    checkpoint is complete already.
     """
     root = Path(folder).resolve(strict=True)
     if (root / MANIFEST).exists():

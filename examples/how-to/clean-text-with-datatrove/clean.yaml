@@ -1,0 +1,16 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: clean-text-with-datatrove
+steps:
+  clean:
+    operation: {python: ./steps.py:clean}
+    inputs: {raw_dir: raw}
+    packages: [datatrove, orjson, regex, tokenizers]
+    code_dependencies: [raw/notes-00.jsonl, raw/notes-01.jsonl]
+    cache: reuse
+    replay_safe: true
+    compute: {cpu: 1, max_duration: 10m}
+  report:
+    operation: {python: ./steps.py:report}
+    inputs: {cleaned: step://clean/result}
+    cache: reuse

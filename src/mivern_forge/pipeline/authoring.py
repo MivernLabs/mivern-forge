@@ -400,7 +400,15 @@ def _call_operation(
 
 @dataclass(frozen=True)
 class ArtifactValue:
-    """An output of a step. ``path`` and ``value`` download an output of a remote step."""
+    """One output of a step.
+
+    ``path`` verifies the artifact and returns its payload directory, downloading a
+    remote output if no verified local copy exists. ``value`` requires a supported
+    value contract (JSON, DataFrame, table, Evaluation, FileExport, DirectoryExport
+    or ModelExport), verifies the files and decodes the payload. Both raise
+    ``ValueError`` when files are missing or corrupt, and ``value`` raises
+    ``ValueError`` for application-owned contracts without downloading.
+    """
 
     ref: ArtifactRef
     store: FileArtifactStore
@@ -693,13 +701,16 @@ class Pipeline:
         profile: ModalProfile | None = None,
         checkpoint: str | None = None,
     ) -> PipelineResult:
-        """Approve one more attempt of a step in a local run, and resume the run.
+        """Approve one more attempt of a step in an existing run, and resume the run.
 
-        The step can be one that is not replay-safe. Results that the run has stay accepted.
-        UnsettledStep means that the step finished, but Forge cannot use its files. Restore the
-        files, or pass ``confirmed=True`` to repeat the work. A run that started with a ``profile``
-        needs one here too. The step resumes from its newest good checkpoint, or from
-        ``checkpoint``, the folder of one in the file location, and fails if that one is not good.
+        The step can be one that is not replay-safe. Forge verifies held results before
+        reusing them, rejects unusable ones and raises ``ReplayRefused`` if another step
+        needs approval. ``UnsettledStep`` means an earlier attempt ended without usable
+        files or Forge cannot find its provider job. Restore the files or pass
+        ``confirmed=True`` to repeat the work. A run that started with a ``profile`` needs
+        one here too. The step resumes from its newest good checkpoint, or from
+        ``checkpoint`` in its file location, and raises ``ValueError`` if that checkpoint
+        or the retry request is invalid.
         """
         name = step.name if isinstance(step, Step) else step
         return self._run_local(

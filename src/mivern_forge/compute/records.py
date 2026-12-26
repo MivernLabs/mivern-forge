@@ -144,10 +144,13 @@ class ComputeRequest(ComputeRecord):
 
 
 class Compute(BaseModel):
-    """What a step needs from the machine that runs it.
+    """Compute request for a step run in its own process or at a provider.
 
-    ``cpu`` is in cores, ``memory`` in MiB and ``local_disk`` in GiB, and each is a lower limit.
-    ``max_duration`` is in seconds or a text such as ``4h``.
+    ``cpu`` is in cores, ``memory`` is in MiB and ``local_disk`` is in GiB. Local
+    planning checks them as lower limits on this machine, and a profile sends them to
+    the provider. ``max_duration`` is a positive wall-clock limit in seconds or text
+    such as ``4h``. ``image`` pins a container image by digest and needs a profile.
+    Invalid values raise ``ValidationError``.
     """
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid", allow_inf_nan=False)

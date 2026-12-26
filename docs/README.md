@@ -25,6 +25,7 @@ another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) 
 - [Compare two runs](how-to/compare-two-runs.md)
 - [Train an embedding model](how-to/train-an-embedding-model.md)
 - [Post-train a model and publish it](how-to/post-train-and-publish.md)
+- [Clean and deduplicate text with datatrove](how-to/clean-text-with-datatrove.md)
 - [Wrap a library in an adapter](how-to/wrap-a-library.md)
 
 ## Design specifications

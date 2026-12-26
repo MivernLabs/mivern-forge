@@ -96,13 +96,48 @@ shows what version 2 puts in each part.
   253](../../src/mivern_forge/pipeline/lowering.py#L253)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 113 to 119](../../src/mivern_forge/pipeline/planning.py#L113-L119)).
+  lines 127 to 133](../../src/mivern_forge/pipeline/planning.py#L127-L133)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 276 to 316](../../src/mivern_forge/pipeline/planning.py#L276-L316)). A plan that has only registered
+lines 294 to 334](../../src/mivern_forge/pipeline/planning.py#L294-L334)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
+
+## Carried results
+
+A new key means that Forge runs the step again. Sometimes the user knows that the change does not
+matter, for example after an upgrade of a package that the training does not use. The user can then
+carry the finished result of an earlier run into one new run. This is Done in the runner
+([carry.py](../../src/mivern_forge/pipeline/carry.py),
+[test_carry.py](../../tests/test_carry.py)). The option for `forge run` and `Pipeline.run` is
+Planned.
+
+- A carry changes no result key. It changes the plan key, because the plan saves the choice. The
+  result keeps the key under which its files were made, because their manifests name that key. Its
+  row in the new run has the old key too.
+- Only `code_sha256` and `environment_sha256` may differ between the plan that made the result and
+  the new plan. `needs`, `cache` and `replay_safe` may differ too, because they are not in the
+  result key. If the operation's name or ports, a parameter, an input reference or a compute setting
+  differs, Forge refuses the carry and names the field. A function that moved or got another name
+  is refused for the same reason, because `params` holds both.
+- Forge compares the input references with the plan of the run that the user named, and the rest
+  with the plan that made the result. The two can differ, because an equal step can have made the
+  result.
+- A result whose files are at a provider needs a compute profile in the new run too. Without one,
+  Forge refuses the carry and does not ask the provider.
+- Every step whose output the carried step read comes along from the same run, directly or through
+  other steps. The files name those exact artifacts in their lineage. A step that is only in `needs`
+  follows its normal rules.
+- Forge starts such a run only with a code that stands for the planned key of each carried step and
+  the attempt that made its result. An edit to another step keeps the code. The user also gives a
+  reason.
+- The choice is in the entry of the step in the plan, as
+  [`carried`](state-format.md#runs). The run therefore has its own plan key and default run ID. A
+  plan without a carry keeps both. A resume or a retry reads the choice from the saved plan.
+- The choice holds for one run. Other runs do not find the result under the new key.
+- The keys of later steps hold the ID of the artifact that they read, so they name the old result.
+- A result with version 1 keys cannot be carried.
 
 ## Code
 
@@ -355,7 +390,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L255),
-[planning.py](../../src/mivern_forge/pipeline/planning.py#L284))
+[planning.py](../../src/mivern_forge/pipeline/planning.py#L302))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
