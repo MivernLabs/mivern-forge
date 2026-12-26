@@ -1,0 +1,151 @@
+{
+  "date": "2026-12-26",
+  "modal_sdk": "1.7.0",
+  "nodes": 2,
+  "node": {
+    "gpu": "A10",
+    "gpu_count": 4,
+    "cpu": [
+      0.125,
+      1.0
+    ],
+    "memory_mib": [
+      128,
+      512
+    ],
+    "free_disk_gib": 512
+  },
+  "function": {
+    "timeout_seconds": 180,
+    "startup_timeout_seconds": 90,
+    "retries": 0,
+    "max_containers": 2,
+    "single_use_containers": true,
+    "region": null,
+    "rdma": false
+  },
+  "cases": {
+    "baseline": {
+      "seconds_from_call_to_first_start": 27.7,
+      "starts": 1,
+      "seconds_between_nodes": [
+        0.016
+      ],
+      "call_result": "returned",
+      "seconds_from_return_to_end": [
+        5.7,
+        5.8
+      ]
+    },
+    "early-return": {
+      "seconds_from_call_to_first_start": 12.1,
+      "starts": 1,
+      "seconds_between_nodes": [
+        0.001
+      ],
+      "call_result": "returned",
+      "seconds_from_return_to_end": [
+        5.4,
+        5.6
+      ]
+    },
+    "raise": {
+      "seconds_from_call_to_first_start": 21.3,
+      "starts": 1,
+      "seconds_between_nodes": [
+        0.0
+      ],
+      "call_result": "returned",
+      "seconds_from_fault_to_end": {
+        "node_0": 40.0,
+        "node_1": 5.2
+      },
+      "seconds_from_return_to_end": [
+        5.4
+      ]
+    },
+    "kill": {
+      "seconds_from_call_to_first_start": 17.0,
+      "starts": 2,
+      "seconds_between_nodes": [
+        0.0,
+        0.001
+      ],
+      "call_result": "returned",
+      "seconds_from_fault_to_end": {
+        "node_0": 11.7,
+        "node_1": 5.5
+      },
+      "seconds_from_fault_to_second_start": 110.6,
+      "cluster_ids_differ": true,
+      "containers_reused": 0,
+      "call_ids": 1,
+      "seconds_from_return_to_end": [
+        5.0,
+        5.2
+      ]
+    },
+    "visibility": {
+      "seconds_from_call_to_first_start": 23.9,
+      "starts": 1,
+      "seconds_between_nodes": [
+        0.016
+      ],
+      "call_result": "returned",
+      "seconds_from_return_to_end": [
+        5.3,
+        5.9
+      ]
+    }
+  },
+  "tcp_between_nodes": {
+    "ipv4": "ok",
+    "ipv6": "ok"
+  },
+  "volume_api_seconds_from_upload_to_read": {
+    "from_node_0_to_node_1": [
+      0.553,
+      0.973,
+      1.197,
+      0.819,
+      1.027,
+      1.179,
+      1.288,
+      1.126,
+      1.104,
+      1.198,
+      0.785,
+      0.789,
+      1.483,
+      0.853,
+      0.679,
+      0.839,
+      0.834,
+      0.983,
+      0.881,
+      0.928
+    ],
+    "from_node_1_to_node_0": [
+      0.789,
+      0.519,
+      0.911,
+      0.769,
+      1.175,
+      1.088,
+      1.029,
+      1.155,
+      0.979,
+      1.268,
+      0.596,
+      0.765,
+      1.083,
+      1.122,
+      0.763,
+      1.332,
+      0.99,
+      0.782,
+      0.57,
+      0.828
+    ]
+  }
+}

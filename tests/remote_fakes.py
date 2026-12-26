@@ -384,6 +384,16 @@ class FakeProvider:
             if _Job.model_validate_json(path.read_bytes()).execution_key == execution_key
         ]
 
+    def gpus(self, *models: str) -> None:
+        """Give every container these GPUs."""
+        tools = self.root / "bin"
+        tools.mkdir()
+        lines = "".join(f"echo '{i}, GPU-{i}, NVIDIA {m}'\n" for i, m in enumerate(models))
+        (tools / "nvidia-smi").write_text(f"#!/bin/sh\n{lines}")
+        (tools / "nvidia-smi").chmod(0o755)
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        self.change(environment={"PATH": path})
+
     def start_again(self, call: str) -> None:
         """Start one more container or cluster, while the others go on."""
         self._request(call, "start")
@@ -733,7 +743,7 @@ def _start_nodes(job: Path, first: int, nodes: int, control: Control) -> _Start:
     if nodes == 1:
         return _Start({0: _start_container(job, first, control)}, time.monotonic())
     cluster, ids = f"cu-{uuid.uuid4().hex}", tuple(f"ta-{uuid.uuid4().hex}" for _ in range(nodes))
-    addresses = ("127.0.0.1", *(f"fd00::{rank}" for rank in range(1, nodes)))
+    addresses = ("::1", *(f"fd00::{rank}" for rank in range(1, nodes)))
     containers = {}
     for rank in range(nodes):
         topology = Topology(rank=rank, addresses=addresses, cluster_id=cluster, container_ids=ids)

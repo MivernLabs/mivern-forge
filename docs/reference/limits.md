@@ -115,9 +115,9 @@ See [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-comput
 
 | Limit | Value | Unit | Beyond the limit |
 | --- | --- | --- | --- |
-| Nodes per step | `1` | node | Planning fails with `ValueError`. |
-| Modal `a10` GPUs per step | `4` | GPUs | Planning fails with `ValueError`. |
-| Other allowed Modal GPUs per step | `8` | GPUs | Planning fails with `ValueError`. Allowed models are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`. |
+| Nodes per step | `32` | nodes | Planning fails with `ValueError`. CPU steps, `rtx-pro-6000` steps, registered operations and training adapters are limited to `1` node. |
+| Modal `a10` GPUs per node | `4` | GPUs | Planning fails with `ValueError`. A step on several nodes needs exactly this count. |
+| Other allowed Modal GPUs per node | `8` | GPUs | Planning fails with `ValueError`. A step on several nodes needs exactly this count. Allowed models are `t4`, `l4`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, and `rtx-pro-6000` on one node only. |
 | CPU cores (all Modal steps / CPU-only max) | `0.125` min, `64` max (CPU-only) | cores | Planning fails with `ValueError`. |
 | Memory (all Modal steps / CPU-only max) | `128` min, `344,064` max (CPU-only) | MiB | Planning fails with `ValueError`. |
 | Ephemeral `local_disk` | `3,072` | GiB | Planning fails with `ValueError`. |
@@ -126,7 +126,7 @@ See [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-comput
 | Modal Volume version | `2` | version | Execution requires an existing version 2 Volume. |
 | `preemptible` on GPU steps | `true` | boolean | `preemptible: false` fails planning on Modal GPU steps. |
 
-Modal automatic retries, cancellation and preemption recovery are verified against a stubbed Modal server rather than live preemptions. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
+Steps on several Modal nodes are `unverified` on Modal itself. Modal automatic retries, cancellation and preemption recovery are verified against a stubbed Modal server rather than live preemptions. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
 
 ## Checkpoints
 

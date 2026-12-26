@@ -23,6 +23,7 @@ from mivern_forge.cli_entry import main as main
 from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
     describe_location,
+    gpu_label,
     parts_summary,
     release_text,
     show_comparison,
@@ -280,10 +281,9 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
             print(f"forge: {_each_note(step)}", file=sys.stderr)
         if step.compute is not None:
             request = step.compute.request
-            count = request.gpus_per_node
-            devices = f"{count} {request.device_type} GPU{'s' if count > 1 else ''}"
-            if not count:
-                devices = "CPU only"
+            devices = "CPU only"
+            if request.gpus_per_node:
+                devices = gpu_label(request.nodes, request.gpus_per_node, request.device_type)
             where = (
                 rules.placement_label(profile, devices)
                 if profile is not None and rules is not None

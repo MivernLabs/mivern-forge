@@ -30,7 +30,7 @@ from mivern_forge.compute.modal_limits import (
 )
 from mivern_forge.compute.modal_upload import upload_in_process
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.records import StartMarker
+from mivern_forge.compute.records import StartMarker, Topology
 from mivern_forge.compute.remote import (
     FORGE_FOLDER,
     Content,
@@ -372,6 +372,24 @@ class _ModalStartMarkers:
         return marker if inserted else self.read(execution_key)
 
 
+def _cluster_topology() -> Topology | None:
+    """Return the nodes that Modal started together, or None in a container on its own."""
+    import modal
+    from modal.exception import InvalidError
+
+    try:
+        cluster = modal.Cluster.from_context()
+    except InvalidError:
+        # The worker does not start without a topology if the request has several nodes.
+        return None
+    return Topology(
+        rank=cluster.container_rank(),
+        addresses=tuple(cluster.container_ips()),
+        cluster_id=cluster.object_id,
+        container_ids=tuple(cluster.container_ids()),
+    )
+
+
 def _run_in_container(
     task: str, volume_id: str, environment_name: str | None, forge_path: str
 ) -> None:
@@ -385,7 +403,11 @@ def _run_in_container(
 
     import modal
 
-    from mivern_forge.compute.modal import _ModalStartMarkers, _ModalWorkerFiles
+    from mivern_forge.compute.modal import (
+        _cluster_topology,
+        _ModalStartMarkers,
+        _ModalWorkerFiles,
+    )
     from mivern_forge.compute.remote_worker import run_attempt
 
     call_id = modal.current_function_call_id()
@@ -399,6 +421,7 @@ def _run_in_container(
         call_id,
         clock=lambda: datetime.now(UTC),
         environment=environment,
+        topology=_cluster_topology(),
     )
 
 
@@ -462,6 +485,9 @@ class ModalProvider:
             assert spec is not None and spec.loader is not None
             module = module_from_spec(spec)
             spec.loader.exec_module(module)
+            worker = module._run_in_container
+            if request.nodes > 1:
+                worker = modal.clustered(size=request.nodes)(worker)
             with _BOOTSTRAP_LOCK:
                 # Modal inspects the defining module when it registers the function.
                 previous = sys.modules.get(entrypoint.stem)
@@ -480,10 +506,10 @@ class ModalProvider:
                         timeout=floor(seconds),
                         retries=0,
                         single_use_containers=True,
-                        max_containers=1,
+                        max_containers=request.nodes,
                         volumes={_VOLUME_MOUNT: volume.with_mount_options(read_only=True)},
                         allow_pickle=False,
-                    )(module._run_in_container)
+                    )(worker)
                 finally:
                     if previous is None:
                         del sys.modules[entrypoint.stem]

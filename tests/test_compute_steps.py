@@ -22,6 +22,7 @@ from mivern_forge.cli import main
 from mivern_forge.compute.local import LiveProcessesError
 from mivern_forge.compute.recovery import Recovery, live_group
 from mivern_forge.compute.steps import AttemptEnd, LocalCompute, StepLaunch
+from mivern_forge.config import load_pipeline_document
 from mivern_forge.pipeline import runner
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.state import StateStore
@@ -1295,6 +1296,16 @@ def test_pipeline_document_keeps_step_compute() -> None:
     steps = _sum_pipeline().to_document()["steps"]
     assert isinstance(steps, dict) and isinstance(steps["total"], dict)
     assert steps["total"]["compute"] == {"gpus": 0}
+
+
+def test_pipeline_document_keeps_several_nodes() -> None:
+    compute = Compute(nodes=2, gpus=4)
+    pipeline = Pipeline("x", [Step("numbers", make_numbers, compute=compute)])
+    steps = pipeline.to_document()["steps"]
+    assert isinstance(steps, dict) and isinstance(steps["numbers"], dict)
+    assert steps["numbers"]["compute"] == {"nodes": 2, "gpus": 4}
+    (loaded,) = load_pipeline_document(pipeline.to_document(), base_dir=".").steps
+    assert loaded.compute == compute
 
 
 def _module_step(value: int) -> int:

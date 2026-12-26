@@ -61,6 +61,16 @@ def store_label(location: dict[str, JsonValue]) -> str:
     return describe_location(location)
 
 
+def gpu_label(nodes: object, gpus: int, device: object) -> str:
+    """Return a text such as ``1 h100 GPU`` or ``2 nodes with 4 a10 GPUs each``."""
+    label = f"{gpus} {device} GPU" if device else f"{gpus} GPU"
+    if gpus > 1:
+        label += "s"
+    if isinstance(nodes, int) and nodes > 1:
+        label = f"{nodes} nodes with {label} each"
+    return label
+
+
 def _where(
     step: StepRecord, attempt: AttemptRecord | None, shared: dict[str, JsonValue] | None
 ) -> str:
@@ -78,9 +88,7 @@ def _where(
     gpus = request.get("gpus_per_node")
     where = rules.provider.label if location == shared else label
     if isinstance(gpus, int) and gpus > 0:
-        device = request.get("device_type")
-        hardware = f"{gpus} {device} GPU" if device else f"{gpus} GPU"
-        return f"{where}, {hardware}{'s' if gpus > 1 else ''}"
+        return f"{where}, {gpu_label(request.get('nodes'), gpus, request.get('device_type'))}"
     return f"{where}, CPU" if gpus == 0 else where
 
 
