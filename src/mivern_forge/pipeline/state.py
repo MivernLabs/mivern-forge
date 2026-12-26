@@ -841,6 +841,11 @@ class StateStore:
             raise ValueError(f"Unknown pipeline task: {name}")
         return rows[0]
 
+    def tasks(self, run_id: str, names: Collection[str]) -> dict[str, dict[str, Any]]:
+        """Read these steps and parts of a run together."""
+        with self.connection(snapshot=True) as db:
+            return {name: _task_rows(db, run_id, name)[0] for name in names}
+
     def begin_run(self, run_id: str, *, resume: bool = True) -> None:
         """Start or continue a run. A request that arrived after its last end has no effect.
 
@@ -919,6 +924,15 @@ class StateStore:
                 (run_id, step),
             )
             _add_event(db, run_id, step, "parts", f"{len(parts.values)} parts")
+
+    def step_label(self, run_id: str, name: str) -> str:
+        """Name a step for a message. A part also says how many others have the same result."""
+        if not is_part(name):
+            return name
+        with self.connection() as db:
+            equal = part_lists(db, run_id)[owning_step(name)].names(owning_step(name)).count(name)
+        others = equal - 1
+        return name + (f" (and {others} equal part{'s' if others > 1 else ''})" if others else "")
 
     def failed_parts(self, run_id: str, step: str) -> dict[str, str]:
         """Return the error of each part of a step that failed, in the order of the list."""

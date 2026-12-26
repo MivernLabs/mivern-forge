@@ -390,6 +390,11 @@ def _call_operation(
             parts.append((value, bound))
         return parts
 
+    def bind_empty(raw: BaseModel, names: Collection[str]) -> BoundParameters:
+        given = _Arguments.model_validate(raw.model_dump()).arguments
+        arguments = _Arguments(arguments={**given, **{name: [] for name in names}})
+        return bind_at_base(arguments, declaring_base[0])
+
     def execute(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
         if trace().code_sha256 != planned.code_sha256:
             raise ValueError(
@@ -472,6 +477,7 @@ def _call_operation(
         default_cache=adapter.cache if adapter is not None else "never",
         trace=planned,
         bind_each=None if each is None else bind_each,
+        bind_empty=bind_empty if part_lists else None,
     )
 
 
@@ -502,6 +508,21 @@ class ArtifactValue:
             if (self.ref.kind, self.ref.contract) == (port.kind, port.contract):
                 return load_value(self.path, kind)
         raise ValueError("Use path/ref for an application-owned artifact contract")
+
+
+@dataclass(frozen=True)
+class PartsValue(ArtifactValue):
+    """The output of a step with ``each``.
+
+    ``parts`` has the output of each part in the order of the list, and ``value`` the list of their
+    values. ``path`` is the folder with the list of artifact IDs.
+    """
+
+    parts: tuple[ArtifactValue, ...] = ()
+
+    @property
+    def value(self) -> object:
+        return [part.value for part in self.parts]
 
 
 @dataclass(frozen=True)
@@ -870,21 +891,28 @@ class Pipeline:
         # A reused result can be in another store than the one this run writes to. The status comes
         # from before the run let go of the workspace, so it names the store of these outputs.
         tasks = {task["name"]: task for task in status["tasks"]}
+        parts = status.get("parts", {})
 
-        def value(step: str, ref: ArtifactRef) -> ArtifactValue:
-            task = tasks[step]
+        def value(task: Mapping[str, Any], ref: ArtifactRef) -> ArtifactValue:
             if task["location_kind"] in (None, "local"):
                 return ArtifactValue(ref, runner.open_store(task["store"]))
             fetch = partial(
                 runner.fetch_output,
-                *(status["run_id"], step, ref, task["result_id"]),
+                *(status["run_id"], task["name"], ref, task["result_id"]),
                 Location(task["location_kind"], task["store"]),
             )
             return ArtifactValue(ref, runner.store, fetch)
 
+        def output(step: str, port: str, ref: ArtifactRef) -> ArtifactValue:
+            own = value(tasks[step], ref)
+            if step not in parts:
+                return own
+            made = (value(t, ArtifactRef.model_validate(t["outputs"][port])) for t in parts[step])
+            return PartsValue(own.ref, own.store, own.fetch, tuple(made))
+
         outputs = {
             step.step: StepResult(
-                {port: value(step.step, ref) for port, ref in step.outputs.items()}
+                {port: output(step.step, port, ref) for port, ref in step.outputs.items()}
             )
             for step in completed
         }

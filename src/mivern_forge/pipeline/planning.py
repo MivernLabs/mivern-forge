@@ -58,7 +58,13 @@ class PipelineSpec(Record):
 
 
 def step_reference(value: str) -> tuple[str, str]:
-    match = re.fullmatch(r"step://([A-Za-z][A-Za-z0-9_.-]*)/([A-Za-z][A-Za-z0-9_.-]*)", value)
+    """Split a reference into its step and output.
+
+    The runner also refers to one part of a step, such as ``step://clean:0/result``. No plan has a
+    step with that name, so a pipeline that refers to a part fails as for any missing step.
+    """
+    name = r"[A-Za-z][A-Za-z0-9_.-]*"
+    match = re.fullmatch(rf"step://({name}(?::[0-9]+)?)/({name})", value)
     if match is None:
         raise ValueError(f"Invalid step artifact reference: {value}")
     return match.group(1), match.group(2)

@@ -56,6 +56,10 @@ PORTS: dict[ValueKind, Port] = {
 }
 
 
+# The output of a step with ``each`` names the result of each part. No function returns one.
+PARTS_PORT = Port(kind="parts", contract="mivern.forge.parts/v1")
+
+
 def value_kind(annotation: object) -> ValueKind:
     if annotation is Evaluation:
         return "evaluation"
@@ -177,6 +181,11 @@ def _validate_json(root: Path, manifest: ArtifactManifest) -> None:
     load_value(root, "json")
 
 
+def _validate_parts(root: Path, manifest: ArtifactManifest) -> None:
+    if {item.path for item in manifest.payloads} != {"parts.json"}:
+        raise ValueError("A list of parts requires exactly parts.json")
+
+
 def _validate_dataframe(root: Path, manifest: ArtifactManifest) -> None:
     if {item.path for item in manifest.payloads} != {"data.parquet"}:
         raise ValueError("DataFrame requires exactly data.parquet")
@@ -205,3 +214,4 @@ def register_value_contracts(registry: ContractRegistry) -> None:
     )
     for kind, validator in validators:
         registry.ensure(PORTS[kind].contract, validator)
+    registry.ensure(PARTS_PORT.contract, _validate_parts)
