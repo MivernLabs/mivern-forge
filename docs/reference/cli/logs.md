@@ -6,7 +6,7 @@ description: Read saved run events or follow live output from a local compute st
 Read saved lifecycle events for a run, or inspect and follow captured stdout and stderr from a local compute step or Modal job.
 
 ```bash
-forge logs <run> [--workspace DIR] [--json] [--step STEP] [--part N] [--output] [--follow] [--after SEQUENCE] [--limit LIMIT] [--profile FILE] [--allow-modal]
+forge logs <run> [--workspace DIR] [--json] [--step STEP] [--part N] [--output] [--follow] [--after SEQUENCE] [--limit LIMIT] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -22,8 +22,9 @@ forge logs <run> [--workspace DIR] [--json] [--step STEP] [--part N] [--output] 
 | `--follow` | Keep streaming new events until the run ends, or step output until the watched attempt ends. |
 | `--after SEQUENCE` | Show only events with a sequence number greater than `SEQUENCE` (defaults to `0`, not negative). Cannot be used with `--output`. |
 | `--limit LIMIT` | Maximum number of events to list (defaults to `100`, at least 1). Cannot be used with `--output` or `--follow`. |
-| `--profile FILE` | YAML profile of the remote artifact store. Requires `--allow-modal` and `--output`. |
+| `--profile FILE` | YAML profile of the remote artifact store. Requires `--output`, and `--allow-modal` or `--allow-vast`. |
 | `--allow-modal` | Allow reading Modal logs and Volume `log.txt`. Requires `--profile` and `--output`. |
+| `--allow-vast` | Allow reading the output of a Vast.ai step from its R2 bucket. Requires `--profile` and `--output`. |
 
 The default for `--workspace` is `.forge`.
 

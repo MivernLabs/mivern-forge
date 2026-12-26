@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, TypeVar
 from pydantic import Field, JsonValue, TypeAdapter
 
 from mivern_forge.comparison import RunComparison, compare_runs
-from mivern_forge.compute.profile import ModalProfile, load_profile
+from mivern_forge.compute.profile import ModalProfile, load_modal_profile
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
 from mivern_forge.pipeline.parts import (
     choose_part,
@@ -486,6 +486,17 @@ def _check_log_step(db: sqlite3.Connection, run_id: str, step: str) -> None:
         )
 
 
+def _modal_profile(
+    path: str | Path | None, allow_modal: bool, action: str, command: str
+) -> ModalProfile | None:
+    if (path is not None) != allow_modal:
+        raise ValueError(
+            f"{action} on Modal needs both a profile and allow_modal. "
+            "On the command line, add --profile FILE --allow-modal"
+        )
+    return None if path is None else load_modal_profile(path, command)
+
+
 class Workspace:
     """Work with saved runs and releases in an existing local workspace."""
 
@@ -570,12 +581,7 @@ class Workspace:
         allow_modal: bool = False,
     ) -> RunComparison:
         """Compare saved evaluations and verify their files."""
-        if (profile is not None) != allow_modal:
-            raise ValueError(
-                "Reading an evaluation on Modal needs both a profile and allow_modal. "
-                "On the command line, add --profile FILE --allow-modal"
-            )
-        loaded = load_profile(profile) if profile is not None else None
+        loaded = _modal_profile(profile, allow_modal, "Reading an evaluation", "compare")
         folder = self._state.workspace
 
         def query(
@@ -605,12 +611,7 @@ class Workspace:
         """Build and save a checked local bundle from a successful run."""
         from mivern_forge.release import build_release
 
-        if (profile is not None) != allow_modal:
-            raise ValueError(
-                "Reading a release artifact on Modal needs both a profile and allow_modal. "
-                "On the command line, add --profile FILE --allow-modal"
-            )
-        loaded = load_profile(profile) if profile is not None else None
+        loaded = _modal_profile(profile, allow_modal, "Reading a release artifact", "release")
         return build_release(
             self,
             self._state,
@@ -694,12 +695,7 @@ class Workspace:
         """
         from mivern_forge.pruning_delete import preview_prune
 
-        if (profile is not None) != allow_modal:
-            raise ValueError(
-                "Looking at files on Modal needs both a profile and allow_modal. "
-                "On the command line, add --profile FILE --allow-modal"
-            )
-        loaded = load_profile(profile) if profile is not None else None
+        loaded = _modal_profile(profile, allow_modal, "Looking at files", "prune")
         return preview_prune(self._state, runs, loaded)
 
     def prune(self, preview: PrunePreview) -> PruneReport:

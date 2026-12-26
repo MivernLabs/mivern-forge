@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from contextlib import ExitStack, suppress
 from pathlib import Path
 
+from mivern_forge.cli_approval import missing_approval
 from mivern_forge.compute.modal_logs import MISSING_LOG
 from mivern_forge.compute.profile import load_profile
 from mivern_forge.compute.provider_rules import (
@@ -274,6 +275,12 @@ def _step_output(
         else:
             rules = require_location_rules(attempt.location.get("kind"))
             profile = load_profile(args.profile) if args.profile is not None else None
+            if profile is not None and (
+                problem := missing_approval(
+                    args, args.profile, profile, use="forge logs reads from"
+                )
+            ):
+                raise ValueError(problem)
             label = f"output of step {attempt.step!r} in run {attempt.run_id!r}"
             location = saved_location(attempt.location, label=label, profile=profile)
             assert profile is not None  # A remote read requires a matching profile.

@@ -22,6 +22,7 @@ from remote_fakes import APP_KIND, CALL_KIND, FakeFiles, FakeProvider, install_f
 
 from mivern_forge import Workspace
 from mivern_forge.cli import main
+from mivern_forge.cli_table import COMMANDS, Argument
 from mivern_forge.compute import provider_rules, remote_follow, targets
 from mivern_forge.compute.inventory import RequestCheck
 from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
@@ -1604,7 +1605,12 @@ def test_saved_files_and_logs_use_their_location_entry(
     )
     assert "saved location is on Test Compute, and the profile is for Modal" in wrong
     assert not opened
-    args = (*command, "--profile", str(bucket_profile), "--allow-modal")
+    refused = forge(*command, "--profile", str(bucket_profile), "--allow-modal", code=1)
+    assert "Add --allow-test-compute to allow that" in refused and not opened
+    logs = COMMANDS["logs"]
+    option = Argument("--allow-test-compute", "Allow it", action="store_true")
+    monkeypatch.setitem(COMMANDS, "logs", logs._replace(modal=(*logs.modal, option)))
+    args = (*command, "--profile", str(bucket_profile), "--allow-test-compute")
     assert "log from the saved bucket" in forge(*args)
     assert len(opened) == 1
     (project.provider.root / "volume-id").write_text("vo-replaced")

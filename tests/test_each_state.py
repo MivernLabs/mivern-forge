@@ -141,19 +141,20 @@ def test_a_new_result_detaches_only_its_readers(state: StateStore) -> None:
     assert all(task["result_id"] for task in state.status("r")["parts"]["clean"])
 
 
-def test_a_part_without_automatic_retries_needs_a_resume(state: StateStore) -> None:
+@pytest.mark.parametrize("limit", [1, 2])
+def test_a_part_without_automatic_retries_needs_a_resume(state: StateStore, limit: int) -> None:
     (used, left, corrupt) = names = _open(state, list("abc"))
     outcomes = ("infrastructure-failure", "infrastructure-failure", "input-corrupt")
-    for name, count, outcome in zip(names, (2, 1, 1), outcomes, strict=True):
+    for name, count, outcome in zip(names, (limit, limit - 1, limit), outcomes, strict=True):
         for cause in (None, *["automatic"] * count):
             attempt = _start(state, name, cause=cause)
             state.fail_attempt("r", name, attempt, "broke", outcome_class=outcome)
-    state.begin_run("r", resume=False)
+    state.begin_run("r", resume=False, retries=limit)
     found = _statuses(state)
     assert (found[used], found[left], found[corrupt]) == ("failed", "pending", "pending")
     assert list(state.failed_parts("r", "clean")) == [used]
     _start(state, used, cause="automatic")  # Forge stops here, so this attempt has no failure.
-    state.begin_run("r", resume=False)
+    state.begin_run("r", resume=False, retries=limit)
     assert _statuses(state)[used] == "pending"
 
 

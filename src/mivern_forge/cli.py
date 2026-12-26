@@ -19,7 +19,9 @@ from typing import NoReturn
 from pydantic import JsonValue, ValidationError
 
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
+from mivern_forge.cli_approval import approval_flag, cost_lines, missing_approval
 from mivern_forge.cli_entry import main as main
+from mivern_forge.cli_help import given_approvals
 from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
     describe_location,
@@ -34,12 +36,8 @@ from mivern_forge.cli_output import (
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
 from mivern_forge.comparison import RunComparison
-from mivern_forge.compute.profile import ModalProfile, load_profile
-from mivern_forge.compute.provider_rules import (
-    MODAL_RULES,
-    find_location_rules,
-    require_provider_rules,
-)
+from mivern_forge.compute.profile import ComputeProfile, load_modal_profile, load_profile
+from mivern_forge.compute.provider_rules import find_location_rules, require_provider_rules
 from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
@@ -292,8 +290,10 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
             print(f"forge: {step.name} runs {where}", file=sys.stderr)
         for note in step.notes:
             print(f"forge: Note for step {step.name}. {note}", file=sys.stderr)
-        for copy in _copies(step, remote):
+        for copy in _copies(step, remote, "Volume" if rules is None else rules.storage_name):
             print(f"forge: {copy}", file=sys.stderr)
+    for cost in cost_lines(plan, carried):
+        print(f"forge: {cost}", file=sys.stderr)
 
 
 def _each_note(step: PlannedStep) -> str:
@@ -311,18 +311,18 @@ def _each_note(step: PlannedStep) -> str:
     return f"{step.name} runs once for each of the {len(values)} values of {name}"
 
 
-def _copies(step: PlannedStep, remote: set[str]) -> Iterator[str]:
+def _copies(step: PlannedStep, remote: set[str], storage: str) -> Iterator[str]:
     """Name each input that the step reads somewhere else than where it was made."""
     for name, values in (step.spec.each or {}).items():
         # Forge reads the list itself, also for parts that run at the provider.
         if isinstance(values, str) and step_reference(values)[0] in remote:
-            yield f"Forge downloads the list for {name} of {step.name} from the Volume"
+            yield f"Forge downloads the list for {name} of {step.name} from the {storage}"
     for name, value in step.spec.inputs.items():
         producer = step_reference(value)[0] if isinstance(value, str) else None
         if step.name in remote and producer not in remote:
-            yield f"Forge uploads input {name} of {step.name} to the Volume, unless it is there"
+            yield f"Forge uploads input {name} of {step.name} to the {storage}, unless it is there"
         elif step.name not in remote and producer in remote:
-            yield f"Forge downloads input {name} of {step.name} from the Volume"
+            yield f"Forge downloads input {name} of {step.name} from the {storage}"
 
 
 def _show_code_notes(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
@@ -563,6 +563,8 @@ def _publish(arguments: argparse.Namespace, errors: Terminal) -> int:
 def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
+    if arguments.command in ("release", "compare") and arguments.profile is not None:
+        load_modal_profile(arguments.profile, arguments.command)
     if arguments.command == "release":
         bundle = workspace.release(
             arguments.run,
@@ -685,14 +687,27 @@ def _profile_path(arguments: argparse.Namespace) -> Path | None:
     path = arguments.profile
     if path is None and arguments.command == "retry":
         path = (Workspace(arguments.workspace).run(arguments.run).source or {}).get("profile")
-    if path is None:
-        return None
-    if arguments.command != "plan" and not arguments.allow_modal:
-        raise ValueError(
-            f"With the profile {path}, steps run on {MODAL_RULES.label} and cost money. "
-            f"Add {MODAL_RULES.approval_flag} to allow that"
-        )
-    return Path(path).absolute()
+    return None if path is None else Path(path).absolute()
+
+
+def _require_approval(
+    arguments: argparse.Namespace, profile: ComputeProfile, path: str, diagnostics: RunDiagnostics
+) -> None:
+    """Raise ValueError if the user did not allow the provider.
+
+    With known prices, the run raises it later, after it said what the steps can cost.
+    """
+    problem = missing_approval(arguments, path, profile, use="steps run on")
+    if problem is not None and require_provider_rules(profile.provider).costs is None:
+        raise ValueError(problem)
+
+    def show_costs(plan: CompiledPlan) -> None:
+        for line in cost_lines(plan):
+            diagnostics.note(line)
+        if problem is not None:
+            raise ValueError(problem)
+
+    diagnostics.on_plan = show_costs
 
 
 def _load(path: Path, profile_path: Path | None, diagnostics: RunDiagnostics) -> Pipeline:
@@ -775,7 +790,7 @@ def _profile_options(profile_path: Path | None) -> list[str]:
     return (
         []
         if profile_path is None
-        else [*_option_words("--profile", str(profile_path)), MODAL_RULES.approval_flag]
+        else [*_option_words("--profile", str(profile_path)), approval_flag(profile_path)]
     )
 
 
@@ -885,14 +900,18 @@ def _dispatch(
         profile_path = _profile_path(arguments)
         progress.workspace = workspace
         progress.profile = arguments.profile or (str(profile_path) if profile_path else None)
-        profile: ModalProfile | None = None if profile_path is None else load_profile(profile_path)
+        profile = None if profile_path is None else load_profile(profile_path)
+        if profile is not None and arguments.command != "plan":
+            shown = arguments.profile or str(profile_path)
+            _require_approval(arguments, profile, shown, diagnostics)
         pipeline_path = Path(
             arguments.pipeline or _saved_pipeline(workspace, arguments.run)
         ).absolute()
         with contextlib.redirect_stdout(sys.stderr):
             pipeline = _load(pipeline_path, profile_path, diagnostics)
-            if arguments.allow_modal and profile_path is None:
-                raise ValueError(f"{MODAL_RULES.approval_flag} requires --profile FILE")
+            if profile_path is None:
+                for flag in given_approvals(arguments):
+                    raise ValueError(f"{flag} requires --profile FILE")
             if arguments.command == "plan":
                 carry_preview = None
                 if arguments.carry is not None:

@@ -6,7 +6,7 @@ description: Run or resume a YAML pipeline locally or on Modal and emit verified
 Run a `mivern.forge/v1` YAML pipeline, reusing verified results that still match, or resume a stopped run from its saved workspace state.
 
 ```bash
-forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--carry STEP=RUN] [--confirm CODE] [--reason TEXT] [--profile FILE] [--allow-modal]
+forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--carry STEP=RUN] [--confirm CODE] [--reason TEXT] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -21,8 +21,9 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--carr
 | `--carry STEP=RUN` | Take a finished step and the steps that made its inputs from a saved run in this workspace. Repeat to name more than one step. |
 | `--confirm CODE` | Accept the exact results shown in the carry preview. Requires `--carry` and a reason. |
 | `--reason TEXT` | Explain why the changes do not affect the carried results. Forge saves the reason with the new run. |
-| `--profile FILE` | YAML profile that places steps with a compute request on Modal. Needs `--allow-modal`. |
+| `--profile FILE` | YAML profile that places steps with a compute request on Modal or Vast.ai. Needs `--allow-modal` or `--allow-vast`. |
 | `--allow-modal` | Authorize Modal jobs for this run, which cost money. Needs `--profile`. |
+| `--allow-vast` | Authorize Forge to rent machines at Vast.ai for this run, which cost money. Needs `--profile`. |
 
 The default for `--workspace` is `.forge`.
 

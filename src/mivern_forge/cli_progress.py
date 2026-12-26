@@ -13,7 +13,7 @@ from threading import Lock
 
 from mivern_forge.cli_logs import log_command
 from mivern_forge.compute.modal import APP_KIND
-from mivern_forge.compute.provider_rules import MODAL_RULES, provider_rules
+from mivern_forge.compute.provider_rules import MODAL_RULES, PROVIDER_NAMES, provider_rules
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
 from mivern_forge.pipeline.authoring import PipelineResult
 from mivern_forge.pipeline.parts import is_part, owning_step, part_position, step_names
@@ -308,7 +308,7 @@ def _started(event: RunEvent) -> str:
         limit = f"{minutes:g}m" if minutes and not seconds else f"{limit:g}s"
     if limit:
         where += f", at most {limit}"
-    if event.adapter == "modal":
+    if event.adapter in PROVIDER_NAMES:
         where += ". A new image can take minutes"
     return where
 

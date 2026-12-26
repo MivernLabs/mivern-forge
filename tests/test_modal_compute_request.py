@@ -33,6 +33,7 @@ def test_profile_loads_strict_frozen_settings(tmp_path: Path) -> None:
         "preemptible: false\nmax_queue_time: 20m\n"
     )
     profile = load_profile(path)
+    assert isinstance(profile, ModalProfile)
     assert profile.max_queue_time == 1200
     assert profile.registry_secret == "registry-login"
     assert profile.placement == ModalPlacement(region="us-east")

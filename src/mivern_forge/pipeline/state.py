@@ -37,7 +37,8 @@ IN_PROCESS = "in-process"
 # Why an attempt that is not the first one or a resume exists.
 AttemptCause = Literal["automatic", "approved"]
 CancelReason = Literal["user", "deadline", "run-failed"]
-# How often one run starts a replay-safe step again by itself after an infrastructure failure.
+# How often one run starts a replay-safe step again by itself after an infrastructure failure. The
+# rules of a compute provider can have another number.
 MAX_INFRASTRUCTURE_RETRIES = 2
 
 FINAL_STATUSES = ("succeeded", "failed", "cancelled")
@@ -649,18 +650,18 @@ def _settle_unknown(
 
 
 def _failed_parts(
-    db: sqlite3.Connection, run_id: str, *, own: bool = False, step: str | None = None
+    db: sqlite3.Connection, run_id: str, *, retries: int | None = None, step: str | None = None
 ) -> dict[str, str]:
     """Return the error of each failed part in list order.
 
-    ``own`` leaves out a part that can start again by itself. Its input was corrupt, or it has
-    automatic retries left after an infrastructure failure.
+    With ``retries``, leave out a part that can start again by itself. Its input was corrupt, or it
+    had fewer automatic retries after an infrastructure failure.
     """
     rows = db.execute(
         "SELECT name, COALESCE(attempts.error, '') FROM tasks JOIN attempts USING (attempt_id) "
         f"WHERE tasks.run_id=:run AND tasks.status='failed' AND NOT {_NO_PART}"
-        + (f" AND NOT ({_CAN_START_AGAIN})" if own else ""),
-        {"run": run_id, "retries": MAX_INFRASTRUCTURE_RETRIES},
+        + (f" AND NOT ({_CAN_START_AGAIN})" if retries is not None else ""),
+        {"run": run_id, "retries": retries},
     )
     found = {name: error for name, error in rows if step in (None, owning_step(name))}
     return dict(sorted(found.items(), key=lambda item: part_position(item[0])))
@@ -907,15 +908,17 @@ class StateStore:
         with self.connection(snapshot=True) as db:
             return {name: _task_rows(db, run_id, name)[0] for name in names}
 
-    def begin_run(self, run_id: str, *, resume: bool = True) -> None:
+    def begin_run(
+        self, run_id: str, *, resume: bool = True, retries: int = MAX_INFRASTRUCTURE_RETRIES
+    ) -> None:
         """Start or continue a run. A request that arrived after its last end has no effect.
 
         Without ``resume``, a part stays failed if it failed for its own reason or used up its
-        automatic retries. Such a failure does not end the run at once, so a stopped Forge process
-        can leave one in an open run.
+        automatic ``retries``. Such a failure does not end the run at once, so a stopped Forge
+        process can leave one in an open run.
         """
         with self.connection(write=True) as db:
-            kept = [] if resume else list(_failed_parts(db, run_id, own=True))
+            kept = [] if resume else list(_failed_parts(db, run_id, retries=retries))
             db.execute(
                 "UPDATE tasks SET status='pending' WHERE run_id=? "
                 "AND status IN ('failed','cancelled')",
@@ -1564,6 +1567,14 @@ class StateStore:
             rows = db.execute(f"{_OPEN_ATTEMPTS} WHERE attempt_id=?", (attempt_id,)).fetchall()
             (attempt,) = _open_attempts(db, rows)
             return attempt
+
+    def attempt_ended(self, attempt_id: str) -> bool | None:
+        """Say whether an attempt has a known end, or None if this workspace does not have it."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT ended_at FROM attempts WHERE attempt_id=?", (attempt_id,)
+            ).fetchone()
+            return None if row is None else row["ended_at"] is not None
 
     def failed_attempts(self) -> list[FailedAttempt]:
         """List what ended a run that is still open, with a step that failed before one it stopped.

@@ -1,13 +1,14 @@
-"""Load the profile for planning individual compute steps on Modal."""
+"""Load the profile that says where steps with a compute request run."""
 
 import re
 from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, FiniteFloat, ValidationError, field_validator
 
 from mivern_forge.compute.images import PinnedImage
+from mivern_forge.compute.r2_objects import R2Bucket
 from mivern_forge.compute.records import ComputeRecord, Duration, Placement
 
 _ModalName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
@@ -43,12 +44,44 @@ class ModalProfile(ComputeRecord, extra="forbid"):
         return value
 
 
-def load_profile(path: str | Path) -> ModalProfile:
+class VastStorage(R2Bucket, extra="forbid"):
+    kind: Literal["r2"]
+
+    @property
+    def location(self) -> R2Bucket:
+        return R2Bucket.model_validate(self.model_dump(exclude={"kind"}))
+
+
+class VastPlacement(ComputeRecord, extra="forbid"):
+    region: str | None = None
+
+
+class VastProfile(ComputeRecord, extra="forbid"):
+    """Where a step runs at Vast.ai, and what it may cost. Prices are in USD."""
+
+    provider: Literal["vast"]
+    # For the GPUs and the disk together.
+    max_price_per_hour: FiniteFloat = Field(gt=0)
+    # For the transfer in each direction.
+    max_price_per_gb: FiniteFloat = Field(ge=0)
+    storage: VastStorage
+    image: PinnedImage | None = None
+    max_queue_time: Duration = 1200.0
+    datacenter: bool = True
+    placement: VastPlacement | None = None
+    min_cuda: FiniteFloat | None = Field(default=None, gt=0)
+    preemptible: Literal[False] = False
+
+
+ComputeProfile = ModalProfile | VastProfile
+
+
+def load_profile(path: str | Path) -> ComputeProfile:
     """Read and validate a YAML profile without importing the provider SDK.
 
     Raise ValueError if the profile is invalid.
     """
-    from mivern_forge.compute.provider_rules import MODAL_RULES, provider_rules
+    from mivern_forge.compute.provider_rules import MODAL_RULES, PROVIDER_NAMES, provider_rules
     from mivern_forge.config import _UniqueKeyLoader
 
     path = Path(path)
@@ -58,9 +91,10 @@ def load_profile(path: str | Path) -> ModalProfile:
         raise ValueError(f"{path}: write a valid YAML profile. {error}") from error
     provider = raw.get("provider") if isinstance(raw, dict) else None
     rules = provider_rules(provider) if isinstance(provider, str) else None
-    rules = rules or MODAL_RULES  # Keep the literal-field validation for invalid provider values.
+    known = rules is not None
+    rules = rules or MODAL_RULES  # Say what else is wrong beside an invalid provider.
     try:
-        return rules.profile_type.model_validate(raw)
+        profile: ComputeProfile = rules.profile_type.model_validate(raw)
     except ValidationError as error:
         problems = []
         for detail in error.errors(include_url=False, include_input=False):
@@ -68,13 +102,28 @@ def load_profile(path: str | Path) -> ModalProfile:
             message = detail["msg"]
             if detail["type"] == "extra_forbidden":
                 message = "Remove this unknown field"
+            elif field == "provider":
+                message = f"Write {' or '.join(PROVIDER_NAMES)}"
+            elif detail["type"] == "value_error":
+                message = message.removeprefix("Value error, ")
+            elif field in rules.field_advice:
+                message = rules.field_advice[field]
             elif detail["type"] == "string_pattern_mismatch":
                 message = "Write the Modal name using up to 64 letters, digits, dots, _ or -"
                 if field == "environment":
                     message += ", with a letter or digit first"
-            elif detail["type"] == "value_error":
-                message = message.removeprefix("Value error, ")
             problems.append(f"  {field}: {message}")
+        label = f"{rules.label} profile" if known else "profile"
+        raise ValueError(f"{path}: invalid {label}\n" + "\n".join(problems)) from error
+    return profile
+
+
+def load_modal_profile(path: str | Path, command: str) -> ModalProfile:
+    """Read the profile for a command that works only with the files of Modal steps."""
+    profile = load_profile(path)
+    if not isinstance(profile, ModalProfile):
         raise ValueError(
-            f"{path}: invalid {rules.label} profile\n" + "\n".join(problems)
-        ) from error
+            f"{path} is no Modal profile. forge {command} works only with files on this machine "
+            "and on Modal"
+        )
+    return profile
