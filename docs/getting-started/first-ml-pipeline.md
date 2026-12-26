@@ -1,12 +1,15 @@
-# Train and evaluate a model
+---
+title: First ML pipeline
+description: Read CSVs, bind dataset roles, fine-tune a local MiniLM model on CPU and evaluate retrieval in Python.
+---
 
-In this tutorial, you prepare a local embedding model and run [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py). The pipeline reads CSV files with `PandasAdapter`, cleans and binds the training data with `DatasetBinding` and `Preparation`, fine-tunes the model on CPU with `SentenceTransformersAdapter`, and evaluates retrieval on a small held-out benchmark.
+In this tutorial, you prepare a local embedding model and run [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py). The pipeline reads CSV files with `PandasAdapter`, cleans and binds the training data with `DatasetBinding` and `Preparation`, fine-tunes the model on CPU with `SentenceTransformersAdapter`, and evaluates retrieval on a small held-out benchmark.
 
 This tutorial downloads a model once, trains for one optimizer step on four synthetic pairs, and evaluates on two queries. The printed hit rate shows that the pipeline runs end to end and does not measure model quality.
 
 ## Prerequisites
 
-Complete [Installation](installation.md), then install the `sentence-transformers` extra in your active virtual environment from the Forge package root:
+Complete [Installation](https://docs.mivern.ai/forge/getting-started/install), then install the `sentence-transformers` extra in your active virtual environment from the Forge package root:
 
 ```bash
 uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[sentence-transformers]'
@@ -14,7 +17,7 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[sentence-tr
 
 ## Step 1. Prepare a local model
 
-`SentenceTransformersAdapter` never downloads weights from the network. In this tutorial, it reads the model from a local directory. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](../../examples/learning/minilm-smoke/prepare_model.py) to fetch and verify a pinned copy of `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). See [`examples/learning/minilm-smoke/README.md`](../../examples/learning/minilm-smoke/README.md) for the pinned revision and file inventory.
+`SentenceTransformersAdapter` never downloads weights from the network. In this tutorial, it reads the model from a local directory. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/prepare_model.py) to fetch and verify a pinned copy of `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). See [`examples/learning/minilm-smoke/README.md`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/README.md) for the pinned revision and file inventory.
 
 From the Forge package root, pick a new absolute directory whose parent exists and download the model:
 
@@ -34,9 +37,10 @@ The first download needs network access and at least 512 MiB of free disk space.
 
 The tutorial uses two small CSV files in `examples/getting-started/`.
 
-[`examples/getting-started/train.csv`](../../examples/getting-started/train.csv) has `question` and `paraphrase` columns, with extra spaces around the questions:
+[`examples/getting-started/train.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/train.csv) has `question` and `paraphrase` columns, with extra spaces around the questions:
 
-```csv title="examples/getting-started/train.csv"
+[`examples/getting-started/train.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/train.csv)
+```csv
 question,paraphrase
 " How do I tune a guitar? ",Adjust the strings until they match the target notes.
 " Where should I plant mint? ",Choose a pot with room for the roots.
@@ -44,9 +48,10 @@ question,paraphrase
 " Why is the bicycle chain slipping? ",The chain may be worn or too loose.
 ```
 
-[`examples/getting-started/benchmark.csv`](../../examples/getting-started/benchmark.csv) has two held-out `query` and `positive` pairs:
+[`examples/getting-started/benchmark.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/benchmark.csv) has two held-out `query` and `positive` pairs:
 
-```csv title="examples/getting-started/benchmark.csv"
+[`examples/getting-started/benchmark.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/benchmark.csv)
+```csv
 query,positive
 How do clouds form?,Water vapor cools and condenses into droplets.
 What does a library card let me do?,You can borrow books from the library.
@@ -54,13 +59,14 @@ What does a library card let me do?,You can borrow books from the library.
 
 ## Step 3. Walk through `tutorial.py`
 
-Read the excerpts from [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py) before running the script, or open the full file.
+Read the excerpts from [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py) before running the script, or open the full file.
 
 ### Imports and preparation function
 
 The script imports Forge's pipeline types and adapters, then defines `strip_questions` to trim whitespace from the `question` column:
 
-```python title="examples/getting-started/tutorial.py (excerpt)"
+[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
+```python
 import argparse
 import json
 from pathlib import Path
@@ -80,7 +86,8 @@ def strip_questions(dataset: pd.DataFrame) -> pd.DataFrame:
 
 The `evaluate` step receives a `ModelExport` from training and the benchmark `DataFrame`. It loads the exported model offline from `model.path` and encodes the benchmark queries and documents on CPU. It then checks that all dot-product scores are finite and returns `queries` and `hit_rate_at_1` as JSON. Hit rate at rank 1 is the fraction of benchmark queries whose top-scoring document is its paired positive document:
 
-```python title="examples/getting-started/tutorial.py (excerpt)"
+[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
+```python
 def evaluate(model: ModelExport, benchmark: pd.DataFrame) -> dict[str, int | float]:
     import numpy as np
     from sentence_transformers import SentenceTransformer
@@ -109,7 +116,8 @@ def evaluate(model: ModelExport, benchmark: pd.DataFrame) -> dict[str, int | flo
 
 `make_pipeline` creates `PandasAdapter` and `SentenceTransformersAdapter`, then wires four explicit steps:
 
-```python title="examples/getting-started/tutorial.py (excerpt)"
+[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
+```python
 def make_pipeline(model: Path) -> Pipeline:
     tables = PandasAdapter()
     trainer = SentenceTransformersAdapter(model=str(model.absolute()), device="cpu")
@@ -155,7 +163,8 @@ How each piece behaves:
 
 `main` parses `--model`, `--workspace`, and `--run-id`, runs the pipeline, and prints a JSON report with `result.status` and the decoded `evaluation` output:
 
-```python title="examples/getting-started/tutorial.py (excerpt)"
+[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
+```python
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train and evaluate MiniLM on tiny CSVs")
     parser.add_argument(
@@ -177,7 +186,7 @@ if __name__ == "__main__":
     main()
 ```
 
-Read the full file in [`examples/getting-started/tutorial.py`](../../examples/getting-started/tutorial.py).
+Read the full file in [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py).
 
 ## Step 4. Run the tutorial offline on CPU
 
@@ -196,7 +205,7 @@ What the environment variables and flags change:
 - `TOKENIZERS_PARALLELISM=false`, `OMP_NUM_THREADS=1`, and `MKL_NUM_THREADS=1` keep CPU tokenization and math single-threaded.
 - `--model "$MODEL_DIR"` passes the prepared local model directory to `SentenceTransformersAdapter`.
 - `--workspace` (omitted here) defaults to `tutorial-runs`.
-- `--run-id first` names this run `first` inside the workspace. If you omit `--run-id`, Forge derives a default run ID from the compiled plan. See [Identity](../concepts/identity.md).
+- `--run-id first` names this run `first` inside the workspace. If you omit `--run-id`, Forge derives a default run ID from the compiled plan. See [Identity](https://docs.mivern.ai/forge/concepts/identity).
 
 Library training logs can precede the final line on stdout. Example output at the end of stdout:
 
@@ -235,13 +244,13 @@ Once run `second` finishes, running the same `--run-id second` command again rea
 
 If you start a third run with `--run-id third` in the same workspace after `second` finishes, Forge still reuses the four data and validation steps from the shared cache and runs `training` again because `SentenceTransformersAdapter.train` uses `cache="never"`.
 
-See [Reuse and recovery](../concepts/reuse-and-recovery.md) for the full cache, replay, and interruption rules.
+See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for the full cache, replay, and interruption rules.
 
 ## Next steps
 
 Read the concept guides to see how Forge verifies and reuses work:
 
-- [Pipelines, steps, and runs](../concepts/pipelines-steps-runs.md)
-- [Artifacts](../concepts/artifacts.md)
-- [Datasets](../concepts/datasets.md)
-- [Reuse and recovery](../concepts/reuse-and-recovery.md)
+- [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [Datasets](https://docs.mivern.ai/forge/concepts/datasets)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)

@@ -1,9 +1,9 @@
 # First GPU run with a compute profile
 
 Completed 2026-12-22 with Forge at commit `8126d1d` and Modal SDK 1.7.0. One `forge run` with a
-[compute profile](../how-to/run-a-step-on-modal.md) ran five steps, two on this machine and three
+[compute profile](https://docs.mivern.ai/forge/guides/run-on-modal) ran five steps, two on this machine and three
 on Modal. It allocated one T4 and one A10. The
-[machine-readable result](forge-modal-gpu-run-result.json) holds the measured values.
+[machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run-result.json) holds the measured values.
 
 | Step | Where it ran | What it did |
 | --- | --- | --- |

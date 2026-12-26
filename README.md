@@ -10,21 +10,20 @@ Forge runs the graph and manages its artifacts.
 
 ## Install
 
-Forge requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/). From a
-checkout of this repository:
+Forge requires Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --exclude-newer '7 days' --python .venv/bin/python .
 source .venv/bin/activate
+uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
 forge --help
 ```
 
 The base installation depends directly on only Pydantic and PyYAML. Add the
-`hub`, `pandas`, `sentence-transformers` or `modal` extra when you need it, for example
-`'.[pandas]'`. The [installation guide](docs/getting-started/installation.md) covers
+`hub`, `pandas`, `sentence-transformers` or `modal` extra when you need it. The
+[installation guide](https://docs.mivern.ai/forge/getting-started/install) covers
 the extras and supported platforms, and the
-[getting started docs](docs/getting-started/introduction.md) walk through a first
+[getting started docs](https://docs.mivern.ai/forge) walk through a first
 pipeline, a YAML pipeline and a small training run.
 
 ## A complete Python pipeline
@@ -109,7 +108,7 @@ when installed adapters already provide the behavior you need.
 ## Datasets, training and execution
 
 - `HubAdapter` fetches pinned model and dataset files as verified
-  artifacts. See [Fetch files from Hugging Face Hub](docs/how-to/fetch-from-the-hub.md).
+  artifacts. See [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub).
 - **Datasets:** `PandasAdapter` provides tabular operations; sharded Parquet access
   supports bounded batches. `DatasetBinding` declares fields, splits and optional
   preparation at a consumer boundary. Applications retain control of labels,
@@ -120,11 +119,11 @@ when installed adapters already provide the behavior you need.
   trainers can be ordinary functions or application-owned adapters.
 - **Execution:** Forge runs pipelines locally by default. To place steps with
   `compute` on Modal, run with `--profile FILE --allow-modal`. See
-  [Run a step on a Modal GPU](docs/how-to/run-a-step-on-modal.md).
+  [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal).
 
-See the [documentation index](docs/README.md), the
-[complete standalone examples](examples/standalone/), and the
-[dataset → MiniLM → evaluation example](examples/learning/minilm-composed/README.md).
+See the [documentation index](https://docs.mivern.ai/forge), the
+[complete standalone examples](https://github.com/MivernLabs/mivern-forge/blob/main/examples/standalone/README.md), and the
+[dataset → MiniLM → evaluation example](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-composed/README.md).
 
 ## Outputs, reuse and recovery
 
@@ -146,16 +145,16 @@ and verifies the files. A cancellation request records the intent to stop. Forge
 checks that the job has ended before it reports the final status.
 
 Bounded local and live Modal exercises are recorded under
-[validation](docs/validation/). They establish the behaviors tested, not production
+[validation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/README.md). They establish the behaviors tested, not production
 capacity, exactly-once execution, numerical checkpoint equivalence or model quality.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for package-local development, testing and
+See [CONTRIBUTING.md](https://github.com/MivernLabs/mivern-forge/blob/main/CONTRIBUTING.md) for package-local development, testing and
 installed-wheel acceptance checks.
 
 ## License
 
-Mivern Forge is licensed under the [Apache License 2.0](LICENSE). Third-party
+Mivern Forge is licensed under the [Apache License 2.0](https://github.com/MivernLabs/mivern-forge/blob/main/LICENSE). Third-party
 dependencies and separately supplied datasets and model weights retain their own
 licenses.

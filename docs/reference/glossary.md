@@ -1,4 +1,7 @@
-# Glossary
+---
+title: Glossary
+description: Concise definitions of terms used across Forge guides, Python APIs and YAML schemas.
+---
 
 Terms used across Mivern Forge guides, APIs, and YAML schemas.
 
@@ -59,7 +62,7 @@ Terms used across Mivern Forge guides, APIs, and YAML schemas.
 | Resume | Explicit continuation (`resume=True` or `--resume`) of a `failed`, `cancelled`, or `cancelling` local run. |
 | Role | Consumer-facing semantic field name (such as `query` or `positive`) mapped to a physical column. |
 | Run | One logical execution or reattachment of a compiled plan identified by a `run_id` within a workspace. |
-| Run ID (`run_id`) | Name selecting a run within a workspace. Defaults locally to `run-` plus the first 24 hex characters of `plan_key`, plus a random suffix if [the Python process can hold older code](../concepts/identity.md#edits-in-a-running-python-session) than the files. |
+| Run ID (`run_id`) | Name selecting a run within a workspace. Defaults locally to `run-` plus the first 24 hex characters of `plan_key`, plus a random suffix if [the Python process can hold older code](https://docs.mivern.ai/forge/concepts/identity#edits-in-a-running-python-session) than the files. |
 | Running | State of a run or task currently executing. |
 | Shard | One Parquet file fragment inside a sharded table dataset (`SourceShard`). |
 | Shared cache | Saved results of `cache="reuse"` steps that other runs in the workspace can take by `task_key`. |

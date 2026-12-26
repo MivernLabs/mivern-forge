@@ -1,4 +1,7 @@
-# Clean and deduplicate text with datatrove
+---
+title: Clean and deduplicate text with datatrove
+description: Filter and deduplicate local JSONL files inside a Forge step with datatrove.
+---
 
 Use this guide when you want to filter or deduplicate text files with Hugging Face
 [datatrove](https://github.com/huggingface/datatrove) inside a Forge step. Record-level filtering
@@ -10,7 +13,7 @@ token.
 
 ## What you need
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md) on
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install) on
   macOS or Linux with Python 3.11 or later. Forge does not include datatrove in its base install or
   in an extra.
 - Install datatrove and the packages that its JSONL and deduplication modules import into the same
@@ -38,12 +41,12 @@ cd my-datatrove-clean
 
 The folder holds four files:
 
-- [`clean.yaml`](../../examples/how-to/clean-text-with-datatrove/clean.yaml) declares the two-step
+- [`clean.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/clean.yaml) declares the two-step
   pipeline.
-- [`steps.py`](../../examples/how-to/clean-text-with-datatrove/steps.py) defines `clean` and
+- [`steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/steps.py) defines `clean` and
   `report`.
-- [`raw/notes-00.jsonl`](../../examples/how-to/clean-text-with-datatrove/raw/notes-00.jsonl) and
-  [`raw/notes-01.jsonl`](../../examples/how-to/clean-text-with-datatrove/raw/notes-01.jsonl) hold
+- [`raw/notes-00.jsonl`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/raw/notes-00.jsonl) and
+  [`raw/notes-01.jsonl`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/raw/notes-01.jsonl) hold
   12 fictional garden notes across two shards. Four notes fail the length or draft filters, and two
   are exact duplicates (one within a shard and one across shards).
 
@@ -52,9 +55,10 @@ The commands in this guide ran on an Apple silicon Mac with Python 3.11.15, `miv
 
 ## Step 1. Inspect the step functions and pipeline
 
-Open [`examples/how-to/clean-text-with-datatrove/steps.py`](../../examples/how-to/clean-text-with-datatrove/steps.py):
+Open [`examples/how-to/clean-text-with-datatrove/steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/steps.py):
 
-```python title="examples/how-to/clean-text-with-datatrove/steps.py"
+[`examples/how-to/clean-text-with-datatrove/steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/steps.py)
+```python
 """Filter and deduplicate local JSONL notes with datatrove inside a Forge step."""
 
 from __future__ import annotations
@@ -165,9 +169,10 @@ def report(cleaned: Path) -> dict[str, int]:
     }
 ```
 
-Open [`examples/how-to/clean-text-with-datatrove/clean.yaml`](../../examples/how-to/clean-text-with-datatrove/clean.yaml):
+Open [`examples/how-to/clean-text-with-datatrove/clean.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/clean.yaml):
 
-```yaml title="examples/how-to/clean-text-with-datatrove/clean.yaml"
+[`examples/how-to/clean-text-with-datatrove/clean.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/clean.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: clean-text-with-datatrove
@@ -307,27 +312,7 @@ those workers reliable inside Forge:
   long jobs because Forge runs the step in its own process group and kills the whole group on
   timeout or cancellation even if a worker ignores `SIGINT`.
 
-## Common errors
-
-### Missing datatrove package when planning
-
-If `datatrove` (or another package listed under `packages`) is not installed in the active
-environment, `forge plan clean.yaml` exits with status `1` and prints:
-
-```text
-forge: Install required package 'datatrove' before planning this step.
-```
-
-Install the four packages listed in [What you need](#what-you-need) into the same virtual
-environment as Forge.
-
-### Pool hangs with a lambda or helper function in `steps.py`
-
-If you pass `LambdaFilter(lambda doc: ...)` or a function defined in `steps.py` to
-`LocalPipelineExecutor` with `workers > 1` and `start_method="forkserver"` or `"spawn"`, the worker
-process raises `ModuleNotFoundError: No module named '_mivern_forge_user_...'` while unpickling the
-task and the pool hangs. Replace the lambda with a built-in datatrove stage or standard-library
-callable, move custom stages into an installed package, or set `workers=1`.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#clean-and-deduplicate-text-with-datatrove-errors).
 
 ## Limits
 
@@ -337,15 +322,15 @@ callable, move custom stages into an installed package, or set `workers=1`.
   local fixtures. For larger inputs, fetch pinned files with `HubAdapter` or read Parquet shards
   with `ParquetAdapter`.
 - `DirectoryExport` defaults to 512 MiB and 4,096 files. Raise `limits` on `clean` when your
-  cleaned shards exceed those bounds. See [Limits](../reference/limits.md).
+  cleaned shards exceed those bounds. See [Limits](https://docs.mivern.ai/forge/reference/limits).
 - A failed or interrupted single-step datatrove run starts again from the beginning.
 
 ## Related pages
 
-- [Pass files between steps](pass-files-between-steps.md)
-- [Run a step on a GPU or with a time limit](request-compute.md)
-- [Wrap a library in an adapter](wrap-a-library.md)
-- [Identity](../concepts/identity.md)
-- [Reuse and recovery](../concepts/reuse-and-recovery.md)
-- [YAML schema reference](../reference/yaml-schema.md)
-- [Limits](../reference/limits.md)
+- [Pass files between steps](https://docs.mivern.ai/forge/guides/files-and-models)
+- [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute)
+- [Wrap a library in an adapter](https://docs.mivern.ai/forge/guides/write-an-adapter)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
+- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

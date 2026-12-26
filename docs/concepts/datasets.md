@@ -1,4 +1,7 @@
-# Datasets
+---
+title: Datasets
+description: Learn how DatasetBinding lowers preparation, column resolution and row validation into static graph steps.
+---
 
 Forge separates raw data ingestion from consumer requirements. A dataset step produces a verified DataFrame or sharded Parquet table, and each consumer binds that dataset to the semantic roles it needs.
 
@@ -62,7 +65,7 @@ Both adapters default to `cache="reuse"` and `replay_safe=True`.
 
 ## Related pages
 
-- [Train and evaluate a model](../getting-started/tutorial-train-and-evaluate.md)
-- [Python API reference](../reference/python-api.md)
-- [YAML schema reference](../reference/yaml-schema.md)
-- [Limits](../reference/limits.md)
+- [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python)
+- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

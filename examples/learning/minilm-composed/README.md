@@ -1,7 +1,7 @@
 # Dataset construction, MiniLM training and benchmark evaluation
 
 This isolated framework exercise connects the existing Pandas and Sentence
-Transformers adapters through one [YAML pipeline](pipeline.yaml). It uses sixteen
+Transformers adapters through one [YAML pipeline](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-composed/pipeline.yaml). It uses sixteen
 repository-authored training pairs and eight separate authored benchmark pairs.
 It uses no Harmonics samples, Resonance configuration, Embed registry or experiment.
 Two optimizer steps demonstrate integration, not a useful fine-tuned model or a
@@ -25,7 +25,7 @@ Change CSV paths, column mappings and optimizer settings in YAML. The same
 and the configured recipe without adapter edits. An invalid role or null/non-text
 value fails input validation before optimization.
 
-[evaluate.py](evaluate.py) is an ordinary function plugged into the graph with
+[evaluate.py](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-composed/evaluate.py) is an ordinary function plugged into the graph with
 `operation: {python: ./evaluate.py:evaluate}`. It receives verified executor-local
 `ModelExport` and `DatasetInput` values. It is sample evaluation policy, rather than
 a second training engine or a new framework adapter. Its JSON result uses Forge's
@@ -46,7 +46,7 @@ Run commands from the Forge package root (the directory containing
 `pyproject.toml`). In an isolated environment, install
 `pip install '.[sentence-transformers]'` and the appropriate CPU Torch distribution.
 
-The [existing initialization lock](../minilm-smoke/model.lock.json) pins eleven
+The [existing initialization lock](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/model.lock.json) pins eleven
 files from `sentence-transformers/all-MiniLM-L6-v2`, totaling 91,578,415 bytes.
 Reuse a verified local copy by setting `adapters.trainer.config.model` to its
 absolute path. Without an existing copy, this explicit preparation command is
@@ -87,14 +87,14 @@ training's non-replay policy rejects that recovery.
 
 ## Validation
 
-The [live Modal result](../../../docs/validation/forge-composed-minilm-modal-validation.md)
+The [live Modal result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-modal-validation.md)
 covered planning, this entire graph and fresh-worker artifact verification with
 the retired serial Modal executor. Reattachment started no new apps. All three
 apps stopped, and the exercise removed the task payloads and temporary registry Secret. References are historical
 after that cleanup. The tiny benchmark's 1.0 hit rate/MRR is integration evidence,
 not a model-quality or improvement claim.
 
-See the [validation record](../../../docs/validation/forge-composed-minilm-validation.md)
+See the [validation record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-validation.md)
 for the local checks. Ordinary tests use the actual YAML,
 Pandas, dataset-role validation, merge, artifact publication and lineage with an
 injected training/inference boundary. They do not establish native optimization.

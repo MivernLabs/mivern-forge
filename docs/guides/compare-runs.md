@@ -1,17 +1,21 @@
-# Compare two runs
+---
+title: Compare two runs
+description: Return typed Evaluation artifacts and compare scores across two runs with forge compare or Workspace.compare.
+---
 
-Use this guide when you want to score two trainings and find out which run performed better. Return an [`Evaluation`](../reference/python-api.md#evaluation-results) from an evaluation step, then run `forge compare` on two saved runs. Forge verifies the saved artifacts before it reads any score. It names a better run only when both runs share the same benchmark content and fields, protocol settings, metric definitions and complete coverage.
+Use this guide when you want to score two trainings and find out which run performed better. Return an [`Evaluation`](https://docs.mivern.ai/forge/reference/python/workspace#evaluation-results) from an evaluation step, then run `forge compare` on two saved runs. Forge verifies the saved artifacts before it reads any score. It names a better run only when both runs share the same benchmark content and fields, protocol settings, metric definitions and complete coverage.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Run the commands below from `examples/how-to/compare-evaluations` with your virtual environment active.
 
 ## Step 1. Write the evaluation step
 
-Open [`examples/how-to/compare-evaluations/compare.py`](../../examples/how-to/compare-evaluations/compare.py):
+Open [`examples/how-to/compare-evaluations/compare.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/compare-evaluations/compare.py):
 
-```python title="examples/how-to/compare-evaluations/compare.py"
+[`examples/how-to/compare-evaluations/compare.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/compare-evaluations/compare.py)
+```python
 from __future__ import annotations
 
 import argparse
@@ -109,7 +113,7 @@ Pass `--json` to print the structured comparison record on one line:
 forge compare baseline candidate --step evaluate --json
 ```
 
-Call `Workspace.compare` to read the same typed [`RunComparison`](../reference/python-api.md#evaluation-results) in Python without loading the pipeline or user code:
+Call `Workspace.compare` to read the same typed [`RunComparison`](https://docs.mivern.ai/forge/reference/python/workspace#evaluation-results) in Python without loading the pipeline or user code:
 
 ```python
 from mivern_forge import Workspace
@@ -138,7 +142,7 @@ If an evaluation step ran on Modal and your workspace does not already hold a ve
 | Reason printed by Forge | Why Forge refused to rank | How to fix it |
 | --- | --- | --- |
 | `Benchmark content differs` | The two runs have different benchmark content digests. Single files compare bytes only. Directories and other artifacts compare the kind of artifact, relative paths and file bytes. | Evaluate both models on the exact same benchmark artifact or bytes. |
-| `Benchmark fields differ` | The two runs bound the same table with other [dataset fields](../reference/python-api.md#datasetbinding), so they read other columns. | Bind the same `fields` in both runs. |
+| `Benchmark fields differ` | The two runs bound the same table with other [dataset fields](https://docs.mivern.ai/forge/reference/python/datasets#datasetbinding), so they read other columns. | Bind the same `fields` in both runs. |
 | `Protocol settings differ: <names>` | The named settings differ between the two runs. | Run both evaluations with the same `settings` keys and values. |
 | `Metric definitions differ` | The two scores share a metric name, but their `version` or `higher_is_better` fields differ. | Evaluate both runs with the same `Metric` definition. |
 | `Coverage counts differ (A <counts>, B <counts>)` | The `(evaluated, expected)` pair differs between the two runs. | Evaluate both runs over the same complete item count. |
@@ -146,93 +150,19 @@ If an evaluation step ran on Modal and your workspace does not already hold a ve
 | `Score unmeasured in run A: <reason>` or `Score unmeasured in run B: <reason>` | One or both runs recorded `value=None`. | Fix the cause named in `<reason>` and re-run the affected evaluation. |
 | `Score missing in run A` or `Score missing in run B` | That step name or `(metric, scope)` pair exists in only one run. | Emit the same step name, metric name, and scope in both runs. |
 
-## Common errors
-
-Forge exits with status `1` when it cannot run a valid evaluation or read a verified evaluation artifact.
-
-### Benchmark does not name an artifact input
-
-Setting `benchmark` to an unknown name or a plain JSON parameter raises:
-
-```text
-Evaluation benchmark '<name>' must name a step artifact input
-```
-
-Pass the benchmark as an upstream step output or `ArtifactRef`, and set `benchmark` to that parameter name. Forge commits no evaluation file when this fails.
-
-### Wrapped `Evaluation` return annotation
-
-Returning `Evaluation | None`, `list[Evaluation]`, or another wrapper around `Evaluation` fails at plan time with:
-
-```text
-Evaluation must be the whole return annotation
-```
-
-Change the return annotation to `-> Evaluation`.
-
-### Invalid score coverage or duplicate metrics
-
-Constructing `Score` or `Evaluation` with invalid counts or definitions raises one of these errors before any artifact commits:
-
-- `Evaluated count exceeds expected count` when `evaluated > expected`.
-- `A score with a value requires at least one evaluated item` when `value` is not `None` and `evaluated == 0`.
-- `A partial or unmeasured score requires a reason` when `evaluated < expected` or `value is None` without a nonempty `reason`.
-- `Duplicate score for metric '<name>', scope '<scope>'` when two scores repeat the same metric name and scope.
-- `Conflicting definitions for metric '<name>'` when two scores reuse a metric name with a different `version` or `higher_is_better`.
-
-### Missing run or missing evaluation step
-
-Passing a run ID that does not exist in the workspace fails with:
-
-```text
-forge: Unknown pipeline run: missing
-```
-
-Passing a run that has no evaluation artifact, or naming a step that did not produce one, fails with:
-
-```text
-forge: Run 'baseline' has no evaluation for step 'unknown'
-```
-
-Check the run IDs and step names with `forge runs` and `forge show RUN`.
-
-### Missing Modal options or mismatched profile
-
-Comparing a remote evaluation without a verified local copy fails when you omit the profile and authorization:
-
-```text
-forge: The evaluation of step 'evaluate' in run 'baseline' is on Modal. Reading it needs a profile and allow_modal. On the command line, add --profile FILE --allow-modal
-```
-
-Passing only one of `--profile` or `--allow-modal` fails with:
-
-```text
-forge: Reading an evaluation on Modal needs both a profile and allow_modal. On the command line, add --profile FILE --allow-modal
-```
-
-Passing a profile that names a different Modal Volume or environment fails with:
-
-```text
-forge: The evaluation of step 'evaluate' in run 'baseline' is on the Volume 'data' in the default environment, and the profile names the Volume 'other' in the default environment. One profile must match the evaluations of both runs
-```
-
-Pass the same Modal profile that ran the remote evaluation together with `--allow-modal`.
-
-### Damaged or modified evaluation file
-
-If `evaluation.json` changed on disk after publication, `forge compare` refuses to read the run and fails with an error containing `Artifact payload digest/size mismatch: evaluation.json`. Run the evaluation again with a new run ID.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#compare-two-runs-errors).
 
 ## Limits
 
 - Forge stores each evaluation artifact in one `evaluation.json` file of at most 1 MiB, including the benchmark identity. Exceeding that limit raises `Evaluation exceeds 1 MiB`.
 - `forge compare` compares two runs in one workspace. It does not compute statistical tests, apply thresholds, draw plots, or rank more than two runs.
-- See [Limits](../reference/limits.md) for all artifact and codec bounds.
+- See [Limits](https://docs.mivern.ai/forge/reference/limits) for all artifact and codec bounds.
 
 ## Related pages
 
-- [Post-train a model and publish it](post-train-and-publish.md)
-- [Artifacts](../concepts/artifacts.md)
-- [CLI reference](../reference/cli.md)
-- [Python API reference](../reference/python-api.md)
-- [Inspect a run and its artifacts](inspect-a-run.md)
-- [Limits](../reference/limits.md)
+- [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python)
+- [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

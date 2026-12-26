@@ -1,17 +1,21 @@
-# Inspect a run and its artifacts
+---
+title: Inspect a run and its artifacts
+description: Query saved runs from the CLI or Workspace, explain cache decisions and verify artifact integrity.
+---
 
 Use this guide to inspect saved local runs, explain why a step ran, and verify its output files.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Run the commands below from `examples/how-to/inspect-a-run` with your virtual environment active.
 
 ## Step 1. Read verified results in Python
 
-Open [`examples/how-to/inspect-a-run/inspect_run.py`](../../examples/how-to/inspect-a-run/inspect_run.py):
+Open [`examples/how-to/inspect-a-run/inspect_run.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect_run.py):
 
-```python title="examples/how-to/inspect-a-run/inspect_run.py"
+[`examples/how-to/inspect-a-run/inspect_run.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect_run.py)
+```python
 import json
 from pathlib import Path
 
@@ -60,9 +64,10 @@ The script prints `result.as_dict()` on the fourth line as JSON containing the r
 
 ## Step 2. Map CLI JSON references to workspace files
 
-Open [`examples/how-to/inspect-a-run/inspect.yaml`](../../examples/how-to/inspect-a-run/inspect.yaml):
+Open [`examples/how-to/inspect-a-run/inspect.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect.yaml):
 
-```yaml title="examples/how-to/inspect-a-run/inspect.yaml"
+[`examples/how-to/inspect-a-run/inspect.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: inspect-output
@@ -131,7 +136,7 @@ and shows the same result key and the policy that caused Forge to run the step.
 Use `--against RUN` to select a different comparison run, or `--json` to read
 the full comparison in a script.
 
-The [reuse preview](../reference/cli.md#local-reuse-preview) also reports when
+The [reuse preview](https://docs.mivern.ai/forge/reference/cli/plan#local-reuse-preview) also reports when
 a cached result fails verification or a step must wait for a producer's output
 before Forge can compute its key.
 
@@ -164,23 +169,15 @@ ValueError: Unverified artifact at attempts/<attempt-id>/result: Artifact payloa
 
 If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: Step summary: No verified output. This step does not permit replay without explicit approval` (and the CLI prints a second line naming `forge retry`). Leave files under `artifacts/` unmodified. Run `forge retry` (or call `Pipeline.retry`) to repeat the step in the same run, or start a run with a new `run_id` or a fresh workspace to start over.
 
-## Common errors
-
-### Using single-port aliases on a multi-output step
-
-Accessing `.value`, `.path`, or `.ref` on a `StepResult` that has more than one output port raises `Select a named result for a multi-output operation`. Index `StepResult.outputs[port]` with the specific port name instead.
-
-### Calling `.value` on an application-owned contract
-
-Calling `.value` on a local artifact that uses an application-owned contract raises `Use path/ref for an application-owned artifact contract`. Read the verified files from `.path` or inspect metadata through `.ref`.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#inspect-a-run-and-its-artifacts-errors).
 
 ## Limits
 
-See [Limits](../reference/limits.md) for all artifact, codec, and result size bounds.
+See [Limits](https://docs.mivern.ai/forge/reference/limits) for all artifact, codec, and result size bounds.
 
 ## Related pages
 
-- [Artifacts](../concepts/artifacts.md)
-- [CLI reference](../reference/cli.md)
-- [Python API reference](../reference/python-api.md)
-- [Limits](../reference/limits.md)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

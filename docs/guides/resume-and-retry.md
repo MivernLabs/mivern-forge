@@ -1,18 +1,22 @@
-# Resume a failed or interrupted local run
+---
+title: Resume or retry a run
+description: Recover failed or interrupted runs with --resume and approve replacement attempts with forge retry.
+---
 
 Use this guide when a local run fails or stops on `SIGINT` and you want to recover without repeating verified upstream steps. It shows when `--resume` replays a failed step, when Forge refuses replay, and how an interrupted `running` state behaves.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Keep the step source code, Python environment, inputs, and compiled plan unchanged when resuming an existing `run_id`.
 - Run the commands below from `examples/how-to/resume-a-run` with your virtual environment active.
 
 ## Step 1. Inspect the fixture functions and pipelines
 
-[`examples/how-to/resume-a-run/recovery.py`](../../examples/how-to/resume-a-run/recovery.py) defines two steps where `ready.txt` gates when `double` can return without changing the successful output value:
+[`examples/how-to/resume-a-run/recovery.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/recovery.py) defines two steps where `ready.txt` gates when `double` can return without changing the successful output value:
 
-```python title="examples/how-to/resume-a-run/recovery.py"
+[`examples/how-to/resume-a-run/recovery.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/recovery.py)
+```python
 import signal
 from pathlib import Path
 
@@ -32,9 +36,10 @@ def double(value: int) -> int:
     return value * 2
 ```
 
-[`examples/how-to/resume-a-run/retry.yaml`](../../examples/how-to/resume-a-run/retry.yaml) marks `double` as `replay_safe: true`:
+[`examples/how-to/resume-a-run/retry.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/retry.yaml) marks `double` as `replay_safe: true`:
 
-```yaml title="examples/how-to/resume-a-run/retry.yaml"
+[`examples/how-to/resume-a-run/retry.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/retry.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: retry-locally
@@ -48,9 +53,10 @@ steps:
     replay_safe: true
 ```
 
-[`examples/how-to/resume-a-run/blocked.yaml`](../../examples/how-to/resume-a-run/blocked.yaml) marks `double` as `replay_safe: false`:
+[`examples/how-to/resume-a-run/blocked.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/blocked.yaml) marks `double` as `replay_safe: false`:
 
-```yaml title="examples/how-to/resume-a-run/blocked.yaml"
+[`examples/how-to/resume-a-run/blocked.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/blocked.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: blocked-locally
@@ -176,37 +182,15 @@ Forge replays the replay-safe `double` step, writes `Doubling input` on stderr, 
 
 If an interrupted step is not replay-safe and needs to run again, Forge names it in the interruption message. Use `forge retry` to approve another attempt even if the step saved a checkpoint. Run `forge retry RUN STEP` to continue the interrupted run when repeating the step is safe, or use a new run ID to start over.
 
-## Common errors
-
-Try each error below in a fresh copy of `examples/how-to/resume-a-run`, or undo the edit before trying the next one.
-
-### Resuming without existing local state
-
-Passing `--resume` against a fresh workspace that has no `control.sqlite` exits with status `1` and prints on stderr:
-
-```text
-forge: Cannot resume a run without existing local state
-```
-
-Omit `--resume` to start a new run, or point `--workspace` to the existing workspace directory.
-
-### Resuming after changing the plan
-
-Editing `retry.yaml` (for example changing `cache: never` to `cache: reuse`) and running `--resume` with the old `run_id` exits with status `1` and prints on stderr:
-
-```text
-forge: Run ID already belongs to a different semantic plan; use a new run ID
-```
-
-Revert the edit to resume the existing run, or choose a new `--run-id`.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#resume-a-failed-or-interrupted-local-run-errors).
 
 ## Limits
 
-See [Limits](../reference/limits.md) for all local cancellation, replay, and checkpoint bounds.
+See [Limits](https://docs.mivern.ai/forge/reference/limits) for all local cancellation, replay, and checkpoint bounds.
 
 ## Related pages
 
-- [Reuse and recovery](../concepts/reuse-and-recovery.md)
-- [Identity](../concepts/identity.md)
-- [CLI reference](../reference/cli.md)
-- [Limits](../reference/limits.md)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

@@ -3,11 +3,11 @@
 Completed 2026-11-01 UTC under a newly approved **USD 1 total manual allocation**.
 The disposable [integer fixture](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/examples/execution/modal-recovery/README.md)
 completed the live cancellation, reattachment and explicit recovery exercise.
-The [machine-readable result](forge-modal-recovery-live-result.json) records
+The [machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-live-result.json) records
 requests, accepted plans, apps, artifacts, verification, bounds and cleanup.
 
 This closes the agreed bounded framework validation exercise after the successful
-[connected MiniLM workflow](forge-composed-minilm-modal-validation.md). It does not
+[connected MiniLM workflow](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-modal-validation.md). It does not
 make every production capability complete. No framework runtime changes were
 needed, and this exercise performed no training or model/dataset acquisition.
 
@@ -47,7 +47,7 @@ a3fcb8b10da71616bd6181244fa34338f8a0aaef7534c4f056af2e028c5a3948
 
 This is live **explicit cancellation and upstream-artifact recovery**. Actual
 abrupt local process loss and corrupt-input rejection were separately exercised
-by the [95-test offline preparation](forge-modal-recovery-validation.md). This
+by the [95-test offline preparation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-validation.md). This
 does not establish uncontrolled remote host-crash behavior or optimizer-state
 restoration. Producer-quiescence gating belongs to the coordinating recovery
 sequence; an arbitrary independent pipeline does not infer it from a reference.

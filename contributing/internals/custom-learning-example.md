@@ -1,25 +1,26 @@
 # Fit and evaluate a custom model
 
 This guide describes internal modules in `mivern_forge.pipeline` and
-`mivern_forge.resources.learning`. The [Python API reference](reference/python-api.md)
+`mivern_forge.resources.learning`. The [Python API reference](https://docs.mivern.ai/forge/reference/python)
 lists the public API. To train with your own code through the public
-API, return a [`ModelExport` from a step](how-to/publish-step-files.md) and score the model
-in a plain step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) does.
+API, return a [`ModelExport` from a step](https://docs.mivern.ai/forge/guides/files-and-models) and score the model
+in a plain step, as the [tutorial](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline) does.
 
 Use this guide when you want to connect a custom Python trainer and evaluator to versioned `Model`, `TrainingRecipe`, and `EvaluationProtocol` resources instead of `SentenceTransformersAdapter`. It shows how to build typed learning `Operation` objects, verify pinned local initialization bytes, and publish a coverage-checked `EvaluationReport`.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](getting-started/installation.md). This standard-library CPU example needs no optional ML extras.
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install). This standard-library CPU example needs no optional ML extras.
 - Run the commands below from `examples/learning/custom-fit` with your virtual environment active.
 
 ## Step 1. Declare the model, recipe, and protocol resources
 
-Create three YAML resource definitions alongside [`examples/learning/custom-fit/initial.txt`](../examples/learning/custom-fit/initial.txt), which stores the starting value `0`.
+Create three YAML resource definitions alongside [`examples/learning/custom-fit/initial.txt`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/initial.txt), which stores the starting value `0`.
 
-[`examples/learning/custom-fit/model.yaml`](../examples/learning/custom-fit/model.yaml) pins the initialization file and its SHA-256 digest:
+[`examples/learning/custom-fit/model.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/model.yaml) pins the initialization file and its SHA-256 digest:
 
-```yaml title="examples/learning/custom-fit/model.yaml"
+[`examples/learning/custom-fit/model.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/model.yaml)
+```yaml
 apiVersion: mivern.forge.learning/v1
 kind: Model
 name: Constant initialization
@@ -35,9 +36,10 @@ inputs:
 config: {}
 ```
 
-[`examples/learning/custom-fit/recipe.yaml`](../examples/learning/custom-fit/recipe.yaml) declares the trainer adapter, dataset contract, model capability, and update fraction:
+[`examples/learning/custom-fit/recipe.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/recipe.yaml) declares the trainer adapter, dataset contract, model capability, and update fraction:
 
-```yaml title="examples/learning/custom-fit/recipe.yaml"
+[`examples/learning/custom-fit/recipe.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/recipe.yaml)
+```yaml
 apiVersion: mivern.forge.learning/v1
 kind: TrainingRecipe
 name: One update toward the mean
@@ -47,9 +49,10 @@ model_capability: example.constant/v1
 config: {fraction: 0.5}
 ```
 
-[`examples/learning/custom-fit/protocol.yaml`](../examples/learning/custom-fit/protocol.yaml) declares the evaluator adapter, benchmark contract, model capability, `mae` metric definition, and required scope `all`:
+[`examples/learning/custom-fit/protocol.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/protocol.yaml) declares the evaluator adapter, benchmark contract, model capability, `mae` metric definition, and required scope `all`:
 
-```yaml title="examples/learning/custom-fit/protocol.yaml"
+[`examples/learning/custom-fit/protocol.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/protocol.yaml)
+```yaml
 apiVersion: mivern.forge.learning/v1
 kind: EvaluationProtocol
 name: Constant predictor held-out error
@@ -70,15 +73,17 @@ The model port's contract (`example.constant_model/v1`) defines the artifact fil
 
 ## Step 2. Write the training and evaluation callbacks
 
-[`examples/learning/custom-fit/training.py`](../examples/learning/custom-fit/training.py) defines the shared ports, validates the custom model artifact, and fits the constant predictor. The excerpts below show the port declarations, validator, and trainer:
+[`examples/learning/custom-fit/training.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/training.py) defines the shared ports, validates the custom model artifact, and fits the constant predictor. The excerpts below show the port declarations, validator, and trainer:
 
-```python title="examples/learning/custom-fit/training.py (excerpt)"
+[`examples/learning/custom-fit/training.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/training.py)
+```python
 CAPABILITY = "example.constant/v1"
 TARGETS = Port(kind="value", contract="mivern.forge.json/v1")
 MODEL = Port(kind="model", contract="example.constant_model/v1")
 ```
 
-```python title="examples/learning/custom-fit/training.py (excerpt)"
+[`examples/learning/custom-fit/training.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/training.py)
+```python
 def validate_model(root: Path, manifest: ArtifactManifest) -> None:
     if {file.path for file in manifest.payloads} != {"prediction.txt"}:
         raise ValueError("Constant model requires prediction.txt")
@@ -103,16 +108,17 @@ def train(
     )
 ```
 
-Read the full module in [`examples/learning/custom-fit/training.py`](../examples/learning/custom-fit/training.py).
+Read the full module in [`examples/learning/custom-fit/training.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/training.py).
 
 The trainer writes its files under `context.workdir / "model"`. Forge publishes each output
 from the work directory entry with the same name as the output port, so this directory name
 must match the `model` port. If `train` writes to `context.workdir / "export"` instead,
 `python fit.py` exits with status `1` and prints `ValueError: Invalid artifact payload: prediction.txt`.
 
-[`examples/learning/custom-fit/scoring.py`](../examples/learning/custom-fit/scoring.py) scores the fitted prediction against the held-out targets and returns an `EvaluationReport`:
+[`examples/learning/custom-fit/scoring.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/scoring.py) scores the fitted prediction against the held-out targets and returns an `EvaluationReport`:
 
-```python title="examples/learning/custom-fit/scoring.py"
+[`examples/learning/custom-fit/scoring.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/scoring.py)
+```python
 from statistics import fmean
 
 from training import read_prediction, read_targets
@@ -145,9 +151,10 @@ def evaluate(context: TaskContext, protocol: BoundResource[EvaluationProtocol]) 
 
 ## Step 3. Register contracts and construct the operations
 
-[`examples/learning/custom-fit/learning_ops.py`](../examples/learning/custom-fit/learning_ops.py) registers the custom model validator and built-in learning contracts, hashes code and environment identities, and builds both operations:
+[`examples/learning/custom-fit/learning_ops.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/learning_ops.py) registers the custom model validator and built-in learning contracts, hashes code and environment identities, and builds both operations:
 
-```python title="examples/learning/custom-fit/learning_ops.py (excerpt)"
+[`examples/learning/custom-fit/learning_ops.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/learning_ops.py)
+```python
 def learning_operations(root: Path) -> tuple[Operation, Operation, OperationRegistry]:
     contracts = ContractRegistry()
     contracts.register(training.MODEL.contract, training.validate_model)
@@ -174,13 +181,14 @@ def learning_operations(root: Path) -> tuple[Operation, Operation, OperationRegi
     return trainer, evaluator, OperationRegistry(contracts)
 ```
 
-Read the full module in [`examples/learning/custom-fit/learning_ops.py`](../examples/learning/custom-fit/learning_ops.py).
+Read the full module in [`examples/learning/custom-fit/learning_ops.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/learning_ops.py).
 
 ## Step 4. Wire and run the pipeline
 
-[`examples/learning/custom-fit/fit.py`](../examples/learning/custom-fit/fit.py) connects `dataset`, `model`, and `benchmark` ports through `inputs`, passes the three resource paths through `params`, and supplies `registry` to `Pipeline`:
+[`examples/learning/custom-fit/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/fit.py) connects `dataset`, `model`, and `benchmark` ports through `inputs`, passes the three resource paths through `params`, and supplies `registry` to `Pipeline`:
 
-```python title="examples/learning/custom-fit/fit.py (excerpt)"
+[`examples/learning/custom-fit/fit.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/fit.py)
+```python
 def main() -> None:
     root = Path(__file__).parent
     trainer, evaluator, registry = learning_operations(root)
@@ -211,7 +219,7 @@ def main() -> None:
     print(report.model_dump_json())
 ```
 
-Read the full script in [`examples/learning/custom-fit/fit.py`](../examples/learning/custom-fit/fit.py).
+Read the full script in [`examples/learning/custom-fit/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/custom-fit/fit.py).
 
 Run `fit.py` from `examples/learning/custom-fit`:
 
@@ -252,7 +260,7 @@ Changing `required_scopes: [all]` in `protocol.yaml` to `required_scopes: [all, 
 
 ## Related pages
 
-- [Learning bindings](forge-learning.md)
-- [Artifacts](concepts/artifacts.md)
-- [Identity](concepts/identity.md)
-- [Limits](reference/limits.md)
+- [Learning bindings](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/internals/learning-operations.md)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

@@ -2,10 +2,10 @@
 
 Completed 2026-12-22 with Modal SDK 1.7.0. Three small CPU containers ran once each, plus one
 restart. The run used a new version 2 Volume and a new Dict. The probe deleted both and stopped
-both apps. The [machine-readable result](forge-modal-volume-probe-result.json) holds every
+both apps. The [machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe-result.json) holds every
 measured value.
 
-The [compute contract](../design/compute-contract.md) depends on the answers.
+The [compute contract](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md) depends on the answers.
 
 | Question | Answer |
 | --- | --- |

@@ -1,9 +1,9 @@
 # Train Qwen on Modal and publish it to the Hub
 
 Completed 2026-12-25 with Forge at commit `ec58561`, Modal SDK 1.7.0 and `huggingface_hub` 2.8.0.
-The run followed [Post-train a model and publish it](../how-to/post-train-and-publish.md) with
+The run followed [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish) with
 `train-qwen.yaml`. It ended with a private model repository on the Hugging Face Hub. The
-[machine-readable result](forge-qwen-publish-run-result.json) holds the measured values.
+[machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run-result.json) holds the measured values.
 
 | Part | Where it ran | What it did |
 | --- | --- | --- |

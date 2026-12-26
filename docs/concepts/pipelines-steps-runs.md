@@ -1,4 +1,7 @@
-# Pipelines, steps, and runs
+---
+title: Pipelines, steps and runs
+description: Understand how Forge compiles step graphs, organizes workspaces, selects adapters and tracks run states.
+---
 
 Forge separates pipeline definition, planning, and execution so you can inspect a workflow before running it and reuse verified work across runs.
 
@@ -13,7 +16,7 @@ Steps connect in two ways:
 
 When you compile a pipeline, Forge validates the graph and rejects duplicate or invalid step names, references to steps outside the pipeline, cycles, unknown output ports, and conflicting operation identities.
 
-Locally, a step without a compute request runs inside the Forge process. A step with a compute request runs on the same machine in its own Python process, which adds about a second on a laptop and lets Forge assign NVIDIA GPUs and enforce a time limit. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) to configure compute requests.
+Locally, a step without a compute request runs inside the Forge process. A step with a compute request runs on the same machine in its own Python process, which adds about a second on a laptop and lets Forge assign NVIDIA GPUs and enforce a time limit. See [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute) to configure compute requests.
 
 ## Planning before execution
 
@@ -42,11 +45,11 @@ A run is one logical execution of a compiled plan inside a workspace, identified
 Inside a local workspace, Forge creates these top-level locations:
 
 - `control.sqlite` stores runs, tasks, attempts, accepted results, and events.
-- `control.v1.sqlite` is a copy of the state from before an upgrade. It exists only in a workspace that an older Forge made. See [Upgrade a workspace](#upgrade-a-workspace).
+- `control.v1.sqlite` is a copy of the state from before an upgrade. It exists only in a workspace that an older Forge made. See [Upgrade a workspace](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#upgrade-a-workspace).
 - `controller.lock` holds a nonblocking exclusive POSIX file lock so only one local controller manages the workspace at a time.
 - `active-run` names the run that a controller drives. The controller keeps it locked, so `forge status` can tell a live run from an interrupted one.
-- `code-snapshots/<tree>-<sha256>.tar` stores the tracked files of the Git repository that a run started from. See [What Forge records about a run](#what-forge-records-about-a-run).
-- `work/<attempt-id>/` gives each fresh step attempt a private working directory. Forge does not read it after the attempt has ended, and [`forge prune`](../reference/cli.md#forge-prune) can delete it.
+- `code-snapshots/<tree>-<sha256>.tar` stores the tracked files of the Git repository that a run started from. See [What Forge records about a run](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#what-forge-records-about-a-run).
+- `work/<attempt-id>/` gives each fresh step attempt a private working directory. Forge does not read it after the attempt has ended, and [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) can delete it.
 - `artifacts/attempts/<attempt-id>/<port>/` stores each verified output's `artifact.json` manifest and `payload/` directory.
 
 Each step inside a run maps to a task record keyed by its semantic task key. If Forge executes the step, it creates a new attempt with a unique attempt ID and a private work directory.
@@ -101,10 +104,33 @@ A local run moves through explicit states in `control.sqlite`:
 | `interrupted` | The run is not finished, and no controller drives it. |
 | `invalid` | The run or step finished, but a later check found its saved files changed or missing. |
 
-`forge cancel RUN` requests a cancellation. Step code that calls `current_task_context().check_cancelled()` stops at those checks. See [Cancellation](reuse-and-recovery.md#cancellation-and-current-limits).
+`forge cancel RUN` requests a cancellation. Step code that calls `current_task_context().check_cancelled()` stops at those checks. See [Cancellation](https://docs.mivern.ai/forge/concepts/reuse-and-recovery#cancellation-and-current-limits).
+
+Forge groups adapters by the work they do and the runtime dependencies they need.
+
+## Adapter kinds
+
+- **Dataset adapters** (`PandasAdapter`, `ParquetAdapter`) own source fingerprinting, reading, data representation, and dataset transforms. They load lazily and require the `pandas` extra.
+- **Hub adapter** (`HubAdapter`) fetches pinned model and dataset files as verified artifacts. It uses the `hub` extra. See [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub).
+- **Training adapters** (`SentenceTransformersAdapter`) own training recipe validation, model checks, training execution, checkpoints, and `ModelExport` creation. The model comes from an earlier step or from a local directory. `SentenceTransformersAdapter` loads lazily and requires the `sentence-transformers` extra. See [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings).
+
+## Local execution
+
+- Forge runs one ready step at a time by default.
+- Set `concurrency` on `Pipeline`, `Pipeline.run` or `Pipeline.retry` in Python. Set `executor.concurrency` in YAML.
+- An exact integer from `2` through `64` runs ready steps concurrently in a bounded thread pool. Dependent steps always wait for verified upstream artifacts before starting.
+- One local controller holds `controller.lock` per workspace to protect `control.sqlite` and artifact publication.
+- Local execution requires POSIX file locks (`fcntl` / `flock`), so macOS and Linux are supported and native Windows is not.
+
+## Run steps on Modal
+
+Forge keeps the workspace on the machine that runs the pipeline. With a Modal
+compute profile, Forge sends steps with a `compute` request to Modal and runs the
+other steps locally. The CLI requires `--profile FILE --allow-modal` to start
+Modal work. See [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal).
 
 ## Related pages
 
-- [Artifacts](artifacts.md)
-- [Identity](identity.md)
-- [Reuse and recovery](reuse-and-recovery.md)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)

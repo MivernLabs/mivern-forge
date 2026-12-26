@@ -13,7 +13,7 @@ on Python 3.11 with [uv](https://docs.astral.sh/uv/).
 uv venv --python 3.11 .venv
 uv pip install --exclude-newer '7 days' --python .venv/bin/python \
   -e '.[hub,modal,sentence-transformers]' pytest ruff mypy types-PyYAML pandas-stubs \
-  types-protobuf
+  types-protobuf markdown-it-py
 source .venv/bin/activate
 MODAL_CONFIG_PATH=/dev/null python -m pytest -q tests
 ruff check src tests examples
@@ -49,10 +49,21 @@ Keep those integrations visible to the type checker.
 
 ## Documentation site
 
-`website/` builds a local Docusaurus site from this package's Markdown. Run
-`npm ci` and `npm run build` there after changing docs. The build fails on a
-broken link. The `docs` job in CI runs the same build. The [website folder](website/)
-has the details.
+The [Forge documentation](https://docs.mivern.ai/forge) comes from `docs/` on
+`main`. Each page needs a title and description in frontmatter and an entry in
+its folder's `meta.json`. Use full site URLs for public pages and GitHub URLs
+for repository files. Put a GitHub link to each quoted example file on the line
+above the code fence.
+
+Run the docs checks before handing off a change. CI runs them with the rest of
+the suite.
+
+```bash
+MODAL_CONFIG_PATH=/dev/null python -m pytest -q tests/test_docs.py tests/test_docs_snippets.py tests/test_package_layout.py
+```
+
+See the [maintainer documentation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/README.md)
+for specifications, validation records and the release guide.
 
 ## Distribution acceptance
 
@@ -77,7 +88,7 @@ outputs. They do not create environments or install dependencies.
 
 Real MiniLM acceptance is separately opt-in through
 `MIVERN_FORGE_LEARNING_PYTHON` and `MIVERN_FORGE_MINILM_MODEL`. See
-[standalone validation](docs/forge-standalone.md#installed-package-validation) for
+[standalone validation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-standalone-validation.md#installed-package-validation) for
 preparation and resource bounds. The normal package test command skips these
 external-environment checks when their variables are absent.
 
@@ -92,5 +103,5 @@ and ownership guarantees.
 
 Current user guides belong in `docs/`, complete runnable examples in `examples/`,
 and standalone tests in `tests/`. Historical validation records belong in
-`docs/validation/`: retain measured scope and original JSON receipt bytes. A bounded
+`contributing/validation/`: retain measured scope and original JSON receipt bytes. A bounded
 fixture or smoke test does not prove production capacity or model quality.

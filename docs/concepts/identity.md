@@ -1,4 +1,7 @@
-# Identity
+---
+title: Identity
+description: See how plan keys, task keys, source hashing and environment digests decide when a step reruns or reuses cached results.
+---
 
 Forge assigns content-based identities to plans, steps, code, environments, and runs. Those identities decide when Forge can safely reuse a verified artifact and when a change requires fresh execution under a new run ID.
 
@@ -32,7 +35,7 @@ Changing `replay_safe` on a callable step or a step with a compute request chang
 
 A `run_id` names one logical run inside a workspace.
 
-- If you omit `run_id` or pass an empty string, Forge derives `run-` plus the first 24 hex characters of `plan_key`. It adds a suffix if [the running Python session can hold older code](#edits-in-a-running-python-session) than your files.
+- If you omit `run_id` or pass an empty string, Forge derives `run-` plus the first 24 hex characters of `plan_key`. It adds a suffix if [the running Python session can hold older code](https://docs.mivern.ai/forge/concepts/identity#edits-in-a-running-python-session) than your files.
 - Explicit run IDs must start with an ASCII letter or digit and may continue with letters, digits, dots, underscores, or hyphens.
 - If you pass an existing `run_id` with a pipeline whose `plan_key` changed, Forge refuses to mix plans and raises `ValueError("Run ID already belongs to a different semantic plan; use a new run ID")`.
 
@@ -56,7 +59,7 @@ For a step made from a Python function or an adapter method, Forge reads the sou
 | A comment, a blank line, or a plain function that nothing in the step's code names | Reused |
 | The project folder moved to another place | Reused |
 
-Forge starts at the file that defines the function and follows every `import` into your own source, also through other helpers and inside functions. Installed packages belong to the [environment](#environment-identity). A package that you installed in editable mode counts as your own source if its folder is in the same Git repository as the pipeline or contains the pipeline.
+Forge starts at the file that defines the function and follows every `import` into your own source, also through other helpers and inside functions. Installed packages belong to the [environment](https://docs.mivern.ai/forge/concepts/identity#environment-identity). A package that you installed in editable mode counts as your own source if its folder is in the same Git repository as the pipeline or contains the pipeline.
 
 Forge also records where the function comes from, its qualified name, typed defaults, values captured from an enclosing function, and adapter configuration or bound owner instance attributes inside its semantic parameters. Forge does not capture mutable module globals, so pass any value that changes behavior through `inputs`.
 
@@ -135,6 +138,6 @@ Results do not depend on how you load a file. A step that returns or saves `__na
 
 ## Related pages
 
-- [Pipelines, steps, and runs](pipelines-steps-runs.md)
-- [Artifacts](artifacts.md)
-- [Reuse and recovery](reuse-and-recovery.md)
+- [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)

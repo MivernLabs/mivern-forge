@@ -3,12 +3,12 @@
 Completed 2026-10-31. The public Forge YAML/CLI path completed **dataset construction,
 MiniLM fine-tuning, benchmark evaluation and fresh-worker artifact verification**
 on an existing Modal Volume v1. This used the [isolated authored
-sample](../../examples/learning/minilm-composed/README.md), with no Harmonics data,
+sample](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-composed/README.md), with no Harmonics data,
 Embed registry, Resonance configuration or developing model.
 
-The [machine-readable result](forge-composed-minilm-modal-result.json) records
+The [machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-modal-result.json) records
 exact inputs, image, accepted plan, invocations, apps, references, report and cleanup.
-The [local preparation record](forge-composed-minilm-validation.md) and its earlier
+The [local preparation record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-validation.md) and its earlier
 pending-allocation status remain historical. A new **USD 1 total allocation** was
 approved specifically for this continuation; earlier allocations were not reused.
 

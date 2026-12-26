@@ -27,7 +27,7 @@ forge = "mivern_forge_start:main"
 
 [project.urls]
 Source = "https://github.com/MivernLabs/mivern-forge"
-Documentation = "https://github.com/MivernLabs/mivern-forge/tree/main/docs"
+Documentation = "https://docs.mivern.ai/forge"
 Issues = "https://github.com/MivernLabs/mivern-forge/issues"
 
 [build-system]

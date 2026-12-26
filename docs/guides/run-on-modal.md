@@ -1,4 +1,7 @@
-# Run a step on a Modal GPU
+---
+title: Run a step on Modal
+description: Configure a Modal compute profile and Volume v2 to run GPU steps remotely while keeping run state local.
+---
 
 Use this guide when a pipeline has a step with a compute request and you want to run that step on a Modal GPU while the other steps stay on this machine. The compute profile uses a version 2 Volume for the files of the steps it runs.
 
@@ -6,11 +9,11 @@ Forge uploads inputs from the machine that runs Forge. It cannot use data alread
 on a Modal Volume as a pipeline input. Download those files to this machine and
 use their local paths in the pipeline.
 
-A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](../validation/forge-modal-gpu-run.md). So has [training that was killed and resumed](../validation/forge-modal-qwen-run.md) on a T4. That run used `forge retry` once. Automatic retries, cancels and preemptions are tested against a stubbed Modal server only.
+A small pipeline with one CPU step, one T4 step and one A10 step has [run on Modal this way](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md). So has [training that was killed and resumed](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md) on a T4. That run used `forge retry` once. Automatic retries, cancels and preemptions are tested against a stubbed Modal server only.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Install the `modal` extra from the Forge package root:
 
 ```bash
@@ -31,7 +34,7 @@ Every Modal step runs inside a container image that you provide in the profile o
 - Make sure `python` and `pip` are on `PATH`, as [Modal requires](https://modal.com/docs/guide/existing-images). An image that has only `python3` does not meet this rule.
 - If the image sets an `ENTRYPOINT`, that command must `exec` the arguments it receives, for example with `exec "$@"`. An image whose entry point is a server, such as `vllm serve`, does not meet this rule.
 
-The public image `huggingface/trl:1.19.0` worked in the [test run](../validation/forge-modal-gpu-run.md). It has Python 3.13 and PyTorch 2.14, and its digest is `sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90`.
+The public image `huggingface/trl:1.19.0` worked in the [test run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md). It has Python 3.13 and PyTorch 2.14, and its digest is `sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90`.
 
 Forge sends its own package and your step's source files with each job, so the image needs neither Forge nor your project files. On a GPU machine, Modal supplies `nvidia-smi`, which the worker calls to check the GPU model and count before step code starts.
 
@@ -53,9 +56,10 @@ Do not delete and recreate a Volume under the same name while runs refer to it. 
 
 ## Step 2. Write the pipeline and profile
 
-Open [`examples/how-to/run-a-step-on-modal/train.py`](../../examples/how-to/run-a-step-on-modal/train.py):
+Open [`examples/how-to/run-a-step-on-modal/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/train.py):
 
-```python title="examples/how-to/run-a-step-on-modal/train.py"
+[`examples/how-to/run-a-step-on-modal/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/train.py)
+```python
 import os
 
 
@@ -74,9 +78,10 @@ def report(model: dict[str, float | str]) -> str:
     return f"mean={model['mean']} gpus={model['gpus']} precision={model['precision']}"
 ```
 
-Open [`examples/how-to/run-a-step-on-modal/train.yaml`](../../examples/how-to/run-a-step-on-modal/train.yaml):
+Open [`examples/how-to/run-a-step-on-modal/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/train.yaml):
 
-```yaml title="examples/how-to/run-a-step-on-modal/train.yaml"
+[`examples/how-to/run-a-step-on-modal/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/train.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: modal-step-train
@@ -99,9 +104,10 @@ How Forge places each step when you pass a profile:
 - A Modal GPU step requires an exact `device_type` and a `max_duration`. Forge accepts `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, and `rtx-pro-6000`.
 - Forge checks that the GPU model supports `precision` and passes that value to the step in `FORGE_PRECISION`.
 
-Open [`examples/how-to/run-a-step-on-modal/modal.yaml`](../../examples/how-to/run-a-step-on-modal/modal.yaml):
+Open [`examples/how-to/run-a-step-on-modal/modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/modal.yaml):
 
-```yaml title="examples/how-to/run-a-step-on-modal/modal.yaml"
+[`examples/how-to/run-a-step-on-modal/modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-on-modal/modal.yaml)
+```yaml
 provider: modal
 volume: my-forge-files
 image: example.invalid/train@sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -283,7 +289,7 @@ What limits cost:
 What does not limit cost:
 
 - Modal bills the import of a new image, even when it then refuses the job. In the test run, one refused import of a 10 GB image cost $0.0015.
-- Each file that a worker sends to the Volume counts as outgoing network traffic. That covers checkpoints and step outputs. Modal includes a [monthly allowance](https://modal.com/docs/guide/network-egress-billing) in each plan and bills $0.04 for each GiB above it. In a [test run](../validation/forge-modal-qwen-run.md), five checkpoints of 5.9 GB and two models came to $1.18 before the allowance, and the GPU to $0.06. Save large checkpoints less often. You can leave out the optimizer state if your trainer can go on from the weights alone.
+- Each file that a worker sends to the Volume counts as outgoing network traffic. That covers checkpoints and step outputs. Modal includes a [monthly allowance](https://modal.com/docs/guide/network-egress-billing) in each plan and bills $0.04 for each GiB above it. In a [test run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md), five checkpoints of 5.9 GB and two models came to $1.18 before the allowance, and the GPU to $0.06. Save large checkpoints less often. You can leave out the optimizer state if your trainer can go on from the weights alone.
 - Neither `max_duration` nor `max_queue_time` is a dollar cap or account spending limit.
 - Ctrl-C or a closed laptop leaves the Modal job running and billing until it ends, reaches its stop time, or you run `forge cancel`.
 - Modal resets its function `timeout` on each container restart and can run a few seconds past the timeout. If the worker wrapper hangs after a restart while Forge is not running, that start can bill for up to `max_duration` plus 30 seconds from that restart, plus Modal's overshoot.
@@ -291,32 +297,12 @@ What does not limit cost:
 - Requesting `local_disk` raises Modal's billed memory at a 20 to 1 ratio. Setting `placement.region` adds Modal's region price multiplier (1.15 for broad regions and 1.75 for narrow ones).
 - Confirming `forge retry` on an `unresolved` attempt can bill a second job if the original job is still running on Modal.
 
-## Common errors
-
-### Missing `modal` extra
-
-Running a pipeline with `--profile` in an environment without `mivern-forge[modal]` exits with code `1` and prints `forge: Steps on Modal need the modal package. Install mivern-forge[modal]` on stderr. Install `.[modal]` in your active virtual environment.
-
-### Unsupported Modal request or invalid profile
-
-Omitting `device_type` or `max_duration`, setting `preemptible: false` for a GPU step, using an unpinned image, or exceeding Modal's GPU, CPU, memory, disk, or time limits fails `forge plan` with exit code `1` and prints one line per failing field. Fix the reported fields and run `forge plan` again.
-
-### Missing Volume or version 1 Volume
-
-Forge opens the named Volume in the profile's environment as version 2 before submitting. If the Volume does not exist in that environment or is a version 1 Volume, `forge run` fails before starting any job. Create a version 2 Volume with `modal volume create --version=2` and update `volume` and `environment` in `modal.yaml`.
-
-### Modal cannot find Python in the image
-
-The step fails with `infrastructure-failure` and the message `Modal refused the job. We were unable to determine the version of Python installed in the Image`. The step code never starts. Check that the image has `python` on `PATH`, not only `python3`, and that its `ENTRYPOINT` runs the arguments it receives. A different image changes the plan, so start the run again with a new run ID.
-
-### Workspace path or Hugging Face token in step inputs or files
-
-Forge refuses to build a remote job that contains a path inside the local workspace or the value of `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`. Pass input data through step outputs instead of workspace paths, and keep Hub tokens on this machine.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#run-a-step-on-a-modal-gpu-errors).
 
 ## Related pages
 
-- [Run a step on a GPU or with a time limit](request-compute.md)
-- [CLI reference](../reference/cli.md#run-steps-at-a-provider)
-- [Python API reference](../reference/python-api.md#compute-profiles)
-- [Compute contract](../design/compute-contract.md)
-- [Limits](../reference/limits.md)
+- [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli/run#run-steps-at-a-provider)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles)
+- [Compute contract](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

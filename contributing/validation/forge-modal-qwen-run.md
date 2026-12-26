@@ -3,7 +3,7 @@
 Completed 2026-12-24 with Forge at commit `da49e53` and Modal SDK 1.7.0. The run fetched
 [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) at commit
 `7ae557604adf`, trained it on a T4, killed the training on purpose, resumed it from a checkpoint and
-scored the result. The [machine-readable result](forge-modal-qwen-run-result.json) holds the
+scored the result. The [machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run-result.json) holds the
 measured values.
 
 | Step | Where it ran | What it did |

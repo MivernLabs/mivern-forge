@@ -1,4 +1,7 @@
-# Train an embedding model
+---
+title: Train an embedding model
+description: Fine-tune Sentence Transformers on CPU or Modal with checkpoints, evaluation and a checked release bundle.
+---
 
 Use this guide to fine-tune a public Sentence Transformers model on your own question and answer
 pairs. You fetch a pinned model from the Hugging Face Hub, train it on CPU with checkpoints,
@@ -10,7 +13,7 @@ how to plan the same pipeline for a GPU at Modal.
 
 ## What you need
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md) on
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install) on
   macOS or Linux with Python 3.11 or later.
 - From the Forge package root, install the `hub` and `sentence-transformers` extras:
 
@@ -23,13 +26,13 @@ how to plan the same pipeline for a GPU at Modal.
   `HubAdapter` and `forge publish` need the `hub` extra. `SentenceTransformersAdapter` needs the
   `sentence-transformers` extra, which also installs `pandas` and `pyarrow` for reading CSV files.
   Install the `modal` extra only if you plan to run on Modal. See
-  [Optional extras](../reference/extras.md) for what each extra installs.
+  [Optional extras](https://docs.mivern.ai/forge/getting-started/install) for what each extra installs.
 - Plan for local disk space. On an Apple silicon Mac, one CPU training run left 1.4 GB in
   `.forge`. The trained model takes 87 MB, each saved checkpoint takes 260 MB, and the trainer's
   working copy takes 607 MB. Forge keeps every checkpoint and working copy until you run
-  `forge prune`. See [Artifacts](../concepts/artifacts.md#why-the-store-copies-files),
-  [Save and resume checkpoints](save-checkpoints.md#limits), and
-  [Fetch files from Hugging Face Hub](fetch-from-the-hub.md#limits).
+  `forge prune`. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts#why-the-store-copies-files),
+  [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints#limits), and
+  [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub#limits).
 - You need no Hub token to fetch the public model, train, score, or build a release bundle. You
   need a Hub login on this machine only when you run `forge publish`.
 
@@ -45,18 +48,18 @@ cd my-embeddings
 
 The folder holds six files:
 
-- [`train.yaml`](../../examples/how-to/train-an-embedding-model/train.yaml) fetches the model,
+- [`train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/train.yaml) fetches the model,
   reads the CSV files, trains on CPU for 40 steps with a checkpoint every 20 steps, and scores
   the result.
-- [`steps.py`](../../examples/how-to/train-an-embedding-model/steps.py) defines `evaluate`, which
+- [`steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/steps.py) defines `evaluate`, which
   computes `mean_reciprocal_rank` on the held-out questions.
-- [`pairs.csv`](../../examples/how-to/train-an-embedding-model/pairs.csv) holds 48 training
+- [`pairs.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/pairs.csv) holds 48 training
   question and answer pairs for a fictional tool library.
-- [`benchmark.csv`](../../examples/how-to/train-an-embedding-model/benchmark.csv) holds 16
+- [`benchmark.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/benchmark.csv) holds 16
   held-out questions that match the same 16 distinct answers.
-- [`train-gpu.yaml`](../../examples/how-to/train-an-embedding-model/train-gpu.yaml) runs the same
+- [`train-gpu.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/train-gpu.yaml) runs the same
   steps on a CUDA T4 GPU.
-- [`modal.yaml`](../../examples/how-to/train-an-embedding-model/modal.yaml) holds the Modal
+- [`modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/modal.yaml) holds the Modal
   compute profile for `train-gpu.yaml`.
 
 The local commands in this guide ran on an Apple silicon Mac with Python 3.11.15,
@@ -83,14 +86,15 @@ Passing the model from an earlier step gives you three things:
 You can also point `SentenceTransformersAdapter` at a local folder with `config: {model: ...}`.
 That folder works only on this machine. Forge does not upload it to Modal. `forge release` also
 cannot name a Hub base model for it. See
-[Fetch files from Hugging Face Hub](fetch-from-the-hub.md) and
-[`SentenceTransformersAdapter`](../reference/python-api.md#sentencetransformersadapter).
+[Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) and
+[`SentenceTransformersAdapter`](https://docs.mivern.ai/forge/reference/python/adapters#sentencetransformersadapter).
 
 ## Train and score on a CPU
 
 `train.yaml` connects all five authored steps:
 
-```yaml title="examples/how-to/train-an-embedding-model/train.yaml"
+[`examples/how-to/train-an-embedding-model/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/train.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: train-embeddings-on-cpu
@@ -150,7 +154,8 @@ answer. It ranks the answers by similarity and returns `mean_reciprocal_rank`, w
 better. Import `ModelExport` from `mivern_forge` in new step files. This example
 keeps the imports used in the recorded GPU run.
 
-```python title="examples/how-to/train-an-embedding-model/steps.py"
+[`examples/how-to/train-an-embedding-model/steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/steps.py)
+```python
 """Measure how well an embedding model finds the answer to a held-out question."""
 
 from __future__ import annotations
@@ -236,7 +241,7 @@ Sixteen held-out questions show only that the workflow works. They say nothing a
 quality.
 
 Run `forge show first --all` to inspect every step, its artifact path, and its log file. See
-[Inspect a run and its artifacts](inspect-a-run.md) and [Compare two runs](compare-two-runs.md).
+[Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) and [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs).
 
 ## Stop with Ctrl-C and resume
 
@@ -287,8 +292,8 @@ Run `forge show resumed --all` to see the `resumed from` line under `train`:
     resumed from  attempts/<attempt>/gen-<start>/checkpoints/checkpoint-20
 ```
 
-See [Save and resume checkpoints](save-checkpoints.md) and
-[Resume a failed or interrupted local run](resume-a-run.md) for `replay_safe: false`,
+See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and
+[Resume a failed or interrupted local run](https://docs.mivern.ai/forge/guides/resume-and-retry) for `replay_safe: false`,
 `forge retry`, and choosing a specific checkpoint.
 
 ## Use your own CSV
@@ -321,8 +326,8 @@ Choose the `objective` in `recipe` based on the columns you have:
 
 Every mapped column must hold one nonempty string per row. If your dataset stores a list of
 negatives per row, add a preparation step to pick one negative per row before training. See
-[Bind a dataset to a consumer](bind-a-dataset.md) and
-[`SentenceTransformersTrainConfig`](../reference/python-api.md#sentencetransformerstrainconfig).
+[Bind a dataset to a consumer](https://docs.mivern.ai/forge/guides/bind-a-dataset) and
+[`SentenceTransformersTrainConfig`](https://docs.mivern.ai/forge/reference/python/adapters#sentencetransformerstrainconfig).
 
 `PandasAdapter` defaults to 1 MiB per CSV file and allows `max_source_bytes` up to 64 MiB. For
 larger datasets, store shards in Parquet and read them with `ParquetAdapter`.
@@ -333,21 +338,24 @@ larger datasets, store shards in Parquet and read them with `ParquetAdapter`.
 differ from `train.yaml`. First, the `trainer` adapter sets `device: cuda` because requesting a
 GPU in `compute` does not change the adapter device on its own:
 
-```yaml title="examples/how-to/train-an-embedding-model/train-gpu.yaml (excerpt)"
+[`examples/how-to/train-an-embedding-model/train-gpu.yaml` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/train-gpu.yaml)
+```yaml
   trainer: {type: sentence_transformers, config: {device: cuda}}
 ```
 
 Second, `train` requests a T4 GPU, CPU cores, and memory in `compute`. The `evaluate` step
 requests a T4 GPU too:
 
-```yaml title="examples/how-to/train-an-embedding-model/train-gpu.yaml (excerpt)"
+[`examples/how-to/train-an-embedding-model/train-gpu.yaml` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/train-gpu.yaml)
+```yaml
     compute: {gpus: 1, device_type: t4, cpu: 4, memory: 16384, max_duration: 30m}
 ```
 
 `modal.yaml` names the Modal provider, the version 2 Volume, a digest-pinned GPU container image,
 and a queue time limit:
 
-```yaml title="examples/how-to/train-an-embedding-model/modal.yaml"
+[`examples/how-to/train-an-embedding-model/modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/train-an-embedding-model/modal.yaml)
+```yaml
 provider: modal
 volume: my-forge-files
 image: gcr.io/kaggle-gpu-images/python@sha256:fc720c15545eb096a510e1f085b17fc118387a007599424d953a4f327b71cacf
@@ -355,7 +363,7 @@ max_queue_time: 15m
 ```
 
 The container image in `modal.yaml` is 22 GB. In the
-[recorded run](../validation/forge-embedding-gpu-run.md), Modal needed 6 minutes 19 seconds to
+[recorded run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-embedding-gpu-run.md), Modal needed 6 minutes 19 seconds to
 prepare it for the first step, and 1 second for the next one.
 The image holds `datasets` 4.8.5, below the `datasets>=5` requirement of the
 `sentence-transformers` extra. The example trains with that version. For your own training, choose
@@ -382,9 +390,9 @@ forge: Forge uploads input benchmark of evaluate to the Volume, unless it is the
 ```
 
 To run on Modal, install the `modal` extra, sign in to Modal, and create the version 2 Volume
-named in `modal.yaml` by following [Run a step on a Modal GPU](run-a-step-on-modal.md). Running
+named in `modal.yaml` by following [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal). Running
 steps on Modal bills your account, including outgoing traffic for checkpoints and outputs. Read
-[What limits cost and what does not](run-a-step-on-modal.md#what-limits-cost-and-what-does-not)
+[What limits cost and what does not](https://docs.mivern.ai/forge/guides/run-on-modal#what-limits-cost-and-what-does-not)
 before passing `--allow-modal`:
 
 ```bash
@@ -396,7 +404,7 @@ The recorded run took 9 minutes 16 seconds and reached the same `mean_reciprocal
 
 ## Release and publish
 
-Create a Markdown card file such as `card.md` with YAML front matter that declares the licence
+Create a Markdown card file such as `card.md` with YAML front matter that declares the license
 for your model:
 
 ```markdown
@@ -429,7 +437,7 @@ Findings that block a publish:
 ```
 
 Forge reads the pinned Hub card for `sentence-transformers/all-MiniLM-L6-v2` and checks its
-licence. It finds no known Hub licence for `pairs` because `pairs.csv` came from a local file.
+license. It finds no known Hub license for `pairs` because `pairs.csv` came from a local file.
 That finding blocks `forge publish` until you record an override with a reason.
 
 After you sign in to the Hub with a write token, record the override for your target repository
@@ -444,8 +452,8 @@ Add `--public` if the repository already exists and is public. The override appl
 finding for that repository and visibility.
 
 After Forge saves the override, follow
-[Post-train a model and publish it](post-train-and-publish.md#preview-the-publish) to preview
-the upload and publish it with `--confirm`. See [`forge publish`](../reference/cli.md#forge-publish)
+[Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish#preview-the-publish) to preview
+the upload and publish it with `--confirm`. See [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish)
 for every option.
 
 When you finish with a workspace, list the working copies and checkpoints that you can remove:
@@ -469,24 +477,24 @@ delete that list.
   `forge release` also cannot add a Hub `base_model` for it.
 - `SentenceTransformersAdapter` supports only native `Transformer`, `Pooling`, and `Normalize`
   modules in `modules.json`. It rejects PEFT adapters and loader overrides. See
-  [Adapter limits](../reference/limits.md#adapter-limits).
+  [Adapter limits](https://docs.mivern.ai/forge/reference/limits#adapter-limits).
 - `SentenceTransformersAdapter.train` saves checkpoints only when `save_steps` is set and the
   step declares `compute`. Forge keeps saved checkpoints and working copies until you run
-  [`forge prune`](../reference/cli.md#forge-prune).
-- `forge release` checks source licences only for pinned Hub repositories fetched through
+  [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune).
+- `forge release` checks source licenses only for pinned Hub repositories fetched through
   `HubAdapter`. Local CSV inputs create a `licence-unknown` finding that needs `--override` and
   `--reason` before publishing.
 
 ## Related pages
 
-- [Post-train a model and publish it](post-train-and-publish.md)
-- [Fetch files from Hugging Face Hub](fetch-from-the-hub.md)
-- [Bind a dataset to a consumer](bind-a-dataset.md)
-- [Save and resume checkpoints](save-checkpoints.md)
-- [Resume a failed or interrupted local run](resume-a-run.md)
-- [Inspect a run and its artifacts](inspect-a-run.md)
-- [Compare two runs](compare-two-runs.md)
-- [Run a step on a Modal GPU](run-a-step-on-modal.md)
-- [Python API reference](../reference/python-api.md#training-adapters-and-exports)
-- [CLI reference](../reference/cli.md)
-- [Limits](../reference/limits.md)
+- [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish)
+- [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub)
+- [Bind a dataset to a consumer](https://docs.mivern.ai/forge/guides/bind-a-dataset)
+- [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints)
+- [Resume a failed or interrupted local run](https://docs.mivern.ai/forge/guides/resume-and-retry)
+- [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run)
+- [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs)
+- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python/adapters#training-adapters-and-exports)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

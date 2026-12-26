@@ -1,17 +1,21 @@
-# Wrap a library in an adapter
+---
+title: Write a custom adapter
+description: Wrap a Python library in an Adapter subclass with validated settings, identity hashing and YAML support.
+---
 
-Use this guide when you want to wrap a Python library in a reusable Forge `Adapter` with validated configuration, callable identity hashing, and default cache and replay policies. This guide covers adapters for your own operations. For a trainer, see [Train an embedding model](train-an-embedding-model.md).
+Use this guide when you want to wrap a Python library in a reusable Forge `Adapter` with validated configuration, callable identity hashing, and default cache and replay policies. This guide covers adapters for your own operations. For a trainer, see [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings).
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md). The example uses Python's standard-library `statistics.fmean`.
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install). The example uses Python's standard-library `statistics.fmean`.
 - Run the commands below from `examples/how-to/wrap-a-library` with your virtual environment active.
 
 ## Step 1. Subclass `Adapter`
 
-Open [`examples/how-to/wrap-a-library/averages.py`](../../examples/how-to/wrap-a-library/averages.py):
+Open [`examples/how-to/wrap-a-library/averages.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/averages.py):
 
-```python title="examples/how-to/wrap-a-library/averages.py"
+[`examples/how-to/wrap-a-library/averages.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/averages.py)
+```python
 from statistics import fmean
 
 from pydantic import JsonValue
@@ -44,7 +48,7 @@ Implement these pieces on your `Adapter` subclass:
 3. Set `cache = "reuse"` and `replay_safe = True` on the class when the wrapped methods are deterministic and safe to retry.
 4. Write source-backed public methods with keyword-compatible parameters and supported Forge value codecs.
 
-For more advanced adapters, [`Adapter`](../reference/python-api.md#adapter) exposes four optional hooks:
+For more advanced adapters, [`Adapter`](https://docs.mivern.ai/forge/reference/python/adapters#adapter) exposes four optional hooks:
 
 - Set `packages` when wrapping a third-party library. Forge then refuses to plan a step when one of these packages is not installed.
 - Override `bind(method, arguments, base_dir)` to resolve external inputs before execution and keep placement out of semantic identity.
@@ -53,9 +57,10 @@ For more advanced adapters, [`Adapter`](../reference/python-api.md#adapter) expo
 
 ## Step 2. Call the adapter from Python
 
-Open [`examples/how-to/wrap-a-library/wrap.py`](../../examples/how-to/wrap-a-library/wrap.py):
+Open [`examples/how-to/wrap-a-library/wrap.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.py):
 
-```python title="examples/how-to/wrap-a-library/wrap.py"
+[`examples/how-to/wrap-a-library/wrap.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.py)
+```python
 from averages import Averages
 
 from mivern_forge import Pipeline, Step
@@ -86,9 +91,10 @@ The script prints the rounded mean:
 
 ## Step 3. Declare and run the adapter from YAML
 
-Open [`examples/how-to/wrap-a-library/wrap.yaml`](../../examples/how-to/wrap-a-library/wrap.yaml):
+Open [`examples/how-to/wrap-a-library/wrap.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.yaml):
 
-```yaml title="examples/how-to/wrap-a-library/wrap.yaml"
+[`examples/how-to/wrap-a-library/wrap.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: configured-average
@@ -112,38 +118,16 @@ forge run wrap.yaml --workspace yaml-runs
 
 Forge publishes `2.33` as the `mean` result payload in `yaml-runs/artifacts/`.
 
-## Common errors
-
-Try each edit below in a fresh copy of `examples/how-to/wrap-a-library`, or undo the edit before trying the next one.
-
-### Invalid adapter configuration when loading YAML
-
-Changing `digits: 2` to `digits: 9` in `wrap.yaml` causes Forge to reject the adapter while loading the YAML. Running `forge plan wrap.yaml` exits with status `1`. Stderr includes:
-
-```text
-forge: digits must be an integer from 0 through 8
-```
-
-Pass an integer from `0` through `8` in `adapters.averages.config`.
-
-### Empty input list during execution
-
-Changing `values: [1, 1, 5]` to `values: []` in `wrap.yaml` and running `forge run wrap.yaml --workspace empty-runs` exits with status `1`. Stderr includes:
-
-```text
-forge: Step mean failed. ValueError: mean requires at least one value
-```
-
-Provide at least one numeric value in `inputs.values`.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#wrap-a-library-in-an-adapter-errors).
 
 ## Limits
 
-See [Limits](../reference/limits.md) for all codec, dataset, and execution bounds.
+See [Limits](https://docs.mivern.ai/forge/reference/limits) for all codec, dataset, and execution bounds.
 
 ## Related pages
 
-- [Adapters and execution](../concepts/adapters-and-executors.md)
-- [Identity](../concepts/identity.md)
-- [YAML schema reference](../reference/yaml-schema.md)
-- [Python API reference](../reference/python-api.md)
-- [Limits](../reference/limits.md)
+- [Adapters and execution](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

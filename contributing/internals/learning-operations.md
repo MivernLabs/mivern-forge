@@ -1,12 +1,12 @@
 # Model, training and evaluation bindings
 
-This guide describes internal modules. The [Python API reference](reference/python-api.md)
+This guide describes internal modules. The [Python API reference](https://docs.mivern.ai/forge/reference/python)
 lists the public API. For a public training workflow, see the
-[training and evaluation tutorial](getting-started/tutorial-train-and-evaluate.md).
+[training and evaluation tutorial](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline).
 
-[`resources.learning`](../src/mivern_forge/resources/learning.py) defines model,
+[`resources.learning`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/resources/learning.py) defines model,
 training recipe and evaluation protocol resources. The factories in
-[`pipeline.learning`](../src/mivern_forge/pipeline/learning.py) connect application
+[`pipeline.learning`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/learning.py) connect application
 adapters to the local runner, artifact store and contract registry.
 
 ## Independent resources
@@ -108,7 +108,7 @@ any acceptance decision remain explicit application operations.
 python examples/learning_pipeline.py /tmp/forge-learning-example
 ```
 
-The [example](../examples/learning_pipeline.py) prepares the
+The [example](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning_pipeline.py) prepares the
 existing three authored training rows and a separate two-row benchmark. Its fixture
 trainer reads a tiny pinned initialization and constructs scalar arithmetic
 parameters by applying a declared recipe. It performs no optimization, model fit,
@@ -148,12 +148,12 @@ publisher and leaves earlier artifacts available for verification.
 The runner's artifact store writes and syncs the payloads first. It then writes
 the completion manifest and verifies the artifact. The publisher returns a
 `CheckpointPublication` with the exact reference and its source store.
-[Checkpoint publisher](../src/mivern_forge/pipeline/checkpoint_publication.py).
+[Checkpoint publisher](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/checkpoint_publication.py).
 
 The application owns the native state format, checkpoint selection and decoding.
 Pass a selected, verified checkpoint into the recovery operation. The runner's
 resume option does not restore native trainer state. Callable steps with a compute
-request can use the [checkpoint file protocol](how-to/save-checkpoints.md).
+request can use the [checkpoint file protocol](https://docs.mivern.ai/forge/guides/checkpoints).
 
 ## Validation
 

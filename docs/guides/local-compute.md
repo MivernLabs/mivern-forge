@@ -1,18 +1,22 @@
-# Run a step on a GPU or with a time limit
+---
+title: Run a step on a local GPU
+description: Request local NVIDIA GPUs, host resource minimums and step time limits with Compute.
+---
 
 Use this guide when a local step needs NVIDIA GPUs, minimum CPU, memory, or disk space, or a time limit. It shows how to declare a compute request in Python and YAML, check the machine before running, and inspect step logs and failures.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Run the commands below from `examples/how-to/request-compute` with your virtual environment active.
 - Step 3 requires an NVIDIA GPU and `nvidia-smi`. Steps 1 and 2 run without a GPU.
 
 ## Step 1. Run a step with a compute request in Python
 
-Open [`examples/how-to/request-compute/fit.py`](../../examples/how-to/request-compute/fit.py):
+Open [`examples/how-to/request-compute/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.py):
 
-```python title="examples/how-to/request-compute/fit.py"
+[`examples/how-to/request-compute/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.py)
+```python
 import os
 from pathlib import Path
 
@@ -68,9 +72,10 @@ How Forge executes these two steps:
 
 ## Step 2. Plan and run the YAML pipeline
 
-Open [`examples/how-to/request-compute/fit.yaml`](../../examples/how-to/request-compute/fit.yaml):
+Open [`examples/how-to/request-compute/fit.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.yaml):
 
-```yaml title="examples/how-to/request-compute/fit.yaml"
+[`examples/how-to/request-compute/fit.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: request-compute
@@ -101,9 +106,10 @@ forge run fit.yaml
 
 ## Step 3. Request an NVIDIA GPU
 
-Open [`examples/how-to/request-compute/fit-gpu.yaml`](../../examples/how-to/request-compute/fit-gpu.yaml):
+Open [`examples/how-to/request-compute/fit-gpu.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit-gpu.yaml):
 
-```yaml title="examples/how-to/request-compute/fit-gpu.yaml"
+[`examples/how-to/request-compute/fit-gpu.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit-gpu.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: request-compute-gpu
@@ -133,7 +139,7 @@ Key GPU behaviors:
 - Inside one workspace, two steps never hold the same GPU at the same time. If every GPU is busy, a ready step waits, `forge logs` records a `waiting` event, and waiting time does not count against `max_duration`.
 - Forge starts one process for the step, not one per GPU. A multi-GPU step starts its own launcher, such as `torchrun` with `--nproc-per-node $FORGE_PROCS_PER_NODE`. Forge also sets `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT`, `FORGE_WORLD_SIZE`, `FORGE_PROCS_PER_NODE`, `FORGE_NUM_NODES`, and `FORGE_NODE_RANK`.
 
-See [Python API reference](../reference/python-api.md#compute) and [YAML schema reference](../reference/yaml-schema.md#stepsnamecompute) for all `Compute` fields, supported GPU models, and allowed precisions.
+See [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#compute) and [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema#stepsnamecompute) for all `Compute` fields, supported GPU models, and allowed precisions.
 
 ## Inspect logs and failures
 
@@ -151,65 +157,18 @@ Forge automatically starts a new attempt only when a step has a compute request,
 
 A failure of the step code, a timeout, or a cancel gets no automatic attempt. A step killed by a signal, for example when it runs out of memory, counts as `code-failure` and gets no automatic attempt. To run a failed step again later, use `forge run --resume` when `replay_safe: true`, or approve one more attempt with `forge retry RUN STEP`.
 
-## Common errors
-
-### Machine cannot meet the compute request
-
-Running `forge plan fit-gpu.yaml` on a machine without NVIDIA GPUs exits with code `1` and prints one line per missing requirement:
-
-```text
-forge: This machine cannot meet the compute request of each step:
-  model  gpus: No GPUs are visible
-```
-
-Run the pipeline on a machine that satisfies the request, or adjust the `compute` fields.
-
-### Nested or private step function
-
-The step process loads the step function from its `.py` file by name. Define it at the top level of a `.py` file with a public name (no leading underscore). A function defined inside another function fails with:
-
-```text
-Step function main.<locals>.f has a compute request, so a new Python process loads it from its file by name. Define it at the top level of a .py file, under a public name that nothing else replaces.
-```
-
-### Custom adapter without a declaration
-
-The step process builds a custom adapter again from its `declaration()`. An adapter without that method fails with:
-
-```text
-MyAdapter has to define declaration(), because another process builds this adapter. Return {"python": "module:Class", "config": {...}}
-```
-
-Return the public class or factory and the arguments that create it. See [`Adapter`](../reference/python-api.md#adapter).
-
-### Script runs the pipeline at import time
-
-A script that calls `pipeline.run()` outside `if __name__ == "__main__":` runs again when the step process imports the file and fails with:
-
-```text
-The file of step s runs a pipeline while a new process loads it. Put that call under if __name__ == "__main__":
-```
-
-Put the `pipeline.run()` call inside an `if __name__ == "__main__":` block.
-
-### Changed global state or edited code
-
-The step process does not see global state that your script changed before `pipeline.run()`. Pass values through `inputs`. If a source file of the step or an installed package changes after planning, the step fails instead of running old or mixed code.
-
-### Registered operation without a registry
-
-A registered operation with `compute` works only in YAML with a top-level `registry`.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#run-a-step-on-a-gpu-or-with-a-time-limit-errors).
 
 ## Limits
 
-Compute requests run on the local machine by default and require NVIDIA GPUs for `gpus`. Apple GPUs and AMD GPUs are not supported. To run the steps with a request on Modal instead, pass a [profile](../reference/cli.md#run-steps-at-a-provider) as shown in [Run a step on a Modal GPU](run-a-step-on-modal.md). See [Limits](../reference/limits.md#compute-requests) for GPU caps, multi-workspace isolation, concurrency slots, and process cleanup rules.
+Compute requests run on the local machine by default and require NVIDIA GPUs for `gpus`. Apple GPUs and AMD GPUs are not supported. To run the steps with a request on Modal instead, pass a [profile](https://docs.mivern.ai/forge/reference/cli/run#run-steps-at-a-provider) as shown in [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal). See [Limits](https://docs.mivern.ai/forge/reference/limits#compute-requests) for GPU caps, multi-workspace isolation, concurrency slots, and process cleanup rules.
 
 ## Related pages
 
-- [Save and resume checkpoints](save-checkpoints.md)
-- [Run a step on a Modal GPU](run-a-step-on-modal.md)
-- [Python API reference](../reference/python-api.md#compute)
-- [YAML schema reference](../reference/yaml-schema.md#stepsnamecompute)
-- [Identity](../concepts/identity.md)
-- [Reuse and recovery](../concepts/reuse-and-recovery.md)
-- [Limits](../reference/limits.md#compute-requests)
+- [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints)
+- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#compute)
+- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema#stepsnamecompute)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
+- [Limits](https://docs.mivern.ai/forge/reference/limits#compute-requests)

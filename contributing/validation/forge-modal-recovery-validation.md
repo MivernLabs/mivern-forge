@@ -1,10 +1,10 @@
 # Interrupted Modal worker: validation protocol
 
 Status: offline acceptance complete. The subsequent
-[live cancellation and explicit recovery exercise](forge-modal-recovery-live-validation.md)
+[live cancellation and explicit recovery exercise](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-live-validation.md)
 also completed; its separate record covers owner approval, observed behavior and cleanup.
 
-The [connected MiniLM validation](forge-composed-minilm-modal-validation.md)
+The [connected MiniLM validation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-modal-validation.md)
 established the successful dataset-to-training-to-evaluation path and recorded
 reattachment to completed work. This exercise covers worker loss and explicit
 recovery. It uses a [tiny integer fixture](https://github.com/MivernLabs/mivern-forge/blob/e045bfe14d7f65c853578399c4bb771e919169a9/examples/execution/modal-recovery/README.md)
@@ -53,7 +53,7 @@ process-tree RSS. Strict scoped mypy passed the changed test and fixture functio
 files in 5.91 seconds with 395,624,448 bytes peak RSS. Both commands exited zero
 under unchanged 120-second/512 MiB guards. Ruff lint/format, Python 3.11 grammar,
 profile schema, local documentation links and diff whitespace checks passed.
-The [machine-readable record](forge-modal-recovery-result.json) retains commands,
+The [machine-readable record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-result.json) retains commands,
 guard measurements and source hashes. This is focused evidence, not a new full
 repository-suite result.
 
@@ -70,7 +70,7 @@ or pull, model/data download, or provider submission.
 The previous USD 1 allocations were closed. A **new USD 1 total manual allocation**
 was proposed for private publication of the small fixture image layer, at most five
 CPU worker apps, retained task storage, bounded collection and cleanup. The owner
-subsequently approved it; the [live result](forge-modal-recovery-live-result.json)
+subsequently approved it; the [live result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-live-result.json)
 records execution and closure. The prepared limits below were retained. The manual
 allocation is not a hard provider dollar ceiling; capture current account/rate
 evidence and reconcile delayed metering separately.

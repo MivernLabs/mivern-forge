@@ -1,7 +1,7 @@
 # MiniLM Modal validation
 
 This is the initial attempt record. The subsequent
-[completion record](forge-minilm-modal-completion.md) documents successful remote
+[completion record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-completion.md) documents successful remote
 training, inference, fresh verification and final cleanup. The failures, bounds
 and measurements below describe the earlier attempts and remain historical.
 
@@ -13,7 +13,7 @@ its experiment directories are outside this task.
 
 The dedicated Linux amd64 CPU image builds and passes the complete training and
 inference graph locally with networking disabled. Its Forge implementation digest
-matches the submitting environment. The [machine-readable preflight](forge-minilm-modal-preflight.json)
+matches the submitting environment. The [machine-readable preflight](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-preflight.json)
 records image/source hashes, dependency versions, inference evidence and account
 checks. The local image ID is **not** a registry manifest digest.
 
@@ -130,7 +130,7 @@ not establish working remote training. Both used the
 
 ## Live outcome and cleanup
 
-The [live result record](forge-minilm-modal-result.json) contains both immutable
+The [live result record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-result.json) contains both immutable
 image digests, app/call/invocation identities, source hashes and shutdown evidence.
 The first app was `ap-TQMe5qxDmFCKiiO9i8gbsF`; the corrected app was
 `ap-Vxr0089cgqM6K4ESq2jVog`. Both were present, STOPPED (state 5), with zero tasks.

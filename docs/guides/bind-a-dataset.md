@@ -1,10 +1,13 @@
-# Bind a dataset to a consumer
+---
+title: Bind and validate a dataset
+description: Attach preparation steps, map columns to semantic roles and scan CSV or sharded Parquet batches.
+---
 
 Use this guide when a Python step needs a validated CSV or sharded Parquet dataset outside a training adapter. It shows how to attach a preparation step, map semantic roles to physical columns, enforce split and group rules, and scan batches through `DatasetInput`.
 
 ## Prerequisites
 
-- Install the base Forge package from [Installation](../getting-started/installation.md).
+- Install the base Forge package from [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Install the `pandas` extra from the Forge package root for Pandas and PyArrow support:
 
 ```bash
@@ -15,18 +18,20 @@ uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[pandas]'
 
 ## Step 1. Inspect the CSV data and step functions
 
-The example reads [`examples/how-to/bind-a-dataset/text.csv`](../../examples/how-to/bind-a-dataset/text.csv):
+The example reads [`examples/how-to/bind-a-dataset/text.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/text.csv):
 
-```csv title="examples/how-to/bind-a-dataset/text.csv"
+[`examples/how-to/bind-a-dataset/text.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/text.csv)
+```csv
 sentence,partition,family
   alpha,train,a
 beta  ,test,b
  gamma ,train,c
 ```
 
-The preparation and consumer functions live in [`examples/how-to/bind-a-dataset/dataset_steps.py`](../../examples/how-to/bind-a-dataset/dataset_steps.py):
+The preparation and consumer functions live in [`examples/how-to/bind-a-dataset/dataset_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/dataset_steps.py):
 
-```python title="examples/how-to/bind-a-dataset/dataset_steps.py"
+[`examples/how-to/bind-a-dataset/dataset_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/dataset_steps.py)
+```python
 import pandas as pd
 
 from mivern_forge.datasets import DatasetInput
@@ -49,9 +54,10 @@ def count_by_split(dataset: DatasetInput) -> dict[str, int]:
 
 ## Step 2. Bind and validate the CSV in Python
 
-Open [`examples/how-to/bind-a-dataset/bind.py`](../../examples/how-to/bind-a-dataset/bind.py):
+Open [`examples/how-to/bind-a-dataset/bind.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.py):
 
-```python title="examples/how-to/bind-a-dataset/bind.py"
+[`examples/how-to/bind-a-dataset/bind.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.py)
+```python
 import json
 from pathlib import Path
 
@@ -99,9 +105,10 @@ The script prints the row counts by split:
 
 ## Step 3. Bind and validate the same CSV in YAML
 
-Open [`examples/how-to/bind-a-dataset/bind.yaml`](../../examples/how-to/bind-a-dataset/bind.yaml):
+Open [`examples/how-to/bind-a-dataset/bind.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.yaml):
 
-```yaml title="examples/how-to/bind-a-dataset/bind.yaml"
+[`examples/how-to/bind-a-dataset/bind.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: bind-text
@@ -137,9 +144,10 @@ The `counts` step publishes `{"test": 1, "train": 2}`. Its manifest records the 
 
 ## Step 4. Bind a pinned sharded Parquet dataset
 
-For an already prepared sharded source, pass `SourceShard` pins with `path`, `size_bytes`, and `sha256` to `ParquetAdapter().read_shards`. See the excerpt below from [`examples/how-to/bind-a-dataset/sharded.py`](../../examples/how-to/bind-a-dataset/sharded.py):
+For an already prepared sharded source, pass `SourceShard` pins with `path`, `size_bytes`, and `sha256` to `ParquetAdapter().read_shards`. See the excerpt below from [`examples/how-to/bind-a-dataset/sharded.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/sharded.py):
 
-```python title="examples/how-to/bind-a-dataset/sharded.py (excerpt)"
+[`examples/how-to/bind-a-dataset/sharded.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/sharded.py)
+```python
 def main() -> None:
     source = Step("source", ParquetAdapter().read_shards, inputs={"files": write_fixture_shards()})
     binding = DatasetBinding(
@@ -158,7 +166,7 @@ def main() -> None:
     print(json.dumps(result[counts].value, sort_keys=True))
 ```
 
-In the full script [`examples/how-to/bind-a-dataset/sharded.py`](../../examples/how-to/bind-a-dataset/sharded.py), `write_fixture_shards()` cleans `text.csv` and writes two synthetic Parquet files into `shards/`. `count_by_split` scans the sharded table directly without converting it to a DataFrame. `ParquetAdapter` allows up to 4,095 shards and 8 GiB of declared source bytes, and the published table including `table.json` must stay within 8 GiB.
+In the full script [`examples/how-to/bind-a-dataset/sharded.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/sharded.py), `write_fixture_shards()` cleans `text.csv` and writes two synthetic Parquet files into `shards/`. `count_by_split` scans the sharded table directly without converting it to a DataFrame. `ParquetAdapter` allows up to 4,095 shards and 8 GiB of declared source bytes, and the published table including `table.json` must stay within 8 GiB.
 
 Run `sharded.py`:
 
@@ -175,47 +183,15 @@ mivern.forge.table/v1
 
 In YAML, declare a `type: parquet` adapter (for example under alias `tables`) and call `operation: tables.read_shards`. Give each `inputs.files` entry `path`, `size_bytes`, and `sha256`, then point the consumer binding's `from` field at that step's `result`.
 
-## Common errors
-
-Try each edit below in a fresh copy of `examples/how-to/bind-a-dataset`, or undo the edit to `text.csv` before trying the next one. Each edit modifies `text.csv` before running `forge run bind.yaml --workspace yaml-runs`. In every case, Forge exits with status `1`, prints no JSON on stdout, and leaves the `counts` step in status `pending`.
-
-### Missing required split
-
-Changing `beta  ,test,b` to `beta  ,train,b` removes the `test` split. Stderr includes:
-
-```text
-forge: Step counts.dataset.validate failed. ValueError: Dataset is missing required splits: test
-```
-
-Ensure every split named in `required_splits` has at least one row, or adjust `required_splits`.
-
-### Group split leakage
-
-Changing `beta  ,test,b` to `beta  ,test,a` puts group `a` in both `train` and `test`. Stderr includes:
-
-```text
-forge: Step counts.dataset.validate failed. ValueError: Dataset group occurs in multiple splits
-```
-
-Assign each group identifier to a single split before validating with `disjoint_groups=True`.
-
-### Invalid role value
-
-Replacing `  alpha,train,a` with `   ,train,a` leaves the `text` role empty after `clean_text` runs. Stderr includes:
-
-```text
-forge: Step counts.dataset.validate failed. ValueError: Invalid dataset role 'text' at row 1
-```
-
-Remove or repair blank text rows during preparation before validation runs.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#bind-a-dataset-to-a-consumer-errors).
 
 ## Limits
 
-See [Limits](../reference/limits.md) for all dataset adapter, `DatasetInput.to_pandas()`, and codec bounds.
+See [Limits](https://docs.mivern.ai/forge/reference/limits) for all dataset adapter, `DatasetInput.to_pandas()`, and codec bounds.
 
 ## Related pages
 
-- [Datasets](../concepts/datasets.md)
-- [YAML schema reference](../reference/yaml-schema.md)
-- [Optional extras](../reference/extras.md)
-- [Limits](../reference/limits.md)
+- [Datasets](https://docs.mivern.ai/forge/concepts/datasets)
+- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
+- [Optional extras](https://docs.mivern.ai/forge/getting-started/install)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

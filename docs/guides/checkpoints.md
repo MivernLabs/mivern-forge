@@ -1,17 +1,21 @@
-# Save and resume checkpoints
+---
+title: Save and resume checkpoints
+description: Persist verified training checkpoints with complete_checkpoint and resume PyTorch or Hugging Face Trainer runs.
+---
 
 Use this guide to save checkpoints from a training step so a later attempt resumes from the last good checkpoint after a failure or time limit.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Run the commands below from `examples/how-to/save-checkpoints` with your virtual environment active.
 
 ## Step 1. Write the trainer
 
-Open [`examples/how-to/save-checkpoints/train.py`](../../examples/how-to/save-checkpoints/train.py):
+Open [`examples/how-to/save-checkpoints/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.py):
 
-```python title="examples/how-to/save-checkpoints/train.py"
+[`examples/how-to/save-checkpoints/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.py)
+```python
 import json
 import os
 from pathlib import Path
@@ -44,9 +48,10 @@ def save(step: int, weight: float) -> None:
     complete_checkpoint(folder)
 ```
 
-Open [`examples/how-to/save-checkpoints/train.yaml`](../../examples/how-to/save-checkpoints/train.yaml):
+Open [`examples/how-to/save-checkpoints/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.yaml):
 
-```yaml title="examples/how-to/save-checkpoints/train.yaml"
+[`examples/how-to/save-checkpoints/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: save-checkpoints
@@ -66,7 +71,7 @@ How Forge handles checkpoints for this step:
 - A checkpoint counts only after `complete_checkpoint` finishes and every byte verifies. If the newest checkpoint fails its byte check, Forge logs a line, skips it, and uses the one before it.
 - On a later attempt, Forge passes the read-only folder of the chosen checkpoint in `FORGE_RESUME_DIR`. Forge leaves `FORGE_RESUME_DIR` unset when no good checkpoint exists.
 
-See [Python API reference](../reference/python-api.md#checkpoints-of-a-step) for `complete_checkpoint` details and the `checkpoint.json` format.
+See [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step) for `complete_checkpoint` details and the `checkpoint.json` format.
 
 ## Step 2. Fail and resume
 
@@ -103,7 +108,7 @@ Under `model  succeeded`, Forge prints the checkpoint path that the attempt resu
 
 After a time limit or a code failure, start the next attempt with `forge retry` (or `forge run --resume` when `replay_safe: true`). An automatic second attempt after a machine failure (`replay_safe: true`) resumes from the checkpoint too.
 
-The same step code works on Modal with a [profile](run-a-step-on-modal.md). Forge then saves checkpoints to the Volume. In one [run on Modal](../validation/forge-modal-qwen-run.md), a killed training resumed from a checkpoint of 5.9 GB. Each checkpoint that a worker sends counts as outgoing network traffic there. See [what limits cost](run-a-step-on-modal.md#what-limits-cost-and-what-does-not).
+The same step code works on Modal with a [profile](https://docs.mivern.ai/forge/guides/run-on-modal). Forge then saves checkpoints to the Volume. In one [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md), a killed training resumed from a checkpoint of 5.9 GB. Each checkpoint that a worker sends counts as outgoing network traffic there. See [what limits cost](https://docs.mivern.ai/forge/guides/run-on-modal#what-limits-cost-and-what-does-not).
 
 ## Step 3. Pick one checkpoint
 
@@ -113,7 +118,7 @@ To resume from one specific checkpoint instead of the newest one, pass `--checkp
 forge retry first model --workspace runs --checkpoint attempts/<attempt>/gen-<start>/checkpoints/step-50
 ```
 
-This option works only while the step has no result. Once a step has a verified result, `forge retry` refuses another attempt. See [CLI reference](../reference/cli.md#forge-retry) for all `forge retry` options.
+This option works only while the step has no result. Once a step has a verified result, `forge retry` refuses another attempt. See [CLI reference](https://docs.mivern.ai/forge/reference/cli/retry) for all `forge retry` options.
 
 ## Use it with PyTorch or the Hugging Face Trainer
 
@@ -158,34 +163,20 @@ forge prune --workspace runs
 
 The list has the checkpoints of finished steps and the working copies in `runs/work/`. To delete exactly that list, run the command that the last line prints. The checkpoints of a step without a result stay, so you can still retry it.
 
-For checkpoints on a Volume, add `--profile FILE --allow-modal`. See [`forge prune`](../reference/cli.md#forge-prune) for the rules.
+For checkpoints on a Volume, add `--profile FILE --allow-modal`. See [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) for the rules.
 
-## Common errors
-
-### Reusing a checkpoint folder name
-
-If your code writes a second checkpoint under a folder name that an earlier save already used, Forge does not save it and writes this line to the step log:
-
-```text
-An earlier save has the same name. Use a new folder for each save
-```
-
-The step keeps running. Include the step number or epoch in each folder name so every save uses a new name.
-
-### Completing a folder twice
-
-Calling `complete_checkpoint` on a folder that already has a completed checkpoint raises `FileExistsError`. Create a new folder for each save and call `complete_checkpoint` once per folder.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#save-and-resume-checkpoints-errors).
 
 ## Limits
 
-Forge keeps every checkpoint until you delete it. See [Limits](../reference/limits.md#checkpoints) for upload timeouts, storage duplication, verification timing, and adapter rules.
+Forge keeps every checkpoint until you delete it. See [Limits](https://docs.mivern.ai/forge/reference/limits#checkpoints) for upload timeouts, storage duplication, verification timing, and adapter rules.
 
 ## Related pages
 
-- [Post-train a model and publish it](post-train-and-publish.md)
-- [Train an embedding model](train-an-embedding-model.md)
-- [Run a step on a GPU or with a time limit](request-compute.md)
-- [Run a step on a Modal GPU](run-a-step-on-modal.md)
-- [Python API reference](../reference/python-api.md#checkpoints-of-a-step)
-- [CLI reference](../reference/cli.md#forge-retry)
-- [Limits](../reference/limits.md#checkpoints)
+- [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish)
+- [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings)
+- [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute)
+- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
+- [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli/retry)
+- [Limits](https://docs.mivern.ai/forge/reference/limits#checkpoints)

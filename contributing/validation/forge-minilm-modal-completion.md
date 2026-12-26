@@ -5,13 +5,13 @@ dataset preparation, two MiniLM optimizer steps, model publication, inference an
 fresh-worker artifact verification. This was a separate authored smoke sample;
 the developing Embed model, data and experiment directories were untouched.
 
-The [machine-readable record](forge-minilm-modal-completion.json) includes exact
+The [machine-readable record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-completion.json) includes exact
 invocation, app, image, source, artifact and cleanup evidence. The
-[initial attempt record](forge-minilm-modal-validation.md) remains historical.
+[initial attempt record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-validation.md) remains historical.
 
 ## Executed workflow
 
-The [sample](../../examples/learning/minilm-smoke/README.md) used 16 authored pairs,
+The [sample](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/README.md) used 16 authored pairs,
 batch size four, seed 42 and two CPU optimizer steps from pinned
 `sentence-transformers/all-MiniLM-L6-v2` initialization. Eleven initialization
 files and the CSV were checked against the staged bytes before training.

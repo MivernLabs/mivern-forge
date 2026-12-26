@@ -1,14 +1,18 @@
-# Quickstart with Python
+---
+title: Quickstart with Python
+description: Build and run a two-step Python pipeline and watch Forge reuse verified outputs across run IDs.
+---
 
 In this guide, you build and run a two-step Python pipeline that computes `(2 + 3) * 2`. You then run the same pipeline under a second run ID and watch Forge reuse the verified outputs without running the functions again.
 
-This quickstart requires only the base Forge installation from [Installation](installation.md).
+This quickstart requires only the base Forge installation from [Installation](https://docs.mivern.ai/forge/getting-started/install).
 
 ## Step 1. Inspect the step functions
 
-Forge tracks the source files of the Python functions you pass to a step. Put your step functions in a `.py` file, such as [`examples/getting-started/quickstart_steps.py`](../../examples/getting-started/quickstart_steps.py):
+Forge tracks the source files of the Python functions you pass to a step. Put your step functions in a `.py` file, such as [`examples/getting-started/quickstart_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart_steps.py):
 
-```python title="examples/getting-started/quickstart_steps.py"
+[`examples/getting-started/quickstart_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart_steps.py)
+```python
 def add(left: int, right: int) -> int:
     print("Running add")
     return left + right
@@ -23,9 +27,10 @@ Each function uses explicit keyword-compatible parameters and returns a JSON-com
 
 ## Step 2. Build the pipeline script
 
-Open [`examples/getting-started/quickstart.py`](../../examples/getting-started/quickstart.py). It connects `add` and `double` into a `Pipeline` and runs it twice:
+Open [`examples/getting-started/quickstart.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart.py). It connects `add` and `double` into a `Pipeline` and runs it twice:
 
-```python title="examples/getting-started/quickstart.py"
+[`examples/getting-started/quickstart.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart.py)
+```python
 from pathlib import Path
 
 from quickstart_steps import add, double
@@ -95,10 +100,10 @@ Delete `python-runs` to start fresh.
 
 Forge stores run state and verified outputs inside `python-runs`. Read these pages for the workspace layout and reuse rules:
 
-- [Pipelines, steps, and runs](../concepts/pipelines-steps-runs.md) for the workspace directory layout.
-- [Artifacts](../concepts/artifacts.md) for how Forge stores and verifies step outputs.
-- [Identity](../concepts/identity.md) and [Reuse and recovery](../concepts/reuse-and-recovery.md) for how Forge decides what to reuse.
+- [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs) for the workspace directory layout.
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) for how Forge stores and verifies step outputs.
+- [Identity](https://docs.mivern.ai/forge/concepts/identity) and [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for how Forge decides what to reuse.
 
 ## Next steps
 
-Run the same pipeline from YAML and the CLI in [Quickstart with YAML](quickstart-yaml.md), or move to a machine-learning workflow in [Train and evaluate a model](tutorial-train-and-evaluate.md).
+Run the same pipeline from YAML and the CLI in [Quickstart with YAML](https://docs.mivern.ai/forge/getting-started/quickstart-yaml), or move to a machine-learning workflow in [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline).

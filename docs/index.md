@@ -1,104 +1,65 @@
-# Forge documentation
+---
+title: Mivern Forge
+description: Orchestrate Python and YAML ML pipelines with verified artifacts, safe reuse and optional Modal GPU execution.
+---
 
-New to Forge? Start with the [introduction](getting-started/introduction.md), then
-follow [installation](getting-started/installation.md) and the quickstarts. The
-[concepts](concepts/pipelines-steps-runs.md) explain how runs, reuse and recovery work,
-and the reference covers the [public Python API](reference/python-api.md),
-[YAML fields](reference/yaml-schema.md) and [CLI flags](reference/cli.md).
+Mivern Forge is a Python library and CLI for building and running machine-learning pipelines from Python functions or YAML files.
+
+Training workflows often break when code edits, dataset changes, or interrupted runs leave stale files behind. Forge tracks the code, environment, parameters, and inputs behind each step. It stores step outputs as verified artifacts and reuses cached outputs only when every input and file check matches. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Identity](https://docs.mivern.ai/forge/concepts/identity) for how Forge verifies outputs and detects changes.
+
+## What Forge does today
+
+You can use Forge to build workflows with these features:
+
+- Write pipelines in Python with `Pipeline` and `Step`, or in YAML with the `mivern.forge/v1` schema.
+- Inspect a compiled plan before running it with `Pipeline.plan()` or `forge plan`.
+- Store step outputs as verified artifacts and check them before downstream steps read them.
+- Reuse verified results across runs in a workspace when a step opts into shared caching.
+- Reattach to completed runs and resume failed or cancelled local runs when steps allow replay.
+- Bind tabular datasets to semantic roles with `DatasetBinding`, ordered `Preparation` transforms, `Resolve` field selectors, and row validation.
+- Read CSV and Parquet data with `PandasAdapter` and sharded Parquet tables with `ParquetAdapter`.
+- [Fetch pinned model and dataset files](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) with `HubAdapter`.
+- Fine-tune embedding models from a local directory or an earlier step with `SentenceTransformersAdapter` and `TrainingRequest`, then export verified model directories with `ModelExport`.
+- Use `concurrency` to run independent local steps in parallel. Use `--profile FILE --allow-modal` to run selected CPU or GPU steps on Modal.
+
+## Current limits
+
+Forge has these limits today:
+
+- Local execution supports macOS and Linux only. Forge does not support native Windows.
+- Python has no public `Pipeline.cancel()` method.
+- Steps with a `compute` request can [save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and resume from them. `SentenceTransformersAdapter.train` does so when its recipe has `save_steps`.
+- `SentenceTransformersAdapter` does not download models or upload to Hugging Face Hub. It takes its model from an earlier step, such as a `HubAdapter` fetch, or from a local directory.
+- With a Modal profile, Forge sends each step with `compute` to Modal and keeps run state in the local workspace. See [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal).
+- YAML sets local concurrency in the `executor` block. Python sets it on `Pipeline`, `Pipeline.run` or `Pipeline.retry`.
+
+See [Limits](https://docs.mivern.ai/forge/reference/limits) for size bounds and platform constraints.
+
+## Where to go next
+
+1. Follow [Installation](https://docs.mivern.ai/forge/getting-started/install) to create a Python 3.11+ environment with `uv` and install Forge.
+2. Run your first Python pipeline in [Quickstart with Python](https://docs.mivern.ai/forge/getting-started/quickstart-python).
+3. Run the same pipeline from YAML and the CLI in [Quickstart with YAML](https://docs.mivern.ai/forge/getting-started/quickstart-yaml).
+4. Prepare a local model and run a training and evaluation pipeline in [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline).
+5. Read [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs) to learn how Forge plans, verifies, and reuses work.
 
 ## How-to guides
 
 Each guide solves one task and runs from the files in `examples/how-to/`.
 To train with your own code, publish the model files from a step and score them in
-another step, as the [tutorial](getting-started/tutorial-train-and-evaluate.md) does.
+another step, as the [tutorial](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline) does.
 
-- [Fetch files from Hugging Face Hub](how-to/fetch-from-the-hub.md)
-- [Publish files from a step](how-to/publish-step-files.md)
-- [Pass files between steps](how-to/pass-files-between-steps.md)
-- [Run independent steps in parallel](how-to/run-parallel-steps.md)
-- [Run a step on a GPU or with a time limit](how-to/request-compute.md)
-- [Save and resume checkpoints](how-to/save-checkpoints.md)
-- [Run a step on a Modal GPU](how-to/run-a-step-on-modal.md)
-- [Bind a dataset to a consumer](how-to/bind-a-dataset.md)
-- [Resume a failed or interrupted local run](how-to/resume-a-run.md)
-- [Inspect a run and its artifacts](how-to/inspect-a-run.md)
-- [Compare two runs](how-to/compare-two-runs.md)
-- [Train an embedding model](how-to/train-an-embedding-model.md)
-- [Post-train a model and publish it](how-to/post-train-and-publish.md)
-- [Clean and deduplicate text with datatrove](how-to/clean-text-with-datatrove.md)
-- [Wrap a library in an adapter](how-to/wrap-a-library.md)
-
-## Design specifications
-
-These pages are specifications. Local state, identity version 2 and local compute are built. Each
-statement says whether it is done, planned or proposed.
-
-- [Execution guarantees](design/guarantees.md) defines completed work, the faults Forge
-  covers and one test per guarantee.
-- [Compute contract](design/compute-contract.md) lists the fields and operations of a compute
-  adapter, covers local compute, and maps each item to Modal and SkyPilot.
-- [State and receipt format](design/state-format.md) defines what Forge saves about runs, what a
-  worker writes when it finishes, and the calls that read saved runs.
-- [Identity version 2](design/identity.md) defines when a step runs again and when Forge reuses a
-  saved result.
-
-## Internals
-
-These guides predate the user docs above. They record Forge's design, contracts and
-validation history in more depth, and some describe modules that the reference does not
-list. Prefer the user docs when the two differ. Commands in these guides use the package
-checkout as their working directory unless stated otherwise.
-
-- [Standalone installation and complete examples](forge-standalone.md): install a
-  distribution in a separate project and run without application dependencies.
-- [Writing pipelines](forge-pipelines.md): functions, adapters, dependencies,
-  parallel branches and the YAML interface.
-- [Dataset bindings](forge-dataset-bindings.md): fields, splits, consumer-side
-  preparation, runtime metadata and bounded sharded input access.
-
-[Learning bindings](forge-learning.md) and
-[Fit and evaluate a custom model](forge-custom-learning.md) describe internal training
-modules, which can change in any version.
-
-## Examples
-
-- [Standalone Python and YAML](../examples/standalone/): base-only arithmetic and a
-  dataset-to-model workflow.
-- [MiniLM smoke](../examples/learning/minilm-smoke/README.md): a separately pinned
-  pretrained model, sixteen authored pairs and two CPU optimization steps.
-- [Dataset construction, training and evaluation](../examples/learning/minilm-composed/README.md):
-  reconcile two source schemas, train and evaluate on a separate benchmark.
-
-The package also contains lower-level examples for
-[artifact operations](../examples/number_pipeline.py),
-[dataset resources](../examples/dataset_pipeline.py) and
-[learning/report contracts](../examples/learning_pipeline.py).
-
-## Validation records
-
-These records preserve the scope, implementation and limits of completed exercises.
-Recorded commands and paths describe the checkout at execution time; they are not
-current installation instructions. JSON receipts retain their historical bytes.
-
-- [Package colocation and copy-out checks](validation/forge-package-colocation.md).
-- [Installed-package isolation](validation/forge-standalone-validation.json).
-- [Initial MiniLM Modal validation](validation/forge-minilm-modal-validation.md) and
-  [smoke completion](validation/forge-minilm-modal-completion.md).
-- [Connected MiniLM local validation](validation/forge-composed-minilm-validation.md)
-  and [live Modal validation](validation/forge-composed-minilm-modal-validation.md).
-- [Interruption/recovery protocol](validation/forge-modal-recovery-validation.md) and
-  [completed live exercise](validation/forge-modal-recovery-live-validation.md).
-- [Modal Volume and restart probe](validation/forge-modal-volume-probe.md).
-- [First GPU run with a compute profile](validation/forge-modal-gpu-run.md),
-  [training, stopping and resuming a small Qwen model](validation/forge-modal-qwen-run.md),
-  [training Qwen and publishing it to the Hub](validation/forge-qwen-publish-run.md), and
-  [training an embedding model on a GPU](validation/forge-embedding-gpu-run.md).
-
-Tiny authored data and bounded live tests do not establish production capacity or
-scientific model quality. The examples declare their own resource, storage and
-dependency requirements; running a live example requires a separate authorized
-allocation and the necessary provider access.
-
-## Development
-
-[Contributing](../CONTRIBUTING.md) covers package-local checks and distribution acceptance.
+- [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub)
+- [Pass files and models between steps](https://docs.mivern.ai/forge/guides/files-and-models)
+- [Run independent steps in parallel](https://docs.mivern.ai/forge/guides/run-parallel-steps)
+- [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute)
+- [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints)
+- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
+- [Bind a dataset to a consumer](https://docs.mivern.ai/forge/guides/bind-a-dataset)
+- [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove)
+- [Resume a failed or interrupted local run](https://docs.mivern.ai/forge/guides/resume-and-retry)
+- [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run)
+- [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs)
+- [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings)
+- [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish)
+- [Wrap a library in an adapter](https://docs.mivern.ai/forge/guides/write-an-adapter)

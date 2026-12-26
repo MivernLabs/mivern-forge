@@ -1,4 +1,7 @@
-# Post-train a model and publish it
+---
+title: Post-train a model and publish it
+description: Fine-tune a language model on CPU or Modal, compare against a baseline, build a release bundle and publish to the Hub.
+---
 
 Use this guide to take a public model from the Hugging Face Hub, fine-tune it on a pinned dataset,
 compare it with the original model, build a checked release bundle, and publish it to a private
@@ -10,7 +13,7 @@ Modal GPU with `Qwen/Qwen2.5-0.5B-Instruct`.
 
 ## What you need
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md) on
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install) on
   macOS or Linux with Python 3.11 or later.
 - From the Forge package root, install the `hub` extra and the packages that `steps.py` imports and
   `train.yaml` declares in `packages`:
@@ -24,14 +27,14 @@ Modal GPU with `Qwen/Qwen2.5-0.5B-Instruct`.
   `HubAdapter` and `forge publish` need the `hub` extra. `steps.py` imports `torch`,
   `transformers`, and `pyarrow`. Hugging Face `Trainer` also needs `accelerate`. Install the `modal`
   extra only if you plan to run the Qwen pipeline on Modal. See
-  [Optional extras](../reference/extras.md) for what each Forge extra installs.
+  [Optional extras](https://docs.mivern.ai/forge/getting-started/install) for what each Forge extra installs.
 - Budget disk space for the workspace and the Hub cache. On an Apple silicon Mac, the baseline run
   and the training run together left 7 GB in `.forge`. Each saved checkpoint is 1.6 GB. The trained
   model file is 269 MB. Forge keeps every saved checkpoint, and the trainer's own copy stays in
-  `.forge/work`, until you run [`forge prune`](#free-the-disk-space). See
-  [Artifacts](../concepts/artifacts.md#why-the-store-copies-files) for why Forge keeps both copies,
-  [Save and resume checkpoints](save-checkpoints.md#limits) for local checkpoint storage, and [Fetch
-  files from Hugging Face Hub](fetch-from-the-hub.md#limits) for `HF_HOME` cache space.
+  `.forge/work`, until you run [`forge prune`](https://docs.mivern.ai/forge/guides/post-train-and-publish#free-the-disk-space). See
+  [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts#why-the-store-copies-files) for why Forge keeps both copies,
+  [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints#limits) for local checkpoint storage, and [Fetch
+  files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub#limits) for `HF_HOME` cache space.
 - You need no Hub token to fetch the public model and dataset, train, compare, or build a release.
   You need a Hub login on this machine only for `forge publish`, using a token that can write to
   your target repository.
@@ -48,26 +51,26 @@ cd my-post-train
 
 The folder holds six files:
 
-- [`baseline.yaml`](../../examples/how-to/post-train-and-publish/baseline.yaml) fetches
+- [`baseline.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/baseline.yaml) fetches
   `HuggingFaceTB/SmolLM2-135M` and the `openai/gsm8k` test split, then scores the original model.
-- [`train.yaml`](../../examples/how-to/post-train-and-publish/train.yaml) fetches the same model
+- [`train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/train.yaml) fetches the same model
   and dataset, trains for 8 steps with a checkpoint every 4 steps, and scores the trained model.
-- [`steps.py`](../../examples/how-to/post-train-and-publish/steps.py) defines `train` and
+- [`steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/steps.py) defines `train` and
   `evaluate` for both pipelines.
 - `card.md` provides the model card for `forge release`.
-- [`train-qwen.yaml`](../../examples/how-to/post-train-and-publish/train-qwen.yaml) runs the same
+- [`train-qwen.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/train-qwen.yaml) runs the same
   `steps.py` functions on `Qwen/Qwen2.5-0.5B-Instruct` for 40 steps on a T4 GPU.
-- [`modal.yaml`](../../examples/how-to/post-train-and-publish/modal.yaml) holds the Modal compute
+- [`modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/modal.yaml) holds the Modal compute
   profile for `train-qwen.yaml`.
 
 Both CPU pipelines pin `HuggingFaceTB/SmolLM2-135M` at commit
 `93efa2f097d58c2a74874c7e644dbc9b0cee75a2` and `openai/gsm8k` at commit
 `740312add88f781978c0658806c59bc2815b9866`. See
-[Fetch files from Hugging Face Hub](fetch-from-the-hub.md) for how `HubAdapter` pins revisions and
+[Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) for how `HubAdapter` pins revisions and
 checks download limits.
 
 `train` fine-tunes on the first 64 questions of the GSM8K train split for 8 steps and returns a
-[`ModelExport`](publish-step-files.md). Import `ModelExport` and `current_task_context` from
+[`ModelExport`](https://docs.mivern.ai/forge/guides/files-and-models). Import `ModelExport` and `current_task_context` from
 `mivern_forge` in new step files. This example keeps the imports of the recorded Modal run.
 
 `evaluate` scores the first 16 questions of the GSM8K test
@@ -84,7 +87,8 @@ forge run baseline.yaml --run-id baseline
 
 Its last step scores the fetched model:
 
-```yaml title="examples/how-to/post-train-and-publish/baseline.yaml (excerpt)"
+[`examples/how-to/post-train-and-publish/baseline.yaml` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/baseline.yaml)
+```yaml
   evaluate:
     operation: {python: ./steps.py:evaluate}
     inputs: {model: step://base/result, benchmark: step://benchmark/result}
@@ -98,7 +102,7 @@ the output references and `"status": "succeeded"`. On an Apple silicon Mac on CP
 token, `baseline` measured a `mean_answer_loss` of `3.108823925256729`.
 
 Run `forge show baseline --all` to inspect the saved run and its artifact paths. See
-[Inspect a run and its artifacts](inspect-a-run.md) for details.
+[Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) for details.
 
 ## Train the model
 
@@ -110,7 +114,8 @@ forge run train.yaml --run-id first
 
 The pipeline fetches three inputs, trains and scores the result:
 
-```yaml title="examples/how-to/post-train-and-publish/train.yaml"
+[`examples/how-to/post-train-and-publish/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/train.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: post-train-on-cpu
@@ -169,12 +174,13 @@ forge: Saved checkpoint attempts/<attempt>/gen-<start>/checkpoints/checkpoint-8
 
 `train` sets `compute: {max_duration: 30m}` so Forge provides `FORGE_CHECKPOINT_DIR`. Inside
 `steps.py`, a Hugging Face `TrainerCallback` calls `complete_checkpoint` after each save. See
-[Save and resume checkpoints](save-checkpoints.md) for the checkpoint protocol.
+[Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) for the checkpoint protocol.
 
 The callback marks each checkpoint as complete, and the trainer starts from `FORGE_RESUME_DIR` when
 Forge sets it:
 
-```python title="examples/how-to/post-train-and-publish/steps.py (excerpt)"
+[`examples/how-to/post-train-and-publish/steps.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/steps.py)
+```python
         def on_save(
             self,
             args: TrainingArguments,
@@ -185,7 +191,8 @@ Forge sets it:
             complete_checkpoint(checkpoint_dir / f"checkpoint-{state.global_step}")
 ```
 
-```python title="examples/how-to/post-train-and-publish/steps.py (excerpt)"
+[`examples/how-to/post-train-and-publish/steps.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/steps.py)
+```python
     trainer = Trainer(model, arguments, train_dataset=examples, callbacks=[Checkpoints()])
     trainer.train(resume_from_checkpoint=os.environ.get("FORGE_RESUME_DIR"))
 ```
@@ -224,8 +231,8 @@ asking a question. Forge passes the read-only checkpoint directory in `FORGE_RES
 then prints `Training starts after step 4` and finishes training and evaluation.
 
 Run `forge show resumed --all` to see the `resumed from` checkpoint path recorded for `train`. See
-[Resume a failed or interrupted local run](resume-a-run.md) and
-[Save and resume checkpoints](save-checkpoints.md) for `replay_safe: false`, `forge retry`, and
+[Resume a failed or interrupted local run](https://docs.mivern.ai/forge/guides/resume-and-retry) and
+[Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) for `replay_safe: false`, `forge retry`, and
 choosing a specific checkpoint.
 
 ## Compare the two runs
@@ -246,7 +253,7 @@ evaluate
 
 Forge verifies both evaluation artifacts before reading them. It names a better run only when both
 runs share the same benchmark content, protocol settings, metric definition, and complete coverage.
-See [Compare two runs](compare-two-runs.md) for JSON output, Python access, and the checks that
+See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for JSON output, Python access, and the checks that
 block ranking.
 
 ## Build a release bundle
@@ -270,13 +277,13 @@ Score       mean_answer_loss [all] 1.344228819012642 (16 of 16)
 ```
 
 Forge verifies the model and evaluation artifacts and reads the pinned Hub cards to check source
-licences. It scans the selected files and card for secrets with known prefixes and writes a
+licenses. It scans the selected files and card for secrets with known prefixes and writes a
 `README.md` with the base model, dataset lineage, and score. Open the printed `Card` path and read
 the generated `README.md` before you publish.
 
 Your own run prints a different release ID. Pass that ID (or an unambiguous prefix) to the publish
-commands below. See [Release bundles](../reference/cli.md#release-bundles) and
-[Release bundle limits](../reference/limits.md#release-bundle-limits) for `--include`,
+commands below. See [Release bundles](https://docs.mivern.ai/forge/reference/cli/release#release-bundles) and
+[Release bundle limits](https://docs.mivern.ai/forge/reference/limits#release-bundle-limits) for `--include`,
 `--card-only`, and what the checks cover.
 
 ## Preview the publish
@@ -335,12 +342,12 @@ Receipt   publish <publish-id>, verified <count> files
 ```
 
 Run `forge releases` to list your saved bundles and their publish receipts. See
-[`forge publish`](../reference/cli.md#forge-publish) for `--public`, overriding findings, and
+[`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish) for `--public`, overriding findings, and
 resuming an interrupted upload.
 
 The automatic tests run the real Hub client against a local stand-in. One
-[run with Qwen](../validation/forge-qwen-publish-run.md) published to a new private repository on the
-real Hub. See [Publish limits](../reference/limits.md#publish-limits) for the points that are still
+[run with Qwen](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) published to a new private repository on the
+real Hub. See [Publish limits](https://docs.mivern.ai/forge/reference/limits#publish-limits) for the points that are still
 unverified.
 
 ## Run Qwen on Modal
@@ -350,7 +357,8 @@ unverified.
 `modal.yaml` configures the Modal provider, the `my-forge-files` version 2 Volume, the
 digest-pinned `huggingface/trl` image, and a `15m` queue limit.
 
-```yaml title="examples/how-to/post-train-and-publish/train-qwen.yaml (excerpt)"
+[`examples/how-to/post-train-and-publish/train-qwen.yaml` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/train-qwen.yaml)
+```yaml
   train:
     operation: {python: ./steps.py:train}
     # A repeat only writes a new result, and it goes on from the last checkpoint.
@@ -365,7 +373,8 @@ digest-pinned `huggingface/trl` image, and a `15m` queue limit.
     compute: {gpus: 1, device_type: t4, cpu: 4, memory: 24576, max_duration: 30m}
 ```
 
-```yaml title="examples/how-to/post-train-and-publish/modal.yaml"
+[`examples/how-to/post-train-and-publish/modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/post-train-and-publish/modal.yaml)
+```yaml
 provider: modal
 volume: my-forge-files
 image: huggingface/trl@sha256:4dec08e6d80261199276434749ef4256016f34db9a2d594b1b1853d7fc246c90
@@ -374,7 +383,7 @@ max_queue_time: 15m
 
 Install the `modal` extra, sign in to Modal, and create the version 2 Volume named in `modal.yaml`
 (or edit `volume` to name your own Volume). Follow
-[Run a step on a Modal GPU](run-a-step-on-modal.md) for the setup steps and profile rules.
+[Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal) for the setup steps and profile rules.
 
 Plan the pipeline offline first. Planning makes no network calls, needs no `--allow-modal`, and
 costs nothing:
@@ -385,7 +394,7 @@ forge plan train-qwen.yaml --profile modal.yaml
 
 Running steps on Modal bills your Modal account, including outgoing network traffic for checkpoints
 and outputs written to the Volume. Read
-[What limits cost and what does not](run-a-step-on-modal.md#what-limits-cost-and-what-does-not)
+[What limits cost and what does not](https://docs.mivern.ai/forge/guides/run-on-modal#what-limits-cost-and-what-does-not)
 before you pass `--allow-modal`.
 
 When you are ready to run on Modal, pass `--profile` and `--allow-modal`:
@@ -400,10 +409,10 @@ To score the original Qwen model, copy `baseline.yaml` and give it the `repo_id`
 and `forge release` as well if this machine does not yet hold verified local copies of the remote
 outputs.
 
-One [run on Modal](../validation/forge-qwen-publish-run.md) took 3 minutes and lowered
+One [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) took 3 minutes and lowered
 `mean_answer_loss` from 7.365 to 1.700. It cost $0.33 before Modal's allowances. An earlier run with
 a different Qwen pipeline
-[was killed and resumed from a checkpoint](../validation/forge-modal-qwen-run.md).
+[was killed and resumed from a checkpoint](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md).
 
 ## Free the disk space
 
@@ -424,24 +433,24 @@ releases stay. For the checkpoints of a run on Modal, use
   It does not establish model quality or production readiness.
 - `forge compare` compares two runs in one workspace. It does not run statistical tests, apply
   thresholds, draw plots, or rank more than two runs.
-- `forge release` checks source licences only for pinned Hub repositories fetched through
+- `forge release` checks source licenses only for pinned Hub repositories fetched through
   `HubAdapter`. Its secret scan finds only known prefixes and private key blocks, not passwords,
   personal data, or unknown key formats.
 - `forge publish` creates only private repositories and never changes repository visibility. Create
   a public repository or change visibility on the Hub.
 - Forge deletes nothing on its own. Checkpoints and working copies stay until you run
-  [`forge prune`](../reference/cli.md#forge-prune).
+  [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune).
 
 ## Related pages
 
-- [Train an embedding model](train-an-embedding-model.md)
-- [Fetch files from Hugging Face Hub](fetch-from-the-hub.md)
-- [Publish files from a step](publish-step-files.md)
-- [Save and resume checkpoints](save-checkpoints.md)
-- [Resume a failed or interrupted local run](resume-a-run.md)
-- [Inspect a run and its artifacts](inspect-a-run.md)
-- [Compare two runs](compare-two-runs.md)
-- [Run a step on a Modal GPU](run-a-step-on-modal.md)
-- [CLI reference](../reference/cli.md)
-- [Artifacts](../concepts/artifacts.md)
-- [Limits](../reference/limits.md)
+- [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings)
+- [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub)
+- [Publish files from a step](https://docs.mivern.ai/forge/guides/files-and-models)
+- [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints)
+- [Resume a failed or interrupted local run](https://docs.mivern.ai/forge/guides/resume-and-retry)
+- [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run)
+- [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs)
+- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

@@ -3,10 +3,10 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 164 to 334](../../src/mivern_forge/pipeline/authoring.py#L164-L334)). The
+([authoring.py, lines 164 to 334](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L164-L334)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
-in [How to read this page](guarantees.md#how-to-read-this-page) and
-[Terms](guarantees.md#terms).
+in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
+[Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
 
 The owner decided five rules behind the page. Four of them are Done. The installed packages stand
 for the environment of a local step, `replay_safe` leaves the result key, and the trainer-visible
@@ -48,14 +48,14 @@ Planning the keys in both columns is Done. Running a step in an image is Planned
 ## The parts of the result key
 
 Forge computes the digest as today, over the operation, the semantic parameters and the input
-identities ([tasks.py, lines 36 to 50](../../src/mivern_forge/pipeline/tasks.py#L36-L50)). The table
+identities ([tasks.py, lines 36 to 50](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/tasks.py#L36-L50)). The table
 shows what version 2 puts in each part.
 
 | Part | Callable step | Registered operation |
 | --- | --- | --- |
 | Name and ports | As in version 1. | As in version 1. |
-| `code_sha256` | The digest from [Code](#code). | The operation's own digest. Forge does not trace it. |
-| `environment_sha256` on the Forge machine | The digest from [Environment](#environment), with or without a compute request. | The operation's own digest. |
+| `code_sha256` | The digest from [Code](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#code). | The operation's own digest. Forge does not trace it. |
+| `environment_sha256` on the Forge machine | The digest from [Environment](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#environment), with or without a compute request. | The operation's own digest. |
 | `environment_sha256` in an image | A digest of the image digest and the Forge identity. | A digest of the operation's own digest, the image digest and the Forge identity. |
 | Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. | As in version 1. |
 | `compute` | Only with a compute request. A fourth field next to `operation`, `params` and `inputs`, with `world_size`, `device_type` and `precision`. A precision that is not set is `null`. | Same. |
@@ -81,7 +81,7 @@ shows what version 2 puts in each part.
   describes a captured function in the same way, so the entry goes down to the user's own function.
   Each value carries a tag for its type. A dictionary keeps its order, and a list that is held twice
   is told from two equal lists. Two settings that differ in Python therefore differ in the key
-  ([identity_callable.py](../../src/mivern_forge/pipeline/identity_callable.py)).
+  ([identity_callable.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_callable.py)).
 - Forge refuses to plan a step whose function holds another kind of value, such as a client or a
   retry object, because it cannot tell when that object changes. A plain function that calls the
   decorated one works, because the code digest covers what the file says about the object.
@@ -89,15 +89,15 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  253](../../src/mivern_forge/pipeline/lowering.py#L253)).
+  253](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L253)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 113 to 119](../../src/mivern_forge/pipeline/planning.py#L113-L119)).
+  lines 113 to 119](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L113-L119)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 276 to 316](../../src/mivern_forge/pipeline/planning.py#L276-L316)). A plan that has only registered
+lines 276 to 316](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L276-L316)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Code
@@ -202,7 +202,7 @@ Two effects are worth knowing.
 ### How the digest is formed
 
 `code_sha256` is the SHA-256 of canonical JSON, in the form that Forge uses for every digest
-([artifacts.py, lines 16 to 23](../../src/mivern_forge/pipeline/artifacts.py#L16-L23)).
+([artifacts.py, lines 16 to 23](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L23)).
 
 ```json
 {"files": [
@@ -234,7 +234,7 @@ code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
   ([identity_code.py, lines 503 to
-  533](../../src/mivern_forge/pipeline/identity_code.py#L503-L533)). The code digest took the place
+  533](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L503-L533)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
@@ -285,8 +285,8 @@ Three checks make some of these cases visible.
 ### Files sent to a worker
 
 This section is Done
-([remote_job.py, lines 31 to 86](../../src/mivern_forge/compute/remote_job.py#L31-L86),
-[test_remote_worker.py](../../tests/test_remote_worker.py)).
+([remote_job.py, lines 31 to 86](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L31-L86),
+[test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py)).
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
 folder that holds them all, they keep their places. The folders in which Forge found the modules go
@@ -350,18 +350,18 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 `image`, the `sha256:…` digest from the selected image reference, and `forge`, the Forge entry
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
-the result key. ([identity_environment.py](../../src/mivern_forge/pipeline/identity_environment.py#L255),
-[planning.py](../../src/mivern_forge/pipeline/planning.py#L284))
+the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L255),
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L284))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
 other packages out of that key.
-([modal_limits.py](../../src/mivern_forge/compute/modal_limits.py#L109),
-[test_modal_compute_request.py](../../tests/test_modal_compute_request.py))
+([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L109),
+[test_modal_compute_request.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute_request.py))
 
 ## Moving from version 1
 
-- Each run keeps the identity version it was created with (see [`runs`](state-format.md#runs)). Old
+- Each run keeps the identity version it was created with (see [`runs`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#runs)). Old
   runs, results and artifacts stay readable.
 - Each callable step runs once more after the upgrade. A version 1 key cannot prove that a helper
   stayed the same, so Forge does not translate it. A registered operation keeps its results.
@@ -369,16 +369,16 @@ other packages out of that key.
   because its plan key stays the same.
 - An unfinished version 1 run with a callable step cannot go on under version 2. The user finishes
   it before the upgrade. After it, the choices are a new run, or the older Forge on the copy from
-  before the migration ([Migration](state-format.md#migration-from-version-1-to-version-2)). When
+  before the migration ([Migration](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#migration-from-version-1-to-version-2)). When
   Forge migrates a workspace, it lists such runs next to the name of the copy. It names the Forge
   version that made a run if `run_details` holds it.
 - The historical compatibility fixture keeps its version 1 keys and stays unchanged.
 
 ## Tests
 
-The tests of phase 2 are in [test_identity.py](../../tests/test_identity.py),
-[test_identity_examples.py](../../tests/test_identity_examples.py) and
-[test_identity_runs.py](../../tests/test_identity_runs.py). The last one runs whole pipelines, each
+The tests of phase 2 are in [test_identity.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_identity.py),
+[test_identity_examples.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_identity_examples.py) and
+[test_identity_runs.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_identity_runs.py). The last one runs whole pipelines, each
 in a new process.
 
 | Test | Checks | Phase |
@@ -396,4 +396,4 @@ in a new process.
 | `test_identity_replay_safe` | Changing `replay_safe` on a callable step keeps the result key and changes the plan key. | 2 |
 | `test_identity_untraced_files` | A local compute step that loads a file Forge did not see completes, and another run does not reuse its result. | 3a |
 | `test_identity_image` | Two image digests give two keys, for a callable step and for a registered operation. A package change on the Forge machine does not change the key of a callable step in an image. Both parts are Done, in `test_g4_placement_does_not_change_result_key` and `test_g4_controller_packages_do_not_change_a_step_in_an_image`. An installed module that hides a sent one stops the attempt. | 3a |
-| `test_g4_placement_does_not_change_result_key` | See [G4](guarantees.md#g4-result-identity-excludes-placement-and-execution). | 2, then 3a |
+| `test_g4_placement_does_not_change_result_key` | See [G4](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#g4-result-identity-excludes-placement-and-execution). | 2, then 3a |

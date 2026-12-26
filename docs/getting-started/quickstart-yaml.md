@@ -1,14 +1,18 @@
-# Quickstart with YAML
+---
+title: Quickstart with YAML
+description: Declare a two-step YAML pipeline, inspect its plan with forge plan and reuse cached outputs with forge run.
+---
 
 In this guide, you declare the same two-step `(2 + 3) * 2` pipeline in YAML, inspect its compiled plan with `forge plan`, and run it twice with `forge run` to see shared cache reuse from the command line.
 
-This quickstart requires only the base Forge installation from [Installation](installation.md).
+This quickstart requires only the base Forge installation from [Installation](https://docs.mivern.ai/forge/getting-started/install).
 
 ## Step 1. Inspect the YAML pipeline
 
-The example uses [`examples/getting-started/quickstart_steps.py`](../../examples/getting-started/quickstart_steps.py) from the Python quickstart and defines the graph in [`examples/getting-started/quickstart.yaml`](../../examples/getting-started/quickstart.yaml):
+The example uses [`examples/getting-started/quickstart_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart_steps.py) from the Python quickstart and defines the graph in [`examples/getting-started/quickstart.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart.yaml):
 
-```yaml title="examples/getting-started/quickstart.yaml"
+[`examples/getting-started/quickstart.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: quickstart
@@ -52,7 +56,7 @@ What each argument and flag changes:
 `forge plan` compiles the graph and writes one sorted JSON line to stdout without running any step bodies. In the output, `steps` lists `sum` and `doubled` along with their `inputs`, `needs` (`doubled` depends on `sum`), `cache` policy, and step identities.
 The `reuse_preview` field shows whether a new run would reuse saved results.
 
-Your exact plan and operation identifiers depend on your Python version, system, installed packages, and source files. See [Identity](../concepts/identity.md) and [CLI reference](../reference/cli.md) for the full plan JSON schema and identity rules.
+Your exact plan and operation identifiers depend on your Python version, system, installed packages, and source files. See [Identity](https://docs.mivern.ai/forge/concepts/identity) and [CLI reference](https://docs.mivern.ai/forge/reference/cli) for the full plan JSON schema and identity rules.
 
 ## Step 3. Run the pipeline and reuse outputs
 
@@ -90,14 +94,14 @@ What each flag changes:
 
 Stderr reports that Forge reused both steps from `first`. The `doubled` result path matches the first run.
 
-See [CLI reference](../reference/cli.md) for the full run output schema and [Reuse and recovery](../concepts/reuse-and-recovery.md) for how shared caching works.
+See [CLI reference](https://docs.mivern.ai/forge/reference/cli) for the full run output schema and [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for how shared caching works.
 
 ## Step 4. Read the output value
 
 To read the result for `doubled`, open `payload/value.json` under the result path in the terminal summary. If you pass `--json`, open `yaml-runs/artifacts/<path>/payload/value.json`, using `outputs.doubled.result.path` for `<path>`. The file contains `10`.
 
-See [Artifacts](../concepts/artifacts.md) and [Inspect a run and its artifacts](../how-to/inspect-a-run.md) for the artifact reference fields, integrity verification, and how CLI paths differ from Python's `.path` property.
+See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) for the artifact reference fields, integrity verification, and how CLI paths differ from Python's `.path` property.
 
 ## Next steps
 
-Follow [Train and evaluate a model](tutorial-train-and-evaluate.md) to build a training and evaluation pipeline with dataset bindings and Sentence Transformers, or read [YAML schema reference](../reference/yaml-schema.md) and [CLI reference](../reference/cli.md).
+Follow [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline) to build a training and evaluation pipeline with dataset bindings and Sentence Transformers, or read [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema) and [CLI reference](https://docs.mivern.ai/forge/reference/cli).

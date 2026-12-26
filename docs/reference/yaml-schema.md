@@ -1,4 +1,7 @@
-# YAML schema reference
+---
+title: YAML schema
+description: Reference for mivern.forge/v1 pipeline files and Modal compute profile YAML files.
+---
 
 Forge pipelines use the `mivern.forge/v1` YAML authoring schema. Forge loads UTF-8 YAML with PyYAML's safe loader, rejects duplicate mapping keys and nonscalar keys, enforces strict types, and rejects unknown fields.
 
@@ -22,7 +25,7 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | --- | --- | --- | --- |
 | `type` | `str \| null` | `null` | Built-in adapter name (`"hub"`, `"pandas"`, `"parquet"`, or `"sentence_transformers"`). Mutually exclusive with `python`. |
 | `python` | `str \| null` | `null` | Nonempty Python factory reference. Mutually exclusive with `type`. |
-| `config` | `dict[str, JsonValue]` | `{}` | Keyword arguments passed to the adapter constructor or factory. Built-in adapters accept the constructor arguments listed in [Python API reference](python-api.md). Invalid kwargs raise `ValueError`. |
+| `config` | `dict[str, JsonValue]` | `{}` | Keyword arguments passed to the adapter constructor or factory. Built-in adapters accept the constructor arguments listed in [Python API reference](https://docs.mivern.ai/forge/reference/python). Invalid kwargs raise `ValueError`. |
 
 ## `steps.<name>` fields
 
@@ -34,7 +37,7 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | `params` | `dict[str, JsonValue] \| null` | `null` | Allowed only for registered operations (including an empty map `{}`). Carries literal settings validated against the operation's parameter model. |
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"`, or `null` (inherits the operation default). |
 | `replay_safe` | `bool` | `false` | Permits replay for callable steps. An adapter method whose own default is `true` stays `true` even if this field is `false`. Registered operations use their own replay policy. |
-| `code_dependencies` | `list[str]` | `[]` | File paths (resolved relative to the YAML file) that count as whole files for the code identity of a callable step. List [what Forge cannot find](../concepts/identity.md#files-that-forge-cannot-find). Forge already follows the imports of the step's file. List an imported sibling only if you edit it and load the pipeline again in one Python process. Does not rewrite a registered operation's supplied identity. |
+| `code_dependencies` | `list[str]` | `[]` | File paths (resolved relative to the YAML file) that count as whole files for the code identity of a callable step. List [what Forge cannot find](https://docs.mivern.ai/forge/concepts/identity#files-that-forge-cannot-find). Forge already follows the imports of the step's file. List an imported sibling only if you edit it and load the pipeline again in one Python process. Does not rewrite a registered operation's supplied identity. |
 | `packages` | `list[str]` | `[]` | Distribution names that must be installed to plan a callable step. Every installed package counts for the environment identity, named or not. |
 | `limits` | `Limits \| null` | `null` | Publication limits for a callable step that returns a `FileExport`, `DirectoryExport` or `ModelExport`. `null` uses the defaults below. Other steps reject it. |
 | `compute` | `Compute \| null` | `null` | Optional local compute request for NVIDIA GPUs, minimum host resources, or a time limit. `null` runs the step inside the Forge process. |
@@ -46,7 +49,7 @@ Each adapter entry must specify exactly one of `type` or `python`.
 | `max_bytes` | `int` | `536870912` (512 MiB) | Positive integer. Largest total size of the output's files. |
 | `max_files` | `int` | `4096` | Positive integer. Largest number of files in the output. |
 
-Write plain integers. Forge does not parse size suffixes such as `2GiB`. Limits do not change the plan key. See [Limits](limits.md#raise-a-limit).
+Write plain integers. Forge does not parse size suffixes such as `2GiB`. Limits do not change the plan key. See [Limits](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
 
 ### `steps.<name>.compute`
 
@@ -60,7 +63,7 @@ Write plain integers. Forge does not parse size suffixes such as `2GiB`. Limits 
 | `local_disk` | `int \| null` | `null` | Positive lower limit of free disk space in GiB checked during planning. Forge does not limit the step to it or reserve it. |
 | `max_duration` | `int \| float \| str \| null` | `null` | Positive seconds or duration text such as `30m` or `4h`. `null` sets no limit. Waiting for GPUs does not count against the limit. |
 
-Unknown fields and wrong types fail validation. A registered operation with `compute` works only with a top-level `registry`. See [Run a step on a GPU or with a time limit](../how-to/request-compute.md) and [Limits](limits.md#compute-requests).
+Unknown fields and wrong types fail validation. A registered operation with `compute` works only with a top-level `registry`. See [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute) and [Limits](https://docs.mivern.ai/forge/reference/limits#compute-requests).
 
 ## Referencing Python code
 
@@ -167,8 +170,8 @@ Each role object under `requirement.roles.<name>`:
 
 ### Adapter-specific step inputs
 
-- Hub adapter operations `fetch_model` and `fetch_dataset` require `repo_id` and a full 40-character commit hash in `revision`. The optional `include` and `exclude` fields are lists of repository-relative globs. The adapter takes no configuration. See [Fetch files from Hugging Face Hub](../how-to/fetch-from-the-hub.md).
-- Training adapter `train` takes a single input named `request` with required `dataset` (a `step://...` reference, an explicit `{artifact: ...}` reference, or a dataset binding), optional `recipe` (`dict[str, JsonValue]`, default `{}`), and optional `model` (a `step://...` reference to a model output, or an explicit `{artifact: ...}` reference). A `sentence_transformers` adapter needs a model in the request or in its `config`, and refuses both together. Custom adapters refuse a `model` unless they [support it](python-api.md#trainingadaptercheck_request). No other inputs may accompany `request`. See `SentenceTransformersTrainConfig` in [Python API reference](python-api.md) for recipe fields. `fine_tune` instead takes its own named inputs (`dataset`, `query_column`, `document_column`, `epochs`, `batch_size`, `max_steps`).
+- Hub adapter operations `fetch_model` and `fetch_dataset` require `repo_id` and a full 40-character commit hash in `revision`. The optional `include` and `exclude` fields are lists of repository-relative globs. The adapter takes no configuration. See [Fetch files from Hugging Face Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub).
+- Training adapter `train` takes a single input named `request` with required `dataset` (a `step://...` reference, an explicit `{artifact: ...}` reference, or a dataset binding), optional `recipe` (`dict[str, JsonValue]`, default `{}`), and optional `model` (a `step://...` reference to a model output, or an explicit `{artifact: ...}` reference). A `sentence_transformers` adapter needs a model in the request or in its `config`, and refuses both together. Custom adapters refuse a `model` unless they [support it](https://docs.mivern.ai/forge/reference/python/adapters#trainingadaptercheck_request). No other inputs may accompany `request`. See `SentenceTransformersTrainConfig` in [Python API reference](https://docs.mivern.ai/forge/reference/python) for recipe fields. `fine_tune` instead takes its own named inputs (`dataset`, `query_column`, `document_column`, `epochs`, `batch_size`, `max_steps`).
 - Parquet adapter `read_shards` takes `files`, a nonempty list of objects each containing required `path` (`str`), `sha256` (lowercase 64-hex string), and `size_bytes` (`int >= 0`). Files must be distinct canonical files within adapter limits.
 
 ## `executor` fields
@@ -181,4 +184,17 @@ Each role object under `requirement.roles.<name>`:
 Forge rejects `executor: {type: modal}` when loading the pipeline because the
 serial Modal executor was removed. Remove that executor block, add `compute`
 to the steps you want to run on Modal, and run with `--profile FILE --allow-modal`.
-See the [Modal step guide](../how-to/run-a-step-on-modal.md) to set up the profile.
+See the [Modal step guide](https://docs.mivern.ai/forge/guides/run-on-modal) to set up the profile.
+
+## Modal compute profile
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `provider` | Required | `modal`. |
+| `volume` | Required | Name of the Modal Volume that holds the files of the steps. |
+| `environment` | `null` | Name of the Modal environment. |
+| `image` | `null` | Linux amd64 container image pinned by digest. It must include Python 3.11 or later, Pydantic, PyYAML, and what the step imports. Forge sends its own code and the step files, so the image needs neither. Modal supplies `nvidia-smi` on a GPU machine. A step can set its own in `compute`. |
+| `registry_secret` | `null` | Name of the Modal Secret for a private image. |
+| `placement` | `null` | `region`, the Modal region. |
+| `preemptible` | `true` | Whether Modal can take the machine back. Modal does not support `false` for GPU steps. |
+| `max_queue_time` | `1h` | How long a step can wait before it starts. |

@@ -1,4 +1,7 @@
-# Reuse and recovery
+---
+title: Reuse and recovery
+description: Understand cache policies, replay safety, explicit resume, step retries and cancellation rules.
+---
 
 Forge separates cross-run artifact sharing (`cache`) from retry permission (`replay_safe`), and requires explicit confirmation before resuming a failed or cancelled local run.
 
@@ -10,7 +13,7 @@ The shared cache is the set of saved results in a workspace that other runs may 
 - `cache="never"` does neither. Forge still reuses an already verified output that the current `run_id` owns under either policy.
 - `cache=None` (the default on `Step`) inherits the operation's default policy.
 
-A `cache="reuse"` step does neither if Forge cannot tell which code it runs. That happens when [the code loads files that Forge cannot find](identity.md#files-that-forge-cannot-find) or [a file changed after Python started](identity.md#edits-in-a-running-python-session). `forge plan` says why. The run's own verified output still completes the step when you use the same run ID again.
+A `cache="reuse"` step does neither if Forge cannot tell which code it runs. That happens when [the code loads files that Forge cannot find](https://docs.mivern.ai/forge/concepts/identity#files-that-forge-cannot-find) or [a file changed after Python started](https://docs.mivern.ai/forge/concepts/identity#edits-in-a-running-python-session). `forge plan` says why. The run's own verified output still completes the step when you use the same run ID again.
 
 Default `cache` policies by operation type:
 
@@ -66,7 +69,7 @@ When you pass `resume=True` (in Python) or `--resume` (in the CLI), Forge checks
 - If the workspace has no `control.sqlite` state file at all, Forge raises `Cannot resume a run without existing local state`.
 - If the workspace exists and has `control.sqlite`, but has no run with that ID, Forge raises `Unknown pipeline run: <id>`.
 - If the plan changed under that `run_id`, Forge raises `Run ID already belongs to a different semantic plan; use a new run ID`.
-- If an older Forge made the run and it has Python function or adapter steps, Forge says so and [names what you can do](pipelines-steps-runs.md#upgrade-a-workspace).
+- If an older Forge made the run and it has Python function or adapter steps, Forge says so and [names what you can do](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#upgrade-a-workspace).
 - Forge checks the digests of every result that the run already has, before it runs any step.
 - For each step that already had an owned attempt, Forge first checks whether that attempt's recorded outputs exist and pass verification.
 - If no verified output exists and `replay_safe` is `False`, Forge stops before checking the shared cache and raises:
@@ -111,12 +114,12 @@ How a running local step stops depends on whether it has a compute request:
 Run again with the same pipeline, workspace, run ID and profile. Pass `--resume`
 and `--allow-modal`. Forge checks the recorded jobs before it starts more work.
 If Forge cannot determine whether a job exists, it reports the step as unresolved.
-See [Inspect and retry a step](../how-to/run-a-step-on-modal.md#recover-a-failed-or-unsettled-step-with-forge-retry)
+See [Inspect and retry a step](https://docs.mivern.ai/forge/guides/run-on-modal#recover-a-failed-or-unsettled-step-with-forge-retry)
 to decide whether to start another attempt.
 
 ## Related pages
 
-- [Identity](identity.md)
-- [Artifacts](artifacts.md)
-- [CLI reference](../reference/cli.md)
-- [Limits](../reference/limits.md)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
+- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

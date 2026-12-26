@@ -1,18 +1,18 @@
 # Connected MiniLM framework validation
 
 This is the historical local preparation record. The subsequent
-[live Modal validation](forge-composed-minilm-modal-validation.md) completed all
+[live Modal validation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-modal-validation.md) completed all
 three phases and cleanup under a separately approved USD 1 allocation.
 
 Prepared 2026-10-31. This task connects two authored dataset sources, explicit YAML
 column mappings, a native merge, existing MiniLM fine-tuning and a separate retrieval
-benchmark. The [sample](../../examples/learning/minilm-composed/README.md) uses the
+benchmark. The [sample](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-composed/README.md) uses the
 public Forge YAML interface without Embed operations or the developing model.
 
-The original [MiniLM smoke](forge-minilm-modal-completion.md) and bounded
+The original [MiniLM smoke](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-minilm-modal-completion.md) and bounded
 [Harmonics build](https://github.com/MivernLabs/mivern-embed/blob/main/docs/forge-harmonics-modal-validation.md) have separate historical
 live results. They do not validate this new graph. Its measured local results are
-retained in the [machine-readable record](forge-composed-minilm-result.json).
+retained in the [machine-readable record](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-composed-minilm-result.json).
 
 ## Scope and current status
 

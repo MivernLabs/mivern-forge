@@ -1,17 +1,21 @@
-# Run independent steps in parallel
+---
+title: Run independent steps in parallel
+description: Order branches with needs, join outputs downstream and run ready local steps concurrently.
+---
 
 Use this guide when a local pipeline has independent branches that share an ordering prerequisite and feed a join step. It shows how to wire ordering with `needs`, join outputs with `Step.output` or `step://` references, and set local concurrency in Python and YAML.
 
 ## Prerequisites
 
-- Install the base Forge package by following [Installation](../getting-started/installation.md).
+- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
 - Run the commands below from `examples/how-to/run-parallel-steps` with your virtual environment active.
 
 ## Step 1. Build and run the Python pipeline
 
-Open [`examples/how-to/run-parallel-steps/branches.py`](../../examples/how-to/run-parallel-steps/branches.py):
+Open [`examples/how-to/run-parallel-steps/branches.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.py):
 
-```python title="examples/how-to/run-parallel-steps/branches.py"
+[`examples/how-to/run-parallel-steps/branches.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.py)
+```python
 from pathlib import Path
 
 from mivern_forge import Pipeline, Step
@@ -73,9 +77,10 @@ The script prints the joined dictionary:
 
 ## Step 2. Plan and run the YAML pipeline
 
-Open [`examples/how-to/run-parallel-steps/branches.yaml`](../../examples/how-to/run-parallel-steps/branches.yaml):
+Open [`examples/how-to/run-parallel-steps/branches.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.yaml):
 
-```yaml title="examples/how-to/run-parallel-steps/branches.yaml"
+[`examples/how-to/run-parallel-steps/branches.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.yaml)
+```yaml
 apiVersion: mivern.forge/v1
 kind: Pipeline
 name: parallel-counts
@@ -116,44 +121,16 @@ After `ready` verifies, both `words` and `letters` become ready, so up to two re
 cat "yaml-runs/artifacts/$RESULT_PATH/payload/value.json"
 ```
 
-## Common errors
-
-Try each edit below in a fresh copy of `examples/how-to/run-parallel-steps`, or undo the edit before trying the next one. Each invalid edit causes `forge plan branches.yaml` to exit with status `1` and print no JSON on stdout.
-
-### Concurrency below 1
-
-Setting `concurrency: 0` fails Pydantic validation on `executor.concurrency` with `Input should be greater than or equal to 1`. Set `concurrency` to an exact integer from `1` through `64`.
-
-### Concurrency above 64
-
-Setting `concurrency: 65` prints `forge: Local concurrency must be an integer between 1 and 64` on stderr. Lower `concurrency` to `64` or less.
-
-### Unknown step output port
-
-Changing `step://words/result` to `step://words/unknown` prints `forge: Unknown step output: step://words/unknown` on stderr. Reference an output port declared by that step, such as `result` for a Python callable.
-
-### Dependency cycle
-
-Changing `needs: [ready]` on `words` to `needs: [summary]` prints `forge: Pipeline has a dependency cycle` on stderr. Remove the cycle so step dependencies form a directed acyclic graph.
-
-### Missing required argument in YAML
-
-Removing `letters: step://letters/result` from `summary.inputs` causes `forge plan` to exit with status `1`. Stderr includes:
-
-```text
-forge: Step summary cannot run. TypeError: missing a required argument: 'letters'
-```
-
-Supply every required parameter declared by the step function.
+See [common errors](https://docs.mivern.ai/forge/troubleshooting#run-independent-steps-in-parallel-errors).
 
 ## Limits
 
 With a Modal profile, a step with a compute request uses one concurrency slot
-while Forge follows its job. See [Limits](../reference/limits.md) for execution
+while Forge follows its job. See [Limits](https://docs.mivern.ai/forge/reference/limits) for execution
 and platform bounds.
 
 ## Related pages
 
-- [Pipelines, steps, and runs](../concepts/pipelines-steps-runs.md)
-- [YAML schema reference](../reference/yaml-schema.md)
-- [Limits](../reference/limits.md)
+- [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
+- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)

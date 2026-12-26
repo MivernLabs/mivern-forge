@@ -1,0 +1,19 @@
+{
+  "title": "Guides",
+  "pages": [
+    "fetch-from-the-hub",
+    "files-and-models",
+    "run-parallel-steps",
+    "local-compute",
+    "checkpoints",
+    "run-on-modal",
+    "bind-a-dataset",
+    "clean-text-with-datatrove",
+    "resume-and-retry",
+    "inspect-a-run",
+    "compare-runs",
+    "post-train-and-publish",
+    "train-embeddings",
+    "write-an-adapter"
+  ]
+}

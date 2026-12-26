@@ -1,4 +1,7 @@
-# Limits
+---
+title: Limits
+description: Hard bounds on platforms, artifacts, datasets, releases, Hub publishing, compute requests, Modal and checkpoints.
+---
 
 This page lists the current size bounds, platform constraints, and execution limits in Mivern Forge.
 
@@ -7,7 +10,7 @@ This page lists the current size bounds, platform constraints, and execution lim
 - Documented local host platforms are macOS and Linux.
 - Native Windows is not supported because local control imports `fcntl` and uses nonblocking exclusive `flock` locks alongside SQLite.
 - One local controller holds `controller.lock` per workspace at a time. It holds an exclusive lock on `active-run` while it drives the named run.
-- Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](../concepts/pipelines-steps-runs.md#upgrade-a-workspace). An older Forge refuses version 2. Forge records remote step attempts in the local workspace.
+- Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#upgrade-a-workspace). An older Forge refuses version 2. Forge records remote step attempts in the local workspace.
 - Python and YAML `concurrency` must be an exact integer from `1` through `64`.
 
 ## Artifact and codec size limits
@@ -53,7 +56,7 @@ steps:
 
 Both fields accept any positive integer, and Forge has no upper cap. A lower value makes the limit stricter. Forge rejects `limits` during planning on steps with other output types and on registered operations.
 
-Forge checks limits after the step returns and before it writes to the store. `HubAdapter` also checks the selected file sizes and count before it downloads. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](../concepts/identity.md#plan-keys), which has two effects:
+Forge checks limits after the step returns and before it writes to the store. `HubAdapter` also checks the selected file sizes and count before it downloads. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](https://docs.mivern.ai/forge/concepts/identity#plan-keys), which has two effects:
 
 - You can raise a limit and continue the failed run under the same run ID with `--resume` when the step permits replay, or with `forge retry` or `Pipeline.retry`.
 - Lowering a limit does not reject an artifact that an earlier run already published. Forge verifies and reuses it.
@@ -68,7 +71,7 @@ Publication needs free disk space for a second copy of the output. Forge also re
 | `PandasAdapter` | `max_source_bytes` defaults to 1 MiB per ordinary source file and allows `1` through `67,108,864` bytes (64 MiB). |
 | `ParquetAdapter` | Defaults and upper caps are 8 GiB of declared source bytes and 4,095 shards. The published table adds `table.json` and must still stay within sharded table publication caps. |
 | `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory. `max_model_files` defaults to 64 files and `max_model_bytes` to 256 MiB, and both accept any positive integer. The directory can have twice as many entries as files. Symlinks, remote model IDs, and any non-`None` `revision` are rejected. |
-| `SentenceTransformersAdapter` model from an earlier step | The [`limits`](#raise-a-limit) of the step that made the model. `max_model_files` and `max_model_bytes` do not apply. |
+| `SentenceTransformersAdapter` model from an earlier step | The [`limits`](https://docs.mivern.ai/forge/reference/limits#raise-a-limit) of the step that made the model. `max_model_files` and `max_model_bytes` do not apply. |
 | `SentenceTransformersAdapter` model metadata | Applies to both kinds of model. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Configurations that require external weights, such as PEFT adapters, are rejected. |
 | `SentenceTransformersAdapter` Hub export | Does not upload to Hugging Face Hub (`push_to_hub=False`). |
 
@@ -78,11 +81,11 @@ A release allows up to 10,000 entries per folder. Forge counts files and
 direct subfolders, including the generated `README.md` at the root. Use
 `--include` to select fewer files or `--card-only` to release the card alone.
 
-Forge checks licence identifiers from user cards and pinned Hub cards.
+Forge checks license identifiers from user cards and pinned Hub cards.
 Repositories that a step downloads outside `HubAdapter` are outside this
-check's view. A licence finding records a missing declaration, an unknown
-licence of the card or a source, a base model mismatch or a restricted source
-licence.
+check's view. A license finding records a missing declaration, an unknown
+license of the card or a source, a base model mismatch or a restricted source
+license.
 Forge compares identifiers, names and links.
 
 The scan finds secrets with known prefixes for Hugging Face, AWS, GitHub,
@@ -112,7 +115,7 @@ Use `--include` for several smaller releases.
   stops before `main` changes.
 - Forge creates only private repositories. Create a public one, or change the
   visibility, on the Hub.
-- The scan has the gaps that [Release bundle limits](#release-bundle-limits)
+- The scan has the gaps that [Release bundle limits](https://docs.mivern.ai/forge/reference/limits#release-bundle-limits)
   lists. A preview without findings does not prove that a release has no secret.
 - A publish holds the workspace lock until it ends, so no run starts in that
   workspace during an upload.
@@ -127,7 +130,7 @@ Use `--include` for several smaller releases.
   publishes. The next preview shows the result.
 
 The automatic tests use the real Hub client with a local stand-in for the Hub.
-One [publish to the real Hub](../validation/forge-qwen-publish-run.md) created a
+One [publish to the real Hub](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) created a
 private repository and uploaded 1.0 GB through Xet storage. The tests turn Xet off
 and use the older upload path.
 
@@ -162,16 +165,16 @@ These points about the real Hub are `unverified`:
   24-hour function timeout. The sum of `max_queue_time`, `max_duration` and the
   finish margin must stay below seven days.
 
-See the [Modal step guide](../how-to/run-a-step-on-modal.md) for supported
+See the [Modal step guide](https://docs.mivern.ai/forge/guides/run-on-modal) for supported
 requests, time limits and how to read outputs.
 
 ## Checkpoints
 
 - The `FORGE_CHECKPOINT_DIR` protocol applies to steps with a compute request, locally or with a profile.
 - Your trainer loads its own checkpoint from `FORGE_RESUME_DIR`. Forge checks the bytes of the files and knows nothing about their content.
-- Checkpoints use disk or Volume storage until you delete them with [`forge prune`](cli.md#forge-prune). It deletes them only for a step with a whole result in the same run.
+- Checkpoints use disk or Volume storage until you delete them with [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune). It deletes them only for a step with a whole result in the same run.
 - `forge prune` leaves the partial outputs of failed attempts, and the inputs that Forge uploaded to `copies/` on a Volume.
-- `forge prune` deletes working copies in `work/`. If a step returned the text of a path in its work directory, that path then leads nowhere. Return a [`FileExport` or `DirectoryExport`](../concepts/artifacts.md#files-and-directories) to keep the files.
+- `forge prune` deletes working copies in `work/`. If a step returned the text of a path in its work directory, that path then leads nowhere. Return a [`FileExport` or `DirectoryExport`](https://docs.mivern.ai/forge/concepts/artifacts#files-and-directories) to keep the files.
 - Two workspaces that share an artifact store and have the same run ID share the checkpoints of that run only through `forge retry --checkpoint`. A `forge prune` in the workspace that saved them takes them from the other one too.
 - A job that Forge lost, and that you replaced with `forge retry`, can still write files. They show up in the next `forge prune` preview.
 - A local checkpoint takes its size twice while your trainer keeps its own copy.
@@ -183,7 +186,7 @@ requests, time limits and how to read outputs.
 - Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
 - The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
 - `SentenceTransformersAdapter.train` saves checkpoints only with `save_steps` in its recipe, and keeps two of them in the folder of the trainer. `SentenceTransformersAdapter.fine_tune` saves none.
-- An [internal registered operation](../forge-learning.md) can also publish checkpoint artifacts through [`TaskContext.checkpoints`](../forge-learning.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
+- An [internal registered operation](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/internals/learning-operations.md) can also publish checkpoint artifacts through [`TaskContext.checkpoints`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/internals/learning-operations.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
 
 ## Cancellation, Ctrl-C, and replay limits
 

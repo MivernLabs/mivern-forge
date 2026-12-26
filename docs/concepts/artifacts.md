@@ -1,4 +1,7 @@
-# Artifacts
+---
+title: Artifacts
+description: Learn how Forge writes, verifies and decodes immutable artifact manifests and payloads across local and remote stores.
+---
 
 Forge stores every step output as an immutable, verified artifact rather than an unchecked file path. Forge checks the artifact manifest and payload bytes before any downstream step reads it and before any run reuses it.
 
@@ -9,7 +12,7 @@ A local artifact lives under `<workspace>/artifacts/attempts/<attempt-id>/<port>
 - `payload/` contains the output files that the step codec produces (for example, `value.json` for JSON values, `data.parquet` for a Pandas DataFrame, Parquet shards plus `table.json` for a sharded table, the file or tree of a `FileExport` or `DirectoryExport`, or model files for a `ModelExport`).
 - `artifact.json` is the completion manifest that Forge writes only after validating the payload files.
 
-The completion manifest records the artifact's `kind`, versioned `contract`, producer identity, task key, payload file paths, SHA-256 digests, byte counts, and ordered input lineage. An artifact manifest can also carry licence records, provenance, dataset split summaries, and metadata.
+The completion manifest records the artifact's `kind`, versioned `contract`, producer identity, task key, payload file paths, SHA-256 digests, byte counts, and ordered input lineage. An artifact manifest can also carry license records, provenance, dataset split summaries, and metadata.
 
 An artifact reference (`ArtifactRef`) identifies a published artifact with five fields:
 
@@ -32,7 +35,7 @@ Because Forge writes the completion manifest last, it can distinguish a partial 
 
 ### Why the store copies files
 
-Forge renames a file, directory or model export inside the step's work directory, where both paths are private scratch. It then copies the bytes into the store in 1 MiB chunks, so memory use does not grow with file size. The work directory keeps its own copy, so a published output takes about twice its size on disk. After the attempt has ended, [`forge prune`](../reference/cli.md#forge-prune) can delete the work directory.
+Forge renames a file, directory or model export inside the step's work directory, where both paths are private scratch. It then copies the bytes into the store in 1 MiB chunks, so memory use does not grow with file size. The work directory keeps its own copy, so a published output takes about twice its size on disk. After the attempt has ended, [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) can delete the work directory.
 
 The store does not use a hard link or a rename in place of that copy, because either one would weaken immutability:
 
@@ -93,7 +96,7 @@ A plain `Path` return annotation keeps its earlier meaning. Forge stores the pat
 
 Forge records file names, sizes and SHA-256 digests. It does not keep file modes, timestamps or empty subdirectories, and it records every media type as `application/octet-stream`.
 
-To raise the size or file count that a step may publish, set [limits on the step](../reference/limits.md#raise-a-limit).
+To raise the size or file count that a step may publish, set [limits on the step](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
 
 On a local `PipelineResult`, `result[step].path` verifies the manifest and payload and returns the `payload/` directory directly. By contrast, `result.as_dict()` and `forge run` JSON emit `ArtifactRef` records whose `path` points one level above `payload/`, relative to `<workspace>/artifacts/`.
 
@@ -102,11 +105,11 @@ On a local `PipelineResult`, `result[step].path` verifies the manifest and paylo
 A step that runs on Modal writes its artifacts to the profile's Volume.
 `result[step].ref` provides the artifact reference. Reading `.path` or `.value`
 downloads and verifies the files in the local artifact store first. See
-[Read the outputs](../how-to/run-a-step-on-modal.md#read-the-output-on-this-machine).
+[Read the outputs](https://docs.mivern.ai/forge/guides/run-on-modal#read-the-output-on-this-machine).
 
 ## Related pages
 
-- [Identity](identity.md)
-- [Reuse and recovery](reuse-and-recovery.md)
-- [Limits](../reference/limits.md)
-- [Pass files between steps](../how-to/pass-files-between-steps.md)
+- [Identity](https://docs.mivern.ai/forge/concepts/identity)
+- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
+- [Limits](https://docs.mivern.ai/forge/reference/limits)
+- [Pass files between steps](https://docs.mivern.ai/forge/guides/files-and-models)

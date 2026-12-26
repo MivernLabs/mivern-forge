@@ -1,8 +1,8 @@
 # Train an embedding model on a Modal GPU
 
 Completed 2026-12-25 with Forge at commit `d29eaef` and Modal SDK 1.7.0. The run followed
-[Train an embedding model](../how-to/train-an-embedding-model.md) with `train-gpu.yaml`. The
-[machine-readable result](forge-embedding-gpu-run-result.json) holds the measured values.
+[Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings) with `train-gpu.yaml`. The
+[machine-readable result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-embedding-gpu-run-result.json) holds the measured values.
 
 | Part | Where it ran | What it did |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ model is for other text.
 
 The recipe also asks for a checkpoint after step 40, the last one. The Volume did not hold it. A
 step with a result needs no checkpoint. The
-[Qwen run](forge-qwen-publish-run.md#what-the-run-showed-about-checkpoints) ended the same way.
+[Qwen run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md#what-the-run-showed-about-checkpoints) ended the same way.
 
 ## Cost
 

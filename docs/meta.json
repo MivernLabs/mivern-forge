@@ -1,0 +1,12 @@
+{
+  "title": "Mivern Forge",
+  "pages": [
+    "index",
+    "getting-started",
+    "concepts",
+    "guides",
+    "reference",
+    "troubleshooting",
+    "roadmap"
+  ]
+}
