@@ -271,7 +271,8 @@ def test_prune_deletes_the_temporary_files_of_every_attempt_of_a_finished_step(l
     gone = {*temporary(lab, first), *temporary(lab, second), *lab.checkpoints("one")}
     gone |= {key for key in lab.r2.objects if first in key and "/checkpoints/" in key}
     # Names that only begin like those of the attempt.
-    for path in (f"attempts/{first}/live2/1.txt", f"attempts/{first}/error.json.old"):
+    names = ("live2/1.txt", "live", "error.json.old", "error.json/x", "job.zip/x")
+    for path in (f"attempts/{first}/{name}" for name in names):
         lab.put(path, b"not temporary")
     before = dict(lab.r2.objects)
 
@@ -297,25 +298,42 @@ def test_prune_deletes_the_temporary_files_of_every_attempt_of_a_finished_step(l
     assert lab.preview()["items"] == []
 
 
-@pytest.mark.parametrize("complete", [True, False], ids=["with log.txt", "without log.txt"])
-def test_prune_keeps_what_shows_why_an_attempt_failed(lab: Lab, complete: bool) -> None:
+@pytest.mark.parametrize("logs", ["every", "none", "of one start"])
+def test_prune_keeps_what_shows_why_an_attempt_failed(lab: Lab, logs: str) -> None:
     lab.train("one", fails=True)
     lab.move_to_r2()
     job, error, *pieces = temporary(lab, lab.attempt("one"))
-    log = lab.key("/log.txt")
-    if not complete:
-        del lab.r2.objects[log]
+    complete = logs == "every"
+    if logs == "none":
+        del lab.r2.objects[lab.key("/log.txt")]
+    if logs == "of one start":  # The machine started again, and its second start saved no log.
+        folder = live_folder(lab.attempt("one"))
+        lab.put(f"{folder}/20261226T090000000000Z/000001.txt", b"the second start")
+        pieces.append(f"training/{folder}/20261226T090000000000Z/000001.txt")
     preview = lab.preview()
     kept = by_name(preview["kept"])
     assert by_name(preview["items"]).keys() == ({"job.zip", "live"} if complete else {"job.zip"})
     assert kept.keys() == ({"error.json"} if complete else {"error.json", "live"})
     assert {it["reason"] for it in kept.values()} == {
-        "The step has no valid result in this run, and they can show why the attempt failed"
+        "The step has no result in this run, and they can show why the attempt failed"
     }
     lab.in_r2("prune", "--confirm", preview["code"])
     assert job not in lab.r2.objects and error in lab.r2.objects
     assert all((piece in lab.r2.objects) is not complete for piece in pieces)
     assert lab.checkpoints("one")
+
+
+def test_prune_with_temporary_files_that_change(lab: Lab) -> None:
+    lab.train("one")
+    lab.move_to_r2()
+    key = lab.attempt("one")
+    paths = temporary(lab, key)
+    code = lab.preview()["code"]
+    lab.put(f"{live_folder(key)}/20261226T080000000000Z/000003.txt", b"late")
+    lab.in_r2("prune", "--confirm", code, code=1)
+    assert set(paths) <= lab.r2.objects.keys() and lab.r2.count("DeleteObject") == 0
+    lab.in_r2("prune", "--confirm", lab.preview()["code"])
+    assert not [path for path in lab.r2.objects if key in path and "/live/" in path]
 
 
 def test_prune_keeps_the_temporary_files_of_an_attempt_that_has_not_ended(lab: Lab) -> None:
@@ -525,7 +543,7 @@ def test_a_bucket_that_is_gone(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(r2_standin, "BUCKET", "gone")
     preview = lab.preview()
     assert preview["items"] == []
-    assert f"Somebody deleted the {PLACE}" in preview["kept"][0]["reason"]
+    assert preview["kept"][0]["reason"] == f"The {PLACE} with the files does not exist any more"
     lab.in_r2("prune", "--confirm", code, code=1)
     release = ("release", "scored", "--model", "model", "--card", str(lab.card))
     for command in (("compare", "scored", "scored"), release):

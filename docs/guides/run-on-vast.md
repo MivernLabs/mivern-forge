@@ -222,7 +222,7 @@ Watch for these cost cases:
 - A `replay_safe: true` step can rent 1 replacement machine after a machine failure. A step with `each` can rent a separate machine for each value.
 - Vast.ai bills network transfer per GB on top of the hourly estimate, up to `max_price_per_gb` in each direction. Large inputs, outputs, and frequent checkpoints add transfer costs. Cloudflare bills R2 storage and requests separately.
 - If a machine loses or changes its Forge label, Forge refuses to touch it and prints `vastai destroy instance <id>` so you can destroy it yourself.
-- Uploaded inputs, outputs, `log.txt`, and saved checkpoints stay in your R2 bucket after a run ends. Run `forge prune --profile vast.yaml --allow-vast` to list the checkpoints of finished steps and the temporary files of ended attempts, then repeat with the printed `--confirm` code to delete them.
+- Uploaded inputs, outputs, `log.txt`, and saved checkpoints stay in your R2 bucket after a run ends. Run `forge prune --workspace vast-runs --profile vast.yaml --allow-vast` to list the checkpoints of finished steps and the temporary files of ended attempts, then repeat with the printed `--confirm` code to delete them.
 
 ## Limits
 

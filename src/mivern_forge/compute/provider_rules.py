@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Generic, Protocol, TypeVar
@@ -119,9 +119,10 @@ class LocationRules(Generic[ProfileT]):
     missing_storage: Callable[[_Fields, str], str]
     display_label: Callable[[_Fields], str | None]
     read_log: ReadRemoteLog
-    # The files and folders that an attempt, whose files are given, needs only until its end. The
-    # value says whether one can be all that is left to show why the attempt failed.
-    temporary_files: Callable[[str, Iterable[str]], Mapping[str, bool]] = lambda key, files: {}
+    # The files and folders that an attempt, whose files are given, needs only until its end. A
+    # folder ends with a slash. The value says whether one can be all that is left to show why the
+    # attempt failed.
+    temporary_files: Callable[[str, Collection[str]], Mapping[str, bool]] = lambda key, files: {}
 
     def provider_mismatch(self, storage: NamedStorage) -> str | None:
         """Return the end of a sentence about files here if a profile is for another provider."""

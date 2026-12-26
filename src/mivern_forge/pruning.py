@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
@@ -123,7 +123,7 @@ class PrunePreview(Record):
             "runs": self.runs,
             "volume": self.volume,
             "environment": self.environment,
-            "items": [item.model_dump(mode="json") for item in self.items],
+            "items": [item.model_dump(mode="json", exclude={"single_file"}) for item in self.items],
         }
         return digest(facts)[:_CODE_LENGTH]
 
@@ -304,17 +304,19 @@ class _RunPlan:
         if files is None:
             return
         for path, shows_failure in _temporary_files(attempt, files).items():
-            sizes = [size for name, size in files.items() if name.startswith(f"{path}/")]
-            if single_file := path in files:
-                sizes = [files[path]]
+            is_folder = path.endswith("/")
+            sizes = [
+                size
+                for name, size in files.items()
+                if name == path or (is_folder and name.startswith(path))
+            ]
             if not sizes:
                 continue
-            found = [_Folder(path, len(sizes), sum(sizes), single_file)]
+            found = [_Folder(path.removesuffix("/"), len(sizes), sum(sizes), not is_folder)]
             problem = _not_ended(attempt)
             if problem is None and shows_failure and result is None:
                 problem = (
-                    "The step has no valid result in this run, and they can show why the attempt "
-                    "failed"
+                    "The step has no result in this run, and they can show why the attempt failed"
                 )
             if problem is None:
                 self._add(attempt, "temporary", found)
@@ -441,7 +443,7 @@ class _Storage:
         try:
             target = self.targets.saved(location)
             if not answered(lambda: same_storage(target, location), _no_check):
-                raise _Stays(f"Somebody deleted {place}, or created it again")
+                raise _Stays(rules.missing_storage(fields, "files"))
             return answered(lambda: call(target), _no_check)
         except (OSError, ValueError, RuntimeError) as error:
             self._problem = str(error)
@@ -501,9 +503,8 @@ def _result(task: Mapping[str, Any]) -> SavedResult | None:
     )
 
 
-def _temporary_files(attempt: _Attempt, files: Iterable[str]) -> Mapping[str, bool]:
-    if not attempt.location.remote:
-        return {}
+def _temporary_files(attempt: _Attempt, files: Collection[str]) -> Mapping[str, bool]:
+    """Ask the rules of the storage in which a remote attempt has its files."""
     rules = require_location_rules(attempt.location.kind)
     return rules.temporary_files(_name(attempt.attempt_id), files)
 

@@ -828,7 +828,7 @@ def test_volume_with_the_same_name_is_not_the_same_volume(far: Training, far_pru
     preview = far_prune.preview()
     assert preview["items"] == []
     assert all(
-        reason.startswith("Somebody deleted the Volume data, or created it")
+        reason == "The Volume 'data' with the files was deleted or created again"
         for reason in reasons(preview)
     )
     far_prune.text("--confirm", code, code=1)

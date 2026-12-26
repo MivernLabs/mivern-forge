@@ -592,7 +592,7 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) deleted a finished checkpoint.
 - `forge prune` also deletes what a Vast.ai attempt needs only until its end. That is its uploaded
   job, the pieces of its live log and the error report of its machine. The error report stays until
-  the step has a valid result in the same run, and so do the pieces if the attempt saved no
+  the step has a result in the same run, and so do the pieces if a start of the machine saved no
   `log.txt`. This is Done against a loopback server
   ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)).
 
