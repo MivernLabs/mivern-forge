@@ -40,6 +40,25 @@ def make_runner(tmp_path: Path, action: Callable[[TaskContext], None] | None = N
     return LocalRunner(tmp_path / "workspace", wrapped)
 
 
+def test_changed_code_replaces_a_result_even_if_the_payload_matches(tmp_path: Path) -> None:
+    calls: list[Path] = []
+    runner = make_runner(tmp_path, lambda context: calls.append(context.workdir))
+    config = FIXTURES / "pipeline.json"
+    first_run = runner.run(config, run_id="original")
+
+    operation = runner.registry.require("example.number@1")
+    updated = OperationRegistry(runner.registry.contracts)
+    updated.register(replace(operation, code_sha256=digest("new implementation")))
+    other = LocalRunner(runner.workspace, updated)
+    second_run = other.run(config, run_id="changed")
+
+    first = ArtifactRef.model_validate(first_run["tasks"][0]["outputs"]["number"])
+    second = ArtifactRef.model_validate(second_run["tasks"][0]["outputs"]["number"])
+    assert first.artifact_id != second.artifact_id
+    assert runner.store.read(first)[1].payloads == other.store.read(second)[1].payloads
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize("require_key", [False, True])
 def test_accepted_plan_preserves_fixed_default_keys(tmp_path: Path, require_key: bool) -> None:
     runner = make_runner(tmp_path)
@@ -328,6 +347,43 @@ def test_run_spec_rejects_funded_operation_before_state(tmp_path: Path) -> None:
     assert not runner.workspace.exists()
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"inputs": {"source": "step://missing/number"}}, "Missing artifact producer/output"),
+        ({"inputs": {"source": "step://number/missing"}}, "Missing artifact producer/output"),
+        ({"needs": ("missing",)}, "Missing ordering dependency at consumer"),
+        ({"operation": "example.other@1"}, "Incompatible artifact contract at consumer/source"),
+    ],
+)
+def test_run_spec_rejects_a_wrong_connection_before_state(
+    tmp_path: Path, change: dict[str, object], message: str
+) -> None:
+    runner = make_runner(tmp_path)
+    number = runner.registry.require("example.number@1")
+    port = number.outputs["number"]
+    for name, source in {"next": port, "other": port.model_copy(update={"kind": "other"})}.items():
+        runner.registry.register(
+            replace(number, name=f"example.{name}@1", inputs={"source": source})
+        )
+    spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
+    step = spec.steps["number"].model_copy(
+        update={"operation": "example.next@1", "inputs": {"source": "step://number/number"}}
+    )
+    spec.steps["consumer"] = step
+    assert compile_pipeline_spec(spec, tmp_path, runner.registry).key
+
+    spec.steps["consumer"] = step.model_copy(update=change)
+    with pytest.raises(ValueError, match=message):
+        runner.run_spec(spec, base_dir=tmp_path)
+    assert not runner.workspace.exists()
+
+
+def test_step_spec_refuses_another_executor() -> None:
+    with pytest.raises(ValidationError, match="executor"):
+        StepSpec.model_validate({"operation": "example.number@1", "executor": "modal"})
+
+
 def test_run_spec_shares_callbacks_cancellation_resume_and_reuse(tmp_path: Path) -> None:
     cancelled = False
     calls: list[str] = []
@@ -470,6 +526,10 @@ def test_verified_consumer_outputs_revalidate_input_bytes_and_supplied_location(
     assert result["status"] == "succeeded"
     if change == "relocated":
         assert runner.verified_step_outputs("consumer", plan.steps[0], inputs) == expected
+        spec.steps["consumer"] = spec.steps["consumer"].model_copy(update={"inputs": inputs})
+        relocated = compile_pipeline_spec(spec, tmp_path, runner.registry, runner.store)
+        assert relocated.key == plan.key
+        assert runner.run_spec(spec, base_dir=tmp_path, run_id="consumer")["status"] == "succeeded"
     else:
         with pytest.raises(ValueError, match="Unverified artifact"):
             runner.verified_step_outputs("consumer", plan.steps[0], inputs)
