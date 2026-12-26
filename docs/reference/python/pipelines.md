@@ -67,6 +67,21 @@ Pipeline.plan(
 
 Planning runs adapter binding and validation and may read local sources, model inventories and referenced artifacts. It raises `ValueError`, Pydantic `ValidationError` or `OSError` on compilation or file errors. For the CLI reuse preview, see [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan).
 
+### `Pipeline.preview_carry`
+
+Returns a [CarryPreview](https://docs.mivern.ai/forge/reference/python/pipelines#carrypreview-and-carriedstep)
+for the mapping of step names to source run IDs. It verifies local files and leaves provider files
+unchecked. It raises `ValueError` if the requested results cannot be carried.
+
+```python
+Pipeline.preview_carry(
+    carry: Mapping[str, str],
+    *,
+    workspace: str | Path = ".forge",
+    profile: ModalProfile | None = None,
+) -> CarryPreview
+```
+
 ### `Pipeline.run`
 
 Executes or resumes the pipeline in `workspace` and returns a `PipelineResult`.
@@ -79,6 +94,9 @@ Pipeline.run(
     run_id: str | None = None,
     resume: bool = False,
     profile: ModalProfile | None = None,
+    carry: Mapping[str, str] | None = None,
+    confirm: str | None = None,
+    reason: str | None = None,
 ) -> PipelineResult
 ```
 
@@ -89,9 +107,31 @@ Pipeline.run(
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `resume` | `bool` | `False` | Permits resuming a `failed`, `cancelled` or `cancelling` run. |
 | `profile` | `ModalProfile \| None` | `None` | Sends steps with a compute request to the provider named by this [profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles), which incurs provider charges. |
+| `carry` | `Mapping[str, str] \| None` | `None` | Maps steps to source run IDs in this workspace. Only pass it for a new run. |
+| `confirm` | `str \| None` | `None` | Accepts the carry shown by `Pipeline.preview_carry`. Raises `CarryNotConfirmed` if the code is absent or stale. |
+| `reason` | `str \| None` | `None` | Required with a matching code. Explains why the carried results still apply. |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
 Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or invalid inputs. Raises `ReplayRefused` or `UnsettledStep` (subclasses of `ValueError`) when an incomplete step requires explicit approval. Raises `RuntimeError` when `profile` is passed without the `modal` extra. Raises `KeyboardInterrupt` on Ctrl-C and leaves remote provider jobs running. In-process step failures propagate their original exception, while compute step failures raise `ValueError` with the recorded failure message.
+
+To resume a carried run, pass its `run_id` and `resume=True`. Forge reads the choice from the
+saved plan.
+
+### `CarryPreview` and `CarriedStep`
+
+Import both types from `mivern_forge`. Print a `CarryPreview` to see the proposed carry and its
+confirmation `code: str`. Its `steps: tuple[CarriedStep, ...]` lists results in plan order.
+
+Each `CarriedStep` gives the planned `step` and the original `run_id` and `made_by_step`.
+`accepted_at` gives the saved time when available. `read_by` names the downstream step that
+required this carry if you left this step out of the mapping. `changed` lists the changed identity
+parts and `change_details` describes them when provenance is available. `untraced_files` lists
+files the original key did not cover. `problems` and `warnings` describe limits in what Forge
+could trace in the planned code. `files` is `"verified"` for local files or
+`"unchecked_remote"` for provider files.
+
+`CarryNotConfirmed` is a `ValueError` with a `preview: CarryPreview` attribute. Its message
+includes the printable preview. Forge starts no steps before it raises the exception.
 
 ### `Pipeline.retry`
 

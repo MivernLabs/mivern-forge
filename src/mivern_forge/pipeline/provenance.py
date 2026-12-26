@@ -345,10 +345,12 @@ def collect_provenance(
     *,
     base_dir: Path,
     pipeline_file: Path | None = None,
+    write_snapshot: bool = True,
 ) -> dict[str, Any]:
     """Return the JSON document for a new run and write its code snapshot to the workspace.
 
-    Call it while holding the workspace lock. A part that fails is named in ``problems``.
+    Hold the workspace lock when writing the snapshot. A preview can skip that write.
+    A part that fails is named in ``problems``.
     Relative source paths start at ``base_dir``. The lockfile is only for display.
     """
     problems: list[str] = []
@@ -369,7 +371,7 @@ def collect_provenance(
     with _part("git", problems):
         repository = _Repository(base_dir)
         git = repository.details()
-    if repository is not None:
+    if repository is not None and write_snapshot:
         with _part("snapshot", problems):
             snapshot, tracked = repository.snapshot(workspace / SNAPSHOTS)
 

@@ -110,8 +110,8 @@ A new key means that Forge runs the step again. Sometimes the user knows that th
 matter, for example after an upgrade of a package that the training does not use. The user can then
 carry the finished result of an earlier run into one new run. This is Done in the runner
 ([carry.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/carry.py),
-[test_carry.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry.py)). The option for `forge run` and `Pipeline.run` is
-Planned.
+[test_carry.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry.py)). The public
+entry points are Done ([test_carry_entry.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry_entry.py)).
 
 - A carry changes no result key. It changes the plan key, because the plan saves the choice. The
   result keeps the key under which its files were made, because their manifests name that key. Its
@@ -135,6 +135,9 @@ Planned.
 - The choice is in the entry of the step in the plan, as
   [`carried`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#runs). The run therefore has its own plan key and default run ID. A
   plan without a carry keeps both. A resume or a retry reads the choice from the saved plan.
+- `forge plan --carry` and `Pipeline.preview_carry` show the result's origin and changes. A
+  preview verifies local files and reports provider files as unchecked. A confirmed run verifies
+  the files when it takes the result. A carried provider step submits no job.
 - The choice holds for one run. Other runs do not find the result under the new key.
 - The keys of later steps hold the ID of the artifact that they read, so they name the old result.
 - A result with version 1 keys cannot be carried.

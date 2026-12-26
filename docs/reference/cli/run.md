@@ -6,7 +6,7 @@ description: Run or resume a YAML pipeline locally or on Modal and emit verified
 Run a `mivern.forge/v1` YAML pipeline, reusing verified results that still match, or resume a stopped run from its saved workspace state.
 
 ```bash
-forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--profile FILE] [--allow-modal]
+forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--carry STEP=RUN] [--confirm CODE] [--reason TEXT] [--profile FILE] [--allow-modal]
 ```
 
 ## Arguments and options
@@ -18,12 +18,22 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--prof
 | `--resume` | Continue a run that failed, was cancelled, or was interrupted. Pair with `--run-id` if you chose a custom ID. |
 | `--workspace DIR` | Folder where Forge stores SQLite state, work folders, and local artifacts. |
 | `--json` | Print the run result as one JSON line on stdout even at a terminal. |
+| `--carry STEP=RUN` | Take a finished step and the steps that made its inputs from a saved run in this workspace. Repeat to name more than one step. |
+| `--confirm CODE` | Accept the exact results shown in the carry preview. Requires `--carry` and a reason. |
+| `--reason TEXT` | Explain why the changes do not affect the carried results. Forge saves the reason with the new run. |
 | `--profile FILE` | YAML profile that places steps with a compute request on Modal. Needs `--allow-modal`. |
 | `--allow-modal` | Authorize Modal jobs for this run, which cost money. Needs `--profile`. |
 
 The default for `--workspace` is `.forge`.
 
 This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+Pass `--carry train=first` to preview carrying the result of `train` into a new run. A missing
+or stale code prints the preview and exits with status 1 before starting the run. To resume a
+carried run, pass its run ID and `--resume`. Forge reads the choice from the saved plan.
+
+A carried Modal step starts no job. A run with a Modal profile still requires `--allow-modal`
+and verifies any carried files held by the provider.
 
 ## Examples
 

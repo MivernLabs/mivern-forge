@@ -14,7 +14,8 @@ from mivern_forge.compute.modal import APP_KIND, CALL_KIND
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
 from mivern_forge.pipeline.authoring import PipelineResult
 from mivern_forge.pipeline.state import IN_PROCESS, RunEvent
-from mivern_forge.terminal import CYAN, DIM, Terminal, clean_text, duration, width
+from mivern_forge.terminal import CYAN, DIM, Terminal, duration, width
+from mivern_forge.text import clean_text
 
 # How long the end of a command waits for a step's line that a full pipe holds up.
 _CLOSE_SECONDS = 1.0
