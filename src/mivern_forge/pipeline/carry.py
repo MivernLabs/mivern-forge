@@ -11,6 +11,8 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
+from pydantic import Field
+
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record, canonical_bytes, digest
 from mivern_forge.pipeline.planning import (
     CarriedResult,
@@ -18,10 +20,12 @@ from mivern_forge.pipeline.planning import (
     PlannedStep,
     step_reference,
 )
+from mivern_forge.pipeline.provenance_comparison import short_value
 from mivern_forge.pipeline.state import MadeResult, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.verification import verify_task_outputs
 from mivern_forge.suggestions import UnknownStep
+from mivern_forge.text import clean_text, visible_text
 
 _CODE_LENGTH = 12
 # What the user judges, because it can change a result without a change of the settings.
@@ -57,6 +61,9 @@ class CarriedStep(Record):
     untraced_files: tuple[str, ...]
     # A preview does not ask a provider for its files.
     files: Literal["not_checked", "verified", "unchecked_remote"]
+    problems: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    change_details: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
 class CarryPreview(Record):
@@ -69,13 +76,59 @@ class CarryPreview(Record):
         facts = {item.step: [item.planned_key, item.attempt_id] for item in self.steps}
         return digest(facts)[:_CODE_LENGTH]
 
+    def lines(self, *, stamp: Callable[[str], str] = str) -> Iterator[str]:
+        """Describe each carry in plan order, using the caller's time format."""
+        for item in self.steps:
+            title = f"Carry {item.step} from run {item.run_id}"
+            if item.made_by_step != item.step:
+                title += f", where step {item.made_by_step} made it"
+            if item.accepted_at is not None:
+                title += f", made {stamp(item.accepted_at)}"
+            if item.read_by is not None:
+                title += f", because {item.read_by} read its output"
+            yield clean_text(title)
+            if item.changed:
+                yield "  Changed since then:"
+                for part in item.changed:
+                    yield f"    {clean_text(part)}"
+                    for detail in item.change_details.get(part, ()):
+                        yield f"      {clean_text(detail)}"
+            elif item.problems or item.warnings or item.untraced_files:
+                yield "  Forge found no change in the code it can follow."
+            else:
+                yield "  Code and environment are unchanged."
+            for problem in item.problems:
+                yield f"  {clean_text(problem)}"
+            for warning in item.warnings:
+                yield f"  Warning: {clean_text(warning)}"
+            for path in item.untraced_files:
+                yield f"  Untraced file: {clean_text(path)}"
+            files = {
+                "verified": "verified",
+                "unchecked_remote": "at a provider, unchecked",
+                "not_checked": "unchecked",
+            }[item.files]
+            yield f"  Files: {files}"
+        yield "These steps will not run."
+
+    def __str__(self) -> str:
+        return "\n".join((*self.lines(), f"Confirmation code: {self.code}"))
+
 
 class CarryNotConfirmed(ValueError):
     """The user has not accepted what ``preview`` shows. Nothing was started."""
 
     def __init__(self, message: str, preview: CarryPreview) -> None:
         super().__init__(message)
+        self.summary = message
         self.preview = preview
+
+    def __str__(self) -> str:
+        return f"{self.summary}\n{self.preview}"
+
+
+class CarryReasonRequired(ValueError):
+    """A matching code needs a reason before the run can start."""
 
 
 @dataclass(frozen=True)
@@ -113,6 +166,13 @@ def preview_carry(
             continue
         source = sources[step.name]
         made = source.made
+        trace = step.operation.trace
+        before = made.entry["operation"]
+        after = plan.snapshot["steps"][step.name]["operation"]
+        details: dict[str, tuple[str, ...]] = {
+            part: (f"{short_value(before[part])} to {short_value(after[part])}",)
+            for part in source.changed
+        }
         files: Literal["not_checked", "verified", "unchecked_remote"] = "not_checked"
         if open_store is not None:
             files = "unchecked_remote"
@@ -133,6 +193,9 @@ def preview_carry(
                 changed=source.changed,
                 untraced_files=made.untraced_files,
                 files=files,
+                problems=() if trace is None else trace.no_reuse,
+                warnings=() if trace is None else trace.warnings,
+                change_details=details,
             )
         )
     return CarryPreview(steps=tuple(carried))
@@ -149,8 +212,7 @@ def confirm_carry(
     if request.confirm is None:
         preview = preview_carry(plan, state, request.steps, open_store=open_store)
         raise CarryNotConfirmed(
-            "Carrying a result needs a confirmation. Nothing was started. The code for this "
-            f"choice is {preview.code}",
+            "Carrying a result needs a confirmation. Nothing was started.",
             preview,
         )
     # The run checks the files right before it takes them, so a confirmed start reads them once.
@@ -158,12 +220,13 @@ def confirm_carry(
     if request.confirm != preview.code:
         preview = preview_carry(plan, state, request.steps, open_store=open_store)
         raise CarryNotConfirmed(
-            f"The code {request.confirm} does not stand for what the run would carry now. Nothing "
-            f"was started. The code for this choice is {preview.code}",
+            f"The code {clean_text(request.confirm)} does not stand for what the run would carry "
+            "now. Nothing was started.",
             preview,
         )
-    if request.reason is None or not (reason := request.reason.strip()):
-        raise ValueError("Say why the changes do not matter for the carried results")
+    if request.reason is None or not visible_text(request.reason).strip():
+        raise CarryReasonRequired("Say why the changes do not matter for the carried results")
+    reason = request.reason.strip()
     return with_carried(
         plan,
         {
@@ -181,12 +244,12 @@ def confirm_carry(
 
 def with_carried(plan: CompiledPlan, carried: Mapping[str, CarriedResult]) -> CompiledPlan:
     """Return the plan with these choices. Its key and default run ID then cover them."""
-    if not carried:
+    if not carried and not any(step.carried is not None for step in plan.steps):
         return plan
     entries = {
         name: {**entry, "carried": carried[name].model_dump(mode="json")}
         if name in carried
-        else entry
+        else {key: value for key, value in entry.items() if key != "carried"}
         for name, entry in plan.snapshot["steps"].items()
     }
     return replace(
@@ -198,8 +261,6 @@ def with_carried(plan: CompiledPlan, carried: Mapping[str, CarriedResult]) -> Co
 
 def with_saved_choice(plan: CompiledPlan, saved: Mapping[str, Any]) -> CompiledPlan:
     """Return the plan with the choice that the saved plan of its run has."""
-    if any(step.carried for step in plan.steps):
-        return plan
     return with_carried(
         plan,
         {

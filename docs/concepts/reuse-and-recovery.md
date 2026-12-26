@@ -48,6 +48,8 @@ forge: 19:47:53 ✓ Run r1 succeeded in 0.05s, 1 step reused and 1 done
 
 If you fixed step code instead of a transient glitch, the plan changed. Start a new `run_id` in the same workspace to reuse unchanged `cache="reuse"` steps from `r1`.
 
+Sometimes you edit a finished step in a way that cannot alter its result, such as fixing a typo in a log message. You can carry that result into a new run with `--carry` instead of running the step again. Forge previews what changed, checks the saved files, and records your reason with the run. See [Carry a finished result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
 For compute steps with `replay_safe=True`, Forge also performs up to 2 automatic retries after machine or helper failures. Code errors, out-of-memory kills, timeouts, and cancellations never retry automatically.
 
 ## The machine stopped or you pressed Ctrl-C

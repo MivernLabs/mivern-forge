@@ -17,7 +17,7 @@ forge explain <run> <step> [--workspace DIR] [--json] [--against RUN]
 | `<step>` | Step name in `<run>` to explain. |
 | `--workspace DIR` | Folder with the saved run state. |
 | `--json` | Print the full explanation record, including every part of both task keys. |
-| `--against RUN` | Earlier run ID to compare against. Defaults to the newest earlier run of the same pipeline containing `<step>`. |
+| `--against RUN` | Earlier run ID to compare against. Defaults to the source run for a carried step, or the newest earlier run of the same pipeline containing `<step>`. |
 
 The default for `--workspace` is `.forge`.
 
@@ -68,4 +68,5 @@ Changed since run first:
 - When `code_sha256` or `environment_sha256` changes, Forge uses saved provenance to list the changed source files, packages, Python version, or system. If provenance was not recorded for both runs, Forge says so.
 - For traced Python files, comments do not change `code_sha256`. Files listed explicitly in `code_dependencies` are hashed as whole files, so comment edits there do change the digest.
 - A step that ran and was later kept by `--resume` reports `decision: "ran"`. A step that shared the result of an equal step in the same run reports `decision: "reused"` and names that step.
+- A carried step reports `decision: "carried"`, prints the saved reason, and compares against the source run by default. In `--json`, `carried` and `previous_carried` appear when either compared run carried the step.
 - See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what goes into a task key.

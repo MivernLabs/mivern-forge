@@ -101,6 +101,7 @@ from mivern_forge.pipeline.state import (
     FailedAttempt,
     Location,
     OpenAttempt,
+    PlanChanged,
     SavedInput,
     SavedResult,
     StateStore,
@@ -1877,12 +1878,18 @@ class LocalRunner:
         preview if the user has not confirmed exactly those. A resume or a retry takes the choice
         from the saved plan of the run.
         """
+        if run_id and not re.fullmatch(RUN_ID, run_id):
+            raise ValueError("Invalid pipeline run ID")
         plan = compile_pipeline_spec(spec, base_dir, self.registry, self.store, profile=profile)
         if carry is not None:
+            if resume or retry is not None:
+                raise ValueError("A resume uses the saved carry. Give the carry with a new run ID")
             if not self.state.path.is_file():
                 raise ValueError("No local pipeline state exists in this workspace")
             with contextlib.suppress(ControllerBusy), controller_lock(self.workspace):
                 self.state.recover_journal()
+            if run_id:
+                self._check_carry_run_id(plan, run_id, choosing=True)
             plan = confirm_carry(plan, self.state, carry, open_store=self.open_store)
         return self._run_plan(
             plan,
@@ -1895,6 +1902,22 @@ class LocalRunner:
             on_step_completed=on_step_completed,
             retry=retry,
         )
+
+    def _check_carry_run_id(self, plan: CompiledPlan, run_id: str, *, choosing: bool) -> None:
+        if not self.state.has_run(run_id):
+            return
+        saved = self.state.saved_plan(run_id)
+        if any("carried" in step for step in saved["steps"].values()):
+            resumed = with_saved_choice(plan, saved)
+            self.state.check_plan(run_id, resumed.key)
+            raise PlanChanged(
+                f"Run {run_id} has a saved carry. Resume it with --resume or resume=True, "
+                "or use a new run ID for a new carry"
+            )
+        if choosing:
+            raise PlanChanged(
+                "Run ID already belongs to a different semantic plan; use a new run ID"
+            )
 
     def _run_plan(
         self,
@@ -1938,6 +1961,8 @@ class LocalRunner:
                 self.state.status(run_id)
                 plan = with_saved_choice(plan, self.state.saved_plan(run_id))
                 check_expected_key()
+            else:
+                self._check_carry_run_id(plan, run_id, choosing=False)
             # A resume goes on after an old cancel request, and not after one that arrives now.
             requested = resume and self.state.cancelled(run_id)
             if retry is not None:

@@ -7,7 +7,6 @@ import contextlib
 import json
 import os
 import platform
-import re
 import shlex
 import sqlite3
 import sys
@@ -40,6 +39,7 @@ from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_e
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
+from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryPreview, CarryReasonRequired
 from mivern_forge.pipeline.diagnostics import (
     LocalRunInterruption,
     RunDiagnostics,
@@ -49,6 +49,11 @@ from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
+from mivern_forge.pipeline.provenance_comparison import (
+    ProvenanceChanges,
+    provenance_lines,
+    short_value,
+)
 from mivern_forge.pipeline.runner import (
     ApprovalNeeded,
     ConfirmationNeeded,
@@ -68,7 +73,8 @@ from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_releas
 from mivern_forge.release_card import HubSource
 from mivern_forge.secret_rules import shown_paths
 from mivern_forge.suggestions import UnknownRun, UnknownStep, suggest
-from mivern_forge.terminal import CYAN, RED, Terminal, clean_text
+from mivern_forge.terminal import CYAN, RED, Terminal
+from mivern_forge.text import clean_text
 from mivern_forge.workspace import RunRecord, Workspace
 
 
@@ -160,13 +166,6 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
                 write(f"      {attempt.error}")
 
 
-def _short(value: JsonValue) -> str:
-    if value is None:
-        return "(absent)"
-    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
-    return re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28,}\b", r"\1", text)
-
-
 def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iterator[str]:
     """Describe each changed value inside a part, with the names that lead to it."""
     if isinstance(before, dict) and isinstance(after, dict):
@@ -174,7 +173,7 @@ def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iter
             path = f"{name}.{key}" if name else key
             yield from _changed_values(before.get(key), after.get(key), path)
     elif before != after:
-        yield f"{name}  {_short(before)} to {_short(after)}".strip()
+        yield f"{name}  {short_value(before)} to {short_value(after)}".strip()
 
 
 def _show_explanation(record: StepExplanation) -> None:
@@ -216,27 +215,20 @@ def _show_explanation(record: StepExplanation) -> None:
         print(versions)
     print(f"Changed since run {record.against}:")
     previous = record.previous_parts or {}
-    details = {"code_sha256": record.source_files, "environment_sha256": record.packages}
+    details = ProvenanceChanges(record.source_files, record.packages, record.python, record.system)
     for part in record.changed_parts:
         print(f"  {part}")
-        if part in details:
-            changes = details[part]
-            if part == "environment_sha256":
-                labels = [change for change in (record.python, record.system) if change is not None]
-                if labels:
-                    changes = (*labels, *(changes or ()))
-            if changes:
-                for change in changes:
-                    print(f"    {change.name}  {_short(change.before)} to {_short(change.after)}")
+        if part in {"code_sha256", "environment_sha256"}:
+            lines, explained = provenance_lines(part, details)
+            for line in lines:
+                print(f"    {clean_text(line) if has_carry else line}")
+            if explained:
                 continue
-            what = "source files" if part == "code_sha256" else "packages"
-            state = "were not recorded for both runs" if changes is None else "did not change"
-            print(f"    The {what} {state}.")
         for line in _changed_values(previous.get(part), record.parts.get(part)):
             print(f"    {line}")
 
 
-def _show_compute(plan: CompiledPlan) -> None:
+def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
     """Say where each step with a compute request runs, and which files that moves."""
     where = "on this machine in its own process"
     if plan.profile is not None:
@@ -246,7 +238,12 @@ def _show_compute(plan: CompiledPlan) -> None:
     remote = {
         step.name for step in plan.steps if plan.profile is not None and step.compute is not None
     }
+    carried = {} if carry is None else {item.step: item.files for item in carry.steps}
+    remote.difference_update(carried)
+    remote.update(name for name, files in carried.items() if files == "unchecked_remote")
     for step in plan.steps:
+        if step.name in carried:
+            continue
         if step.compute is not None:
             request = step.compute.request
             count = request.gpus_per_node
@@ -270,9 +267,12 @@ def _copies(step: PlannedStep, remote: set[str]) -> Iterator[str]:
             yield f"Forge downloads input {name} of {step.name} from the Volume"
 
 
-def _show_code_notes(plan: CompiledPlan) -> None:
+def _show_code_notes(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
     """Name the steps of a local plan whose code Forge cannot fully follow."""
+    carried = set() if carry is None else {item.step for item in carry.steps}
     for step in plan.steps:
+        if step.name in carried:
+            continue
         for problem in step.problems:
             print(f"forge: Step {step.name} always runs. {problem}", file=sys.stderr)
         for warning in step.warnings:
@@ -695,14 +695,58 @@ def _retry(
     )
 
 
+def _option_words(option: str, value: str) -> list[str]:
+    return [f"{option}={value}"] if value.startswith("-") else [option, value]
+
+
 def _profile_options(profile_path: Path | None) -> list[str]:
-    return [] if profile_path is None else ["--profile", str(profile_path), "--allow-modal"]
+    return (
+        []
+        if profile_path is None
+        else [*_option_words("--profile", str(profile_path)), "--allow-modal"]
+    )
 
 
 def _retry_command(refused: ApprovalNeeded, workspace: str, profile_path: Path | None) -> str:
     options = [] if workspace == ".forge" else ["--workspace", workspace]
     options += _profile_options(profile_path)
     return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
+
+
+def _show_carry(
+    preview: CarryPreview,
+    arguments: argparse.Namespace,
+    pipeline: Path,
+    profile: Path | None,
+    errors: Terminal,
+) -> None:
+    for line in preview.lines(stamp=errors.stamp):
+        errors.write(line)
+    options = (
+        []
+        if arguments.workspace in {None, ".forge"}
+        else _option_words("--workspace", arguments.workspace)
+    )
+    reason: str | None = None
+    if arguments.command == "run":
+        if arguments.run_id is not None:
+            options += _option_words("--run-id", arguments.run_id)
+        if arguments.json:
+            options.append("--json")
+        reason = arguments.reason
+    options += _profile_options(profile)
+    for step, run in arguments.carry.items():
+        options += _option_words("--carry", f"{step}={run}")
+    options += ["--confirm", preview.code]
+    if reason and reason.strip() and clean_text(reason) == reason:
+        options += _option_words("--reason", reason)
+        hint = ""
+    else:
+        options += ["--reason", "TEXT"]
+        hint = " Replace TEXT with your reason."
+    started = "Nothing was started. " if arguments.command == "plan" else ""
+    errors.write(f"{started}To accept exactly this, run the command below.{hint}")
+    errors.write(clean_text(shlex.join(["forge", "run", str(pipeline), *options])))
 
 
 def _dispatch(
@@ -773,14 +817,21 @@ def _dispatch(
             if arguments.allow_modal and profile_path is None:
                 raise ValueError("--allow-modal requires --profile FILE")
             if arguments.command == "plan":
-                if arguments.workspace is not None:
+                carry_preview = None
+                if arguments.carry is not None:
+                    plan, runner, carry_preview = pipeline._plan_carry(
+                        workspace, arguments.carry, profile=profile
+                    )
+                    preview = preview_reuse(plan, runner, carries=carry_preview.steps)
+                    _show_carry(carry_preview, arguments, pipeline_path, profile_path, errors)
+                elif arguments.workspace is not None:
                     plan, runner = pipeline._compile_local_plan(workspace, profile=profile)
                     preview = preview_reuse(plan, runner)
                 else:
                     plan = pipeline.plan(workspace=workspace, profile=profile)
                     preview = None
-                _show_code_notes(plan)
-                _show_compute(plan)
+                _show_code_notes(plan, carry_preview)
+                _show_compute(plan, carry_preview)
                 result = {"plan_key": plan.key, "run_id": plan.default_run_id, **plan.snapshot}
                 if preview is not None:
                     result["reuse_preview"] = {
@@ -802,6 +853,9 @@ def _dispatch(
                         run_id=arguments.run_id,
                         resume=arguments.resume,
                         profile=profile,
+                        carry=arguments.carry,
+                        confirm=arguments.confirm,
+                        reason=arguments.reason,
                     )
                 result = run_result.as_dict()
                 if run_result.status == "cancelled":
@@ -814,6 +868,16 @@ def _dispatch(
         else:
             print(json.dumps(result, sort_keys=True, allow_nan=False))
         return exit_code
+    except CarryNotConfirmed as error:
+        progress.close()
+        assert pipeline_path is not None
+        _error_line(errors, f"forge: {error.summary}")
+        _show_carry(error.preview, arguments, pipeline_path, profile_path, errors)
+        return 1
+    except CarryReasonRequired:
+        progress.close()
+        _error_line(errors, "forge: A confirmed carry requires --reason TEXT")
+        return 2
     except KeyboardInterrupt:
         try:
             # Another Ctrl-C can stop these reports. The resume command matters more.
@@ -863,6 +927,8 @@ def _dispatch(
                     errors.write("  Valid keys: " + ", ".join(valid_keys))
             else:
                 for line in user_error or (f"forge: {error}",):
+                    if getattr(arguments, "carry", None):
+                        line = clean_text(line)
                     _error_line(errors, line)
                 _lookup_suggestion(errors, error, workspace)
             if isinstance(error, ApprovalNeeded):

@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import NamedTuple, TextIO
 
+from mivern_forge.text import clean_text
+
 BOLD = "1"
 DIM = "2"
 RED = "31"
@@ -40,22 +42,6 @@ _SYMBOLS = {
     CYAN: ("→", "->"),
     "": ("·", "-"),
 }
-# Discard complete CSI and OSC sequences before removing individual control characters.
-_ANSI = re.compile(
-    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
-)
-
-
-def clean_text(text: str) -> str:
-    """Keep saved text on Forge's own line and remove terminal controls."""
-    text = _ANSI.sub("", text).translate(str.maketrans("\n\r\t", "   "))
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cc")
-
-
-def visible_text(text: str) -> str:
-    """Join what is left without controls, line breaks and characters of no width."""
-    text = _ANSI.sub("", text)
-    return "".join(ch for ch in text if unicodedata.category(ch) not in {"Cc", "Cf"})
 
 
 def width(text: str) -> int:

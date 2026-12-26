@@ -30,6 +30,7 @@ from mivern_forge.pipeline.artifacts import (
     canonical_bytes,
     digest,
 )
+from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryPreview, CarryRequest, preview_carry
 from mivern_forge.pipeline.diagnostics import RunDiagnostics, StepFailure
 from mivern_forge.pipeline.evaluation import INPUT_CHECKS, dump_evaluation
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
@@ -51,8 +52,10 @@ from mivern_forge.pipeline.planning import (
     StepSpec,
     compile_pipeline_spec,
 )
+from mivern_forge.pipeline.provenance import collect_provenance, read_provenance
+from mivern_forge.pipeline.provenance_comparison import compare_provenance, provenance_lines
 from mivern_forge.pipeline.runner import LocalRunner, StepRetry, validate_concurrency
-from mivern_forge.pipeline.state import IDENTITY_VERSION, Location
+from mivern_forge.pipeline.state import IDENTITY_VERSION, Location, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
     LIMITED_KINDS,
@@ -665,14 +668,86 @@ class Pipeline:
         return plan
 
     def _compile_local_plan(
-        self, workspace: str | Path, *, profile: ModalProfile | None = None
+        self,
+        workspace: str | Path,
+        *,
+        profile: ModalProfile | None = None,
+        inventory: SourceInventory | None = None,
     ) -> tuple[CompiledPlan, LocalRunner]:
         spec, registry = self._compile(
-            SourceInventory(self.base_dir), profile=profile, diagnostics=self._take_diagnostics()
+            inventory or SourceInventory(self.base_dir),
+            profile=profile,
+            diagnostics=self._take_diagnostics(),
         )
         runner = LocalRunner(workspace, registry)
         plan = compile_pipeline_spec(spec, self.base_dir, registry, runner.store, profile=profile)
         return plan, runner
+
+    def preview_carry(
+        self,
+        carry: Mapping[str, str],
+        *,
+        workspace: str | Path = ".forge",
+        profile: ModalProfile | None = None,
+    ) -> CarryPreview:
+        """Preview carrying finished steps from the given runs in this workspace."""
+        _, _, preview = self._plan_carry(workspace, carry, profile=profile)
+        return preview
+
+    def _plan_carry(
+        self, workspace: str | Path, carry: Mapping[str, str], *, profile: ModalProfile | None
+    ) -> tuple[CompiledPlan, LocalRunner, CarryPreview]:
+        inventory = SourceInventory(self.base_dir)
+        plan, runner = self._compile_local_plan(workspace, profile=profile, inventory=inventory)
+        if not runner.state.path.is_file():
+            raise ValueError("No local pipeline state exists in this workspace")
+        runner.state.read_snapshot(lambda db: db.execute("SELECT 1 FROM runs LIMIT 1").fetchone())
+        preview = preview_carry(plan, runner.state, carry, open_store=runner.open_store)
+        traces = {step.name: step.operation.trace for step in plan.steps}
+        return plan, runner, self._describe_carry(preview, runner.state, inventory, traces)
+
+    def _describe_carry(
+        self,
+        preview: CarryPreview,
+        state: StateStore,
+        inventory: SourceInventory,
+        traces: Mapping[str, CodeTrace | None],
+    ) -> CarryPreview:
+        changed = [step for step in preview.steps if step.changed]
+        if not changed:
+            return preview
+        current = read_provenance(
+            collect_provenance(
+                {
+                    step.step: trace.files if (trace := traces[step.step]) else ()
+                    for step in changed
+                },
+                state.workspace,
+                inventory,
+                base_dir=self.base_dir,
+                write_snapshot=False,
+            )
+        )
+        origins = {
+            run: read_provenance(state.run_details(run)) for run in {s.run_id for s in changed}
+        }
+        steps = []
+        for step in preview.steps:
+            if step.changed:
+                changes = compare_provenance(
+                    origins[step.run_id],
+                    current,
+                    before_step=step.made_by_step,
+                    step=step.step,
+                    changed=step.changed,
+                )
+                details = {}
+                for part in step.changed:
+                    lines, explained = provenance_lines(part, changes)
+                    details[part] = lines if explained else (*lines, *step.change_details[part])
+                step = step.model_copy(update={"change_details": details})
+            steps.append(step)
+        return CarryPreview(steps=tuple(steps))
 
     def run(
         self,
@@ -682,14 +757,27 @@ class Pipeline:
         run_id: str | None = None,
         resume: bool = False,
         profile: ModalProfile | None = None,
+        carry: Mapping[str, str] | None = None,
+        confirm: str | None = None,
+        reason: str | None = None,
     ) -> PipelineResult:
         """Run the pipeline.
 
         With a ``profile``, each step with a compute request runs at its provider, which costs
         money. A stopped Forge process leaves such a step running, and ``resume`` follows it again.
+        To carry finished steps into a new run, pass their source run IDs, the code from
+        ``preview_carry`` and a reason. A missing or stale code raises ``CarryNotConfirmed``.
+        Resume an existing run with its run ID and the choice saved in its plan.
         """
+        if carry is None and (confirm is not None or reason is not None):
+            raise ValueError("Confirmation and reason require a carry")
         return self._run_local(
-            workspace, concurrency=concurrency, run_id=run_id, resume=resume, profile=profile
+            workspace,
+            concurrency=concurrency,
+            run_id=run_id,
+            resume=resume,
+            profile=profile,
+            carry=None if carry is None else CarryRequest(carry, confirm, reason),
         )
 
     def retry(
@@ -733,9 +821,8 @@ class Pipeline:
         resume: bool,
         retry: StepRetry | None = None,
         profile: ModalProfile | None = None,
+        carry: CarryRequest | None = None,
     ) -> PipelineResult:
-        from mivern_forge.pipeline.provenance import collect_provenance
-
         step = _LOADING_STEP.get()
         if step is not None:
             raise RuntimeError(
@@ -763,18 +850,27 @@ class Pipeline:
         )
         completed: list[StepCompletion] = []
 
-        status = runner.run_spec(
-            spec,
-            base_dir=self.base_dir,
-            run_id=run_id,
-            resume=resume,
-            on_step_completed=completed.append,
-            retry=retry,
-            profile=profile,
-            log=None
-            if profile is None
-            else (_say if diagnostics is None else diagnostics.log or _say),
-        )
+        try:
+            status = runner.run_spec(
+                spec,
+                base_dir=self.base_dir,
+                run_id=run_id,
+                resume=resume,
+                on_step_completed=completed.append,
+                retry=retry,
+                profile=profile,
+                log=None
+                if profile is None
+                else (_say if diagnostics is None else diagnostics.log or _say),
+                carry=carry,
+            )
+        except CarryNotConfirmed as error:
+            traces = {
+                step.step: registry.require(spec.steps[step.step].operation).trace
+                for step in error.preview.steps
+            }
+            preview = self._describe_carry(error.preview, runner.state, inventory, traces)
+            raise CarryNotConfirmed(error.summary, preview) from None
         # A reused result can be in another store than the one this run writes to. The status comes
         # from before the run let go of the workspace, so it names the store of these outputs.
         tasks = {task["name"]: task for task in status["tasks"]}

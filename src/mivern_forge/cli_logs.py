@@ -20,7 +20,8 @@ from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable
 from mivern_forge.compute.saved_artifacts import open_saved_volume, saved_modal_location
 from mivern_forge.compute.targets import RemoteTarget, Targets
 from mivern_forge.pipeline.state import IN_PROCESS
-from mivern_forge.terminal import CYAN, Terminal, clean_text
+from mivern_forge.terminal import CYAN, Terminal
+from mivern_forge.text import clean_text
 from mivern_forge.workspace import AttemptRecord, LogRecord, RunRecord, Workspace
 
 _POLL_SECONDS = 1.0

@@ -80,13 +80,18 @@ def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPa
     assert _values("show", "--allow") == []
     assert _values("runs", "--status=succ") == ["--status=succeeded"]
     assert _values("completion", "f") == ["fish"]
-    for command in ("publish", "prune"):
+    for command in ("publish", "prune", "run"):
         assert _values(command, "--confirm", "") == []
         assert _values(command, "--confirm=abc") == []
     assert candidates(["plan", "x"]) == [("", "", "file")]
     assert candidates(["plan", "--profile=x"]) == [("--profile=", "", "file")]
     assert candidates(["runs", "--workspace", "x"]) == [("", "", "directory")]
     workspace = f"--workspace={catalog}"
+    assert _values("run", "p.yaml", "--ca") == ["--carry"]
+    assert _values("run", "p.yaml", "--rea") == ["--reason"]
+    assert _values("run", "p.yaml", "--reason", "") == []
+    assert _values("plan", workspace, "p.yaml", "--carry", "train=p01") == [f"train={RUN}"]
+    assert _values("run", workspace, "p.yaml", "--carry=train=p01") == [f"--carry=train={RUN}"]
     assert _values("prune", workspace, "other", "p01") == [RUN]
     assert _values("show", workspace, "--", "p01") == [RUN]
     assert _values("logs", workspace, "--step=tr", RUN, "") == []
@@ -445,6 +450,14 @@ def test_real_shell_tab_preserves_arguments(
             (f"forge logs {option} --step=\t", ["logs", *workspace, "--step="]),
             ("forge runs\t", ["runs"]),
             ("forge runs --status=succ\t", ["runs", "--status=succeeded"]),
+            (
+                f"forge run x.yaml {option} --carry train=p01\t",
+                ["run", "x.yaml", *workspace, "--carry", f"train={RUN}"],
+            ),
+            (
+                f"forge plan x.yaml {option} --carry=train=p01\t",
+                ["plan", "x.yaml", *workspace, f"--carry=train={RUN}"],
+            ),
             ("forge plan unique-\t", ["plan", "unique-file.yaml"]),
             ("forge plan --profile=unique-\t", ["plan", "--profile=unique-file.yaml"]),
             ("forge plan odd\t", ["plan", odd]),
