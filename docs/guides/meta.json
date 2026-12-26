@@ -11,6 +11,7 @@
     "run-on-vast",
     "bind-a-dataset",
     "clean-text-with-datatrove",
+    "process-data-with-ray",
     "resume-and-retry",
     "carry-a-result",
     "inspect-a-run",

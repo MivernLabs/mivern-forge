@@ -4,6 +4,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Guide and runnable example for processing and aggregating data with Ray Data in a local Forge step (`examples/how-to/process-data-with-ray/`).
+
 ## [0.1.0] - 2026-12-26
 
 Mivern Forge runs machine-learning pipelines in Python or YAML on your machine or a cloud GPU, and reuses verified results for steps whose code, inputs, parameters and packages still match. This is the first release.

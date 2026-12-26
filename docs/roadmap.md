@@ -5,9 +5,9 @@ description: See which ideas for Mivern Forge are open, and what works today.
 
 This page lists ideas without a decision. No other feature is planned at the moment.
 
-## Ray Data
+## Ray Data on several machines
 
-Ray Data would spread the work of one data step over several machines. Today, you can use libraries such as [datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove) inside a step on one machine.
+Ray Data could spread the work of one data step over several machines. The [Ray Data guide](https://docs.mivern.ai/forge/guides/process-data-with-ray) shows how to run it in a step on one machine today.
 
 ## Shared state on object storage
 

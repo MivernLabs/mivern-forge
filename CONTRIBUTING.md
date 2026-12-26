@@ -28,7 +28,13 @@ The `--exclude-newer '7 days'` flag restricts package resolution to releases at 
 - `modal` tests per-step Modal placement against native SDK payloads, local fixtures and fake transports. Always set `MODAL_CONFIG_PATH=/dev/null` during tests.
 - `vast` provides `boto3`, which tests file storage in Cloudflare R2 against a local loopback server.
 
-CI also installs `pytest-xdist` and the pinned `datatrove` example dependencies (`datatrove==0.11.0`, `orjson==3.13.0`, `regex==2026.12.10`, `tokenizers==0.23.3`) so the datatrove example tests run instead of skipping.
+CI also installs `pytest-xdist` and the pinned example dependencies. The command below adds the datatrove and Ray Data dependencies to the local test environment.
+
+```bash
+uv pip install --exclude-newer '7 days' --python .venv/bin/python \
+  'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3' \
+  'ray[data]==2.61.0'
+```
 
 Leave opt-in model, Hub and distribution environment variables unset for ordinary test runs. Set `MIVERN_FORGE_LIVE_HUB=1` to run the live public Hub test, which fetches two files at a fixed commit within a 10 MB cap. To verify that the README pipeline and local doc links run with base dependencies only, install Forge without extras and run `python -m pytest -q tests/test_package_layout.py`.
 
