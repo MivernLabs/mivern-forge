@@ -1,6 +1,6 @@
 # Releasing Forge
 
-Forge 0.1.0 installs from GitHub and has no release on PyPI yet. A version tag starts the [release workflow](../.github/workflows/release.yml). It builds the package, installs it on Linux and macOS with Python 3.11 to 3.14, and waits for the maintainer's approval before the upload.
+Forge 0.1.0 installs from GitHub and has no release on PyPI yet. A version tag starts the [release workflow](../.github/workflows/release.yml). It builds the package, installs it on Linux with Python 3.11 to 3.14 and on macOS with 3.11 and 3.14, and waits for the maintainer's approval before the upload.
 
 ## Set up PyPI once
 
@@ -33,7 +33,7 @@ A pull request that touches the package metadata, the README or the workflow alr
 
    The workflow refuses a commit whose checks on `main` have not passed.
 
-2. Open the run of the release workflow, check its results, and approve the `pypi` environment. Wait until the `publish` job has succeeded.
+2. Open the run of the release workflow, check its results, and approve the `pypi` environment. Wait until the `publish` job has succeeded. If GitHub cancels a macOS job because no runner is free, run the failed jobs again.
 3. Install `mivern-forge==0.1.0` from PyPI in an empty environment, compare `forge --version` with the tag, and run the README pipeline.
 4. Create the GitHub release from the tag, with the changelog entries as its text.
 5. Set the version on `main` to the next one with `.dev0`, such as `0.2.0.dev0`. Forge counts its own version as part of a step's identity, and code on `main` must not look like the published package.

@@ -10,6 +10,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Also for the build backend, which pyproject.toml does not pin.
   UV_EXCLUDE_NEWER: 7 days
@@ -65,8 +69,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13", "3.14"]
+        # GitHub has few macOS runners and cancels a job that waits too long for one.
+        include:
+          - {os: macos-latest, python: "3.11"}
+          - {os: macos-latest, python: "3.14"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:
