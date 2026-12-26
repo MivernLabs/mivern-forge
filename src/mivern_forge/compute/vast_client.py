@@ -158,6 +158,8 @@ class VastInstance(_Answer):
     label: str | None = None
     # None until the machine has reported for the first time.
     actual_status: str | None = None
+    # What Docker says on the machine. It can hold an address with a signature, so never show it.
+    status_msg: str | None = Field(default=None, repr=False)
     dph_total: Number | None = None
 
 
@@ -424,8 +426,8 @@ class VastClient:
         action = f"schedule the end of instance {instance_id}"
         endpoint = f"/api/v0/instances/{instance_id}/"
         body: dict[str, JsonValue] = {
-            "start_time": start.timestamp(),
-            "end_time": end.timestamp(),
+            "start_time": int(start.timestamp()),  # Vast.ai refuses a fraction.
+            "end_time": int(end.timestamp()),
             "api_endpoint": endpoint,
             "request_method": "DELETE",
             # As the calls that Vast.ai's command line schedules.

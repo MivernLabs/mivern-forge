@@ -124,13 +124,14 @@ def test_the_memory_tells_two_models_apart(vast: VastStandIn) -> None:
     vast.offers = [
         offer(1, gpu_name="A100 SXM4", gpu_ram=40960),
         offer(2, gpu_name="A100 PCIE", gpu_ram=81920),
+        offer(3, gpu_name="A100 SXM4", gpu_ram=65536),
     ]
     small = REQUEST.model_copy(update={"device_type": "a100-40gb"})
     assert find(vast, request=small) == [1]
     assert vast.requests[-1].body["gpu_ram"] == {"lt": 60000}
     large = REQUEST.model_copy(update={"device_type": "a100-80gb"})
     assert find(vast, request=large) == [2]
-    assert vast.requests[-1].body["gpu_ram"] == {"gte": 60000}
+    assert vast.requests[-1].body["gpu_ram"] == {"gte": 75000}
 
 
 def test_a_region_is_a_list_of_countries(vast: VastStandIn) -> None:
