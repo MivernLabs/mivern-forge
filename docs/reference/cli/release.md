@@ -54,6 +54,7 @@ Forge saves the release metadata and generated `README.md` under `<workspace>/re
 - For a `--dataset` release, Forge leaves your card front matter unchanged and lists lineage sources in the card's provenance section.
 - Forge reads Hub card metadata at pinned revisions to check source licenses, even for local artifacts that came from the Hub. If the Hub cannot be reached or refuses the read, `forge release` fails and names the source.
 - Forge scans selected payload files and the card for secrets with known prefixes and records license, secret, and unreadable-file findings in the bundle. Review the generated `Card` file before publishing with [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish).
+- If the released step or `--evaluation` step was carried, `forge release` prints its source run and reason and records them in the local release metadata. When the released model or dataset used earlier code or packages than the rest of the run, the generated `README.md` adds one sentence under `## How this was made`. The card omits the run ID and reason.
 
 ## Exit codes and option rules
 

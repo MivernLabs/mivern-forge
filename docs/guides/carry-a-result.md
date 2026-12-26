@@ -1,0 +1,198 @@
+---
+title: Carry a finished result into a new run
+description: Keep a finished step result from an earlier run after editing code or packages, using --carry or Pipeline.preview_carry.
+---
+
+You trained a model for hours, then fixed a typo in the training script. Because the code changed, Forge now wants to train again. You can carry the finished model from the earlier run into a new run and go on with evaluation.
+
+Carry a result only when you know the change cannot alter it, such as a typo in a log message. If the change can alter the result, let the step run again.
+
+## Set up the example
+
+Save `steps.py` and `pipeline.yaml` in a fresh folder.
+
+`steps.py`
+```python
+from mivern_forge import ModelExport, current_task_context
+
+
+def train(epochs: int) -> ModelExport:
+    print("Trainign model")
+    out = current_task_context().workdir / "model"
+    out.mkdir()
+    (out / "weights.txt").write_text(f"epochs={epochs}\n", encoding="utf-8")
+    return ModelExport(out)
+
+
+def evaluate(model: ModelExport) -> dict[str, str]:
+    raise ValueError("Missing score formula")
+```
+
+`pipeline.yaml`
+```yaml
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: train-and-evaluate
+steps:
+  train:
+    operation: {python: ./steps.py:train}
+    inputs: {epochs: 3}
+    cache: reuse
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs: {model: step://train/result}
+```
+
+Run the pipeline:
+
+```bash
+forge run pipeline.yaml --run-id first
+```
+
+`train` finishes and saves the model, then `evaluate` fails and exits with status 1.
+
+## Preview and confirm the carry
+
+Fix `evaluate` and fix the typo in `train` (`"Trainign model"` to `"Training model"`):
+
+`steps.py`
+```python
+from mivern_forge import ModelExport, current_task_context
+
+
+def train(epochs: int) -> ModelExport:
+    print("Training model")
+    out = current_task_context().workdir / "model"
+    out.mkdir()
+    (out / "weights.txt").write_text(f"epochs={epochs}\n", encoding="utf-8")
+    return ModelExport(out)
+
+
+def evaluate(model: ModelExport) -> dict[str, str]:
+    weights = (model.path / "weights.txt").read_text(encoding="utf-8").strip()
+    print(f"Evaluating {weights}")
+    return {"weights": weights}
+```
+
+Ask Forge to carry `train` from run `first` into a new run `second`:
+
+```bash
+forge run pipeline.yaml --run-id second --carry train=first
+```
+
+Forge prints a preview, starts nothing, and exits with status 1 (paths shortened):
+
+```text
+forge: Carrying a result needs a confirmation. Nothing was started.
+Carry train from run first, made today 00:20
+  Changed since then:
+    code_sha256
+      .../steps.py  f7c9f146235f to 08e3ad3371c8
+  Files: verified
+These steps will not run.
+To accept exactly this, run the command below. Replace TEXT with your reason.
+forge run .../pipeline.yaml --run-id second --carry train=first --confirm d7af6496333a --reason TEXT
+```
+
+The preview names the source run and what changed since then, including changed code files with digests and changed packages. It also lists any untraced files and says whether Forge verified the files. Steps before a carried step come along too, because their outputs made the carried result. The preview lists those steps and says why. When Forge cannot follow all code of a step, it prints `Forge found no change in the code it can follow.` and names the reason.
+
+You can repeat `--carry STEP=RUN` to carry several steps. Running `forge plan pipeline.yaml --workspace .forge --carry train=first` prints the same preview and changes nothing in the workspace.
+
+Replace `TEXT` with your reason and run the printed command:
+
+```bash
+forge run pipeline.yaml --run-id second --carry train=first --confirm d7af6496333a --reason "Fixed typo in log message only"
+```
+
+Forge takes the verified model from `first` and runs only `evaluate` (timestamps vary):
+
+```text
+forge: 00:20:37 Run second of pipeline train-and-evaluate, 2 steps
+forge: 00:20:37 ✓ train     carried   from run first
+forge: 00:20:37 · evaluate  started   in this process
+Evaluating epochs=3
+forge: 00:20:37 ✓ evaluate  done      in 0.01s
+forge: 00:20:37 ✓ Run second succeeded in 0.02s, 1 step carried and 1 done
+
+Results of the last steps
+  evaluate  result  .forge/artifacts/attempts/82f7d8c3276e4c81895ca896ba6f97ce/result
+→ forge show second
+```
+
+## Inspect the carried step
+
+Forge saves your reason with the run. Check what changed and why `train` did not run:
+
+```bash
+forge explain second train
+```
+
+Output (path shortened):
+
+```text
+second  train  succeeded
+The result was carried from run first.
+  Reason: Fixed typo in log message only
+It keeps the result key that it got in run first.
+Changed since run first:
+  code_sha256
+    .../steps.py  f7c9f146235f to 08e3ad3371c8
+```
+
+`forge show second` marks the step with `carried from run first`. `forge compare` lists carried steps before its score tables. If a release contains a carried model or dataset made by earlier code or packages, `forge release` adds one sentence to the card. The card does not name the run or your reason.
+
+## Carry a result in Python
+
+With the same `steps.py` and run `first` in `.forge`, save `run_carry.py`:
+
+```python
+from pathlib import Path
+
+from mivern_forge import Pipeline, Step
+from steps import evaluate, train
+
+fit = Step("train", train, {"epochs": 3}, cache="reuse")
+score = Step("evaluate", evaluate, {"model": fit.output})
+pipeline = Pipeline("train-and-evaluate", [fit, score], base_dir=Path(__file__).resolve().parent)
+
+preview = pipeline.preview_carry({"train": "first"}, workspace=".forge")
+print(preview)
+
+result = pipeline.run(
+    ".forge",
+    run_id="third",
+    carry={"train": "first"},
+    confirm=preview.code,
+    reason="Fixed typo in log message only",
+)
+print(result["evaluate"].value)
+```
+
+Run `python run_carry.py` (path shortened):
+
+```text
+Carry train from run first, made 2026-12-26T05:20:35.605672+00:00
+  Changed since then:
+    code_sha256
+      .../steps.py  f7c9f146235f to 08e3ad3371c8
+  Files: verified
+These steps will not run.
+Confirmation code: d7af6496333a
+Evaluating epochs=3
+{'weights': 'epochs=3'}
+```
+
+This script confirms right away to stay short. In your own work, print the preview and read it first, then pass its code in a second call.
+
+Calling `pipeline.run` with `carry` and a missing or old `confirm` code raises `CarryNotConfirmed` without starting any step.
+
+## Rules and limits
+
+- Only code and environment may differ between the source run and the new plan. Forge refuses a carry if a parameter changed or a function moved to another file.
+- The confirmation code stands for exactly the carried steps and results in the preview. After another edit to a carried step, the old code no longer matches. Forge prints a new preview and starts nothing. An edit to a later step, such as `evaluate`, keeps the code. If a carried file is damaged, Forge refuses to use it and does not run the step in its place.
+- The carry holds for one new run. A later run without `--carry` does not use it. A run ID that already exists cannot take a carry, and a result from another workspace cannot be carried.
+- A step that runs once for each value of a list (`each`) cannot be carried yet. Forge refuses it and names the step.
+- To resume a carried run, pass its run ID and `--resume` without `--carry`. Forge reads the carried steps from the saved plan.
+- With a Modal profile, `--allow-modal` is still required even when every Modal step is carried. A carried Modal step starts no job. Files on a Modal Volume show as `at a provider, unchecked` in the preview, and the run checks them.
+
+See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery), [`forge run`](https://docs.mivern.ai/forge/reference/cli/run), [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan), and [Pipelines, steps and compute](https://docs.mivern.ai/forge/reference/python/pipelines) for full option details.

@@ -141,6 +141,16 @@ A child process started with `multiprocessing` (`spawn` or `forkserver`, such as
 forge run pipeline.yaml
 ```
 
+## Planning or step startup is slow
+
+When `forge plan` takes many seconds or each step starts slowly, check for packages installed from a local checkout with `pip install -e`. This includes `mivern-forge` itself and any other local package outside the pipeline repository. Forge hashes every file in such a checkout that Git does not ignore to compute the environment digest. Outside a Git repository, it hashes every file except cache and virtual environment folders.
+
+Tens of thousands of untracked files, such as build output or local datasets, make planning and each step slow. Add those paths to `.gitignore`, move them outside the package checkout, or install the package as a regular wheel. Count the files Forge reads in a Git checkout with:
+
+```bash
+git -C <package-dir> ls-files --cached --others --exclude-standard | wc -l
+```
+
 ## `Run ID already belongs to a different semantic plan`
 
 ```text
