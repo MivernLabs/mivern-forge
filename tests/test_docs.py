@@ -223,6 +223,11 @@ def test_documentation_links(page: Path) -> None:
                 _verify_anchor(target, fragment, page, href)
 
 
+def test_plan_reference_explains_carry_preview_identity() -> None:
+    text = " ".join((CLI / "plan.md").read_text(encoding="utf-8").split())
+    assert "The JSON `plan_key` and `run_id` describe the run without the carry." in text
+
+
 def test_cli_index_lists_commands_and_general_flags() -> None:
     index = CLI / "index.md"
     assert {page.stem for page in CLI.glob("*.md")} == {"index", *COMMANDS}

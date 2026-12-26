@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, NamedTuple
 
-Value = Literal["file", "directory", "run", "step", "release"]
+Value = Literal["file", "directory", "run", "step", "release", "carry"]
 
 WORKSPACE_DIR = ".forge"
 RUN_STATUSES = (
@@ -84,6 +84,13 @@ GENERAL = (
 )
 ROOT_FLAGS = (HELP, VERSION, *GENERAL[1:])
 PIPELINE = Argument("pipeline", "Pipeline file, for example pipeline.yaml", value="file")
+CARRY = Argument(
+    "--carry",
+    "Take a finished step from a saved run. Can be repeated",
+    "STEP=RUN",
+    action="append",
+    value="carry",
+)
 RUN = Argument("run", "Saved run ID", value="run")
 WORKSPACE = Argument(
     "--workspace", "Folder with the saved runs", "DIR", value="directory", default=WORKSPACE_DIR
@@ -140,6 +147,7 @@ COMMANDS = {
                 description="Preview reuse in this folder. Without it, show the plan only",
                 default=None,
             ),
+            CARRY,
         ),
         (
             PROFILE,
@@ -168,6 +176,11 @@ COMMANDS = {
             ),
             WORKSPACE,
             JSON,
+            CARRY,
+            Argument(
+                "--confirm", "Start with exactly the carried results shown by this code", "CODE"
+            ),
+            Argument("--reason", "Say why the changes do not affect the carried results", "TEXT"),
         ),
         MODAL,
         can_cancel=True,
