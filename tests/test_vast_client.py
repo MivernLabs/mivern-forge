@@ -374,7 +374,7 @@ def test_a_list_has_every_page_and_no_environment(vast: VastStandIn, client: Vas
     assert [item.id for item in found] == numbers
     assert vast.count("list") == 3
     assert PRIVATE not in repr(found)
-    columns = {"id", "label", "actual_status", "dph_total"}
+    columns = {"id", "label", "actual_status", "status_msg", "dph_total"}
     assert all(set(json.loads(item.query["select_cols"])) == columns for item in vast.requests)
 
 

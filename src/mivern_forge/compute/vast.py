@@ -63,6 +63,9 @@ _OFFER_TRIES = 5
 _PRICE_TOLERANCE = 0.0001
 _WAITING = (None, "created", "loading", "running", "rebooting", "frozen")
 _ENDED = ("exited", "stopped")
+# Vast.ai goes on loading an image that Docker cannot get, until somebody destroys the instance.
+_DOCKER_ERROR = "Error response from daemon: "
+_NO_IMAGE = ("manifest unknown", "no matching manifest", "denied", "unauthorized")
 _REPORT_LENGTH = 500
 
 
@@ -296,6 +299,12 @@ class VastProvider:
         number = str(instance.id)
         if instance.actual_status in _ENDED:
             self._ending.setdefault(number, "Its container ended")
+        said = instance.status_msg or ""
+        if said.startswith(_DOCKER_ERROR) and any(problem in said for problem in _NO_IMAGE):
+            self._ending.setdefault(
+                number,
+                "It cannot load the image, which does not exist, is private or is not for amd64",
+            )
         price = instance.dph_total
         if self._terms is not None and price is not None and number not in self._price_checked:
             limit = self._terms.max_price_per_hour

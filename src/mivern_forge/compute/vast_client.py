@@ -158,6 +158,8 @@ class VastInstance(_Answer):
     label: str | None = None
     # None until the machine has reported for the first time.
     actual_status: str | None = None
+    # What Docker says on the machine. It can hold an address with a signature, so never show it.
+    status_msg: str | None = Field(default=None, repr=False)
     dph_total: Number | None = None
 
 
