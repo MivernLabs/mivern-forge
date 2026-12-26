@@ -259,7 +259,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L378)). A mismatch is an
+  ([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L450)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -499,12 +499,26 @@ covers mistakes in step code, not hostile code. The Modal mechanisms are Done, a
 are Proposed.
 
 Done in the Modal adapter and tested with native SDK payloads offline. The function mounts the
-Volume read-only and uses one container per start. The step writes to local disk. The wrapper
-reloads the mount and uses a separate SDK handle for uploads. It uploads without overwrite and
-treats both SDK forms of a duplicate path as `FileExistsError`.
-([function options](../../src/mivern_forge/compute/modal.py#L380),
-[Volume uploads](../../src/mivern_forge/compute/modal.py#L207),
-[worker file access](../../src/mivern_forge/compute/modal.py#L231))
+Volume read-only and uses one container per start. The step writes to local disk. Modal reloads
+the mount for the first fetch and again when a fetch follows a foreground upload. It uses a separate SDK
+handle for uploads, uploads without overwrite and treats both SDK forms of a duplicate path as
+`FileExistsError`.
+([function options](../../src/mivern_forge/compute/modal.py#L475),
+[Volume uploads](../../src/mivern_forge/compute/modal.py#L269),
+[Modal fetch](../../src/mivern_forge/compute/modal.py#L308))
+
+Done. The wrapper lists receipts, checkpoint records and declared input files through its file
+store. It retries unanswered input and checkpoint listings at most twice within the step's time
+limit. For receipt discovery, a ten-second window limits retries. The wrapper uses a successful
+answer even if it arrives after the window closes, including on a late start.
+`WorkerFiles.fetch(paths, check)` returns when every named file is readable below the local root,
+or raises. The optional callback stops input and checkpoint fetches at the time limit. The wrapper
+verifies record and checkpoint digests and reads receipts directly from the store. The step
+process verifies its input digests. The same worker tests run against a simulated mount and a
+fake that copies requested files to local disk.
+([worker file contract](../../src/mivern_forge/compute/remote.py#L218),
+[listing retries](../../src/mivern_forge/compute/remote_worker.py#L97),
+[test_remote_worker.py](../../tests/test_remote_worker.py))
 
 The container imports the Forge package sent with the job. The step process inherits the image
 environment with `MODAL_*` variables removed. The wrapper captures step output in `log.txt` and
@@ -512,9 +526,9 @@ uploads it before the final record. While the step runs, the wrapper also copies
 own output, which Modal shows as the log of the app. It adds a first line with the run, step and
 attempt, and a last line that says whether the step has a saved result. Tests cover this on a fake
 provider, and on Modal itself it is `unverified`. See the
-[worker entry point](../../src/mivern_forge/compute/modal.py#L285),
+[worker entry point](../../src/mivern_forge/compute/modal.py#L366),
 [log capture](../../src/mivern_forge/compute/local.py#L277), and
-[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L428).
+[receipt upload](../../src/mivern_forge/compute/remote_worker.py#L580).
 
 A live [probe](../validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](../validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -559,25 +573,30 @@ a node, and `check` rejects a cloud until that probe passes.
 
 This section is Done on a fake backend
 ([test_remote_worker.py](../../tests/test_remote_worker.py)). The Modal adapter calls this
-wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L285). It wrote the
+wrapper through its [worker entry point](../../src/mivern_forge/compute/modal.py#L366). It wrote the
 receipts and outputs of three steps in a [run on Modal](../validation/forge-modal-gpu-run.md).
 
 [remote.py](../../src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py, lines 80 to 99](../../src/mivern_forge/compute/remote_worker.py#L80-L99)).
+([remote_worker.py](../../src/mivern_forge/compute/remote_worker.py#L122)).
 The wrapper follows the steps of
 [G9](guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 
 1. It checks the GPUs and the SHA-256 of each sent file.
-2. It looks for a checkpoint to resume from ([Checkpoints of a step](#checkpoints-of-a-step)).
+2. It looks for a checkpoint to resume from ([Checkpoints of a step](#checkpoints-of-a-step)) and
+   fetches the declared input files.
 3. It starts the step in its own process group with the code of the local wrapper. That process
-   checks the module names and the digest of each input before it loads step code. It checks the
-   inputs again after the step. A missing or unreadable input is an `infrastructure-failure`, and a
-   changed one is `input-corrupt`.
+   checks the module names and each input before it loads step code. It checks the inputs again
+   after the step. The step process reports missing or unreadable inputs as infrastructure
+   failures and changed inputs as corrupt. If storage fails to answer an input fetch, the wrapper
+   records an `infrastructure-failure` before it starts the step process.
 4. It uploads the output files, then the log, then the receipt alone. It tries the output files and
    the receipt or outcome up to three times each. After an upload without an answer, it compares the
-   files that were saved with its own and uploads only the others. A log that it cannot save fails
-   nothing.
+   files that were saved with its own and retries files it could not confirm. Each output round
+   lists the saved files once. The wrapper always checks the files after the first unanswered
+   upload. It limits later rounds to leave up to ten seconds of the finish margin for the receipt.
+   If it cannot confirm the outputs, it reports an `infrastructure-failure`. A log that it cannot
+   save fails nothing.
 5. It reads the receipt back.
 
 A start that cannot confirm its receipt ends with an error and writes no outcome, because the
@@ -646,8 +665,12 @@ A remote start checks the checkpoints within `max_duration`, so the user pays fo
 time limit passes during the check, the attempt is `timed-out`. For a local step, `max_duration`
 counts from the start of its process, which is after the check.
 
-In the mount of a remote step, `FORGE_RESUME_DIR` is a read-only folder of the Volume, and nothing
-is copied. Local copies are read-only files in the workspace.
+A remote start fetches checkpoint records first. It then fetches the payload files of one
+candidate at a time, newest first, and stops when a checkpoint passes verification.
+`FORGE_RESUME_DIR` points at that checkpoint below the worker file store's local root. On Modal,
+this is a read-only folder of the Volume. Local copies are read-only files in the workspace.
+([checkpoint selection](../../src/mivern_forge/compute/checkpoints.py#L395),
+[checkpoint fetch test](../../tests/test_checkpoints.py#L328))
 
 ## Remote steps in a run
 

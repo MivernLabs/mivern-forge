@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
@@ -298,13 +298,32 @@ class _ModalWorkerFiles:
 
         self._volume_id = volume_id
         self._volume = modal.Volume.from_id(volume_id)
+        self._loaded = False
 
     def reload(self) -> None:
         with _provider_call():
             self._volume.reload()
+        self._loaded = True
+
+    def fetch(self, paths: Sequence[str], check: Callable[[], None] | None = None) -> None:
+        if check is not None:
+            check()
+        if not self._loaded:
+            self.reload()
+        root = _resolve_worker_path(self.mount)
+        for path in paths:
+            local = root / relative_path(path)
+            if not _resolve_worker_path(local).is_relative_to(root):
+                raise PermissionError(f"The file {path} escapes the worker file root")
+            with local.open("rb"):
+                pass
+            if check is not None:
+                check()
 
     def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
         if check is None:
+            # A later fetch may need files from an upload whose answer was lost.
+            self._loaded = False
             upload_files(self._volume, files)
         else:
             upload_in_process(self._volume_id, files, check)
@@ -314,6 +333,14 @@ class _ModalWorkerFiles:
 
     def list(self, path: str) -> dict[str, int]:
         return _list(self._volume, path)
+
+
+def _resolve_worker_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except RuntimeError as error:
+        # Python 3.11 raises RuntimeError for a symlink loop.
+        raise OSError(str(error)) from error
 
 
 class _ModalStartMarkers:

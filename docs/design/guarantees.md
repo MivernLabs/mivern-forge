@@ -49,12 +49,12 @@ also confirmed the path without failures. Another
 [run on Modal](../validation/forge-modal-qwen-run.md) saved checkpoints and resumed from one after
 the step process was killed.
 
-- The worker's side of G4, G9, G11, G13 and G14 is Done on a fake backend
+- The worker's side of G4, G9, G11, G13 and G14 is Done on fake file stores with and without a mount
   ([test_remote_worker.py](../../tests/test_remote_worker.py)).
-- Forge's side of G1, G2, G3, G4, G6, G7, G8, G10 and G11 is Done on the same backend
+- Forge's side of G1, G2, G3, G4, G6, G7, G8, G10 and G11 is Done on the mounted fake backend
   ([test_remote_steps.py](../../tests/test_remote_steps.py)). The compute contract describes it under
   [Remote steps in a run](compute-contract.md#remote-steps-in-a-run).
-- G12 is Done on the same backend ([test_checkpoints.py](../../tests/test_checkpoints.py)).
+- G12 is Done on both fake file stores ([test_checkpoints.py](../../tests/test_checkpoints.py)).
 - The Modal adapter's side of G6, G7, G9, G11, G12 and G13 is Done with native SDK payloads
   ([test_modal_compute.py](../../tests/test_modal_compute.py)).
 
@@ -106,7 +106,7 @@ This section is Done. It records the behavior that the guarantees change or keep
   [Modal submission](../../src/mivern_forge/compute/modal.py#L403-L413).
 - A provider restart uses the first start marker to enforce the original time
   limit. The worker refuses to repeat a step that was not marked replay-safe.
-  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L264-L291).
+  [Worker claim](../../src/mivern_forge/compute/remote_worker.py#L317).
 - A later `forge run --resume` can follow a job using the local workspace. The
   worker writes its terminal evidence to the Volume. Forge checks that evidence
   before accepting a result. [Modal run guide](../how-to/run-a-step-on-modal.md#follow-interrupt-and-resume-a-run).
@@ -174,10 +174,11 @@ Forge never downloads a remote result to accept it.
    whole, that it names a current attempt, that it covers every declared output, and that every
    listed file exists with the listed size. Modal's `FileEntry` carries a size (`modal/types.py`,
    lines 448 to 455 in the 1.7.0 package).
-3. The consumer hashes each input before the step opens it, where the consumer runs. On a remote
-   worker, GPU time is billed while it does. The wrapper hashes the inputs again after the step,
-   as the local runner does today
-   ([runner.py, lines 1690 to 1692](../../src/mivern_forge/pipeline/runner.py#L1690-L1692)).
+3. A remote worker fetches the declared input files below its local root. The consumer hashes each
+   input before the step opens it, where the consumer runs. On a remote worker, GPU time is billed
+   while it does. The wrapper hashes the inputs again after the step, as the local runner does today
+   ([worker input fetch](../../src/mivern_forge/compute/remote_worker.py#L405),
+   [runner.py, lines 1690 to 1692](../../src/mivern_forge/pipeline/runner.py#L1690-L1692)).
 
 Accepting a result proves that the worker finished and that its files exist. It does not prove
 that the stored bytes still match. A file that changes while the step reads it is caught only by
@@ -196,8 +197,9 @@ attempt directory in the workspace, and the receipt last.
   The step gets a read-only mount instead, writes to local disk, and the wrapper uploads the
   files. See "Worker access" in the compute contract.
 - "You need to explicitly reload the Volume to see changes made since it was first mounted" (same
-  page). The wrapper therefore reloads the Volume before it looks for receipts and checkpoints,
-  and before step code opens a file.
+  page). The worker lists receipts and checkpoint records through its file store. When it
+  fetches a file for a local read, Modal reloads the mount if it has no current snapshot.
+  ([Modal fetch](../../src/mivern_forge/compute/modal.py#L308))
 - The pages do not say when an upload becomes visible to other readers, or whether it becomes
   visible as a whole. Forge treats a receipt that fails its own digest as not written yet, and
   reads more than once before it gives up. See "Order of checks".
@@ -457,8 +459,11 @@ backend. `Pipeline.retry` does the same from Python.
 
 On every start, the wrapper does the following.
 
-1. It looks for a whole receipt from an earlier generation. If there is one, it exits with
-   success.
+1. It looks for an acceptable receipt from an earlier generation. It retries unanswered reads
+   and listings within a separate ten-second window and uses successful answers that arrive
+   after the window. An acceptable receipt ends the start with success. If storage still fails
+   to answer, the worker reports an `infrastructure-failure` before it tries to add or read the
+   start marker.
 2. It tries to add the start marker. The marker holds the generation ID, the start time and the
    function call ID.
 3. It reads the first start time from the marker. If that time is after `start_by`, or the marker

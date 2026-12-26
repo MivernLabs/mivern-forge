@@ -22,7 +22,7 @@ from mivern_forge.compute.records import (
     decode_record,
     read_record,
 )
-from mivern_forge.compute.remote import FileLocation, ProviderUnavailable
+from mivern_forge.compute.remote import FileReader, ProviderUnavailable
 from mivern_forge.pipeline.artifacts import Producer, digest
 from mivern_forge.pipeline.operations import Port
 
@@ -58,27 +58,39 @@ def local_file_size(root: Path) -> FileSize:
 
 
 def _read(
-    files: Path | FileLocation, path: str, model: type[ReadableRecord]
+    files: Path | FileReader,
+    path: str,
+    model: type[ReadableRecord],
+    *,
+    raise_on_unavailable: bool = False,
 ) -> RecordRead[ReadableRecord]:
     if isinstance(files, Path):
         return read_record(files / path, model)
     try:
         content = files.read(path)
     except ProviderUnavailable:
+        if raise_on_unavailable:
+            raise
         return RecordRead("unknown", reason=_NO_ANSWER)
     return RecordRead("not-written") if content is None else decode_record(content, model)
 
 
 def accept_receipt(
-    files: Path | FileLocation,
+    files: Path | FileReader,
     attempt: AttemptIdentity,
     request: ComputeRequest,
     *,
     outputs: Mapping[str, Port],
     producer: Producer,
+    raise_on_unavailable: bool = False,
 ) -> ReceiptAcceptance:
-    """Check the receipt of one generation in a local folder or in a file location."""
-    read = _read(files, f"{attempt.directory}/receipt.json", Receipt)
+    """Check a receipt. A worker can require an answer before it decides whether to run."""
+    read = _read(
+        files,
+        f"{attempt.directory}/receipt.json",
+        Receipt,
+        raise_on_unavailable=raise_on_unavailable,
+    )
     if read.record is None:
         state: Literal["not-written", "unknown"] = (
             "not-written" if read.state == "not-written" else "unknown"
@@ -94,7 +106,13 @@ def accept_receipt(
             return sizes().get(name)
 
     return verify_receipt(
-        file_size, attempt, request, read.record, outputs=outputs, producer=producer
+        file_size,
+        attempt,
+        request,
+        read.record,
+        outputs=outputs,
+        producer=producer,
+        raise_on_unavailable=raise_on_unavailable,
     )
 
 
@@ -106,6 +124,7 @@ def verify_receipt(
     *,
     outputs: Mapping[str, Port],
     producer: Producer,
+    raise_on_unavailable: bool = False,
 ) -> ReceiptAcceptance:
     identity = AttemptIdentity.model_validate(receipt.model_dump())
     if identity != attempt:
@@ -158,13 +177,15 @@ def verify_receipt(
                     return ReceiptAcceptance(
                         "unknown", 6, reason=f"Payload for {name} is missing or has the wrong size"
                     )
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as error:
+        if raise_on_unavailable and isinstance(error, ProviderUnavailable):
+            raise
         return ReceiptAcceptance("unknown", 6, reason="Cannot read the output files")
 
     return ReceiptAcceptance("accepted", receipt=receipt)
 
 
-def read_outcome(files: Path | FileLocation, attempt: AttemptIdentity) -> RecordRead[Outcome]:
+def read_outcome(files: Path | FileReader, attempt: AttemptIdentity) -> RecordRead[Outcome]:
     read = _read(files, f"{attempt.directory}/outcome.json", Outcome)
     if read.record is None:
         return read
