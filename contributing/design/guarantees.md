@@ -106,7 +106,7 @@ This section is Done. It records the behavior that the guarantees change or keep
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L492-L502).
 - A provider restart uses the first start marker to enforce the original time
   limit. The worker refuses to repeat a step that was not marked replay-safe.
-  [Worker claim](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L345-L372).
+  [Worker claim](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L434-L461).
 - A later `forge run --resume` can follow a job using the local workspace. The
   worker writes its terminal evidence to the Volume. Forge checks that evidence
   before accepting a result. [Modal run guide](https://docs.mivern.ai/forge/guides/run-on-modal#follow-interrupt-and-resume-a-run).
@@ -121,7 +121,7 @@ The terms are Proposed unless the row cites a decision.
 | Result key | The identity used for reuse. For a registered operation with no compute request it is today's task key, byte for byte. A callable step has the code and environment part of [identity version 2](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md). A compute request adds more settings to the digest (G4). | Done for a local step without a compute request ([authoring.py, lines 386 to 398](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L386-L398)). The compute part is Done too ([identity_keys.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_keys.py)). |
 | Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 1744](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1744)). |
 | Execution key | The attempt's random ID. Forge saves it before submit and names the provider job from it. A random ID keeps two workspaces from finding each other's jobs. | Planned (Q4) for the split from the result key. The random ID is Proposed. |
-| Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. | Done for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
+| Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. On several nodes, one start of all nodes is one generation, and each node works out the ID from the IDs of the cluster and its containers. | Done for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
 | Wrapper | The Forge code that starts the step, enforces its limits and saves its files. It runs on the worker, and also around each local step that has a compute request. | Done for local steps ([local.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py)), and for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
 | Start marker | A one-winner claim on an attempt. The first generation adds it, and every later one finds it taken. | Done for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
 | Attempt directory | `attempts/<execution key>/` in the step's file location. Each generation writes under `gen-<id>/`. | Done for local steps ([steps.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/steps.py)), and for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
@@ -177,7 +177,7 @@ Forge never downloads a remote result to accept it.
 3. A remote worker fetches the declared input files below its local root. The consumer hashes each
    input before the step opens it, where the consumer runs. On a remote worker, GPU time is billed
    while it does. The wrapper hashes the inputs again after the step, as the local runner does today
-   ([worker input fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L433-L453),
+   ([worker input fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L531-L551),
    [runner.py, lines 1788 to 1790](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1788-L1790)).
 
 Accepting a result proves that the worker finished and that its files exist. It does not prove
@@ -331,7 +331,7 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 - A worker that cannot see or read a file of an input reports an `infrastructure-failure` instead,
   and runs no step code. The upload can still show up, or the next read can work, so this does not
   mark the producer's result corrupt. This is Done on a fake backend
-  ([worker.py, lines 95 to 102](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/worker.py#L95-L102)).
+  ([worker.py, lines 96 to 103](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/worker.py#L96-L103)).
 - On resume, `forge run --resume` runs a replay-safe producer again in the same run, as today,
   and then its consumer. A producer that is not replay-safe needs `forge retry` (G8).
 - A carried result is one that the user takes from an earlier run although the code or the packages

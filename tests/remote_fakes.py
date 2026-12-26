@@ -4,6 +4,10 @@ It keeps everything in one folder, so a second Forge process can follow the jobs
 job has a supervisor process, which plays the provider, and one process per container. A container
 runs the real wrapper with the Forge package that the job brought along.
 
+A request for several nodes gets one container per node, which start as one cluster. As in the probe
+on Modal, a killed container ends the whole cluster, and a restart has new IDs. An error on a node
+other than 0 ends only that node, and the call shows nothing of it.
+
     volume/            the file location
     markers/           the start markers
     jobs/<call ID>/    the files, containers and result of one job
@@ -20,8 +24,9 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -34,6 +39,7 @@ from mivern_forge.compute.local import LocalLaunch, ProcessGroup, process_group
 from mivern_forge.compute.records import (
     ComputeRecord,
     StartMarker,
+    Topology,
     read_record,
     write_atomic,
     write_record,
@@ -99,6 +105,15 @@ class Control(ComputeRecord):
     ignore_cancel: bool = False
     # How often the provider starts a killed container again.
     restarts: int = 0
+    # How long the other nodes of a cluster go on after one was killed.
+    cluster_end_delay: float = 0
+    # The nodes that go on when the provider ends their cluster.
+    surviving_nodes: tuple[int, ...] = ()
+    # What the wrapper uses for its 5 seconds between two looks and its 30 seconds after a failure.
+    look_seconds: float = 0.1
+    # The only node of a cluster that ``hold_fetch`` stops. None stops all of them.
+    held_node: int | None = None
+    failure_wait: float = 1
     # The time limit for each container. The limits of the job apply without it.
     function_timeout: float | None = None
     # Variables that the image sets.
@@ -109,6 +124,7 @@ class _Job(ComputeRecord):
     app: str
     execution_key: str
     timeout: float
+    nodes: int
 
 
 class _Result(ComputeRecord):
@@ -267,7 +283,9 @@ class FakeProvider:
             limits.max_duration + limits.finish_margin,
             max(1, (limits.deadline - datetime.now(UTC)).total_seconds()),
         )
-        meta = _Job(app=app, execution_key=job.execution_key, timeout=timeout)
+        meta = _Job(
+            app=app, execution_key=job.execution_key, timeout=timeout, nodes=job.request.nodes
+        )
         (folder / "job.json").write_text(meta.model_dump_json())
         folder = folder.rename(self.root / "jobs" / call)
         with (folder / "supervisor.txt").open("wb") as log:
@@ -341,12 +359,15 @@ class FakeProvider:
         ]
 
     def start_again(self, call: str) -> None:
-        """Start one more container, while the others go on."""
+        """Start one more container or cluster, while the others go on."""
         self._request(call, "start")
 
-    def signal(self, call: str, number: signal.Signals) -> None:
-        """Send a signal to every wrapper of a job. SIGKILL takes the whole container away."""
-        self._request(call, number.name)
+    def signal(self, call: str, number: signal.Signals, rank: int | None = None) -> None:
+        """Send a signal to every wrapper of a job, or to those of one node.
+
+        SIGKILL takes the whole container away.
+        """
+        self._request(call, number.name if rank is None else f"{number.name}-{rank}")
 
     def _request(self, call: str, action: str) -> None:
         folder = self.root / "jobs" / call
@@ -395,6 +416,7 @@ class _WorkerFiles:
         self.mount = mount
         mount.mkdir()
         self._loaded = False
+        self._journal = mount.with_name(f"{mount.name}.calls")
         self._written: set[str] = set()
         self._lists: dict[str, int] = {}
         self._reads: dict[str, int] = {}
@@ -413,8 +435,16 @@ class _WorkerFiles:
             self._loaded = True
         self._check_readable(paths, check)
 
+    def _record(self, call: str, paths: Iterable[str]) -> None:
+        with self._journal.open("a") as journal:
+            journal.write(f"{' '.join((call, *paths))}\n")
+
     def _wait_to_fetch(self, paths: Sequence[str], check: Callable[[], None] | None) -> None:
+        self._record("fetch", paths)
         control = _control(self._root)
+        node = None if control.held_node is None else str(control.held_node)
+        if node is not None and os.environ.get("FAKE_NODE") != node:
+            return
         while control.hold_fetch is not None and any(control.hold_fetch in path for path in paths):
             (self._root / "fetch-held").touch()
             if check is not None:
@@ -446,6 +476,7 @@ class _WorkerFiles:
                 check()
 
     def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
+        self._record("upload", files)
         if check is None:
             self._loaded = False
         control = _answer(self._root, "worker-upload")
@@ -468,6 +499,7 @@ class _WorkerFiles:
             raise ProviderUnavailable("The answer to the upload is lost")
 
     def read(self, path: str) -> bytes | None:
+        self._record("read", (path,))
         control = _answer(self._root, "worker-read")
         count = self._reads.get(path, 0)
         self._reads[path] = count + 1
@@ -482,6 +514,7 @@ class _WorkerFiles:
             return None
 
     def list(self, path: str) -> dict[str, int]:
+        self._record("list", (path,))
         control = _answer(self._root, "worker-list")
         if path in control.worker_list_delays:
             time.sleep(control.worker_list_delays[path])
@@ -543,7 +576,7 @@ class _Markers:
         return marker
 
 
-def _container(job: Path, number: str) -> None:
+def _container(job: Path, number: str, nodes: str = "null") -> None:
     """Run the wrapper once, as a function of the provider does."""
     import mivern_forge
     from mivern_forge.compute import remote_worker
@@ -557,6 +590,10 @@ def _container(job: Path, number: str) -> None:
     def clock() -> datetime:
         return datetime.now(UTC) + timedelta(seconds=_control(root).clock_offset)
 
+    topology = None if nodes == "null" else Topology.model_validate_json(nodes)
+    if topology is not None:
+        patch.object(remote_worker, "_LOOK_SECONDS", _control(root).look_seconds).start()
+        patch.object(remote_worker, "_SETTLE_SECONDS", _control(root).failure_wait).start()
     mount = job / "containers" / f"{number}-mount"
     files: _WorkerFiles
     if _control(root).unmounted_files:
@@ -590,6 +627,7 @@ def _container(job: Path, number: str) -> None:
             environment={
                 name: value for name, value in os.environ.items() if not name.startswith("MODAL_")
             },
+            **({} if topology is None else {"topology": topology}),
         )
     finally:
         while _control(root).hold_end:
@@ -620,7 +658,9 @@ def _signal_all(pids: list[int], number: signal.Signals) -> None:
             os.kill(pid, number)
 
 
-def _start_container(job: Path, number: int, control: Control) -> subprocess.Popen[bytes]:
+def _start_container(
+    job: Path, number: int, control: Control, topology: Topology | None = None
+) -> subprocess.Popen[bytes]:
     folder = job / "containers"
     scratch = folder / f"{number}-tmp"
     scratch.mkdir()
@@ -633,9 +673,12 @@ def _start_container(job: Path, number: int, control: Control) -> subprocess.Pop
     }
     search = (str(job / "files" / FORGE_FOLDER), control.environment.get("PYTHONPATH"))
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, search))
+    nodes = "null"
+    if topology is not None:
+        nodes, environment["FAKE_NODE"] = topology.model_dump_json(), str(topology.rank)
     with (folder / f"{number}.txt").open("wb") as log:
         return subprocess.Popen(
-            (sys.executable, __file__, "container", str(job), str(number)),
+            (sys.executable, __file__, "container", str(job), str(number), nodes),
             cwd=scratch,
             env=environment,
             stdin=subprocess.DEVNULL,
@@ -645,50 +688,99 @@ def _start_container(job: Path, number: int, control: Control) -> subprocess.Pop
         )
 
 
+@dataclass(eq=False)
+class _Start:
+    """The containers that started together, by their rank."""
+
+    containers: dict[int, subprocess.Popen[bytes]]
+    since: float
+    # When the provider ends the containers that are left, after one of them was killed.
+    ends_at: float | None = None
+
+
+def _start_nodes(job: Path, first: int, nodes: int, control: Control) -> _Start:
+    if nodes == 1:
+        return _Start({0: _start_container(job, first, control)}, time.monotonic())
+    cluster, ids = f"cu-{uuid.uuid4().hex}", tuple(f"ta-{uuid.uuid4().hex}" for _ in range(nodes))
+    addresses = ("127.0.0.1", *(f"fd00::{rank}" for rank in range(1, nodes)))
+    containers = {}
+    for rank in range(nodes):
+        topology = Topology(rank=rank, addresses=addresses, cluster_id=cluster, container_ids=ids)
+        containers[rank] = _start_container(job, first + rank, control, topology)
+    return _Start(containers, time.monotonic())
+
+
 def _supervise(job: Path) -> None:
     """Play the provider for one job until no container is left.
 
-    As on Modal, the first container that returns settles the call, and others can still run.
+    As on Modal, the first node 0 that returns settles the call, and others can still run.
     """
     root, end = job.parents[1], time.monotonic() + _LIFETIME
     meta = _Job.model_validate_json((job / "job.json").read_bytes())
-    running: dict[subprocess.Popen[bytes], float] = {}
+    running: list[_Start] = []
     result: _Result | None = None
     waiting, started, restarted = 1, 0, 0
     while waiting or running:
         control = _control(root)
         if (job / "cancel").exists() or time.monotonic() > end:
-            for process in running:
-                _kill_container(process)
+            for start in running:
+                for process in start.containers.values():
+                    _kill_container(process)
             result = _Result(status="cancelled", detail="The app was stopped")
             break
         for request in sorted((job / "requests").iterdir()):
-            action = request.suffix[1:]
+            action, _, node = request.suffix[1:].partition("-")
             request.unlink()
             if action == "start":
                 waiting += 1
-            for process in running if action != "start" else ():
-                if action == "SIGKILL":
-                    _kill_container(process)
-                else:
-                    process.send_signal(signal.Signals[action])
-        if waiting and not control.hold_start:
-            waiting, started = waiting - 1, started + 1
-            running[_start_container(job, started, control)] = time.monotonic()
-        for process, since in list(running.items()):
-            code = process.poll()
-            if code is None:
-                if time.monotonic() - since > (control.function_timeout or meta.timeout):
-                    _kill_container(process)
-                    del running[process]
-                    result = result or _Result(status="timed_out", detail="FunctionTimeoutError")
                 continue
-            del running[process]
-            if code < 0 and restarted < control.restarts:
-                waiting, restarted = waiting + 1, restarted + 1
-            elif result is None:
-                status: Literal["succeeded", "failed"] = "failed" if code else "succeeded"
-                result = _Result(status=status, detail=f"The container ended with status {code}")
+            for start in running:
+                for rank, process in start.containers.items():
+                    if node not in ("", str(rank)):
+                        continue
+                    if action == "SIGKILL":
+                        _kill_container(process)
+                    else:
+                        process.send_signal(signal.Signals[action])
+        # The provider starts a cluster again only after it has ended the old one.
+        ending = any(
+            start.ends_at is not None and start.containers.keys() - set(control.surviving_nodes)
+            for start in running
+        )
+        if waiting and not ending and not control.hold_start:
+            running.append(_start_nodes(job, started + 1, meta.nodes, control))
+            waiting, started = waiting - 1, started + meta.nodes
+        for start in list(running):
+            now = time.monotonic()
+            timed_out = now - start.since > (control.function_timeout or meta.timeout)
+            for rank, process in list(start.containers.items()):
+                code = process.poll()
+                if code is None:
+                    if timed_out:
+                        result = result or _Result(
+                            status="timed_out", detail="FunctionTimeoutError"
+                        )
+                    elif start.ends_at is None or now < start.ends_at:
+                        continue
+                    elif rank in control.surviving_nodes:
+                        continue
+                    _kill_container(process)
+                    del start.containers[rank]
+                    continue
+                del start.containers[rank]
+                detail = f"The container ended with status {code}"
+                if code < 0 and start.ends_at is None:
+                    start.ends_at = now + control.cluster_end_delay
+                    if restarted < control.restarts:
+                        waiting, restarted = waiting + 1, restarted + 1
+                    else:
+                        result = result or _Result(status="failed", detail=detail)
+                elif code >= 0 and rank == 0:
+                    result = result or _Result(
+                        status="failed" if code else "succeeded", detail=detail
+                    )
+            if not start.containers:
+                running.remove(start)
         time.sleep(_POLL)
     assert result is not None
     write_atomic(job / "result.json", result.model_dump_json().encode())

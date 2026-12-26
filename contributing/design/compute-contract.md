@@ -259,7 +259,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L477-L486)). A mismatch is an
+  ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L585-L594)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -479,18 +479,63 @@ and `--master_port` from these values, as both provider examples do.
 
 ## Multi-node jobs
 
-Planned by the one-node rule in issue #10. Phase 3a covers one node with up to 8 GPUs, and
-multi-node is its own later step. The fields, the result key and the topology values stay the
-same, so a pipeline does not change when it arrives.
+Planned by the one-node rule in issue #10. The rules below are Done for the wrapper on a fake
+backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py),
+[test_cluster_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_cluster_worker.py)).
+A user cannot ask for two nodes yet, because no provider adapter starts them. The fields, the result
+key and the topology values stay the same, so a pipeline does not change when one does.
 
-That step must settle three rules first.
+Every node runs the wrapper and the step. The provider adapter gives each wrapper the rank, the
+addresses, the cluster ID and the container IDs of the start.
 
-- All ranks agree on one generation, and a rank from an old generation cannot join a new one.
-- Each rank reports that it finished, and rank 0 writes the receipt only after all of them have.
-- A failure on one node ends the whole attempt. Modal "will terminate all remaining containers
-  and mark the entire call as failed"
-  ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). SkyPilot
-  documents multi-node recovery only for exit codes, and the rest is `unverified`.
+- **One generation.** Its ID is a digest of the cluster ID and the container IDs, so the nodes agree
+  without a message. A node of an old start works out the old ID and writes only to the old folder.
+  Node 0 looks for a receipt, claims the start marker and checks the checkpoint. It then writes
+  `cluster.json`, and the other nodes wait for that record before they start the step. A record that
+  names another attempt, generation or node does not count.
+- **Every node reports.** Another node writes `nodes/<rank>/report.json` when its part ends. Node 0
+  writes the receipt only after a success report from each of them. Forge keeps what node 0 returns
+  and ignores the return value of the others.
+- **One failure ends the attempt.** While the step runs, node 0 looks for reports every 5 seconds,
+  and the others look for `outcome.json`. Every node looks once more right before it starts the step
+  code, so a node that comes late runs nothing. After the first failure, node 0 kills its step and
+  waits until every other node has reported, for at most 30 seconds. An interrupted node counts as
+  an `infrastructure-failure`, and node 0 then waits the whole 30 seconds.
+- **The earliest failure gives the class.** The clocks of the nodes decide which one that is. There
+  is one exception. If the provider interrupted a node, no `code-failure` counts, because a trainer
+  that lost its connection to that node ends like one. A lost connection causes no other class, so
+  an earlier `input-corrupt` or `timed-out` stays. The message names the nodes without a report,
+  which alone changes no class, because a healthy node can be waiting for one that has ended.
+
+Each wait also ends at the stop time (G11), with one exception. If the step has succeeded on node 0
+before the stop time, node 0 waits up to 10 seconds longer for the reports of the others, and at
+most a third of the finish margin. One look every 5 seconds needs that much for a node to save its
+log and report. On Modal, 20 of the 30 seconds are left, 10 for the outputs and 10 for the receipt.
+A step that still runs at the stop time on any node is `timed-out`.
+
+A record that another node waits for is sent until the storage confirms it or the stop time comes.
+If the provider interrupts a node during that upload, the node makes up to three more tries. A
+report of a `code-failure` that is not saved yet then becomes one of an interruption. Forge saves no
+checkpoint of a step on several nodes yet, and the log says so. Such a step can resume from a
+checkpoint that one node saved.
+
+Modal says that it "will terminate all remaining containers and mark the entire call as failed"
+([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). One live probe with
+two nodes and `retries=0` saw that only in part.
+
+- After the container of node 1 was killed, node 0 ended 12 seconds after the kill. Modal then
+  started both nodes again with new IDs and the same call ID.
+- After an exception on node 1, node 0 went on to its end and the call succeeded. Forge therefore
+  decides only from the receipt or the outcome, and never from the success of the call.
+
+These points are `unverified`.
+
+- What a real preemption does. The probe killed a process. Whether Modal interrupts every node or
+  only the one that it takes away, and whether node 0 is stopped within the 30 seconds, is not known.
+- Whether Modal still restarts the cluster if node 0 has ended the call before that.
+- What an exception on node 0 does to the other nodes. Forge counts on `outcome.json` to end them.
+- Nodes with other GPUs than the A10 of the probe, and more than two nodes.
+- SkyPilot, which documents multi-node recovery only for exit codes.
 
 ## Worker access
 
@@ -517,7 +562,7 @@ verifies record and checkpoint digests and reads receipts directly from the stor
 process verifies its input digests. The same worker tests run against a simulated mount and a
 fake that copies requested files to local disk.
 ([worker file contract](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote.py#L218-L240),
-[listing retries](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L87-L122),
+[listing retries](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L115-L150),
 [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py))
 
 The container imports the Forge package sent with the job. The step process inherits the image
@@ -527,8 +572,8 @@ own output, which Modal shows as the log of the app. It adds a first line with t
 attempt, and a last line that says whether the step has a saved result. Tests cover this on a fake
 provider, and on Modal itself it is `unverified`. See the
 [worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L374-L401),
-[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L277), and
-[receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L622-L632).
+[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L283), and
+[receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L730-L746).
 
 A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -578,7 +623,7 @@ receipts and outputs of three steps in a [run on Modal](https://github.com/Miver
 
 [remote.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L144-L163)).
+([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L172-L207)).
 The wrapper follows the steps of
 [G9](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 

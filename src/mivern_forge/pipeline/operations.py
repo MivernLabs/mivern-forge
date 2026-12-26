@@ -59,6 +59,8 @@ class TaskContext:
     checkpoints: CheckpointPublisher | None = None
     limits: ArtifactLimits = field(default_factory=ArtifactLimits)
     remote: bool = False
+    # Forge keeps what node 0 returns, so an operation makes no drafts on another node.
+    node_rank: int = 0
 
 
 @dataclass(frozen=True)

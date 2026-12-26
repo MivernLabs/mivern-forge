@@ -51,6 +51,7 @@ from mivern_forge.compute.records import (
     ReceiptOutput,
     StartMarker,
     StepReport,
+    Topology,
     read_record,
     write_record,
 )
@@ -168,17 +169,22 @@ class LocalJob:
 
 
 def step_environment(
-    launch: LocalLaunch, base: Mapping[str, str], gpus: Sequence[GPU]
+    launch: LocalLaunch,
+    base: Mapping[str, str],
+    gpus: Sequence[GPU],
+    topology: Topology | None = None,
 ) -> dict[str, str]:
+    """Return the variables of the step process. Without a topology, the step has one node."""
+    addresses = ("127.0.0.1",) if topology is None else topology.addresses
     environment = dict(base)
     environment[EXECUTION_KEY_ENV] = launch.attempt.execution_key
     environment["CUDA_VISIBLE_DEVICES"] = ",".join(gpu.uuid for gpu in gpus)
     environment.update(
         {
-            "FORGE_NODE_RANK": "0",
-            "FORGE_NUM_NODES": "1",
-            "FORGE_NODE_ADDRS": "127.0.0.1",
-            "FORGE_MAIN_ADDR": "127.0.0.1",
+            "FORGE_NODE_RANK": str(0 if topology is None else topology.rank),
+            "FORGE_NUM_NODES": str(len(addresses)),
+            "FORGE_NODE_ADDRS": ",".join(addresses),  # An IPv6 address has colons.
+            "FORGE_MAIN_ADDR": addresses[0],
             "FORGE_PROCS_PER_NODE": str(max(1, launch.device.count)),
             "FORGE_WORLD_SIZE": str(launch.device.world_size),
             CHECKPOINT_DIR_ENV: str(launch.checkpoint_dir),
@@ -327,7 +333,8 @@ def _kill_group(leader: subprocess.Popen[bytes]) -> None:
     leader.wait(timeout=max(0, deadline - time.monotonic()))
 
 
-def _read_report(launch: LocalLaunch) -> StepReport:
+def read_report(launch: LocalLaunch) -> StepReport:
+    """Return what the step process reported. It is empty if the process did not get that far."""
     if launch.report is None:
         return StepReport()
     try:
@@ -515,7 +522,7 @@ def collect_receipt(
         image=None if image is None else image_digest(image),
         outputs=outputs,
         resumed_from=resumed_from,
-        untraced_files=_read_report(launch).untraced_files,
+        untraced_files=read_report(launch).untraced_files,
     )
     result = verify_receipt(
         local_file_size(root),
@@ -553,7 +560,7 @@ def invalid_outputs(ending: StepEnding) -> StepEnding:
 def failed_outcome(launch: LocalLaunch, fields: AttemptRecord, ending: StepEnding) -> Outcome:
     assert ending.outcome is not None
     # Only a command that ran to its end has an exit code. Its report says why it failed.
-    report = StepReport() if ending.exit_code is None else _read_report(launch)
+    report = StepReport() if ending.exit_code is None else read_report(launch)
     outcome_class = ending.outcome
     if report.input is not None:
         outcome_class = "infrastructure-failure" if report.input_unavailable else "input-corrupt"

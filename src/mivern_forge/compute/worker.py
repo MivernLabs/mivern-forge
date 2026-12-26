@@ -73,6 +73,7 @@ class StepTask(ComputeRecord):
     input_stores: dict[str, Path]
     output_store: Path
     workdir: Path
+    node_rank: int = 0
     # Only on a remote worker. The image digest and the digests in the plan count there.
     sent: SentCode | None = None
 
@@ -262,18 +263,20 @@ def run_step(task: StepTask) -> StepReport:
         # The wrapper stops the whole process group, so the step has nothing to check.
         check_cancelled=lambda: None,
         remote=task.sent is not None,
+        node_rank=task.node_rank,
     )
     drafts = operation.execute(context, bound.value)
     _check_contracts(task, _verify_inputs(task), contracts)
-    publish_task_outputs(
-        FileArtifactStore(task.output_store, contracts),
-        operation,
-        drafts,
-        workdir=task.workdir,
-        producer=task.producer,
-        inputs=task.inputs,
-        directory=f"{task.attempt.directory.removeprefix('attempts/')}/outputs",
-    )
+    if task.node_rank == 0:
+        publish_task_outputs(
+            FileArtifactStore(task.output_store, contracts),
+            operation,
+            drafts,
+            workdir=task.workdir,
+            producer=task.producer,
+            inputs=task.inputs,
+            directory=f"{task.attempt.directory.removeprefix('attempts/')}/outputs",
+        )
     if operation.trace is None:
         return StepReport()
     return StepReport(untraced_files=_untraced_files(task))

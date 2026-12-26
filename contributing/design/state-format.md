@@ -282,6 +282,9 @@ attempts/<execution key>/gen-<id>/
   log.txt                           what the step printed
   receipt.json                      last, only on success
   outcome.json                      last, only without a receipt
+  cluster.json                      several nodes only, what node 0 decided before the step
+  nodes/<rank>/log.txt              several nodes only, what the step printed on another node
+  nodes/<rank>/report.json          several nodes only, last on that node
 ```
 
 In the workspace, the wrapper writes each record under a temporary name, flushes it and renames it
@@ -303,7 +306,8 @@ attempt directory while it runs, so the next Forge can wait until it has ended
 
 ### How each record proves it is whole
 
-The receipt, the outcome and the checkpoint record share one shape. `sha256` is the digest of the
+The receipt, the outcome, the checkpoint record and the two records of a step on several nodes share
+one shape. `sha256` is the digest of the
 canonical JSON of `body`, which Forge computes today for other records
 ([artifacts.py, lines 16 to 23](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L23)).
 
@@ -379,6 +383,30 @@ so Forge adds no limit of its own. If SQLite refuses a receipt, the attempt fail
 | `exit_code` | Of the trainer, if it ran. |
 | `input` | For `input-corrupt`, the name of the input that failed its check. Forge finds the result to mark through `inputs_json`. |
 | `device`, `started_at`, `finished_at`, `forge_version` | As in the receipt. |
+
+### Records of several nodes
+
+Only the nodes of one start read these two records. Forge decides from the receipt or the outcome,
+which node 0 writes. Both records name the attempt as the receipt does.
+
+`cluster.json` has the `api_version` `mivern.cluster-start/v1`.
+
+| Field | Meaning |
+| --- | --- |
+| `run` | Whether to run the step. It is false if an earlier start left an accepted receipt. |
+| `stop_time` | When step work ends on every node (G11). |
+| `main_port` | The value of `FORGE_MAIN_PORT` on every node. |
+| `checkpoint` | The checkpoint that every node resumes from, or nothing. Node 0 has checked its bytes. |
+
+`nodes/<rank>/report.json` has the `api_version` `mivern.node-report/v1`.
+
+| Field | Meaning |
+| --- | --- |
+| `rank` | The node, from 1. |
+| `failure` | An outcome record without its digest, or nothing after a success. |
+| `interrupted` | Whether the provider told the node to stop. Such a report always has a `failure`. |
+| `untraced_files` | As in the receipt, which gets those of all nodes. |
+| `device`, `started_at`, `finished_at`, `forge_version` | As in the receipt, for this node. |
 
 ### Start marker
 

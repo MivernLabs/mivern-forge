@@ -365,6 +365,8 @@ def _call_operation(
             context = replace(context, limits=limits)
         with task_context(context, binding):
             returned = function(**kwargs)
+        if context.node_rank:
+            return {}
         annotation = hints.get("return", object)
         returned = (
             _json_argument(returned, annotation)
