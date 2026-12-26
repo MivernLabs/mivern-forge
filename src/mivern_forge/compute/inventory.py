@@ -148,7 +148,7 @@ def check_request(
     gpus = visible_gpus(inventory.gpus, environment.get("CUDA_VISIBLE_DEVICES"))
     reasons: list[tuple[str, str]] = []
     if request.nodes != 1:
-        reasons.append(("nodes", "Local compute supports one node"))
+        reasons.append(("nodes", "This machine is one node. Remove nodes or plan with a profile"))
     if request.gpus_per_node > 8:
         reasons.append(("gpus_per_node", "The compute contract supports at most eight GPUs"))
     if request.image is not None:

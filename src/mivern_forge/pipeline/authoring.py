@@ -17,7 +17,7 @@ from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
-from mivern_forge.adapters.base import Adapter, CallBinding, task_context
+from mivern_forge.adapters.base import Adapter, CallBinding, TrainingAdapter, task_context
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
@@ -637,6 +637,7 @@ class Pipeline:
             step.name: ComputeSource(
                 step.compute.request(),
                 step_source(self, step, lowered[step.name], spec.steps[step.name].params),
+                isinstance(getattr(step.operation, "__self__", None), TrainingAdapter),
             )
             for step in self.steps
             if step.compute is not None

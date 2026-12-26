@@ -1,0 +1,4 @@
+provider: modal
+volume: my-forge-files
+image: example.invalid/train@sha256:0000000000000000000000000000000000000000000000000000000000000000
+max_queue_time: 1h

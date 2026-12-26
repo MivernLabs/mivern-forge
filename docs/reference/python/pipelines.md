@@ -373,6 +373,7 @@ Import `Compute` from `mivern_forge`. Requests a separate local process or a rem
 ```python
 Compute(
     *,
+    nodes: int = 1,
     gpus: int = 0,
     device_type: str | None = None,
     precision: str | None = None,
@@ -386,6 +387,7 @@ Compute(
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `nodes` | `int` | `1` | Number of machines that run the step together. More than `1` needs a Modal profile, a Python function step and a full node of GPUs (`4` for `a10`, `8` for any other Modal GPU except `rtx-pro-6000`). Modal allows up to `32`. Every other parameter is for one node. |
 | `gpus` | `int` | `0` | Nonnegative NVIDIA GPU count. Local placement allows `0` through `8`; Modal allows up to `4` for `a10` and `8` for other allowed GPUs. |
 | `device_type` | `str \| None` | `None` | GPU model or `"cpu"`. Local recognizes `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`, `rtx-3090`, `rtx-4090` and `cpu`. Modal allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000` and `cpu`. Required on Modal GPU steps and on local hosts with multiple GPU models. |
 | `precision` | `str \| None` | `None` | Passed in `FORGE_PRECISION` without modifying step code. Allowed values are `fp32` and `fp64` on CPU, `fp32` and `fp16` on `t4`, and `fp32`, `fp16`, `bf16` and `tf32` on other recognized GPUs. |
@@ -420,7 +422,7 @@ complete_checkpoint(folder: str | Path) -> None
 | `folder` | `str \| Path` | Required | New subfolder directly inside `FORGE_CHECKPOINT_DIR` after every process has finished writing to it. |
 | Returns | `None` | | Writes `checkpoint.json` last so Forge can save the checkpoint while your code continues. |
 
-Call `complete_checkpoint` in one process. Raises `FileNotFoundError` if `folder` does not exist, `ValueError` if it has no files or contains a symlink or other special file, and `FileExistsError` if `checkpoint.json` already exists. A checkpoint that Forge cannot save never fails the step; details appear in the step log.
+Call `complete_checkpoint` in one process of each node, after every process has written its files. On several nodes, the folder has the same name on each of them, and it can be empty or missing on a node that has no files. Raises `FileNotFoundError` if `folder` does not exist on a single node, `ValueError` if it has no files on a single node or contains a symlink or other special file, and `FileExistsError` if `checkpoint.json` already exists. A checkpoint that Forge cannot save never fails the step; details appear in the step log.
 
 ```python
 import json

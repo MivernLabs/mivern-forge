@@ -39,7 +39,7 @@ def read_vast_output(
     """
     key, files = view.attempt.attempt_id, target.files
     if not view.open:
-        paths = _volume_logs(target, view)
+        paths, _ = _volume_logs(target, view)
         if len(paths) == 1 and (content := files.read(paths[0])) is not None:
             write(content)
             return []
@@ -69,7 +69,8 @@ def _read_rest(
         # Without a Forge process that follows the job, nobody else says why its machine failed.
         report = [] if view.live else _reported_error(files, key, write)
         return report or ([] if found or follow else ["The step has not saved any output yet"])
-    if paths := _volume_logs(target, view):
+    paths, _ = _volume_logs(target, view)  # A step at Vast.ai has one node.
+    if paths:
         place = bucket_label(view.attempt.location or {})
         return [f"The complete log is in the {place} at {' or '.join(paths)}"]
     report = _reported_error(files, key, write)

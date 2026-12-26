@@ -26,6 +26,8 @@ from mivern_forge.pipeline.tasks import OperationIdentity, semantic_task_key
 class ComputeSource:
     request: ComputeRequest
     step: StepSource
+    # Whether the step calls a training adapter, with any of its methods.
+    training_adapter: bool = False
 
 
 class StepSpec(Record):
@@ -205,8 +207,25 @@ def compile_pipeline(
     return compile_pipeline_spec(spec, path.parent, registry, store)
 
 
+def _one_node_reason(source: ComputeSource, operation: Operation) -> str | None:
+    """Say why a kind of step runs on one node only, whatever the target is."""
+    if source.training_adapter:
+        # An adapter does not know of the other nodes, so each node would train a model of its own.
+        return (
+            "A training adapter runs on one node. Remove nodes, or start the training on every "
+            "node from a Python function"
+        )
+    if operation.trace is None:
+        return (
+            "A registered operation runs on one node. Remove nodes, or write the step as a "
+            "Python function"
+        )
+    return None
+
+
 def _plan_compute(
     sources: Mapping[str, ComputeSource],
+    operations: Mapping[str, Operation],
     base_dir: Path,
     store: FileArtifactStore | None,
     profile: ComputeProfile | None,
@@ -231,8 +250,12 @@ def _plan_compute(
         else:
             assert rules is not None
             check = rules.check_request(source.request, profile)
-        if check.request is None:
-            for setting, reason in check.reasons:
+        reasons = check.reasons
+        if source.request.nodes > 1 and (reason := _one_node_reason(source, operations[name])):
+            others = (item for item in reasons if item[0] != "nodes")
+            reasons = (("nodes", reason), *others)
+        if check.request is None or reasons:
+            for setting, reason in reasons:
                 # A setting of the profile is one problem, however many steps it stops.
                 step = "" if setting.startswith("profile.") else f"{name}  "
                 shown = "gpus" if setting == "gpus_per_node" else setting
@@ -311,7 +334,7 @@ def compile_pipeline_spec(
         remaining = {name: needs for name, needs in remaining.items() if name not in ready}
 
     rules = None if profile is None else require_provider_rules(profile.provider)
-    planned_compute = _plan_compute(sources, base_dir, store, profile, rules=rules)
+    planned_compute = _plan_compute(sources, operations, base_dir, store, profile, rules=rules)
     inventory = SourceInventory(base_dir) if planned_compute and profile is not None else None
     steps: list[PlannedStep] = []
     snapshots: dict[str, dict[str, Any]] = {}

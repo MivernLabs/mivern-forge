@@ -9,9 +9,9 @@ This page lists what comes next, in three groups. Work on the first group has st
 
 ### Training on several machines
 
-You will be able to ask for a training step on several Modal machines. Your training code will use its own launcher, such as `torchrun`. Forge will start the machines together and stop them together.
+You can ask for a training step on [several Modal machines](https://docs.mivern.ai/forge/guides/run-on-modal#train-on-several-machines). Your training code uses its own launcher, such as `torchrun`. Forge starts the machines together and stops them together.
 
-Today, a step on Modal runs on one machine with up to 8 GPUs.
+What is missing is a run on Modal itself. Until then, the tests use a stubbed Modal server.
 
 ## Planned
 

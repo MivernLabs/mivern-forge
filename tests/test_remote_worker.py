@@ -220,16 +220,6 @@ class Project:
         launch = self.launch(self.step(source))
         return self.run(launch), launch
 
-    def gpus(self, *models: str) -> None:
-        """Give each worker these GPUs."""
-        tools = self.shared / "bin"
-        tools.mkdir()
-        lines = "".join(f"echo '{i}, GPU-{i}, NVIDIA {m}'\n" for i, m in enumerate(models))
-        (tools / "nvidia-smi").write_text(f"#!/bin/sh\n{lines}")
-        (tools / "nvidia-smi").chmod(0o755)
-        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
-        self.provider.change(environment={"PATH": path})
-
     def volume(self) -> dict[str, bytes]:
         """Return the content of every file in the file location."""
         root = self.provider.root / "volume"
@@ -349,8 +339,6 @@ def project(
     project = Project(tmp_path)
     project.provider.change(unmounted_files=request.param)
     monkeypatch.syspath_prepend(str(project.root))
-    # A test of another file can leave its own helper in this process.
-    monkeypatch.delitem(sys.modules, "helper", raising=False)
     before = set(sys.modules)
     importlib.invalidate_caches()
     yield project
@@ -410,7 +398,7 @@ def test_g4_placement_does_not_change_result_key(project: Project, problem: str)
     step = project.step("look", inputs={"folder": str(project.shared)})
     launch = project.launch(step)
     if problem == "gpu":
-        project.gpus("T4")
+        project.provider.gpus("T4")
         launch = project.launch(step, gpus_per_node=1, device_type="l4")
     project.provider.change(hold_start=True)
     call = project.submit(launch)
@@ -438,7 +426,7 @@ def test_g4_placement_does_not_change_result_key(project: Project, problem: str)
 
 
 def test_step_gets_the_planned_gpus(project: Project) -> None:
-    project.gpus("L4", "L4")
+    project.provider.gpus("L4", "L4")
     step = project.step("look", inputs={"folder": str(project.shared)})
     launch = project.launch(step, gpus_per_node=2, device_type="l4")
     receipt = project.run(launch)

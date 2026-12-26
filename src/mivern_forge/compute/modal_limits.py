@@ -7,6 +7,8 @@ from mivern_forge.compute.records import ComputeRequest, Device
 FINISH_MARGIN_SECONDS = 30
 _TIMEOUT_SECONDS = 24 * 3600
 _MARKER_LIFETIME_SECONDS = 7 * 24 * 3600
+# A node has at most 8 GPUs, so this also keeps Modal's limit of 256 GPUs in one cluster.
+_MAX_NODES = 32
 _GPU_NAMES = {
     "t4": "T4",
     "l4": "L4",
@@ -57,16 +59,44 @@ def modal_gpu(request: ComputeRequest) -> str | None:
     return f"{device}:{request.gpus_per_node}" if request.gpus_per_node > 1 else device
 
 
+def _cluster_problems(request: ComputeRequest, full_node: int) -> list[tuple[str, str]]:
+    """Say what stops a request for several nodes. ``full_node`` is the GPU count of a node."""
+    problems: list[tuple[str, str]] = []
+    if request.nodes > _MAX_NODES:
+        problems.append(("nodes", f"Write at most {_MAX_NODES} nodes for Modal"))
+    elif not request.gpus_per_node:
+        problems.append(
+            ("nodes", "Modal runs a step without a GPU on one node. Set gpus or remove nodes")
+        )
+    if request.gpus_per_node and request.device_type == "rtx-pro-6000":
+        problems.append(
+            (
+                "device_type",
+                "Modal does not say how many rtx-pro-6000 GPUs a full node has. Choose another "
+                "model or remove nodes",
+            )
+        )
+    elif request.device_type in _GPU_NAMES and 0 < request.gpus_per_node < full_node:
+        problems.append(
+            (
+                "gpus_per_node",
+                f"Write {full_node}, because a step on several Modal nodes needs every "
+                f"{request.device_type} GPU of each node",
+            )
+        )
+    return problems
+
+
 def check_modal_request(request: ComputeRequest, profile: ModalProfile) -> RequestCheck:
     """Resolve profile defaults and collect one feasibility problem per field.
 
     A field that the user sets in the profile starts with ``profile.``.
     """
     reasons: list[tuple[str, str]] = []
-    if request.nodes != 1:
-        reasons.append(("nodes", "Modal compute supports one node"))
-
     device_type = request.device_type
+    limit = 4 if device_type == "a10" else 8
+    if request.nodes > 1:
+        reasons.extend(_cluster_problems(request, limit))
     if request.gpus_per_node:
         if device_type is None:
             reasons.append(("device_type", "Choose an exact GPU model for Modal"))
@@ -74,7 +104,6 @@ def check_modal_request(request: ComputeRequest, profile: ModalProfile) -> Reque
             reasons.append(
                 ("device_type", f"Choose a Modal GPU model from {', '.join(_GPU_NAMES)}")
             )
-        limit = 4 if device_type == "a10" else 8
         if request.gpus_per_node > limit:
             reasons.append(
                 ("gpus_per_node", f"Modal supports at most {limit} GPUs for this request")

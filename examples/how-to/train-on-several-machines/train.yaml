@@ -1,0 +1,14 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: two-node-train
+steps:
+  data:
+    operation: {python: ./train.py:load}
+  model:
+    operation: {python: ./train.py:fit}
+    inputs: {values: step://data/result, steps: 100}
+    # torchrun starts loop.py by its path, so Forge has to know the file.
+    code_dependencies: [loop.py]
+    # A repeat only writes a new result, and it goes on from the last checkpoint.
+    replay_safe: true
+    compute: {nodes: 2, gpus: 4, device_type: a10, max_duration: 1h}

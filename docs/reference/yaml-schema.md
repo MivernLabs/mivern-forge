@@ -136,6 +136,7 @@ Limits do not change the plan key. See [Raise a limit](https://docs.mivern.ai/fo
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
+| `nodes` | `int` | `1` | Number of machines that run the step together. More than `1` needs a Modal profile, `gpus: 4` for `a10` or `gpus: 8` for another model except `rtx-pro-6000`, and a Python function step. Modal allows up to `32`. Every other field is for one node. |
 | `gpus` | `int` | `0` | Nonnegative integer. Local placement allows `0` through `8`; Modal allows up to `4` for `a10` and `8` for other allowed GPUs. |
 | `device_type` | `str \| null` | `null` | GPU model or `"cpu"`. Local recognizes `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`, `rtx-3090`, `rtx-4090` and `cpu`. Modal allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000` and `cpu`. Required on Modal GPU steps and on local hosts with multiple GPU models. |
 | `precision` | `str \| null` | `null` | Passed in `FORGE_PRECISION`. Allowed values are `fp32` and `fp64` on CPU, `fp32` and `fp16` on `t4`, and `fp32`, `fp16`, `bf16` and `tf32` on other recognized GPUs. |
