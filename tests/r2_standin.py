@@ -210,7 +210,7 @@ def _claims(token: str) -> dict[str, Any]:
         raise Refused(403, "AccessDenied")
     claims: dict[str, Any] = json.loads(base64.urlsafe_b64decode(content.partition(".")[2] + "=="))
     if claims["exp"] <= time.time():
-        raise Refused(403, "ExpiredRequest")
+        raise Refused(403, "SignatureDoesNotMatch")  # As the real R2 answers.
     return claims
 
 

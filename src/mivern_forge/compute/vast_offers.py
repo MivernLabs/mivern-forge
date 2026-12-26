@@ -17,8 +17,12 @@ from mivern_forge.compute.vast_client import VastClient, VastOffer
 DEFAULT_DISK_GIB = 32
 _RELIABILITY = 0.98
 _SEARCH_LIMIT = 64
-# Vast.ai has one name for both sizes of the A100. This much memory in MB tells them apart.
-_A100_SPLIT = 60_000
+# Vast.ai has one name for all sizes of the A100, so its memory in MB tells them apart. One with
+# 64 GB counts as neither model.
+_A100_RAM: Mapping[str, tuple[str, int]] = {
+    "a100-40gb": ("lt", 60_000),
+    "a100-80gb": ("gte", 75_000),
+}
 _A100 = ("A100 PCIE", "A100 SXM", "A100 SXM4")
 # From the list of names in the source of Vast.ai's command line. It has no name for a B300.
 _GPU_NAMES: Mapping[str, tuple[str, ...]] = {
@@ -126,9 +130,8 @@ def _query(
         "inet_up_cost": {"lte": terms.max_price_per_gb},
         "inet_down_cost": {"lte": terms.max_price_per_gb},
     }
-    if names is _A100:
-        operator = "gte" if request.device_type == "a100-80gb" else "lt"
-        query["gpu_ram"] = {operator: _A100_SPLIT}
+    if (ram := _A100_RAM.get(request.device_type or "")) is not None:
+        query["gpu_ram"] = {ram[0]: ram[1]}
     if request.cpu is not None:
         query["cpu_cores_effective"] = {"gte": request.cpu}
     if request.memory is not None:
@@ -159,9 +162,9 @@ def _fits(offer: VastOffer, request: ComputeRequest, terms: RentalTerms, seconds
     assert request.device_type is not None
     if offer.gpu_name not in _GPU_NAMES[request.device_type]:
         return False
-    if offer.gpu_name in _A100:
-        big = offer.gpu_ram >= _A100_SPLIT
-        if big != (request.device_type == "a100-80gb"):
+    if (ram := _A100_RAM.get(request.device_type)) is not None:
+        operator, limit = ram
+        if (offer.gpu_ram >= limit) != (operator == "gte"):
             return False
     # The answer has other names for these two than the search.
     if offer.verification != "verified" or (terms.datacenter and offer.hosting_type != 1):

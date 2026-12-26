@@ -281,7 +281,7 @@ def test_r2_refuses_what_a_key_does_not_cover(project: R2Project, tmp_path: Path
     past = task.limits.model_copy(update={"deadline": datetime.now(UTC) - timedelta(minutes=11)})
     task = task.model_copy(update={"limits": past})
     late = sign_worker_access(task, LOCATION, PARENT, now=past.deadline - timedelta(hours=1))
-    with pytest.raises(ProviderRefused, match="ExpiredRequest. The credentials have expired"):
+    with pytest.raises(ProviderRefused, match="SignatureDoesNotMatch.*or it has expired"):
         R2Objects(LOCATION, late.write).read(f"{own}/a")
 
 

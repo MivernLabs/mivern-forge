@@ -528,6 +528,20 @@ def test_a_container_that_ended_is_destroyed(
     assert not own_schedules(rental)
 
 
+def test_an_image_that_docker_cannot_get_ends_the_machine(rental: Rental) -> None:
+    rental.submit()
+    shown = rental.vast.instances[rental.instance]
+    # Docker's last words on another image, and what only looks like a refusal.
+    for said in ("Error response from daemon: Get https://x/: timeout", "sha256: access denied"):
+        shown.update(actual_status="loading", status_msg=said)
+        assert rental.follow(60) is None
+    shown["status_msg"] = "Error response from daemon: manifest unknown \n"
+    rental.destroyed_within(2 * LOOK)
+    end = rental.end()
+    assert end.failure == "infrastructure-failure"
+    assert "cannot load the image, which does not exist, is private" in end.message
+
+
 @pytest.mark.parametrize("why", ["ended", "late"])
 def test_a_machine_that_does_not_go_is_reported(rental: Rental, why: str) -> None:
     rental.submit()

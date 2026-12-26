@@ -374,7 +374,7 @@ def test_a_list_has_every_page_and_no_environment(vast: VastStandIn, client: Vas
     assert [item.id for item in found] == numbers
     assert vast.count("list") == 3
     assert PRIVATE not in repr(found)
-    columns = {"id", "label", "actual_status", "dph_total"}
+    columns = {"id", "label", "actual_status", "status_msg", "dph_total"}
     assert all(set(json.loads(item.query["select_cols"])) == columns for item in vast.requests)
 
 
@@ -457,7 +457,7 @@ def test_a_schedule_asks_for_a_deletion_every_hour(vast: VastStandIn, client: Va
     number = client.schedule_destroy(7, start=START, end=END)
     assert vast.schedules[number] == {
         "id": number,
-        "min_of_the_hour": None,
+        "min_of_the_hour": 0,
         "start_time": START.timestamp(),
         "end_time": END.timestamp(),
         "api_endpoint": "/api/v0/instances/7/",
@@ -468,6 +468,13 @@ def test_a_schedule_asks_for_a_deletion_every_hour(vast: VastStandIn, client: Va
         "frequency": "HOURLY",
         "instance_id": 7,
     }
+
+
+def test_a_schedule_starts_at_a_whole_second(vast: VastStandIn, client: VastClient) -> None:
+    fraction = timedelta(milliseconds=250)
+    number = client.schedule_destroy(7, start=START + fraction, end=END + fraction)
+    assert vast.schedules[number]["end_time"] == END.timestamp()
+    assert client.schedule_destroy(7, start=START + fraction, end=END + fraction) == number
 
 
 def test_a_schedule_with_a_lost_answer_is_found_again(
