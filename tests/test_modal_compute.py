@@ -437,7 +437,7 @@ def _submitted(
     transport.bind("FunctionPrecreate", precreate)
     transport.bind("FunctionCreate", create)
     transport.bind("FunctionMap", spawn)
-    ModalProvider(PROFILE).submit(job, lambda kind, value: None)
+    ModalProvider(PROFILE).submit(job, lambda kind, value: None, print)
     ((function,), (request,), (call,)) = functions, announced, calls
     return function, request, call
 
