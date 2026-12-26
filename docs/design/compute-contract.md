@@ -43,7 +43,7 @@ This section is Done.
   [Modal submission](../../src/mivern_forge/compute/modal.py#L442-L475).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](../../src/mivern_forge/pipeline/runner.py#L805-L825)
+  step to another. [Input placement](../../src/mivern_forge/pipeline/runner.py#L819-L839)
   [Volume resolution](../../src/mivern_forge/compute/modal.py#L162-L185).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](../../src/mivern_forge/compute/images.py#L15)).
@@ -91,7 +91,7 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L590) or
+through [`Pipeline.plan`](../../src/mivern_forge/pipeline/authoring.py#L658) or
 [`compile_pipeline_spec`](../../src/mivern_forge/pipeline/planning.py#L239). The
 [profile loader](../../src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
@@ -140,7 +140,7 @@ profile asks no provider, so it needs no such flag.
   `preemptible` and `max_queue_time`. The profile's `registry_secret` names the Modal Secret
   for pulling a private image. A step can override only `image` from those settings.
   ([profile.py](../../src/mivern_forge/compute/profile.py#L21),
-  [records.py](../../src/mivern_forge/compute/records.py#L162))
+  [records.py](../../src/mivern_forge/compute/records.py#L165))
 - A step with no `compute` runs on the Forge machine, with or without a profile.
 - A step with `compute` and no profile also runs on the Forge machine. If that machine cannot meet
   the request, `forge plan` says so and nothing runs. Forge never picks a paid provider on its

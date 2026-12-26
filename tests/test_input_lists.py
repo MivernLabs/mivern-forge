@@ -33,7 +33,10 @@ from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.explanation import explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation
+from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryRequest
 from mivern_forge.pipeline.declarations import export_pipeline
+from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.release_card import LocalSource
@@ -880,3 +883,31 @@ def test_equal_entry_does_not_run_twice(tmp_path: Path) -> None:
     first.run(tmp_path, run_id="one")
     assert first.run(tmp_path, run_id="two")["all"].value == [1, 2]
     assert set(_attempts(tmp_path, "two").values()) == {0}
+
+
+def test_carry_takes_every_step_of_a_list(tmp_path: Path) -> None:
+    listed = tmp_path / "settings.txt"
+
+    def run(run_id: str, setting: str, carry: CarryRequest | None = None) -> dict[str, Any]:
+        listed.write_text(setting)
+        parts = [Step(name, count, inputs={"n": n}) for n, name in enumerate(("a", "b"))]
+        outputs = [part.output for part in parts]
+        reader = Step("all", numbers, inputs={"all": outputs}, code_dependencies=[listed])
+        last = Step("last", anything, inputs={"all": [reader.output]})
+        pipeline = Pipeline("lists", [*parts, reader, last], base_dir=tmp_path)
+        spec, registry = pipeline._compile(SourceInventory(tmp_path))
+        runner = LocalRunner(tmp_path / "runs", registry)
+        return runner.run_spec(spec, base_dir=tmp_path, run_id=run_id, carry=carry)
+
+    first = run("one", "old")
+    with pytest.raises(CarryNotConfirmed) as raised:
+        run("two", "new", CarryRequest({"all": "one"}))
+    preview = raised.value.preview
+    assert [step.step for step in preview.steps] == ["a", "b", "all"]
+    second = run("two", "new", CarryRequest({"all": "one"}, preview.code, "same numbers"))
+
+    made = [{row["name"]: row["outputs"] for row in done["tasks"]} for done in (first, second)]
+    assert all(made[0][name] == made[1][name] for name in ("a", "b", "all"))
+    with StateStore(tmp_path / "runs").connection() as db:
+        ran = db.execute("SELECT step FROM attempts WHERE run_id='two'").fetchall()
+    assert [row["step"] for row in ran] == ["last"]
