@@ -21,6 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.11", "3.12"]
+        # The whole suite takes longer than one job may run. Each part has every third test file.
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,4 +52,10 @@ jobs:
       - run: ruff check src tests examples
       - run: ruff format --check src tests examples
       - run: mypy --strict tests
-      - run: python -m pytest -q -n 2 --dist worksteal --durations 15 tests
+      - name: Run one part of the tests
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          find tests -name 'test_*.py' | LC_ALL=C sort | awk -v part="$PART" 'NR % 3 == part' > "$RUNNER_TEMP/files"
+          cat "$RUNNER_TEMP/files"
+          xargs python -m pytest -q -n 2 --dist worksteal --durations 15 < "$RUNNER_TEMP/files"
