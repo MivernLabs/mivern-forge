@@ -686,5 +686,5 @@ def test_compare_evaluations_of_two_runs(example: Callable[[str], Path]) -> None
     arguments = ("compare", "baseline", "candidate", "--step", "evaluate", "--no-color")
     compared = forge(folder / ".forge", *arguments, tty="stdout", columns=100)
     assert compared.code == 0, compared
-    guide = EXAMPLES.parent / "docs" / "how-to" / "compare-two-runs.md"
+    guide = EXAMPLES.parent / "docs" / "guides" / "compare-runs.md"
     assert f"```text\n{compared.out.decode()}```" in guide.read_text(encoding="utf-8")

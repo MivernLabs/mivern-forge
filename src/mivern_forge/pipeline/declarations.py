@@ -36,7 +36,7 @@ from mivern_forge.pipeline.bindings import (
 from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.identity_code import defining_function, plain_step, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.lowering import TrainingCall
+from mivern_forge.pipeline.lowering import TrainingCall, holds_reference
 from mivern_forge.pipeline.operations import Operation
 
 if TYPE_CHECKING:
@@ -77,6 +77,13 @@ def _literal(value: object) -> JsonValue:
     raise ValueError(
         f"Cannot declare {type(value).__name__}; use JSON inputs and explicit references"
     )
+
+
+def _has_reference_text(value: object) -> bool:
+    """Say whether a loaded document would take a string of this list for a reference."""
+    if isinstance(value, (list, tuple)):
+        return any(map(_has_reference_text, value))
+    return isinstance(value, str) and value.startswith("step://")
 
 
 def _object(value: object) -> dict[str, JsonValue]:
@@ -307,29 +314,28 @@ class _Exporter:
                 and bool({"fields", "prepare", "requirement"} & value.keys())
             ):
                 raise ValueError("Literal mapping conflicts with reserved dataset declaration keys")
-            if any(self._contains_reference(item) for item in value.values()):
+            if any(holds_reference(item) for item in value.values()):
                 raise ValueError(
                     "Nested references require an explicit DatasetBinding or TrainingRequest"
                 )
         elif isinstance(value, (list, tuple)):
-            if any(self._contains_reference(item) for item in value):
+            if value and all(isinstance(item, StepOutput) for item in value):
+                return [self._value(item) for item in value]
+            if any(holds_reference(item) for item in value):
                 raise ValueError(
-                    "Nested references require an explicit DatasetBinding or TrainingRequest"
+                    "Nested references require a list with only step outputs, or an explicit "
+                    "DatasetBinding or TrainingRequest"
+                )
+            if _has_reference_text(value):
+                raise ValueError(
+                    "Literal step:// strings in a list are ambiguous; use explicit Step.output "
+                    "references"
                 )
         if isinstance(value, str) and value.startswith("step:"):
             raise ValueError(
                 "Literal step: strings are ambiguous; use an explicit Step.output reference"
             )
         return _literal(value)
-
-    def _contains_reference(self, value: object) -> bool:
-        if isinstance(value, (StepOutput, DatasetBinding, DatasetMetadata, TrainingRequest)):
-            return True
-        if isinstance(value, Mapping):
-            return any(self._contains_reference(item) for item in value.values())
-        if isinstance(value, (list, tuple)):
-            return any(self._contains_reference(item) for item in value)
-        return False
 
     def step(self, step: Step) -> dict[str, JsonValue]:
         if any(dependency not in self.members for dependency in step.needs):
@@ -463,6 +469,7 @@ def step_source(
         code_dependencies=pipeline._code_dependencies,
         arguments={} if registered else _object(params["arguments"]),
         dataset_checks=lowered._dataset_checks,
+        input_lists=lowered._input_lists,
         training=isinstance(getattr(lowered.operation, "__self__", None), TrainingCall),
     )
 

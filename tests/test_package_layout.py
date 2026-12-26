@@ -48,7 +48,7 @@ else:
 
 def test_documentation_local_links_stay_with_the_package() -> None:
     documents = [PACKAGE / "README.md", PACKAGE / "CONTRIBUTING.md"]
-    for directory in ("docs", "examples"):
+    for directory in ("docs", "contributing", "examples"):
         documents.extend((PACKAGE / directory).rglob("*.md"))
     for document in documents:
         content = document.read_text()

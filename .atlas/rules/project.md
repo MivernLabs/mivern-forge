@@ -31,7 +31,7 @@
   runtime modules, run strict mypy with the relevant integration dependencies
   and stubs. Use Ruff for lint, import sorting and formatting at 100 columns.
 - Keep current guides in `docs/`, runnable examples in `examples/`, standalone
-  coverage in `tests/`, and original receipts in `docs/validation/`. Installed
+  coverage in `tests/`, and original receipts in `contributing/validation/`. Installed
   wheel checks and live model or provider acceptance run by explicit opt-in.
 
 ```sh

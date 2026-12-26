@@ -273,6 +273,8 @@ class OpenAttempt:
     task_key: str
     # The operation of the step as the plan of the run describes it.
     operation: dict[str, Any]
+    # What each input refers to in that plan, such as step://<step>/<output>.
+    references: dict[str, object]
     request_json: str
     # Whether other runs may take the result.
     reusable: bool
@@ -346,6 +348,7 @@ def _open_attempt(row: sqlite3.Row) -> OpenAttempt:
         error=row["error"],
         task_key=row["task_key"],
         operation=step["operation"],
+        references=step["inputs"],
         request_json=row["request_json"],
         reusable=request["reusable"],
         replaced={int(name): problem for name, problem in request["replaced"].items()},

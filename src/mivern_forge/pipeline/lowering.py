@@ -18,6 +18,7 @@ from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Reso
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
 from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.operations import Operation, entry_port
 from mivern_forge.pipeline.values import PORTS, json_value, output_kind
 
 if TYPE_CHECKING:
@@ -78,7 +79,6 @@ def _recipe(value: Mapping[str, JsonValue] | BaseModel) -> dict[str, JsonValue]:
 
 def _is_model(value: object) -> bool:
     from mivern_forge.pipeline.authoring import StepOutput
-    from mivern_forge.pipeline.operations import Operation
 
     port = PORTS["model"]
     if isinstance(value, ArtifactRef):
@@ -91,10 +91,58 @@ def _is_model(value: object) -> bool:
     return output_kind(get_type_hints(operation).get("return")) == "model"
 
 
+def holds_reference(value: object) -> bool:
+    """Find a step output, or an object that can hold one, at any depth of an input."""
+    from mivern_forge.pipeline.authoring import StepOutput
+
+    if isinstance(value, Mapping):
+        return any(map(holds_reference, value.values()))
+    if isinstance(value, (list, tuple)):
+        return any(map(holds_reference, value))
+    return isinstance(value, (StepOutput, DatasetBinding, DatasetMetadata, TrainingRequest))
+
+
+def _split_lists(step: Step) -> None:
+    """Give each entry of a list of step outputs its own input port.
+
+    Forge then checks, copies and records an entry like every other input.
+    """
+    from mivern_forge.pipeline.authoring import StepOutput
+
+    inputs: dict[str, object] = {}
+    for name, value in step.inputs.items():
+        if not isinstance(value, (Mapping, list, tuple)) or not holds_reference(value):
+            inputs[name] = value
+            continue
+        label = f"Input {name} of step {step.name}"
+        if isinstance(value, Mapping):
+            raise ValueError(
+                f"{label} has a step output or a dataset binding inside a mapping. Pass it as an "
+                "input of its own. A list can hold step outputs too"
+            )
+        for index, item in enumerate(value):
+            if not isinstance(item, StepOutput):
+                raise ValueError(
+                    f"{label} is a list that refers to other steps, so every entry must be a step "
+                    f"output. Entry {index} is a value of type {type(item).__name__}. Pass other "
+                    "values through an input of their own"
+                )
+            if isinstance(step.operation, Operation):
+                raise ValueError(
+                    f"{label} is a list of step outputs, and a registered operation cannot take "
+                    "one. Give each output its own input"
+                )
+            port = entry_port(name, index)
+            if port in step.inputs:
+                raise ValueError(f"{label} is a list, and {port} names one of its entries")
+            inputs[port] = item
+        step._input_lists[name] = len(value)
+    step.inputs = inputs
+
+
 def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[Step, ...]:
     """Preserve the graph; runtime resolvers return inputs, never new graph nodes."""
     from mivern_forge.pipeline.authoring import Step, StepOutput, _json_argument
-    from mivern_forge.pipeline.operations import Operation
 
     if len({step.name for step in originals}) != len(originals):
         raise ValueError("A pipeline requires uniquely named steps")
@@ -109,6 +157,8 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             if value.step not in clones:
                 raise ValueError("A step input depends on a step outside the pipeline")
             return StepOutput(clones[value.step], value.port)
+        if isinstance(value, (list, tuple)) and any(isinstance(i, StepOutput) for i in value):
+            return [reference(item) for item in value]
         return value
 
     def emit(name: str, operation: object, inputs: Mapping[str, object], owner: Step) -> Step:
@@ -269,9 +319,7 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
                 literals = {
                     name: _json_argument(value, hints.get(name, object))
                     for name, value in original.inputs.items()
-                    if not isinstance(
-                        value, (DatasetBinding, DatasetMetadata, StepOutput, ArtifactRef)
-                    )
+                    if not isinstance(value, ArtifactRef) and not holds_reference(value)
                 }
                 requirements = owner.requirements(original.operation.__name__, literals)
             for name, value in original.inputs.items():
@@ -288,4 +336,7 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
                     inputs[check_port] = checked
                     step._dataset_checks[name] = check_port
             step.inputs = inputs
-    return (*generated, *clones.values())
+    lowered = (*generated, *clones.values())
+    for step in lowered:
+        _split_lists(step)
+    return lowered

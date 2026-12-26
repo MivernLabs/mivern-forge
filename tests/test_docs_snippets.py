@@ -1,8 +1,7 @@
 """Keep code blocks in the user docs identical to the example files they quote.
 
-A fenced block whose info string carries ``title="examples/<path>"`` must equal that
-file. A title ending in `` (excerpt)`` marks a partial copy that must appear verbatim
-in the file.
+A link to an example file on the line above a fenced block identifies the quoted
+file. A link label ending in `` (excerpt)`` marks a partial copy.
 """
 
 from __future__ import annotations
@@ -21,8 +20,11 @@ DOCS = ROOT / "docs"
 EXAMPLES = ROOT / "examples"
 QUOTED_EXAMPLES = (EXAMPLES / "getting-started", EXAMPLES / "how-to")
 EXCERPT_SUFFIX = " (excerpt)"
-FENCE = re.compile(r"^ {0,3}(?P<marker>`{3,})(?P<info>.*)$")
-TITLE = re.compile(r"""title=(?P<quote>["'])(?P<value>.*?)(?P=quote)""")
+FENCE = re.compile(r"^(?P<indent> {0,3})(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
+EXAMPLE_LINK = re.compile(
+    r"^ {0,3}\[(?P<label>[^\[\]]+)\]"
+    r"\(https://github\.com/MivernLabs/mivern-forge/blob/main/(?P<path>examples/[^\s()#]+)\)\s*$"
+)
 
 
 @dataclass(frozen=True)
@@ -41,38 +43,38 @@ def _scan_page(name: str, text: str) -> tuple[list[QuotedBlock], list[str]]:
     index = 0
     while index < len(lines):
         opening = FENCE.match(lines[index].rstrip("\n"))
+        preceding = lines[index - 1] if index else ""
         index += 1
         if opening is None:
             continue
         marker, info = opening["marker"], opening["info"]
+        indent = len(opening["indent"])
+        closing = re.compile(rf"^ {{0,3}}{marker[0]}{{{len(marker)},}}[ \t]*\n?$")
         body: list[str] = []
-        while index < len(lines) and lines[index].strip() != marker:
-            body.append(lines[index])
+        while index < len(lines) and not closing.fullmatch(lines[index]):
+            body.append(re.sub(rf"^ {{0,{indent}}}", "", lines[index], count=1))
             index += 1
         if index == len(lines):
             errors.append(f"{name}: unclosed code fence {marker}{info}")
             break
         index += 1
-        if "title=" not in info:
+        if "title=" in info:
+            errors.append(f"{name}: link to the quoted file above {marker}{info}")
             continue
-        title = TITLE.search(info)
-        if title is None:
-            errors.append(f"{name}: malformed title in {marker}{info}")
-            continue
-        value = title["value"]
-        excerpt = value.endswith(EXCERPT_SUFFIX)
-        source = value.removesuffix(EXCERPT_SUFFIX)
-        if source.startswith("examples/"):
-            blocks.append(QuotedBlock(name, source, excerpt, "".join(body)))
-        elif "examples/" in source:
-            errors.append(f"{name}: quote examples by their path from the root: {value}")
+        if link := EXAMPLE_LINK.fullmatch(preceding):
+            excerpt = link["label"].endswith(EXCERPT_SUFFIX)
+            blocks.append(QuotedBlock(name, link["path"], excerpt, "".join(body)))
     return blocks, errors
 
 
 def _scan_docs() -> tuple[list[QuotedBlock], list[str]]:
     blocks: list[QuotedBlock] = []
     errors: list[str] = []
-    for page in sorted(DOCS.rglob("*.md")):
+    pages = [
+        *DOCS.rglob("*.md"),
+        *(ROOT / "contributing").rglob("*.md"),
+    ]
+    for page in sorted(pages):
         name = page.relative_to(ROOT).as_posix()
         page_blocks, page_errors = _scan_page(name, page.read_text(encoding="utf-8"))
         blocks.extend(page_blocks)
@@ -119,16 +121,30 @@ def test_quoted_block_matches_its_example(block: QuotedBlock) -> None:
 @pytest.mark.parametrize(
     ("text", "source", "excerpt", "body"),
     [
-        ('```python title="examples/a.py"\nx = 1\n```\n', "examples/a.py", False, "x = 1\n"),
         (
-            "```python title='examples/a.py' showLineNumbers  \nx\n```  \n",
+            "[`a.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/a.py)\n"
+            "```python\nx = 1\n```\n",
+            "examples/a.py",
+            False,
+            "x = 1\n",
+        ),
+        (
+            "  [a.py](https://github.com/MivernLabs/mivern-forge/blob/main/examples/a.py)\n"
+            "  ~~~python\n  x\n  ~~~~  \n",
             "examples/a.py",
             False,
             "x\n",
         ),
-        ('```python title="examples/a.py (excerpt)"\nx\n```\n', "examples/a.py", True, "x\n"),
         (
-            '````md title="examples/a.md"\n```\ninner\n```\n````\n',
+            "[`a.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/a.py)\n"
+            "```python\nx\n```\n",
+            "examples/a.py",
+            True,
+            "x\n",
+        ),
+        (
+            "[a.md](https://github.com/MivernLabs/mivern-forge/blob/main/examples/a.md)\n"
+            "````md\n```\ninner\n```\n````\n",
             "examples/a.md",
             False,
             "```\ninner\n```\n",
@@ -142,7 +158,8 @@ def test_scanner_reads_fence_variants(text: str, source: str, excerpt: bool, bod
 @pytest.mark.parametrize(
     "text",
     [
-        '```python title="examples/a.py"\nx = 1\n',
+        "[a.py](https://github.com/MivernLabs/mivern-forge/blob/main/examples/a.py)\n"
+        "```python\nx = 1\n",
         '```python title="examples/a.py\nx\n```\n',
         '```python title="./examples/a.py"\nx\n```\n',
     ],
@@ -154,26 +171,30 @@ def test_scanner_reports_broken_quotes(text: str) -> None:
 
 
 def test_python_reference_imports() -> None:
-    page = (DOCS / "reference/python-api.md").read_text(encoding="utf-8")
-    root_section = page.split("## Package-root exports", 1)[1].split("### ", 1)[0]
+    reference = DOCS / "reference" / "python"
+    index = (reference / "index.md").read_text(encoding="utf-8")
+    root_section = re.split(
+        r"^#{1,6} ", index.split("## Package-root exports", 1)[1], maxsplit=1, flags=re.M
+    )[0]
     root_bullets = re.findall(r"^- (.+)$", root_section, re.MULTILINE)
     root_names = set(re.findall(r"`(\w+)`", " ".join(root_bullets)))
     assert root_names == set(mivern_forge.__all__)
 
+    pages = "\n".join(path.read_text(encoding="utf-8") for path in sorted(reference.glob("*.md")))
     imports = [
         ("mivern_forge", sorted(root_names)),
         *(
             (match[2], re.findall(r"`(\w+)`", match[1]))
             for match in re.finditer(
                 r"\bImport ((?:`\w+`(?:, (?:and )?| and )?)+) from `(mivern_forge(?:\.\w+)*)`",
-                page,
+                pages,
             )
         ),
         *(
             (match[1], re.findall(r"\w+", match[2]))
             for match in re.finditer(
                 r"^from (mivern_forge(?:\.\w+)*) import (\([^)]*\)|[^\n]+)",
-                page,
+                pages,
                 re.MULTILINE,
             )
         ),

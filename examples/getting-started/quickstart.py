@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 from quickstart_steps import add, double
@@ -12,11 +13,8 @@ def main() -> None:
     )
     pipeline = Pipeline("quickstart", [summed, doubled], base_dir=Path(__file__).parent)
 
-    first = pipeline.run("python-runs", run_id="first")
-    print("First run", first[doubled].value)
-
-    second = pipeline.run("python-runs", run_id="second")
-    print("Second run", second[doubled].value)
+    result = pipeline.run("python-runs", run_id=sys.argv[1])
+    print("Result", result[doubled].value)
 
 
 if __name__ == "__main__":
