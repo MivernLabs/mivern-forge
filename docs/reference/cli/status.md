@@ -15,7 +15,7 @@ forge status <run> [--workspace DIR] [--json]
 | --- | --- |
 | `<run>` | Saved run ID in the workspace. |
 | `--workspace DIR` | Folder with the saved run state. |
-| `--json` | Print one sorted JSON object containing `run_id`, `status`, and `steps`. If a step has parts, `parts` counts them by status. |
+| `--json` | Print one sorted JSON object containing `run_id`, `status`, and `steps`. If a step uses `each`, a top-level `parts` object has the number of its parts by status, under the name of the step. |
 
 The default for `--workspace` is `.forge`.
 
@@ -58,6 +58,6 @@ forge status first --json
 | `130` | Ctrl-C interrupted Forge. |
 
 - At a terminal, steps print in plan order. In a pipe without `--json`, Forge prints `<run>  <status>` followed by indented `<step>  <status>` lines.
-- A step with `each` has one line with the number of its parts and how many have each status, such as `4 parts, 1 failed, 3 succeeded`.
+- Below a step with `each`, Forge prints an indented line with the number of its parts and how many have each status, such as `4 parts, 1 failed, 3 succeeded`.
 - If a crash left a SQLite journal in `--workspace`, the first read needs write access to recover it.
 - To see attempt history, output paths, and errors, run [`forge show`](https://docs.mivern.ai/forge/reference/cli/show).

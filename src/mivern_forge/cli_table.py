@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, NamedTuple
 
-Value = Literal["file", "directory", "run", "step", "release", "carry"]
+Value = Literal["file", "directory", "run", "step", "part", "release", "carry"]
 
 WORKSPACE_DIR = ".forge"
 RUN_STATUSES = (
@@ -96,6 +96,13 @@ WORKSPACE = Argument(
     "--workspace", "Folder with the saved runs", "DIR", value="directory", default=WORKSPACE_DIR
 )
 JSON = Argument("--json", "Print the result as JSON, also at a terminal", action="store_true")
+PART = Argument(
+    "--part",
+    "Explain only the part at this position in the list of a step with each",
+    "N",
+    value="part",
+    type=int,
+)
 PROFILE = Argument(
     "--profile", "Profile that says where steps with a compute request run", "FILE", value="file"
 )
@@ -210,6 +217,9 @@ COMMANDS = {
                 "Folder of the checkpoint in the step's store (default: newest good one)",
                 "PATH",
             ),
+            PART._replace(
+                description="Approve only the part at this position in the list of a step with each"
+            ),
         ),
         (RETRY_PROFILE, MODAL[1]),
         can_cancel=True,
@@ -267,6 +277,10 @@ COMMANDS = {
             WORKSPACE,
             JSON._replace(description="Print events as JSON, not with --output or --follow"),
             Argument("--step", "Select one step", "STEP", value="step"),
+            PART._replace(
+                description="Select the part at this position in the list of a step with each, "
+                "needs --step"
+            ),
             Argument(
                 "--output",
                 "Show what the newest attempt printed, needs --step and not --after, --limit or "
@@ -306,6 +320,7 @@ COMMANDS = {
         (
             WORKSPACE,
             JSON,
+            PART,
             Argument("--against", "Compare with this earlier run", "RUN", value="run"),
         ),
     ),

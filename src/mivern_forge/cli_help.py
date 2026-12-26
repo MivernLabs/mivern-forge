@@ -285,6 +285,8 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
         failed.guess = _option_suggestion(extras, flags)
         failed.error(message)
     if selected == "logs":
+        if arguments.part is not None and arguments.step is None:
+            commands[selected].error("--part requires --step STEP")
         if arguments.output and arguments.step is None:
             commands[selected].error("--output requires --step STEP")
         if arguments.json and (arguments.output or arguments.follow):

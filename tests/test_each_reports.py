@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
+from contextlib import closing
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from each_steps import length
 from terminal_program import forge
 
 from mivern_forge import Evaluation, FileExport, Metric, Pipeline, Score, Step, Workspace
@@ -17,7 +21,7 @@ from mivern_forge.cli import main
 from mivern_forge.cli_progress import RunProgress
 from mivern_forge.completion import candidates
 from mivern_forge.config import load_pipeline
-from mivern_forge.explanation import explain_step
+from mivern_forge.explanation import ExplainedPart, explain_step
 from mivern_forge.pipeline.parts import step_names
 from mivern_forge.pipeline.state import IN_PROCESS, RunEvent
 from mivern_forge.terminal import Terminal
@@ -118,9 +122,8 @@ def test_saved_records_have_each_part_under_its_step(
     )
     assert list(parts.records) == ["clean:0", "clean:1", "clean:2"]
     assert [part.name for part in parts.unfinished()] == ["clean:2"]
-    assert run.find("clean:2") == parts.records["clean:2"]
-    assert run.find("clean") == run.steps["clean"]
-    assert run.find("clean:3") is run.find("report:0") is run.find("nope:0") is None
+    assert run.part("clean", 2) == parts.records["clean:2"]
+    assert run.part("clean", 3) == run.part("clean", 0) == parts.records["clean:0"]
 
     saved = json.loads(_out(capsys, "show", "r", "--json", workspace=failed))["steps"]
     assert saved["clean"]["parts"]["records"]["clean:2"]["status"] == "failed"
@@ -132,7 +135,7 @@ def test_a_failed_run_counts_steps_and_shows_the_code_of_the_part(tmp_path: Path
     err = forge(tmp_path / "runs", "run", str(path), "--run-id", "r").err.decode()
     assert "0 steps have results" in err and "1 step did not start: report" in err
     assert "steps.py:11 in clean" in err
-    assert "forge retry r clean " in err
+    assert "forge retry r clean --part 2 --workspace" in err
     lines = re.findall(r"^forge: [\d:]+Z (.*)$", err, re.MULTILINE)
     assert lines[1:4] == [
         "· clean   running   4 parts",
@@ -151,19 +154,76 @@ def test_a_failed_run_counts_steps_and_shows_the_code_of_the_part(tmp_path: Path
 def test_logs_of_a_step_with_parts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path, runs = _project(tmp_path, ["a", "c"], compute={}), tmp_path / "runs"
     err = forge(runs, "run", str(path), "--run-id", "r").err.decode()
-    assert "forge logs r --step clean:1 --output" in err
-    assert "forge logs r --step clean:1 --output" in _out(capsys, "show", "r", workspace=runs)
-    output = forge(runs, "logs", "r", "--step", "clean:1", "--output").out
+    hint = "forge logs r --step clean --part 1 --output"
+    assert hint in err and hint in _out(capsys, "show", "r", workspace=runs)
+    output = forge(runs, *hint.split()[1:]).out
     assert output.startswith(b"cleaning c\n")
+    events = json.loads(
+        _out(capsys, "logs", "r", "--step", "clean", "--part", "1", "--json", workspace=runs)
+    )
+    assert {event["step"] for event in events} == {"clean:1"}
 
     def refused(step: str, *options: str) -> str:
         return _out(capsys, "logs", "r", "--step", step, *options, workspace=runs, code=1)
 
-    assert "Choose a part, such as --step clean:0" in refused("clean", "--output")
-    for step in ("nope", "clean:7"):
-        assert f"Unknown pipeline step: {step} in run r. Valid steps: clean, report" in refused(
-            step
-        )
+    assert "Choose one with --part, such as --part 0." in refused("clean", "--output")
+    assert "Unknown pipeline step: nope in run r. Valid steps: clean, report" in refused("nope")
+
+
+def test_logs_of_a_part_need_its_step(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["logs", "r", "--part", "1"])
+    assert stopped.value.code == 2 and "--part requires --step STEP" in capsys.readouterr().err
+
+
+_CHOOSE = {"logs": ("--step",), "explain": (), "retry": ()}
+
+
+@pytest.mark.parametrize("command", _CHOOSE)
+def test_commands_refuse_a_part_that_is_not_there(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    path, runs = _project(tmp_path, ["c", "a"]), tmp_path / "runs"
+
+    def refused(step: str, *part: str) -> str:
+        words = [command, "r", *_CHOOSE[command], step, *part]
+        return _out(capsys, *words, workspace=runs, code=1)
+
+    with pytest.raises(ValueError, match="1 of 2 parts"):
+        load_pipeline(path).run(runs, run_id="r")
+    assert "Step report has no parts, because it does not use each" in refused(
+        "report", "--part", "0"
+    )
+    for position in ("2", "-1"):
+        assert (
+            f"Step clean has no part {position}. The positions in its list go from 0 to 1"
+        ) in refused("clean", "--part", position)
+    assert "Did you mean clean?" in refused("clan", "--part", "0")
+    # The hidden name of a part is no argument, whether the part exists or not.
+    for position in ("0", "7"):
+        assert f"Choose step clean with --part {position}" in refused(f"clean:{position}")
+
+    path, runs = _project(tmp_path, "step://files/result"), tmp_path / "early"
+    steps = tmp_path / "steps.py"
+    steps.write_text(steps.read_text().replace("return names", 'raise ValueError("No list")'))
+    with pytest.raises(ValueError, match="No list"):
+        load_pipeline(path).run(runs, run_id="r")
+    assert "The list of step clean is not known yet in run r" in refused("clean", "--part", "0")
+
+
+@pytest.mark.parametrize("command", _CHOOSE)
+def test_commands_say_which_part_stands_for_an_equal_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    path, runs = _project(tmp_path, ["a", "c", "c"]), tmp_path / "runs"
+    with pytest.raises(ValueError, match="2 of 3 parts"):
+        load_pipeline(path).run(runs, run_id="r")
+    (tmp_path / "ready").touch()
+    words = [command, "r", *_CHOOSE[command], "clean", "--workspace", str(runs)]
+    assert main([*words, "--part", "2"]) == 0
+    captured = capsys.readouterr()
+    note = "Position 2 has the same value as position 1, so part 1 stands for both."
+    assert note in (captured.out if command == "explain" else captured.err)
 
 
 def test_logs_of_a_step_with_an_empty_list(
@@ -177,10 +237,29 @@ def test_logs_of_a_step_with_an_empty_list(
     assert explain_step(Workspace(runs), "r", "clean").reason.endswith("so no part ran.")
 
 
-def test_completion_offers_no_parts(failed: Path) -> None:
+def test_completion_offers_the_parts_without_a_result(failed: Path) -> None:
+    def offered(*words: str) -> list[tuple[str, str]]:
+        found = candidates([words[0], "--workspace", str(failed), *words[1:]])
+        return [(item.value, item.description) for item in found]
+
     for command in ("explain", "retry"):
-        words = [command, "--workspace", str(failed), "r", ""]
-        assert [item.value for item in candidates(words)] == ["clean", "report"]
+        assert [name for name, _ in offered(command, "r", "")] == ["clean", "report"]
+        assert offered(command, "r", "clean", "--part", "") == [("2", "failed")]
+        assert offered(command, "r", "clean", "--part=") == [("--part=2", "failed")]
+        assert offered(command, "r", "report", "--part", "") == []
+    assert offered("logs", "r", "--step", "clean", "--part", "") == [("2", "failed")]
+    assert offered("logs", "r", "--step=clean", "--part", "") == [("2", "failed")]
+    assert offered("logs", "r", "--part", "") == []
+
+
+def test_completion_offers_few_of_many_parts(failed: Path) -> None:
+    with closing(sqlite3.connect(failed / "control.sqlite")) as db, db:
+        db.executemany(
+            "INSERT INTO tasks (run_id, name, status, attempt_id) VALUES ('r', ?, 'failed', 'x')",
+            [(f"clean:{position}",) for position in range(4, 1_000)],
+        )
+    found = candidates(["retry", "--workspace", str(failed), "r", "clean", "--part", ""])
+    assert [item.value for item in found][:3] == ["2", "4", "5"] and len(found) == 100
 
 
 def test_prune_adds_up_the_folders_of_the_parts(tmp_path: Path) -> None:
@@ -210,8 +289,85 @@ def test_explain_counts_the_parts_that_ran(
     load_pipeline(_project(tmp_path, ["a"], cache="never")).run(runs, run_id="four")
     fourth = explain_step(workspace, "four", "clean")
     assert fourth.reason == 'The step has 1 part. 1 ran in this run. The step uses cache="never".'
-    text = _out(capsys, "explain", "one", "clean:0", workspace=runs, code=1)
-    assert "Use clean instead of clean:0" in text
+
+
+def test_explain_of_a_part(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runs = tmp_path / "runs"
+    for run_id, names in (("one", ["a", "b"]), ("two", ["b", "d", "a"]), ("three", ["d", "a"])):
+        assert forge(runs, "run", str(_project(tmp_path, names)), "--run-id", run_id).code == 0
+    workspace = Workspace(runs)
+
+    # The part with the value a was at another position in run one.
+    reused = explain_step(workspace, "two", "clean", part=2)
+    assert (reused.decision, reused.against, reused.changed_parts) == ("reused", "one", ())
+    assert reused.task_key == reused.previous_task_key
+    assert reused.part == ExplainedPart(position=2, first=2, value="a", made_in="one")
+    # Run two reused the result too, so run one still made it.
+    later = explain_step(workspace, "three", "clean", part=1)
+    assert later.against == "two" and later.part is not None and later.part.made_in == "one"
+    text = _out(capsys, "explain", "two", "clean", "--part", "2", workspace=runs)
+    assert text == (
+        'two  clean:2  succeeded\nValue: "a"\nForge reused a verified saved result.\n'
+        "The result comes from run one.\nThe result key is the same as in run one.\n"
+    )
+
+    new = explain_step(workspace, "two", "clean", part=1)
+    assert (new.decision, new.previous_parts, new.changed_parts) == ("ran", None, ())
+    assert new.part is not None and new.part.made_in == "two"
+    text = _out(capsys, "explain", "two", "clean", "--part", "1", workspace=runs)
+    assert "Run one has no part with this value to compare with." in text
+    text = _out(capsys, "explain", "one", "clean", "--part", "1", workspace=runs)
+    assert "There is no earlier run to compare with." in text
+
+    record = json.loads(_out(capsys, "explain", "two", "clean", "--json", workspace=runs))
+    assert "part" not in record
+
+
+def test_explain_says_what_changed_for_a_part(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs, path = tmp_path / "runs", _project(tmp_path, "step://files/result")
+    assert forge(runs, "run", str(path), "--run-id", "one").code == 0
+    path.write_text(path.read_text().replace("- a\n", "- d\n      - a\n"))
+    path.write_text(path.read_text().replace(str(tmp_path / "ready"), "elsewhere"))
+    assert forge(runs, "run", str(path), "--run-id", "two").code == 0
+    explanation = explain_step(Workspace(runs), "two", "clean", part=1)
+    # Another list is no change for a part with the same value.
+    assert explanation.decision == "ran" and explanation.parts["each"] == {"name": "a"}
+    assert "each" not in explanation.changed_parts and "upstream" not in explanation.parts
+    assert explanation.changed_parts
+    text = _out(capsys, "explain", "two", "clean", "--part", "1", workspace=runs)
+    assert "Changed since run one:" in text and "elsewhere" in text
+
+
+def test_explain_of_a_part_after_a_run_that_carried_the_step(tmp_path: Path) -> None:
+    def pipeline(**settings: Any) -> Pipeline:
+        return Pipeline("p", [Step("clean", length, replay_safe=True, **settings)])
+
+    plain = pipeline(inputs={"file": "a"})
+    plain.run(tmp_path, run_id="one")
+    carry = {"clean": "one"}
+    code = plain.preview_carry(carry, workspace=tmp_path).code
+    plain.run(tmp_path, run_id="two", carry=carry, confirm=code, reason="No change")
+    pipeline(each={"file": ["a"]}).run(tmp_path, run_id="three")
+    workspace = Workspace(tmp_path)
+    explanation = explain_step(workspace, "three", "clean", part=0)
+    assert explanation.against == "two" and explanation.previous_parts is None
+    assert explanation.previous_carried is None
+    assert explain_step(workspace, "three", "clean").previous_carried is not None
+
+
+def test_explain_of_a_part_that_did_not_start(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    with pytest.raises(ValueError, match="parts of step clean failed"):
+        load_pipeline(_project(tmp_path, ["c", "a"])).run(runs, run_id="r")
+    with closing(sqlite3.connect(runs / "control.sqlite")) as db, db:
+        db.execute("UPDATE tasks SET result_id=NULL, attempt_id=NULL, status='pending'")
+        db.execute("DELETE FROM attempts WHERE step='clean:1'")
+    explanation = explain_step(Workspace(runs), "r", "clean", part=1)
+    assert explanation.decision == "unknown"
+    assert explanation.reason == "This part did not start in this run."
+    assert explanation.part is not None and explanation.part.made_in is None
 
 
 def test_explain_names_the_step_that_made_another_list(tmp_path: Path) -> None:

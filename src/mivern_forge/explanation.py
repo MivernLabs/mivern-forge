@@ -7,8 +7,8 @@ from typing import Literal
 
 from pydantic import Field, JsonValue
 
-from mivern_forge.pipeline.artifacts import Record
-from mivern_forge.pipeline.parts import is_part, owning_step
+from mivern_forge.pipeline.artifacts import Record, canonical_bytes
+from mivern_forge.pipeline.parts import owning_step, part_position
 from mivern_forge.pipeline.planning import (
     CarriedResult,
     NoReuse,
@@ -22,10 +22,21 @@ from mivern_forge.pipeline.provenance_comparison import (
     changed_parts,
     compare_provenance,
 )
-from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace import LogRecord, PartsRecord, RunRecord, StepRecord, Workspace
 
 Decision = Literal["ran", "reused", "carried", "unknown"]
+
+
+class ExplainedPart(Record):
+    """The part of a step with ``each`` that an explanation is about."""
+
+    # The position that the caller chose, and the first one with an equal value. The part at
+    # ``first`` has the attempts and the result.
+    position: int
+    first: int
+    value: JsonValue
+    # The run that made the result, if the part has one and the records say it.
+    made_in: str | None
 
 
 class StepExplanation(Record):
@@ -55,6 +66,8 @@ class StepExplanation(Record):
     warnings: tuple[str, ...]
     identity_version: int | None
     previous_identity_version: int | None
+    # Only an explanation of one part has it. The other fields are then about that part.
+    part: ExplainedPart | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 # The parts that say which artifacts a step read.
@@ -72,17 +85,24 @@ _NO_REUSE_REASONS: dict[NoReuse, str] = {
 }
 
 
-def _saved_step(run: RunRecord, step: str) -> StepRecord:
-    if is_part(step) and run.find(step) is not None:
-        raise ValueError(
-            f"Forge explains a step with all its parts. Use {owning_step(step)} instead of {step}"
-        )
-    if step not in run.steps:
-        raise UnknownStep(f"Unknown pipeline step: {step} in run {run.run_id}", step, run.steps)
-    return run.steps[step]
+def _part_value(run: RunRecord, part: StepRecord) -> JsonValue:
+    parts = run.steps[owning_step(part.name)].parts
+    assert parts is not None  # The record of a part comes from them.
+    return parts.value(part.name)
 
 
-def _saved_parts(run: RunRecord, step: str) -> dict[str, JsonValue]:
+def _part_with_value(run: RunRecord, step: str, value: JsonValue) -> StepRecord | None:
+    """Find the part with an equal value, which can be at another position in another run."""
+    parts = run.known_step(step).parts
+    key = canonical_bytes(value)
+    for part in parts.records.values() if parts is not None else ():
+        if canonical_bytes(_part_value(run, part)) == key:
+            return part
+    return None
+
+
+def _saved_parts(run: RunRecord, step: str, part: StepRecord | None = None) -> dict[str, JsonValue]:
+    """Read what the result key of a step covers. A part has its value instead of the list."""
     entry = run.plan_entry(step)
     if entry is None:
         raise ValueError(f"Missing saved plan for step {step} in run {run.run_id}")
@@ -101,7 +121,12 @@ def _saved_parts(run: RunRecord, step: str) -> dict[str, JsonValue]:
 
     upstream_keys: dict[str, JsonValue] = {}
     upstream_artifacts: dict[str, JsonValue] = {}
-    for field in ("inputs", "each"):
+    fields: tuple[str, ...] = ("inputs", "each")
+    each = entry.get("each")
+    if part is not None and isinstance(each, dict):
+        parts["each"] = dict.fromkeys(each, _part_value(run, part))
+        fields = ("inputs",)  # The result of the step that made the list is not in the key.
+    for field in fields:
         references = entry.get(field)
         for name, value in references.items() if isinstance(references, dict) else ():
             if isinstance(value, str) and value.startswith("step://"):
@@ -119,7 +144,9 @@ def _saved_parts(run: RunRecord, step: str) -> dict[str, JsonValue]:
 def _no_reuse(run: RunRecord, step: StepRecord) -> NoReuse | None:
     """Say why the step did not look for results of other runs, with the rule of the planner."""
     steps = run.plan.get("steps")
-    reason = steps_without_reuse(steps).get(step.name) if isinstance(steps, dict) else None
+    reason = (
+        steps_without_reuse(steps).get(owning_step(step.name)) if isinstance(steps, dict) else None
+    )
     if reason == "equal_cache_never" and not any(attempt.cause for attempt in step.attempts):
         return None  # State version 1 has no cause, and its runner did not have this rule.
     return reason
@@ -234,15 +261,29 @@ def compare_step(
     previous: RunRecord | None = None,
     *,
     events: Iterable[LogRecord] = (),
+    part: int | None = None,
 ) -> StepExplanation:
-    """Compare saved records without consulting current code, packages or files."""
-    current = _saved_step(run, step)
+    """Compare saved records without consulting current code, packages or files.
+
+    ``part`` is a position in the list of a step with ``each``. The explanation is then about that
+    part, and compares it with the part of ``previous`` that has the same value.
+    """
+    current = run.known_step(step)
+    chosen = None if part is None else run.part(step, part)
     choice = run.carry_choice(step)
     made_it = choice is not None and previous is not None and previous.run_id == choice.run_id
     before_step = choice.step if choice is not None and made_it else step
-    baseline = _saved_step(previous, before_step) if previous is not None else None
-    parts = _saved_parts(run, step)
-    previous_parts = _saved_parts(previous, before_step) if previous is not None else None
+    baseline = previous.known_step(before_step) if previous is not None else None
+    before_part = None
+    if chosen is not None:
+        current = chosen
+        if previous is not None:
+            before_part = _part_with_value(previous, before_step, _part_value(run, chosen))
+            baseline = before_part
+    parts = _saved_parts(run, step, chosen)
+    previous_parts = None
+    if previous is not None and baseline is not None:
+        previous_parts = _saved_parts(previous, before_step, before_part)
     changed = changed_parts(previous_parts, parts) if previous_parts is not None else ()
     if made_it:
         # Forge carries a result only to a step that reads the artifacts it was made from. An equal
@@ -261,14 +302,18 @@ def compare_step(
         )
     step_events = [event for event in events if event.run_id == run.run_id]
     ran = _part_that_ran(current)
-    problems, warnings = _code_notes(event for event in step_events if event.step == (ran or step))
+    problems, warnings = _code_notes(
+        event for event in step_events if event.step == (ran or current.name)
+    )
     no_reuse = "code_uncertain" if problems else _no_reuse(run, current)
     if choice is not None:
         decision, reason = _carry_outcome(current, choice)
     elif current.parts is not None:
         decision, reason = _parts_execution(current.parts, no_reuse)
+    elif chosen is not None and current.attempt_id is None and current.result is None:
+        decision, reason = "unknown", "This part did not start in this run."
     else:
-        own_events = [event for event in step_events if event.step == step]
+        own_events = [event for event in step_events if event.step == current.name]
         decision, reason = _execution(current, parts.get("cache"), no_reuse, own_events)
     return StepExplanation(
         run_id=run.run_id,
@@ -287,11 +332,25 @@ def compare_step(
         decision=decision,
         reason=reason,
         carried=choice,
-        previous_carried=previous.carried(before_step) if previous is not None else None,
+        previous_carried=(
+            previous.carried(before_step) if previous is not None and baseline is not None else None
+        ),
         problems=problems,
         warnings=warnings,
         identity_version=run.identity_version,
         previous_identity_version=previous.identity_version if previous is not None else None,
+        part=None if part is None or chosen is None else _explained_part(run, chosen, part),
+    )
+
+
+def _explained_part(run: RunRecord, chosen: StepRecord, position: int) -> ExplainedPart:
+    result = chosen.result
+    return ExplainedPart(
+        position=position,
+        first=part_position(chosen.name),
+        value=_part_value(run, chosen),
+        # The records of one run do not say which run made a reused result.
+        made_in=result.run_id if result is not None and result.origin_id is None else None,
     )
 
 
@@ -316,18 +375,31 @@ def _step_events(workspace: Workspace, run_id: str, step: str) -> Iterable[LogRe
 
 
 def explain_step(
-    workspace: Workspace, run_id: str, step: str, *, against: str | None = None
+    workspace: Workspace,
+    run_id: str,
+    step: str,
+    *,
+    against: str | None = None,
+    part: int | None = None,
 ) -> StepExplanation:
     """Compare a step with the run ``against``.
 
-    The default is the run that made a carried result, or else the run before this one.
+    The default is the run that made a carried result, or else the run before this one. ``part``
+    chooses one part of a step with ``each`` by its position in the list.
     """
     run = workspace.run(run_id)
-    ran = _part_that_ran(_saved_step(run, step))
+    chosen = run.known_step(step) if part is None else run.part(step, part)
+    ran = _part_that_ran(chosen)
     if against is None and (choice := run.carry_choice(step)) is not None:
         against = choice.run_id
     previous = (
         workspace.run(against) if against is not None else _previous_run(workspace, run, step)
     )
-    events = _step_events(workspace, run_id, ran or step)
-    return compare_step(run, step, previous, events=events)
+    events = _step_events(workspace, run_id, ran or chosen.name)
+    explanation = compare_step(run, step, previous, events=events, part=part)
+    if explanation.part is None or chosen.result is None:
+        return explanation
+    made_in = workspace._made_in(chosen.result)
+    return explanation.model_copy(
+        update={"part": explanation.part.model_copy(update={"made_in": made_in})}
+    )

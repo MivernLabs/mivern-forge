@@ -4,6 +4,7 @@
     "fetch-from-the-hub",
     "files-and-models",
     "run-parallel-steps",
+    "run-a-step-for-each-file",
     "local-compute",
     "checkpoints",
     "run-on-modal",

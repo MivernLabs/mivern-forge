@@ -43,7 +43,7 @@ This section is Done.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L469-L502).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L888-L908)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L924-L944)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L172-L189).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).

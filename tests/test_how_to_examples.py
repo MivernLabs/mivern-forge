@@ -162,6 +162,35 @@ def test_parallel_python_and_yaml(example: Callable[[str], Path]) -> None:
     assert json_output(folder, "yaml-runs", yaml.stdout, "summary") == {"words": 3, "letters": 14}
 
 
+def test_a_step_for_each_file_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-a-step-for-each-file")
+    first = [
+        "Forge runs steps",
+        "A step makes one result",
+        "Each file is one part",
+        "The last step joins the parts",
+    ]
+    python = run(folder, sys.executable, "clean_files.py")
+    assert python.stdout.splitlines() == first
+
+    # A file without text fails alone, and the next run repeats only its part.
+    declared = (*FORGE, "run", "clean_files.yaml", "--workspace", "yaml-runs", "--run-id")
+    (folder / "raw/b.txt").write_text("")
+    failed = run(folder, *declared, "one", expected_exit=1)
+    assert "1 of 3 parts of step clean failed" in failed.stderr
+    assert "b.txt has no text" in failed.stderr
+    (folder / "raw/b.txt").write_text("The file is good now\n")
+    fixed = run(folder, *declared, "two")
+    corpus = output_root(folder, "yaml-runs", fixed.stdout, "corpus") / "payload/corpus.txt"
+    assert corpus.read_text().splitlines() == [*first[:2], "The file is good now", first[3]]
+    explained = run(folder, *FORGE, "explain", "two", "clean", "--workspace", "yaml-runs")
+    assert (
+        "The step has 3 parts. 1 ran in this run and 2 reused a saved result." in explained.stdout
+    )
+    part = run(folder, *FORGE, "explain", "two", "clean", "--part", "0", "--workspace", "yaml-runs")
+    assert "The result comes from run one." in part.stdout
+
+
 def test_request_compute_python_and_yaml(example: Callable[[str], Path]) -> None:
     folder = example("how-to/request-compute")
     python = run(folder, sys.executable, "fit.py")

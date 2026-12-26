@@ -7,19 +7,13 @@ This page lists what comes next, in three groups. Work on the first group has st
 
 ## In progress
 
-### One step over many parts
-
-A dataset often comes as hundreds of files that all need the same work. You will be able to run one step once for each entry of a list. The list can stand in the pipeline or come from an earlier step. Forge will save each part on its own, so a failed run repeats only the parts that are missing.
-
-Today, a step that handles many files is one unit. If it fails, all of it runs again, unless the step saves [checkpoints](https://docs.mivern.ai/forge/guides/checkpoints). One step can already [read the results of several steps as a list](https://docs.mivern.ai/forge/guides/run-parallel-steps#join-outputs-from-many-branches).
-
-## Planned
-
 ### Training on several machines
 
 You will be able to ask for a training step on several Modal machines. Your training code will use its own launcher, such as `torchrun`. Forge will start the machines together and stop them together.
 
 Today, a step on Modal runs on one machine with up to 8 GPUs.
+
+## Planned
 
 ### Compute on Vast.ai
 

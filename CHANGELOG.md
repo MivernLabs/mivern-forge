@@ -16,7 +16,7 @@ Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
 - Local compute requests (`Compute`) with NVIDIA GPU discovery, device reservation, host resource minimums and `max_duration` limits.
 - Per-step Modal execution (`modal` extra) with offline profile planning (`--profile`), detached jobs, version 2 Volume storage, live logs and `--allow-modal` confirmation.
 - Checkpoint completion (`complete_checkpoint`), saving and selection for local and Modal compute steps.
-- Bounded automatic infrastructure retries for replay-safe compute steps and explicit step retries (`forge retry`, `Pipeline.retry`).
+- Bounded automatic infrastructure retries for replay-safe compute steps and explicit step retries (`forge retry`, `Pipeline.retry`). After the approved step, a retry stops before other work if another step needs an approval too.
 - Run cancellation (`forge cancel`) and cooperative cancellation checks (`current_task_context().check_cancelled()`).
 - Workspace inspection API (`Workspace`) and CLI commands (`forge runs`, `show`, `status`, `logs`, `explain`) with saved software, source and Git provenance.
 - Local reuse preview on `forge plan --workspace` and live event or step-output following on `forge logs --follow`.
@@ -29,3 +29,4 @@ Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
 - Inputs that take the results of several steps as one list, in Python and YAML, with a check of each result.
 - Steps that run once for each value of a list (`each`), in Python and YAML. Each part has its own result, so a failed run repeats only the parts without one. `forge status`, `forge show` and the progress lines count the parts.
 - Carrying finished step results into a new run after code or package changes (`--carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`), with reporting in `forge show`, `forge explain`, `forge compare`, and `forge release`.
+- Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.

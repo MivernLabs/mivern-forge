@@ -27,6 +27,7 @@ STEPS = {
     ),
     "how-to/publish-step-files/publish.py": ("export_model",),
     "how-to/resume-a-run/recovery.py": ("prepare", "double"),
+    "how-to/run-a-step-for-each-file/clean_files.py": ("list_files", "clean", "join"),
     "how-to/run-parallel-steps/branches.py": (
         "prepare",
         "count_words",
@@ -52,6 +53,7 @@ OFFLINE = (
     ("how-to/pass-files-between-steps/pass_files.py",),
     ("how-to/publish-step-files/publish.py",),
     ("how-to/resume-a-run/retry.yaml",),
+    ("how-to/run-a-step-for-each-file/clean_files.py",),
     ("how-to/run-parallel-steps/branches.py",),
     ("how-to/wrap-a-library/wrap.py",),
     ("learning/custom-fit/fit.py",),

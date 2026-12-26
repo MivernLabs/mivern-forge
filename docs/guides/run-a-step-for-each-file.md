@@ -1,0 +1,299 @@
+---
+title: Run a step for each file
+description: Run one step once per item of a list, keep each finished result on its own, and rerun only failed or changed files.
+---
+
+You have a folder of 2,000 raw text files, and cleaning them takes hours. If one step cleans the whole folder, one bad file stops everything. Adding one new file also starts all the work over.
+
+With `each`, you write the step for one file, and Forge runs it once for every value in a list. Each part keeps its own saved result. If one file fails, the other parts still finish. After you fix that file or add a new one, a new run cleans only the changed or new files. Forge reuses the rest.
+
+## Run a step for each file in Python
+
+From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/run-a-step-for-each-file` to a working folder and run every command below from there.
+
+The folder has three small text files under `raw/`. The pipeline lists them, cleans each file on its own, and joins the cleaned files into one corpus.
+
+[`examples/how-to/run-a-step-for-each-file/clean_files.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-for-each-file/clean_files.py)
+```python
+import sys
+from hashlib import sha256
+from pathlib import Path
+
+from mivern_forge import FileExport, Pipeline, Step, current_task_context
+
+RAW = Path(__file__).parent / "raw"
+
+
+def digest(data: bytes) -> str:
+    return sha256(data).hexdigest()[:16]
+
+
+def list_files() -> list[dict[str, str]]:
+    # The digest gives a changed file a new value, so Forge does not reuse its old result.
+    return [
+        {"name": path.name, "digest": digest(path.read_bytes())}
+        for path in sorted(RAW.glob("*.txt"))
+    ]
+
+
+def clean(file: dict[str, str]) -> FileExport:
+    data = (RAW / file["name"]).read_bytes()
+    if digest(data) != file["digest"]:
+        raise ValueError(f"{file['name']} changed after Forge listed it. Start a new run")
+    lines = [" ".join(line.split()) for line in data.decode("utf-8").splitlines()]
+    kept = [line for line in dict.fromkeys(lines) if line]
+    if not kept:
+        raise ValueError(f"{file['name']} has no text")
+    path = current_task_context().workdir / "clean.txt"
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    return FileExport(path)
+
+
+def join(parts: list[Path]) -> FileExport:
+    path = current_task_context().workdir / "corpus.txt"
+    with path.open("w", encoding="utf-8") as corpus:
+        for part in parts:
+            with part.open(encoding="utf-8") as lines:
+                corpus.writelines(lines)
+    return FileExport(path)
+
+
+def main() -> None:
+    files = Step("files", list_files)
+    cleaned = Step("clean", clean, each={"file": files.output}, replay_safe=True, cache="reuse")
+    corpus = Step("corpus", join, inputs={"parts": cleaned.output})
+    pipeline = Pipeline(
+        "clean-files", [files, cleaned, corpus], base_dir=Path(__file__).parent, concurrency=2
+    )
+    run_id = sys.argv[1] if len(sys.argv) > 1 else "first"
+    result = pipeline.run("file-runs", run_id=run_id)
+    print(result[corpus].value.path.read_text(encoding="utf-8"), end="")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Run the script:
+
+```bash
+python clean_files.py
+```
+
+```text
+Forge runs steps
+A step makes one result
+Each file is one part
+The last step joins the parts
+```
+
+Each part keeps its own saved result, keyed by the value in the list rather than its position. With `cache="reuse"`, a later run reuses any part whose value, code, parameters, and environment match.
+
+That is why `list_files` returns both the file name and a content digest. If the list held only file names, editing `b.txt` would keep the same value and Forge would reuse the old result. A digest gives a changed file a new value, so Forge cleans it again.
+
+The list can also stand directly in the pipeline as a literal list instead of coming from an earlier step.
+
+## Write the same pipeline in YAML
+
+[`examples/how-to/run-a-step-for-each-file/clean_files.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-for-each-file/clean_files.yaml)
+```yaml
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: clean-files
+executor: {type: local, concurrency: 2}
+steps:
+  files:
+    operation: {python: ./clean_files.py:list_files}
+  clean:
+    operation: {python: ./clean_files.py:clean}
+    each: {file: step://files/result}
+    replay_safe: true
+    cache: reuse
+  corpus:
+    operation: {python: ./clean_files.py:join}
+    inputs: {parts: step://clean/result}
+```
+
+`each: {file: step://files/result}` runs `clean` once for each value returned by `files`. `corpus` receives the cleaned files as a list of paths in the same order.
+
+## Plan and run it
+
+Plan the pipeline first, then run it:
+
+```bash
+forge plan clean_files.yaml
+forge run clean_files.yaml --run-id first
+```
+
+Because the list comes from `files`, `forge plan` prints a note on stderr before the plan JSON:
+
+```text
+forge: clean runs once for each value of file in the result of files. Forge knows the number when files has a result
+```
+
+Running `first` cleans all three parts, two at a time, and joins them (timestamps and path vary):
+
+```text
+forge: 01:41:56 Run first of pipeline clean-files, 3 steps
+forge: 01:41:56 · files   started   in this process
+forge: 01:41:56 ✓ files   done      in 0.02s
+forge: 01:41:56 · clean   running   3 parts
+forge: 01:41:56 · clean   running   1 of 3 parts done
+forge: 01:41:56 · clean   running   2 of 3 parts done
+forge: 01:41:56 ✓ clean   done      3 parts in 0.12s
+forge: 01:41:56 · corpus  started   in this process
+forge: 01:41:56 ✓ corpus  done      in 0.02s
+forge: 01:41:56 ✓ Run first succeeded in 0.18s, 3 steps done
+
+Results of the last steps
+  corpus  result  .forge/artifacts/attempts/f95e6a6b7e42438785d3cebb81d9fe52/result
+→ forge show first
+```
+
+## When a file fails
+
+Empty `raw/b.txt` and start a new run `one`:
+
+```bash
+: > raw/b.txt
+forge run clean_files.yaml --run-id one
+```
+
+Part `1` fails, and Forge exits with status `1`. The other two parts still finish, while `corpus` does not start (timestamps vary):
+
+```text
+forge: 01:41:57 Run one of pipeline clean-files, 3 steps
+forge: 01:41:57 · files   started   in this process
+forge: 01:41:57 ✓ files   done      in 0.02s
+forge: 01:41:57 · clean   running   3 parts
+forge: 01:41:57 · clean   running   1 of 3 parts done
+forge: 01:41:57 ✗ clean:1  failed    after 0.02s
+forge: 01:41:57 · clean   running   2 of 3 parts done
+forge: 01:41:57 ✗ clean   failed    1 of 3 parts of step clean failed.
+forge: 01:41:57 · corpus  skipped   Forge did not start the step
+forge: 01:41:57 ✗ Run one failed in 0.08s, 1 step done
+forge: Step clean failed. 1 of 3 parts of step clean failed.
+  Part 1, {"digest":"e3b0c44298fc1c14","name":"b.txt"}. ValueError: b.txt has no text
+  2 parts have a saved result. Resume the run to start only the others. After a change of the code or the list, use a new run ID, and it takes these results too.
+  1 step has results
+  1 step did not start: corpus
+  → forge show one
+  → forge retry one clean --part 1
+  Changed the code? Start a new run instead
+```
+
+A failed part does not stop the others. After ten different failed parts, Forge stops the run. `corpus` starts only when every part has a verified result.
+
+Read the failed run with `forge show one` (or `forge status one` for counts only):
+
+```bash
+forge show one
+```
+
+```text
+Run one  ✗ failed
+Pipeline  clean-files
+Started   today 01:41, last change today 01:41
+
+  STEP    STATUS       TIME   WHERE
+  files   ✓ succeeded  0.02s  this machine
+  clean   ✗ failed
+    3 parts, 1 failed, 2 succeeded
+  corpus  · pending
+
+clean:1, value {"digest":"e3b0c44298fc1c14","name":"b.txt"}, 1 attempt
+  e16f901661834ec48c613c6dd887b961
+    ✗ failed after 0.02s
+    ValueError: b.txt has no text
+
+→ forge show one --all
+  Also shows result paths, keys and saved code.
+```
+
+The list inside a run never changes. After you fix `raw/b.txt`, start a new run ID so `files` reads the new digest and Forge reuses the unchanged files:
+
+```bash
+printf 'The file is good now\n' > raw/b.txt
+forge run clean_files.yaml --run-id two
+```
+
+Run `two` cleans only `b.txt`, reuses the other two parts, and builds `corpus`. Check the summary with `forge explain`:
+
+```bash
+forge explain two clean
+```
+
+```text
+two  clean  succeeded
+The step has 3 parts. 1 ran in this run and 2 reused a saved result.
+Changed since run one:
+  upstream_artifacts
+    file  623304884f31 to 854a3582d9e7
+```
+
+If a run failed without any change to your files or code, pass `--resume` with the same run ID. Forge then runs only the parts that have no result yet.
+
+## Look at one part
+
+Part positions start at `0`. In this example, part `0` is `a.txt`, part `1` is `b.txt`, and part `2` is `c.txt`.
+
+Read the saved events for part `1` in run `one`:
+
+```bash
+forge logs one --step clean --part 1
+```
+
+```text
+21	2026-12-26T06:41:57.346592+00:00	clean:1	started	e16f901661834ec48c613c6dd887b961
+22	2026-12-26T06:41:57.364065+00:00	clean:1	failed	b.txt has no text
+```
+
+Because `clean` runs inside the Forge process, it records events only. `forge logs --output` needs a step with `compute`.
+
+Check why part `0` reused a saved result in run `two`:
+
+```bash
+forge explain two clean --part 0
+```
+
+```text
+two  clean:0  succeeded
+Value: {"digest":"151880773c39a125","name":"a.txt"}
+Forge reused a verified saved result.
+The result comes from run first.
+The result key is the same as in run one.
+```
+
+To retry a single failed part when the file itself did not change, pass `--part` to `forge retry`:
+
+```bash
+forge retry one clean --part 1
+```
+
+Forge approves part `1`, runs it first, and then continues like `forge run --resume`. In this walkthrough, `raw/b.txt` already changed after run `one` listed it. Running that command here fails with `ValueError: b.txt changed after Forge listed it. Start a new run`. That is why an edited file needs a new run ID instead of retrying the old run.
+
+If the list has equal values, they share the part at the first position. Passing a later position shows that shared part and prints a note on stderr.
+
+## Rules and limits
+
+- The step must be a Python function.
+- `each` names one parameter of that function.
+- `replay_safe` must be `true` (`replay_safe=True` in Python).
+- `concurrency` sets how many parts run at the same time, from `1` through `64`.
+- The list holds at most `10,000` values and at most `1` MiB of JSON.
+- A run stops after `10` different failed parts. Equal values count as one part.
+- Positions start at `0`, and equal values share the part at the first position.
+- The list never changes inside a run. After a changed file, start a new run ID.
+
+See [Limits](https://docs.mivern.ai/forge/reference/limits) and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for full field rules. For command options, see [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs), [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain), and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).
+
+## When not to use each
+
+Skip `each` in these cases:
+
+- One step finishes fast anyway.
+- The parts need each other's results, such as whole-corpus deduplication. Use a data engine inside one step instead, as in [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove).
+- A costly model has to stay loaded between parts. Each part runs the step function on its own.
+- You want to train on all parts as one table. Bind a sharded dataset instead, as in [Bind a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset).
+- You want to run `each` over the output of another step with `each`.
+- You want to [carry the step's result](https://docs.mivern.ai/forge/guides/carry-a-result) into a new run with `--carry`.

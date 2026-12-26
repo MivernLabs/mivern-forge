@@ -1,0 +1,15 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: clean-files
+executor: {type: local, concurrency: 2}
+steps:
+  files:
+    operation: {python: ./clean_files.py:list_files}
+  clean:
+    operation: {python: ./clean_files.py:clean}
+    each: {file: step://files/result}
+    replay_safe: true
+    cache: reuse
+  corpus:
+    operation: {python: ./clean_files.py:join}
+    inputs: {parts: step://clean/result}

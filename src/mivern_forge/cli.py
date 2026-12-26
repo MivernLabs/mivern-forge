@@ -48,7 +48,13 @@ from mivern_forge.pipeline.diagnostics import (
 )
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
-from mivern_forge.pipeline.parts import shown_value, step_names
+from mivern_forge.pipeline.parts import (
+    equal_part_note,
+    part_name,
+    part_position,
+    shown_value,
+    step_names,
+)
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.provenance_comparison import (
@@ -191,14 +197,25 @@ def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iter
 
 
 def _show_explanation(record: StepExplanation) -> None:
-    print(f"{record.run_id}  {record.step}  {record.status}")
+    chosen = record.part
+    name = record.step if chosen is None else part_name(record.step, chosen.first)
+    print(f"{record.run_id}  {name}  {record.status}")
+    if chosen is not None:
+        if note := equal_part_note(chosen.position, name):
+            print(f"{note}.")
+        print(f"Value: {clean_text(shown_value(chosen.value))}")
     print(record.reason)
+    if chosen is not None and chosen.made_in not in {None, record.run_id}:
+        print(f"The result comes from run {chosen.made_in}.")
     if record.carried is not None:
         print(f"  Reason: {clean_text(record.carried.reason)}")
     for note in (*record.problems, *record.warnings):
         print(f"  {note}")
     if record.against is None:
         print("There is no earlier run to compare with.")
+        return
+    if chosen is not None and record.previous_parts is None:
+        print(f"Run {record.against} has no part with this value to compare with.")
         return
     same_key = record.task_key is not None and record.task_key == record.previous_task_key
     if record.carried is not None and record.decision == "carried":
@@ -592,7 +609,11 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
         result = [summary.model_dump(mode="json") for summary in runs]
     elif arguments.command == "explain":
         explanation = explain_step(
-            workspace, arguments.run, arguments.step, against=arguments.against
+            workspace,
+            arguments.run,
+            arguments.step,
+            against=arguments.against,
+            part=arguments.part,
         )
         if not arguments.json:
             _show_explanation(explanation)
@@ -709,6 +730,7 @@ def _retry(
             run_id=arguments.run,
             confirmed=confirmed,
             checkpoint=arguments.checkpoint,
+            part=arguments.part,
             profile=None if profile_path is None else load_profile(profile_path),
         )
     except PlanChanged as error:
@@ -751,10 +773,15 @@ def _profile_options(profile_path: Path | None) -> list[str]:
     )
 
 
-def _retry_command(refused: ApprovalNeeded, workspace: str, profile_path: Path | None) -> str:
-    options = [] if workspace == ".forge" else ["--workspace", workspace]
-    options += _profile_options(profile_path)
-    return shlex.join(["forge", "retry", refused.run_id, refused.step, *options])
+def _retry_command(
+    run_id: str, step: str, part: int | None, workspace: str, profile_path: Path | None
+) -> str:
+    words = ["forge", "retry", run_id, step]
+    if part is not None:
+        words += ["--part", str(part)]
+    if workspace != ".forge":
+        words += ["--workspace", workspace]
+    return shlex.join([*words, *_profile_options(profile_path)])
 
 
 def _show_carry(
@@ -978,7 +1005,7 @@ def _dispatch(
             if isinstance(error, ApprovalNeeded):
                 print(
                     "forge: If it is safe to run the step again, approve one more attempt with: "
-                    f"{_retry_command(error, workspace, profile_path)}",
+                    + _retry_command(error.run_id, error.step, error.part, workspace, profile_path),
                     file=sys.stderr,
                 )
             _debug_error(error)
@@ -1105,10 +1132,13 @@ def _show_step_errors(
                     steps = "1 step" if len(pending) == 1 else f"{len(pending)} steps"
                     errors.write(clean_text(f"  {steps} did not start: {', '.join(pending)}"))
             step = run.steps.get(info.step) if run is not None else None
-            shown = step
+            shown, only_part = step, None
             if step is not None and step.parts is not None:
-                failed = [part for part in step.parts.unfinished() if part.status == "failed"]
+                unfinished = step.parts.unfinished()
+                failed = [part for part in unfinished if part.status == "failed"]
                 shown = failed[0] if failed else step
+                if failed and len(unfinished) == 1:
+                    only_part = part_position(failed[0].name)
             attempt = shown.attempts[-1] if shown and shown.attempts else None
             if attempt and (
                 attempt.log_path
@@ -1131,15 +1161,8 @@ def _show_step_errors(
                 and step is not None
                 and step.status == "failed"
             ):
-                retry = [
-                    "forge",
-                    "retry",
-                    info.run_id,
-                    info.step,
-                    *options,
-                    *_profile_options(profile),
-                ]
-                _error_command(errors, shlex.join(retry))
+                retry = _retry_command(info.run_id, info.step, only_part, workspace, profile)
+                _error_command(errors, retry)
                 errors.write("  Changed the code? Start a new run instead")
         _debug_error(item)
 

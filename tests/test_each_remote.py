@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import signal
 import sqlite3
+import sys
 from collections.abc import Iterator
 from contextlib import closing
 from io import StringIO
@@ -26,6 +28,8 @@ from mivern_forge.terminal import Terminal
 from mivern_forge.workspace import Workspace
 
 _STEPS = """
+from mivern_forge import complete_checkpoint
+
 
 def part(name: str, folder: str) -> str:
     here = Path(folder)
@@ -39,6 +43,24 @@ def part(name: str, folder: str) -> str:
 
 def joined(parts: list[str]) -> str:
     return ",".join(parts)
+
+
+def saving(name: str, store: str) -> str:
+    if (resume := os.environ.get("FORGE_RESUME_DIR")) is not None:
+        return Path(resume, "data").read_text()
+    for save in ("early", "late"):
+        path = Path(os.environ["FORGE_CHECKPOINT_DIR"], save)
+        path.mkdir()
+        (path / "data").write_text(f"{name} {save}")
+        complete_checkpoint(path)
+        # Forge skips a checkpoint if a newer one is there before it can save it.
+        while not any(
+            data.read_text() == f"{name} {save}"
+            for record in Path(store).glob("attempts/*/gen-*/checkpoints/*/checkpoint.json")
+            for data in record.parent.rglob("data")
+        ):
+            time.sleep(0.02)
+    raise ValueError(f"{name} is bad")
 
 
 def letters(folder: str) -> list[str]:
@@ -221,13 +243,14 @@ def test_too_many_failures_stop_the_jobs_of_a_killed_process(
 
 def test_parts_that_a_killed_process_left_here_run_again(project: Project, forge: Forge) -> None:
     project.pipeline(concurrency=3, clean=_clean(project, "abcd"), report=JOINED)
-    _mark(project, "hold", "bc")
+    _mark(project, "hold", "abc")
     _kill_after(project, 3, at=False)
-    _mark(project, "hold", "bc", there=False)
+    _mark(project, "hold", "abc", there=False)
     forge.run("one", remote=False)
     assert project.value("report") == "A,B,C,D"
     causes = _causes(project)
-    for part in ("clean:1", "clean:2"):  # Their processes ended with Forge or at the next start.
+    # The processes of these three ended with Forge or at the next start.
+    for part in ("clean:0", "clean:1", "clean:2"):
         assert [cause for cause, _ in causes[part]] == ["first", "resume"]
     assert causes["clean:3"] == OK
 
@@ -400,12 +423,13 @@ def test_a_retry_repeats_only_the_parts_without_a_result(project: Project, forge
     with project.start(*project.command("one")) as process:
         until(lambda: len(project.events("unknown")) == 2)
         _, err = process.communicate(timeout=60)
-    assert process.returncode == 1 and "forge retry one clean" in err
+    assert process.returncode == 1 and "forge retry one clean --part " in err
     unknown = [("first", "unknown")]
     assert _causes(project) == {"clean:0": unknown, "clean:1": unknown}
     _mark(project, "hold", "cd", there=False)
-    assert "forge retry one clean" in forge.resume(code=1)
-    assert "has no step clean:0" in forge.retry(step="clean:0", code=1)
+    # Forge names the part that it settles first.
+    assert re.search("forge retry one clean --part [01] --workspace", forge.resume(code=1))
+    assert "Choose step clean with --part 0" in forge.retry(step="clean:0", code=1)
     shown = forge.retry(step="clean", code=1)
     assert "Step clean:0 ended" in shown and "Step clean:1 ended" in shown and "--yes" in shown
     project.provider.change(delays={})
@@ -428,7 +452,7 @@ def test_a_confirmed_retry_approves_each_open_part(project: Project, forge: Forg
         patch.setattr(project.provider, "submit", lose)
         forge.run(code=1)
     assert _causes(project) == {"clean:0": [("first", "unresolved")]}
-    assert "forge retry one clean" in forge.retry(step="report", code=1)
+    assert "forge retry one clean --part 0 --workspace" in forge.retry(step="report", code=1)
     assert project.jobs() == 0
     forge.retry("--yes", step="clean")
     assert project.value("report") == "A,B"
@@ -436,6 +460,93 @@ def test_a_confirmed_retry_approves_each_open_part(project: Project, forge: Forg
         "clean:0": [("first", "failed"), ("approved", "succeeded")],
         "clean:1": OK,
     }
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_a_retry_approves_one_part(project: Project, forge: Forge, concurrency: int) -> None:
+    project.pipeline(concurrency=concurrency, clean=_clean(project, "abcd"), report=JOINED)
+
+    def lose(job: RemoteJob, save_id: SaveId) -> None:
+        save_id(APP_KIND, "ap-lost")
+        raise ProviderUnavailable("No answer")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(project.provider, "submit", lose)
+        forge.run(code=1)
+        # A run without a provider that answers loses one job for each worker.
+        lost = _causes(project)
+        assert lost == {f"clean:{index}": [("first", "unresolved")] for index in range(concurrency)}
+    question = forge.retry("--part", "0", code=1, step="clean")
+    assert "Step clean:0" in question and "clean:1" not in question and "--yes" in question
+    assert _causes(project) == lost and project.jobs() == 0
+
+    done = {"clean:0": [("first", "failed"), ("approved", "succeeded")]}
+    if concurrency == 1:
+        forge.retry("--part", "0", "--yes", step="clean")
+        assert _causes(project) == done | {f"clean:{index}": OK for index in (1, 2, 3)}
+    else:
+        # The other lost job needs its own approval. It stops the run only after the chosen part.
+        shown = forge.retry("--part", "0", "--yes", step="clean", code=1)
+        assert "Step clean:1" in shown and "forge retry one clean --part 1 --workspace" in shown
+        assert _causes(project) == done | {"clean:1": [("first", "unresolved")]}
+        shown = forge.retry("--part", "0", "--yes", step="clean", code=1)
+        assert "Step clean:0 already has a result" in shown
+        forge.retry("--part", "1", "--yes", step="clean")
+        assert _causes(project)["clean:1"] == [("first", "failed"), ("approved", "succeeded")]
+    assert project.value("report") == "A,B,C,D" and project.jobs() == 4
+
+
+class _Answer(StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("how", ["refused", "--yes", "question"])
+def test_a_retry_names_an_equal_part_once(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    project.pipeline(clean=_clean(project, "aba"), report=JOINED)
+
+    def lose(job: RemoteJob, save_id: SaveId) -> None:
+        save_id(APP_KIND, "ap-lost")
+        raise ProviderUnavailable("No answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project.provider, "submit", lose)
+        forge.run(code=1)
+    if how == "question":
+        monkeypatch.delenv("CI", raising=False)
+        monkeypatch.setattr(sys, "stdin", _Answer("y\n"))
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
+    options = ["--part", "2", *(["--yes"] if how == "--yes" else [])]
+    shown = forge.retry(*options, step="clean", code=how == "refused")
+    note = "Position 2 has the same value as position 0, so part 0 stands for both."
+    assert shown.count(note) == 1
+    assert ("Run the step again?" in shown) == (how == "question")
+    if how == "refused":
+        file = project.root / "x.yaml"
+        file.write_text(file.read_text().replace("- b\n", "- c\n"))
+        for changed in (options, [*options, "--yes"]):
+            shown = forge.retry(*changed, step="clean", code=1)
+            assert "The pipeline changed since run one started" in shown and note not in shown
+
+
+def test_a_part_that_fails_again_after_its_approval(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "abc"), report=JOINED)
+    _mark(project, "bad", "ab")
+    # Two parts need another attempt, so the command is for the whole step.
+    assert "forge retry one clean --workspace" in forge.run(code=1)
+    _mark(project, "bad", "a", there=False)
+    shown = forge.retry("--part", "1", step="clean", code=1)
+    assert "1 of 3 parts of step clean failed" in shown
+    assert "forge retry one clean --part 1 --workspace" in shown
+    # The run opens the list once, so the count of the parts never goes back.
+    assert len(project.events("parts")) == 2 and shown.count("running   3 parts") == 1
+    assert re.findall(r"(\d) of 3 parts done", shown) == ["1", "2"]
+    failed = ("first", "failed")
+    causes = _causes(project)
+    assert causes["clean:1"] == [failed, ("approved", "failed")]
+    assert causes["clean:0"] == [failed, ("resume", "succeeded")] and causes["clean:2"] == OK
 
 
 def test_a_retry_finds_damage_that_only_a_download_shows(project: Project, forge: Forge) -> None:
@@ -454,6 +565,31 @@ def test_a_retry_of_parts_takes_no_checkpoint(project: Project, forge: Forge) ->
     checkpoint = "attempts/x/gen-1/checkpoints/one"
     shown = forge.retry("--checkpoint", checkpoint, step="clean", code=1)
     assert "one checkpoint cannot serve its parts" in shown
+
+
+@pytest.mark.parametrize("at", [True, False], ids=["provider", "local"])
+def test_a_retry_of_one_part_takes_a_checkpoint(project: Project, forge: Forge, at: bool) -> None:
+    store = project.provider.root / "volume" if at else project.workspace / "artifacts"
+    settings: dict[str, Any] = {"operation": "saving", "inputs": {"store": str(store)}}
+    project.pipeline(clean=_clean(project, "ab", **settings), report=JOINED)
+    forge.run(remote=at, code=1)
+
+    def early(part: str) -> str:
+        attempt = StateStore(project.workspace).task("one", part)["attempt_id"]
+        (path,) = store.glob(f"attempts/{attempt}/gen-*/checkpoints/early")
+        return path.relative_to(store).as_posix()
+
+    own, other = early("clean:0"), early("clean:1")
+    # The checkpoint of another part is refused, like that of another step.
+    shown = forge.retry("--part", "0", "--checkpoint", other, step="clean", code=1)
+    assert "It belongs to step clean:1 of run one" in shown
+    if not at:
+        # Only a part with a result loses its checkpoints. The other one can still need them.
+        items = Workspace(project.workspace).preview_prune(["one"]).items
+        assert {item.step for item in items if item.kind == "checkpoints"} == {"clean:1"}
+    forge.retry("--part", "0", "--checkpoint", own, step="clean")
+    # The other part went on from its own newest checkpoint.
+    assert project.value("report") == "a early,b late"
 
 
 @pytest.mark.parametrize("concurrency", [1, 2])

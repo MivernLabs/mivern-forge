@@ -41,11 +41,18 @@ class RunDiagnostics:
     force_exit: bool = False
     last_steps: tuple[str, ...] = ()
     _failures: list[tuple[BaseException, StepFailure]] = field(default_factory=list, init=False)
+    _notes: set[str] = field(default_factory=set, init=False)
     _lock: Lock = field(default_factory=Lock, init=False)
 
     def fail(self, error: BaseException, failure: StepFailure) -> None:
         with self._lock:
             self._failures.append((error, failure))
+
+    def note(self, message: str) -> None:
+        """Log a note once, although a retry checks everything again after a confirmation."""
+        if self.log is not None and message not in self._notes:
+            self._notes.add(message)
+            self.log(message)
 
     def failures(self) -> tuple[tuple[BaseException, StepFailure], ...]:
         with self._lock:

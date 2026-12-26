@@ -93,7 +93,15 @@ from mivern_forge.pipeline.part_steps import (
     plan_parts,
     with_part_inputs,
 )
-from mivern_forge.pipeline.parts import is_part, owning_step
+from mivern_forge.pipeline.parts import (
+    belongs_to,
+    choose_part,
+    equal_part_note,
+    is_part,
+    owning_step,
+    part_position,
+    refuse_part_name,
+)
 from mivern_forge.pipeline.planning import (
     CarriedResult,
     CompiledPlan,
@@ -147,7 +155,9 @@ class ApprovalNeeded(ValueError):
     def __init__(self, run_id: str, step: str, message: str) -> None:
         super().__init__(message)
         self.run_id = run_id
-        self.step = owning_step(step)  # A user approves a step with all its parts.
+        self.step = owning_step(step)
+        # The position of the one part that needs the approval, if it is not a whole step.
+        self.part = part_position(step) if is_part(step) else None
 
 
 class ReplayRefused(ApprovalNeeded):
@@ -215,11 +225,13 @@ class StepRetry:
 
     ``confirmed`` also covers an earlier attempt that finished without usable files. ``checkpoint``
     is the folder of the checkpoint to resume from, in the file location of the new attempt.
+    ``part`` limits the approval to the part at that position in the list of a step with ``each``.
     """
 
     step: str
     confirmed: bool = False
     checkpoint: str | None = None
+    part: int | None = None
 
     def __post_init__(self) -> None:
         if self.checkpoint is not None and not _CHECKPOINT_PATH.fullmatch(self.checkpoint):
@@ -471,9 +483,14 @@ class LocalRunner:
             f"{problem}. Restore the files, approve another attempt, or use a new run ID",
         )
 
-    def _check_retry(self, run_id: str, retry: StepRetry, plan: CompiledPlan) -> None:
-        """Refuse a retry with a changed plan, or of a step that has a result."""
-        tasks = {task["name"] for task in self.state.status(run_id)["tasks"]}
+    def _check_retry(self, run_id: str, retry: StepRetry, plan: CompiledPlan) -> str:
+        """Refuse a retry with a changed plan, or of a step that has a result.
+
+        Return the name of the step or of the one part that the user approved.
+        """
+        refuse_part_name(retry.step)
+        status = self.state.status(run_id)
+        tasks = {task["name"] for task in status["tasks"]}
         if retry.step not in tasks:
             raise UnknownStep(f"Run {run_id} has no step {retry.step}", retry.step, tasks)
         self.state.check_plan(run_id, plan.key)
@@ -484,26 +501,40 @@ class LocalRunner:
                 f"{step.carried.run_id}, so the step cannot run in it. Start a new run without "
                 "the carry"
             )
-        if retry.checkpoint is not None and step.spec.each is not None:
+        approved = retry.step
+        if retry.part is not None:
+            parts = status.get("parts", {}).get(retry.step)
+            approved = choose_part(
+                retry.step,
+                retry.part,
+                None if parts is None else [part["name"] for part in parts],
+                run_id=run_id,
+                has_each=step.spec.each is not None,
+            )
+            note = equal_part_note(retry.part, approved)
+            if note is not None and self._diagnostics is not None:
+                self._diagnostics.note(f"{note}.")
+        elif retry.checkpoint is not None and step.spec.each is not None:
             raise ValueError(
-                f"Step {retry.step} has each, so one checkpoint cannot serve its parts. Without a "
-                "chosen checkpoint, each part goes on from its own newest one"
+                f"Step {retry.step} has each, so one checkpoint cannot serve its parts. Choose one "
+                "part for it. Without a chosen checkpoint, each part goes on from its own newest one"
             )
         if retry.checkpoint is not None and step.compute is None:
             raise ValueError(
                 f"Step {retry.step} has no compute request, so it cannot resume from a checkpoint"
             )
         unchecked = self._check_held_results(run_id, remote=True)
-        if self._has_results(run_id, retry.step, unchecked):
-            for name in self._step_and_parts(run_id, retry.step):
+        if self._has_results(run_id, approved, unchecked):
+            for name in self._step_and_parts(run_id, approved):
                 self._check_remote_content(run_id, name)
-        if self._has_results(run_id, retry.step, unchecked):
+        if self._has_results(run_id, approved, unchecked):
             raise ValueError(
-                f"Step {retry.step} already has a result in run {run_id}, so there is nothing to "
+                f"Step {approved} already has a result in run {run_id}, so there is nothing to "
                 "retry"
             )
         if retry.checkpoint is not None:
             self._check_chosen(retry.checkpoint)
+        return approved
 
     def _step_and_parts(self, run_id: str, step: str) -> dict[str, int | None]:
         """Return the result ID of a step and of each part that it has."""
@@ -554,7 +585,12 @@ class LocalRunner:
             )
 
     def _check_confirmed(
-        self, run_id: str, retry: StepRetry, log: Callable[[str], None] | None
+        self,
+        run_id: str,
+        approved: str,
+        log: Callable[[str], None] | None,
+        *,
+        confirmed: bool,
     ) -> None:
         """Ask for a confirmation if Forge cannot use the files of the last attempt.
 
@@ -562,7 +598,7 @@ class LocalRunner:
         """
         questions = []
         for attempt in self.state.open_attempts():
-            if (attempt.run_id, owning_step(attempt.step)) != (run_id, retry.step):
+            if attempt.run_id != run_id or not belongs_to(attempt.step, approved):
                 continue
             self._check_readable(attempt.step, attempt.attempt_id, attempt.location)
             if attempt.location.remote:
@@ -578,8 +614,8 @@ class LocalRunner:
                     f"{attempt.error}. A new attempt repeats its work, and Forge then ignores the "
                     f"earlier attempt {attempt.attempt_id}"
                 )
-        if questions and not retry.confirmed:
-            raise ConfirmationNeeded(run_id, retry.step, ".\n".join(questions))
+        if questions and not confirmed:
+            raise ConfirmationNeeded(run_id, approved, ".\n".join(questions))
 
     def _inspect_job(self, attempt: OpenAttempt, log: Callable[[str], None] | None) -> str | None:
         """Settle the last attempt of a step before an approval, and say what stays open.
@@ -1050,7 +1086,7 @@ class LocalRunner:
         attempts = [
             attempt
             for attempt in self.state.open_attempts("remote")
-            if attempt.run_id == run_id and owning_step(attempt.step) != skip
+            if attempt.run_id == run_id and (skip is None or not belongs_to(attempt.step, skip))
         ]
 
         def finish(attempt: OpenAttempt, end: AttemptEnd | LostJob) -> Exception | None:
@@ -1088,8 +1124,9 @@ class LocalRunner:
         """Settle the jobs that an earlier Forge process left, before the run starts a step.
 
         Return the failures after which a step can start again by itself, and the steps that stay
-        unsettled. ``skip`` names a step that the user approved. An unsettled step stops the run
-        without one, and after it.
+        unsettled, at a provider or on this machine. ``skip`` names a step or part that the user
+        approved. An unsettled step stops the run without one. With one, it stops the run after the
+        approved step and before any step that this one does not need.
         """
         replay_safe = {step.name for step in plan.steps if step.operation.replay_safe}
         results: dict[str, dict[str, ArtifactRef] | Exception] = {}
@@ -1108,6 +1145,11 @@ class LocalRunner:
         unsettled = {s: r for s, r in results.items() if isinstance(r, UnsettledStep)}
         if unsettled and skip is None:
             raise next(iter(unsettled.values()))
+        # A run without an approval has refused these before it began.
+        for attempt in self.state.open_attempts("local"):
+            if skip is not None and attempt.run_id == run_id:
+                if not belongs_to(attempt.step, skip):
+                    unsettled[attempt.step] = self._unsettled(run_id, attempt.step, attempt.error)
         return failures, unsettled
 
     def _report_failures(
@@ -2064,9 +2106,10 @@ class LocalRunner:
                 self._check_carry_run_id(plan, run_id, choosing=False)
             # A resume goes on after an old cancel request, and not after one that arrives now.
             requested = resume and self.state.cancelled(run_id)
+            approved: str | None = None
             if retry is not None:
                 # A receipt that the recovery finds completes the step, and the run goes on.
-                self._check_retry(run_id, retry, plan)
+                approved = self._check_retry(run_id, retry, plan)
             failed = self._recover_attempts()
             # What an earlier process left is no news of this run. The events are in its log.
             self.state.event_run = run_id
@@ -2080,11 +2123,11 @@ class LocalRunner:
                 held = self._check_held_results(run_id)
                 self.state.finish_run(run_id, cancelled=True, unchecked=held)
                 return self.state.status(run_id)
-            if retry is None:
+            if retry is None or approved is None:
                 self._refuse_unknown(run_id)
             else:
                 self._refuse_live(run_id, "local")
-                self._check_confirmed(run_id, retry, log)
+                self._check_confirmed(run_id, approved, log, confirmed=retry.confirmed)
             details = None
             # A run that exists keeps the record of its first start, or has none.
             if self._describe is not None and not self.state.has_run(run_id):
@@ -2123,7 +2166,7 @@ class LocalRunner:
                 failures, unsettled = self._reattach(
                     run_id,
                     plan,
-                    skip=None if retry is None else retry.step,
+                    skip=approved,
                     check=check_requests,
                     log=log,
                 )
@@ -2134,7 +2177,8 @@ class LocalRunner:
                     run_id=run_id,
                     outputs=outputs,
                     groups={},
-                    retry=retry,
+                    approved=approved,
+                    checkpoint=None if retry is None else retry.checkpoint,
                     unchecked=unchecked,
                     failures=failures,
                     check_cancelled=check_cancelled,
@@ -2142,9 +2186,10 @@ class LocalRunner:
                     on_step_completed=on_step_completed,
                 )
                 if first and with_parts:
-                    names = {step.name for step in first}
+                    assert retry is not None  # Only a retry has steps that run first.
+                    needed = {step.name for step in first} - {retry.step}
                     for name, problem in unsettled.items():
-                        if owning_step(name) in names:
+                        if owning_step(name) in needed:
                             raise problem
                     run_parallel(first)
                     first = ()
@@ -2171,10 +2216,10 @@ class LocalRunner:
                         # A remote step can take hours, and other runs can get a cancel request.
                         check_cancelled=check_requests if self._target else check_cancelled,
                         log=log,
-                        approved=retry is not None and step.name == retry.step,
+                        approved=step.name == approved,
                         checkpoint=(
                             retry.checkpoint
-                            if retry is not None and step.name == retry.step
+                            if retry is not None and step.name == approved
                             else None
                         ),
                         failure=failures.get(step.name),
@@ -2295,7 +2340,8 @@ class LocalRunner:
         run_id: str,
         outputs: dict[str, dict[str, ArtifactRef]],
         groups: dict[str, PartGroup],
-        retry: StepRetry | None,
+        approved: str | None,
+        checkpoint: str | None,
         unchecked: set[int],
         failures: Mapping[str, _InfrastructureFailure],
         check_cancelled: Callable[[], None] | None,
@@ -2308,6 +2354,10 @@ class LocalRunner:
         like steps, and one more task writes its result. ``outputs`` also gets those of the parts,
         and ``groups`` keeps the lists for the steps of a later call.
 
+        ``approved`` names the step or part of a retry, and ``checkpoint`` is the one chosen for it.
+        An approved part runs without the other parts of its step, so none of them can stop it. A
+        later call then runs those.
+
         A remote step that Forge cannot settle, or that the provider refuses, starts no other step.
         The jobs that run already go on to their end, because their work is paid.
         """
@@ -2316,6 +2366,11 @@ class LocalRunner:
         failure: BaseException | None = None
         unsettled: UnsettledStep | ProviderRefused | None = None
         pending = [step for step in steps if step.name not in outputs]
+        for opened_before in [step for step in pending if step.name in groups]:
+            # An earlier call opened the list for the approved part. The other parts are left.
+            group = groups[opened_before.name]
+            pending.remove(opened_before)
+            pending += [part for name, part in group.steps.items() if name in group.left]
         active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
         opening: dict[Future[PartGroup], PlannedStep] = {}
         owned_keys: dict[str, str] = {}
@@ -2405,17 +2460,22 @@ class LocalRunner:
                 pending.insert(0, gather_step(group.step, results))
 
         def is_approved(step: PlannedStep) -> bool:
-            """Say whether a retry is for this step. A part without an attempt needs no approval."""
-            if retry is None or owning_step(step.name) != retry.step:
+            """Say whether a retry is for this step.
+
+            After the approval of a whole step, a part without an attempt needs none.
+            """
+            if approved is None or not belongs_to(step.name, approved):
                 return False
             if is_part(step.name):
+                if step.name == approved:
+                    return True
                 return self.state.task(run_id, step.name)["attempt_id"] is not None
             return step.name not in groups
 
         def execute(step: PlannedStep, inputs: dict[str, ArtifactRef]) -> dict[str, ArtifactRef]:
             try:
                 self._check_cancelled(run_id, check_worker_cancelled)
-                approved = is_approved(step)
+                by_user = is_approved(step)
                 return self._complete_step(
                     run_id,
                     step,
@@ -2424,8 +2484,8 @@ class LocalRunner:
                     verify_new=True,
                     check_cancelled=check_worker_cancelled,
                     log=log_message,
-                    approved=approved,
-                    checkpoint=retry.checkpoint if retry is not None and approved else None,
+                    approved=by_user,
+                    checkpoint=checkpoint if by_user else None,
                     failure=failures.get(step.name),
                 )
             except BaseException as error:
@@ -2517,7 +2577,8 @@ class LocalRunner:
                             unsettled = error
                         continue
                     groups[name] = group
-                    pending += [part for name, part in group.steps.items() if name in group.left]
+                    ready = {approved} if approved in group.left else group.left
+                    pending += [part for name, part in group.steps.items() if name in ready]
                     go_on(group)
                 for future in [future for future in active if future.done()]:
                     step = active.pop(future)
