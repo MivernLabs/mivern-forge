@@ -458,7 +458,7 @@ A release without a carried step has no such field, so its ID stays the
 same. An older Forge refuses a release that has the field. The card does
 not show these details. It says that an earlier version of the code or
 packages made the model or the dataset, if a digest differs from the planned
-one. This is Done ([test_carry_reports.py](../../tests/test_carry_reports.py)).
+one. This is Done ([test_carry_reports.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry_reports.py)).
 
 The release ID covers the canonical JSON body only. The generated
 `README.md` embeds that ID and has its own checksum. The creation time and
