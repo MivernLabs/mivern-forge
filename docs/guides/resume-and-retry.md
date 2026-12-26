@@ -178,4 +178,6 @@ Forge keeps `prepare` and reruns `double`. If an interrupted step has `replay_sa
 
 `--resume` starts a failed step over from the beginning unless that step saves checkpoints. See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) to resume mid-training.
 
+For a remote run on Modal or Vast.ai, Ctrl-C stops local Forge while the remote job keeps running and billing. Pass `--profile FILE` with `--allow-modal` or `--allow-vast` when resuming or retrying, or run `forge cancel` to stop the remote job. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) and [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast).
+
 See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for `cache` and `replay_safe` rules, [Identity](https://docs.mivern.ai/forge/concepts/identity) for why code edits need a new run ID, and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for resume errors.

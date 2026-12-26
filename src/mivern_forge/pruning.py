@@ -1,4 +1,4 @@
-"""Decide which working copies and checkpoints of saved runs nothing needs any more.
+"""Decide which files of saved runs nothing needs any more.
 
 This module only reads. `pruning_delete` removes what a preview from here names.
 
@@ -6,13 +6,17 @@ A working copy is `work/<attempt>/` in the workspace. Forge writes there while a
 copies what it keeps to the artifact store, so nothing reads the folder after the attempt has ended.
 A start resumes only from a checkpoint of its own run and step, and a step with a valid result does
 not start again. Its checkpoints are then only the fallback for a result that is damaged later.
+
+Some providers need temporary files next to those of an attempt, such as its uploaded job and the
+pieces of its live log. After the end of the attempt only a person can want them, to see why it
+failed.
 """
 
 from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
@@ -21,10 +25,9 @@ from typing import Any, Literal, TypeVar
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from mivern_forge.compute.copies import answered, wrong_file
-from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.provider_rules import (
+    NamedStorage,
     UnknownLocationKind,
-    check_command_reads,
     require_location_rules,
 )
 from mivern_forge.compute.records import PathPart
@@ -43,12 +46,13 @@ from mivern_forge.pipeline.state import (
 )
 from mivern_forge.pipeline.storage import FileArtifactStore
 
-Kind = Literal["work", "checkpoints"]
+Kind = Literal["work", "checkpoints", "temporary"]
 
 # The events that Forge saves for an attempt right before it deletes the files. The deletion can
 # still fail or stop after that, so they only say that it started.
 WORK_PRUNE = "work-prune-started"
 CHECKPOINTS_PRUNE = "checkpoints-prune-started"
+TEMPORARY_PRUNE = "temporary-prune-started"
 
 _CODE_LENGTH = 12
 _PATH_PART: TypeAdapter[str] = TypeAdapter(PathPart)
@@ -68,15 +72,17 @@ class AttemptFiles(Record):
 
 
 class PruneItem(AttemptFiles):
-    """One folder that Forge can delete."""
+    """One folder or file that Forge can delete."""
 
     path: str
     files: int
     size_bytes: int
+    # Whether `path` is a file. Otherwise it is a folder, and everything in it goes.
+    single_file: bool = False
 
 
 class KeptFiles(AttemptFiles):
-    """A folder that a user can expect to go, and why it stays."""
+    """A folder or file that a user can expect to go, and why it stays."""
 
     reason: str
     # Unknown if Forge did not look. This then stands for all such folders of the attempt.
@@ -85,26 +91,39 @@ class KeptFiles(AttemptFiles):
     size_bytes: int | None = None
 
 
+class UnseenStorage(Record):
+    """A storage at a provider at which the preview did not look."""
+
+    location: dict[str, JsonValue]
+    # The runs that can have files there that Forge can delete.
+    runs: tuple[str, ...]
+
+
 class PrunePreview(Record):
     """What one `forge prune` would delete. Its code stands for exactly this list."""
 
     # The selected runs. Empty means every run of the workspace.
     runs: tuple[str, ...]
-    # The storage at a provider that the preview looked at.
+    # The storage at a provider that the preview looked at. A Modal Volume is also in `volume` and
+    # `environment`.
+    storage: NamedStorage | None = None
     volume: str | None = None
     environment: str | None = None
     items: tuple[PruneItem, ...]
     kept: tuple[KeptFiles, ...]
     # The runs that can have files at a provider at which the preview did not look.
     remote_runs: tuple[str, ...] = ()
+    # The same runs for each storage, because one preview looks at one storage.
+    unseen: tuple[UnseenStorage, ...] = ()
 
     @property
     def code(self) -> str:
+        # Each item names its own storage.
         facts = {
             "runs": self.runs,
             "volume": self.volume,
             "environment": self.environment,
-            "items": [item.model_dump(mode="json") for item in self.items],
+            "items": [item.model_dump(mode="json", exclude={"single_file"}) for item in self.items],
         }
         return digest(facts)[:_CODE_LENGTH]
 
@@ -135,30 +154,39 @@ class _Folder:
     path: str
     files: int
     size_bytes: int
+    single_file: bool = False
 
 
 def plan_prune(
-    state: StateStore, runs: Sequence[str], profile: ModalProfile | None, targets: Targets
+    state: StateStore, runs: Sequence[str], named: NamedStorage | None, targets: Targets
 ) -> PrunePreview:
     """List what can go. The caller holds the workspace lock. This changes nothing."""
     selected = tuple(dict.fromkeys(runs))
-    storage = _Storage(profile, targets)
+    storage = _Storage(named, targets)
     items: list[PruneItem] = []
     kept: list[KeptFiles] = []
     remote_runs: list[str] = []
+    unseen: dict[Location, list[str]] = {}
     for run_id in selected or _all_runs(state):
         plan = _RunPlan(state, run_id, storage)
         items += plan.items
         kept += plan.kept
-        if plan.needs_profile:
+        if plan.unseen:
             remote_runs.append(run_id)
+        for location in dict.fromkeys(plan.unseen):
+            unseen.setdefault(location, []).append(run_id)
     return PrunePreview(
         runs=selected,
-        volume=None if profile is None else profile.volume,
-        environment=None if profile is None else profile.environment,
+        storage=named,
+        volume=_field(named, "volume"),
+        environment=_field(named, "environment"),
         items=tuple(items),
         kept=tuple(kept),
         remote_runs=tuple(remote_runs),
+        unseen=tuple(
+            UnseenStorage(location=_saved_place(location), runs=tuple(found))
+            for location, found in unseen.items()
+        ),
     )
 
 
@@ -200,7 +228,10 @@ class _RunPlan:
         self._remote = RemoteResults(storage.targets, state.receipt)
         self.items: list[PruneItem] = []
         self.kept: list[KeptFiles] = []
-        self.needs_profile = False
+        # Where attempts can have such files at a provider, if the user allowed no look there.
+        self.unseen: list[Location] = []
+        # The files of the attempts at a provider at which Forge looked.
+        self._listed: dict[str, Mapping[str, int]] = {}
         status = state.status(run_id)
         # A part of a step has its own attempts and its own result, like a step.
         tasks = chain(status["tasks"], *status.get("parts", {}).values())
@@ -212,7 +243,10 @@ class _RunPlan:
             own = attempts.get(step, [])
             for attempt in own:
                 self._plan_work(attempt)
-            self._plan_checkpoints([item for item in own if not item.in_process], result)
+            started = [attempt for attempt in own if not attempt.in_process]
+            self._plan_checkpoints(started, result)
+            for attempt in started:
+                self._plan_temporary(attempt, result)
 
     def _plan_work(self, attempt: _Attempt) -> None:
         if attempt.location.remote:  # It worked on another machine.
@@ -237,8 +271,9 @@ class _RunPlan:
             try:
                 folders = self._checkpoints(attempt)
             except _NeedsProfile:
-                if result is not None and not _not_ended(attempt):
-                    self.needs_profile = True
+                can_go = result is not None or _temporary_files(attempt, ())
+                if can_go and not _not_ended(attempt):
+                    self.unseen.append(attempt.location)
                 continue
             except _Stays as error:
                 self._keep(attempt, "checkpoints", str(error))
@@ -263,6 +298,31 @@ class _RunPlan:
         for attempt, folders in candidates:
             self._add(attempt, "checkpoints", folders)
 
+    def _plan_temporary(self, attempt: _Attempt, result: SavedResult | None) -> None:
+        """Sort the temporary files. If Forge could not look, the checkpoints already say why."""
+        files = self._listed.pop(attempt.attempt_id, None)
+        if files is None:
+            return
+        for path, shows_failure in _temporary_files(attempt, files).items():
+            is_folder = path.endswith("/")
+            sizes = [
+                size
+                for name, size in files.items()
+                if name == path or (is_folder and name.startswith(path))
+            ]
+            if not sizes:
+                continue
+            found = [_Folder(path.removesuffix("/"), len(sizes), sum(sizes), not is_folder)]
+            problem = _not_ended(attempt)
+            if problem is None and shows_failure and result is None:
+                problem = (
+                    "The step has no result in this run, and they can show why the attempt failed"
+                )
+            if problem is None:
+                self._add(attempt, "temporary", found)
+            else:
+                self._keep(attempt, "temporary", problem, found)
+
     def _checkpoints(self, attempt: _Attempt) -> list[_Folder]:
         """Return the checkpoint folders of an attempt, whole or not. Raise _Stays without a look."""
         name = _name(attempt.attempt_id)
@@ -270,6 +330,7 @@ class _RunPlan:
             files = self._storage.ask(
                 attempt.location, lambda target: target.files.list(f"attempts/{name}")
             )
+            self._listed[attempt.attempt_id] = files
             return _remote_checkpoints(name, files)
         store = _store(self._state, attempt.location)
         try:
@@ -313,7 +374,13 @@ class _RunPlan:
     def _add(self, attempt: _Attempt, kind: Kind, folders: list[_Folder]) -> None:
         files = self._files(attempt, kind)
         self.items += [
-            PruneItem(**files, path=folder.path, files=folder.files, size_bytes=folder.size_bytes)
+            PruneItem(
+                **files,
+                path=folder.path,
+                files=folder.files,
+                size_bytes=folder.size_bytes,
+                single_file=folder.single_file,
+            )
             for folder in folders
         ]
 
@@ -340,7 +407,7 @@ class _RunPlan:
         location = attempt.location
         place: dict[str, Any] = {"root": str(self._state.workspace)}
         if location.remote:
-            place = {"location": {"kind": location.kind, **location.fields}}
+            place = {"location": _saved_place(location)}
         elif kind == "checkpoints":
             place = {"root": str(_store(self._state, location))}
         own = {"run_id": self._run_id, "step": attempt.step, "attempt_id": attempt.attempt_id}
@@ -350,8 +417,8 @@ class _RunPlan:
 class _Storage:
     """The one storage at a provider that the user allowed, if there is one."""
 
-    def __init__(self, profile: ModalProfile | None, targets: Targets) -> None:
-        self._profile = profile
+    def __init__(self, named: NamedStorage | None, targets: Targets) -> None:
+        self._named = named
         self.targets = targets
         # Why the provider is of no use for the rest of this command.
         self._problem: str | None = None
@@ -362,32 +429,34 @@ class _Storage:
             rules = require_location_rules(location.kind)
         except UnknownLocationKind as error:
             raise _Stays(str(error)) from error
-        try:
-            check_command_reads(rules.provider, "prune")
-        except ValueError as error:
-            raise _Stays(str(error)) from error
         fields = location.fields
         place = rules.storage_label(fields)
-        if self._profile is None:
+        if self._named is None:
             raise _NeedsProfile(f"The files are on {place}")
-        try:
-            rules.check_provider(self._profile)
-        except ValueError as error:
-            raise _Stays(str(error)) from error
-        if not rules.matches_profile(fields, self._profile):
-            raise _Stays(
-                f"The files are on {place}, and the profile names another {rules.provider.storage_name}"
-            )
+        if problem := rules.provider_mismatch(self._named):
+            raise _Stays(f"The files are on {place}, {problem}")
+        if not rules.matches(fields, self._named):
+            mismatch = rules.profile_mismatch(fields, self._named.fields)
+            raise _Stays(f"The files are on {mismatch}")
         if self._problem is not None:
             raise _Stays(self._problem)
         try:
             target = self.targets.saved(location)
             if not answered(lambda: same_storage(target, location), _no_check):
-                raise _Stays(f"Somebody deleted {place}, or created it again")
+                raise _Stays(rules.missing_storage(fields, "files"))
             return answered(lambda: call(target), _no_check)
         except (OSError, ValueError, RuntimeError) as error:
             self._problem = str(error)
             raise _Stays(self._problem) from error
+
+
+def _field(storage: NamedStorage | None, name: str) -> str | None:
+    value = None if storage is None else storage.fields.get(name)
+    return value if isinstance(value, str) else None
+
+
+def _saved_place(location: Location) -> dict[str, JsonValue]:
+    return {"kind": location.kind, **location.fields}
 
 
 def _all_runs(state: StateStore) -> list[str]:
@@ -432,6 +501,12 @@ def _result(task: Mapping[str, Any]) -> SavedResult | None:
         location=Location(task["location_kind"], task["store"]),
         outputs=task["outputs"],
     )
+
+
+def _temporary_files(attempt: _Attempt, files: Collection[str]) -> Mapping[str, bool]:
+    """Ask the rules of the storage in which a remote attempt has its files."""
+    rules = require_location_rules(attempt.location.kind)
+    return rules.temporary_files(_name(attempt.attempt_id), files)
 
 
 def _not_ended(attempt: _Attempt) -> str | None:

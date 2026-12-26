@@ -100,7 +100,7 @@ errors all b -1.0
 
 `difference` is `B - A`, so a lower-is-better improvement is negative. Tied scores report `better == "tie"`.
 
-If an evaluation ran on Modal and is not cached locally, pass `--profile FILE --allow-modal` (one profile must fit every evaluation that Forge still has to download).
+If an evaluation ran on Modal or Vast.ai and is not cached locally, pass `--profile FILE` with `--allow-modal` or `--allow-vast` (one profile must fit every evaluation that Forge still has to download).
 
 ## Rules for `Evaluation` steps
 

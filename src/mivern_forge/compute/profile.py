@@ -116,14 +116,3 @@ def load_profile(path: str | Path) -> ComputeProfile:
         label = f"{rules.label} profile" if known else "profile"
         raise ValueError(f"{path}: invalid {label}\n" + "\n".join(problems)) from error
     return profile
-
-
-def load_modal_profile(path: str | Path, command: str) -> ModalProfile:
-    """Read the profile for a command that works only with the files of Modal steps."""
-    profile = load_profile(path)
-    if not isinstance(profile, ModalProfile):
-        raise ValueError(
-            f"{path} is not a Modal profile. forge {command} works only with files on this "
-            "machine and on Modal"
-        )
-    return profile

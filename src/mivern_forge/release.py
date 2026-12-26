@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, field_validator
 
 from mivern_forge.adapters.hub import _valid_pattern
-from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.saved_artifacts import SavedStorageMissing
 from mivern_forge.compute.targets import Targets
 from mivern_forge.evaluation import Score
@@ -239,7 +239,7 @@ def _evaluation(
     step: str,
     released: AcceptedOutput,
     *,
-    profile: ModalProfile | None,
+    profile: ComputeProfile | None,
     targets: Targets,
 ) -> ReleaseEvaluation:
     output = selected_output(run, step, kinds=frozenset({EVALUATION_PORT.kind}), label="evaluation")
@@ -345,7 +345,7 @@ def build_release(
     card: Path,
     include: Sequence[str],
     card_only: bool,
-    profile: ModalProfile | None,
+    profile: ComputeProfile | None,
 ) -> ReleaseBundle:
     if (model is None) == (dataset is None):
         raise ValueError("Choose exactly one of model or dataset")

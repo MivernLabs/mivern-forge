@@ -1,6 +1,6 @@
 ---
 title: Mivern Forge
-description: Run machine-learning pipelines on your own machine or on Modal, and reuse the results of the steps that you mark.
+description: Run machine-learning pipelines on your own machine, on Modal or on Vast.ai, and reuse the results of the steps that you mark.
 ---
 
 Forge runs machine-learning pipelines. You write each step as a Python function, with PyTorch, Transformers, datatrove or any other library. Forge runs the steps in order, on your machine or on a cloud GPU, and saves what each one returns.
@@ -42,7 +42,7 @@ The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-
 ## What you can do with Forge
 
 - [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) after a crash or an interruption, without repeating the steps that finished.
-- [Train on a local GPU](https://docs.mivern.ai/forge/guides/local-compute) or [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), with the same pipeline file.
+- [Train on a local GPU](https://docs.mivern.ai/forge/guides/local-compute), [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) or [on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast), with the same pipeline file.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts, not three hours into it.
 - [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) and trust that both used the same benchmark.

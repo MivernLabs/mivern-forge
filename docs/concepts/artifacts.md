@@ -37,7 +37,7 @@ Before any local step or Python reader opens an artifact, Forge checks `artifact
 
 Previewing with `forge plan` or reading `.path` and `.value` never alters saved state; only a running controller marks a damaged output `invalid`. An unmounted or unreadable external store counts as unavailable rather than corrupt.
 
-On Modal, steps write outputs to the profile's version 2 Volume. Reuse checks the saved receipt and file sizes, while a consuming worker or local `.path`/`.value` read downloads the files and verifies every digest. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
+On Modal, steps write outputs to the profile's version 2 Volume. On Vast.ai, steps write outputs to the profile's Cloudflare R2 bucket. Reuse checks the saved receipt and file sizes, while a consuming worker or local `.path`/`.value` read downloads the files and verifies every digest. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) and [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast).
 
 ## Return types and codecs
 

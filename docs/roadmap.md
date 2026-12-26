@@ -15,12 +15,6 @@ What is missing is a run on Modal itself. Until then, the tests use a stubbed Mo
 
 ## Planned
 
-### Compute on Vast.ai
-
-You will be able to run compute steps on Vast.ai, with a profile file like the one for Modal.
-
-Today, compute steps run on your own machine or on Modal.
-
 ### A release on PyPI
 
 You will be able to install Forge with `uv pip install mivern-forge`.

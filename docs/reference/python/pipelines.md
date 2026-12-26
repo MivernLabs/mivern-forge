@@ -55,14 +55,14 @@ Compiles the graph, validates inputs and compute placement without running steps
 Pipeline.plan(
     workspace: str | Path = ".forge",
     *,
-    profile: ModalProfile | None = None,
+    profile: ModalProfile | VastProfile | None = None,
 ) -> CompiledPlan
 ```
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `workspace` | `str \| Path` | `".forge"` | Local workspace directory for state and artifacts. |
-| `profile` | `ModalProfile \| None` | `None` | Checks steps with a compute request against this [profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles) offline without contacting the provider. |
+| `profile` | `ModalProfile \| VastProfile \| None` | `None` | Checks steps with a compute request against this [profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles) offline without contacting the provider. |
 | Returns | `CompiledPlan` | | Public attributes are `steps: tuple[PlannedStep, ...]`, `snapshot: dict[str, Any]`, `key: str` and `default_run_id: str`. |
 
 Planning runs adapter binding and validation and may read local sources, model inventories and referenced artifacts. It raises `ValueError`, Pydantic `ValidationError` or `OSError` on compilation or file errors. For the CLI reuse preview, see [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan).
@@ -78,7 +78,7 @@ Pipeline.preview_carry(
     carry: Mapping[str, str],
     *,
     workspace: str | Path = ".forge",
-    profile: ModalProfile | None = None,
+    profile: ModalProfile | VastProfile | None = None,
 ) -> CarryPreview
 ```
 
@@ -93,7 +93,7 @@ Pipeline.run(
     concurrency: int | None = None,
     run_id: str | None = None,
     resume: bool = False,
-    profile: ModalProfile | None = None,
+    profile: ModalProfile | VastProfile | None = None,
     carry: Mapping[str, str] | None = None,
     confirm: str | None = None,
     reason: str | None = None,
@@ -106,13 +106,13 @@ Pipeline.run(
 | `concurrency` | `int \| None` | `None` | Maximum ready steps to run concurrently for this call (`1` through `64`). `None` uses the pipeline setting. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `resume` | `bool` | `False` | Permits resuming a `failed`, `cancelled` or `cancelling` run. |
-| `profile` | `ModalProfile \| None` | `None` | Sends steps with a compute request to the provider named by this [profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles), which incurs provider charges. |
+| `profile` | `ModalProfile \| VastProfile \| None` | `None` | Sends steps with a compute request to the provider named by this [profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles), which incurs provider charges. |
 | `carry` | `Mapping[str, str] \| None` | `None` | Maps steps to source run IDs in this workspace. Only pass it for a new run. |
 | `confirm` | `str \| None` | `None` | Accepts the carry shown by `Pipeline.preview_carry`. Raises `CarryNotConfirmed` if the code is absent or stale. |
 | `reason` | `str \| None` | `None` | Required with a matching code. Explains why the carried results still apply. |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
-Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or invalid inputs. Raises `ReplayRefused` or `UnsettledStep` (subclasses of `ValueError`) when an incomplete step requires explicit approval. Raises `RuntimeError` when `profile` is passed without the `modal` extra. Raises `KeyboardInterrupt` on Ctrl-C and leaves remote provider jobs running. In-process step failures propagate their original exception, while compute step failures raise `ValueError` with the recorded failure message.
+Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or invalid inputs. Raises `ReplayRefused` or `UnsettledStep` (subclasses of `ValueError`) when an incomplete step requires explicit approval. Raises `RuntimeError` when `profile` is passed without the matching `modal` or `vast` extra or required provider keys. Raises `KeyboardInterrupt` on Ctrl-C and leaves remote provider jobs running. In-process step failures propagate their original exception, while compute step failures raise `ValueError` with the recorded failure message.
 
 To resume a carried run, pass its `run_id` and `resume=True`. Forge reads the choice from the
 saved plan.
@@ -145,7 +145,7 @@ Pipeline.retry(
     concurrency: int | None = None,
     run_id: str | None = None,
     confirmed: bool = False,
-    profile: ModalProfile | None = None,
+    profile: ModalProfile | VastProfile | None = None,
     checkpoint: str | None = None,
     part: int | None = None,
 ) -> PipelineResult
@@ -158,27 +158,27 @@ Pipeline.retry(
 | `concurrency` | `int \| None` | `None` | Maximum ready steps to run concurrently for this call (`1` through `64`). `None` uses the pipeline setting. |
 | `run_id` | `str \| None` | `None` | Logical run name within the workspace. `None` or `""` selects the plan's default run ID. |
 | `confirmed` | `bool` | `False` | Confirms repeating a step whose earlier attempt ended without usable output files or whose provider job Forge cannot find. |
-| `profile` | `ModalProfile \| None` | `None` | [Profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles) for steps with a compute request. Required if the run started with one. |
+| `profile` | `ModalProfile \| VastProfile \| None` | `None` | [Profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles) for steps with a compute request. Required if the run started with one. |
 | `checkpoint` | `str \| None` | `None` | Folder of a [checkpoint](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step) relative to the step's file location. `None` picks the newest verified checkpoint. A step with `each` takes one only together with `part`. |
 | `part` | `int \| None` | `None` | Position in the list of a step with `each`, starting at `0`. Approves only that part, which runs first. `None` approves every part without a result. |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
-Forge verifies held results before reusing them, rejects unusable ones and runs `step` and its prerequisites first. Raises `UnsettledStep` when an earlier attempt of `step` ended without usable files or a missing provider job and `confirmed` is `False`. Raises `ReplayRefused` when another step needs its own approval. Raises `ValueError` for a missing workspace or run, a changed plan, an unknown step or part, a step or part that already holds a verified result, a still-running earlier process, an unavailable artifact store or an invalid `checkpoint`. Raises `RuntimeError` when `profile` is passed without the `modal` extra. In-process step failures propagate their original exception, while compute step failures raise `ValueError`.
+Forge verifies held results before reusing them, rejects unusable ones and runs `step` and its prerequisites first. Raises `UnsettledStep` when an earlier attempt of `step` ended without usable files or a missing provider job and `confirmed` is `False`. Raises `ReplayRefused` when another step needs its own approval. Raises `ValueError` for a missing workspace or run, a changed plan, an unknown step or part, a step or part that already holds a verified result, a still-running earlier process, an unavailable artifact store or an invalid `checkpoint`. Raises `RuntimeError` when `profile` is passed without the matching `modal` or `vast` extra or required provider keys. In-process step failures propagate their original exception, while compute step failures raise `ValueError`.
 
 ### Compute profiles
 
-Import `load_profile` from `mivern_forge`. Reads and validates a [Modal profile YAML file](https://docs.mivern.ai/forge/reference/yaml-schema#modal-compute-profile) without importing the Modal SDK.
+Import `load_profile` from `mivern_forge`. Reads and validates a [Modal](https://docs.mivern.ai/forge/reference/yaml-schema#modal-compute-profile) or [Vast.ai](https://docs.mivern.ai/forge/reference/yaml-schema#vastai-compute-profile) profile YAML file without importing the provider SDK.
 
 ```python
-load_profile(path: str | Path) -> ModalProfile
+load_profile(path: str | Path) -> ModalProfile | VastProfile
 ```
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `path` | `str \| Path` | Required | Path to the profile YAML file. |
-| Returns | `ModalProfile` | | Validated profile passed to `Pipeline.plan`, `Pipeline.run` or `Pipeline.retry`. |
+| Returns | `ModalProfile \| VastProfile` | | Validated profile passed to `Pipeline.plan`, `Pipeline.run` or `Pipeline.retry`. |
 
-Raises `ValueError` for an unreadable file, invalid YAML or an invalid profile field. `Pipeline.run` and `Pipeline.retry` require the `modal` extra and raise `RuntimeError` without it, while `Pipeline.plan` runs offline without the extra. A `KeyboardInterrupt` leaves remote steps running; call `Pipeline.run` with the same `run_id`, `resume=True` and `profile` to follow them again.
+Raises `ValueError` for an unreadable file, invalid YAML or an invalid profile field. `Pipeline.run` and `Pipeline.retry` require the matching `modal` or `vast` extra (and keys for Vast.ai and R2) and raise `RuntimeError` without them, while `Pipeline.plan` runs offline without the extra. A `KeyboardInterrupt` leaves remote steps running; call `Pipeline.run` with the same `run_id`, `resume=True` and `profile` to follow them again.
 
 ```python
 from mivern_forge import load_profile
@@ -267,7 +267,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
 | `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy. `None` inherits the operation default. |
 | `code_dependencies` | `Sequence[Path]` | `()` | Extra files counted as whole files for [code identity](https://docs.mivern.ai/forge/concepts/identity). Resolved from the current directory at construction. |
-| `packages` | `Sequence[str]` | `()` | Distribution names that the step needs. Forge checks them while planning. It does not check them for a Modal step, so the image must have them. Every installed package counts toward environment identity. |
+| `packages` | `Sequence[str]` | `()` | Distribution names that the step needs. Forge checks them while planning. It does not check them for a remote step, so the container image must have them. Every installed package counts toward environment identity. |
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
@@ -387,14 +387,14 @@ Compute(
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `nodes` | `int` | `1` | Number of machines that run the step together. More than `1` needs a Modal profile, a Python function step and a full node of GPUs (`4` for `a10`, `8` for any other Modal GPU except `rtx-pro-6000`). Modal allows up to `32`. Every other parameter is for one node. |
-| `gpus` | `int` | `0` | Nonnegative NVIDIA GPU count. Local placement allows `0` through `8`; Modal allows up to `4` for `a10` and `8` for other allowed GPUs. |
-| `device_type` | `str \| None` | `None` | GPU model or `"cpu"`. Local recognizes `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`, `rtx-3090`, `rtx-4090` and `cpu`. Modal allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000` and `cpu`. Required on Modal GPU steps and on local hosts with multiple GPU models. |
+| `nodes` | `int` | `1` | Number of machines that run the step together. More than `1` needs a Modal profile, a Python function step and a full node of GPUs (`4` for `a10`, `8` for any other Modal GPU except `rtx-pro-6000`). Modal allows up to `32`; local and Vast.ai support `1` node only. Every other parameter is for one node. |
+| `gpus` | `int` | `0` | Nonnegative NVIDIA GPU count. Local placement allows `0` through `8`; Modal allows up to `4` for `a10` and `8` for other allowed GPUs; Vast.ai requires `1` or more. |
+| `device_type` | `str \| None` | `None` | GPU model or `"cpu"`. Local recognizes `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`, `rtx-3090`, `rtx-4090` and `cpu`. Modal allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000` and `cpu`. Vast.ai allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `rtx-pro-6000`, `rtx-3090` and `rtx-4090`. Required on Modal GPU steps, all Vast.ai steps, and local hosts with multiple GPU models. |
 | `precision` | `str \| None` | `None` | Passed in `FORGE_PRECISION` without modifying step code. Allowed values are `fp32` and `fp64` on CPU, `fp32` and `fp16` on `t4`, and `fp32`, `fp16`, `bf16` and `tf32` on other recognized GPUs. |
 | `cpu` | `float \| None` | `None` | Positive CPU core count. Checked as a lower limit during local planning (not enforced or reserved locally) and sent to the provider with a profile. |
 | `memory` | `int \| None` | `None` | Positive memory size in MiB. Checked as a lower limit locally and sent to the provider with a profile. |
-| `local_disk` | `int \| None` | `None` | Positive free disk space in GiB. Checked as a lower limit locally and sent to the provider with a profile. |
-| `max_duration` | `float \| str \| None` | `None` | Positive wall-clock limit in seconds or text such as `"30m"` or `"4h"`. Required for Modal steps. Waiting for GPUs does not count against it. |
+| `local_disk` | `int \| None` | `None` | Positive free disk space in GiB. Checked as a lower limit locally and sent to the provider with a profile (defaults to `32` GiB on Vast.ai). |
+| `max_duration` | `float \| str \| None` | `None` | Positive wall-clock limit in seconds or text such as `"30m"` or `"4h"`. Required for Modal (`> 30s`) and Vast.ai (`> 5m`) steps. Waiting for GPUs does not count against it. |
 | `image` | `str \| None` | `None` | Digest-pinned container image (`@sha256:` plus 64 lowercase hex digits) that overrides the profile image. Requires a profile. |
 | Returns | `Compute` | | Frozen compute request passed to `Step(..., compute=...)`. |
 

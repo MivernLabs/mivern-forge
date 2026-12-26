@@ -1,6 +1,6 @@
 ---
 title: Troubleshoot Forge
-description: Look up common Forge error messages and fix planning, replay, dataset, Hub, compute and Modal failures.
+description: Look up common Forge error messages and fix planning, replay, dataset, Hub, compute, Modal and Vast.ai failures.
 ---
 
 Look up the error message Forge printed on stderr or raised in Python, listed alphabetically by message text. Run any failing command with `FORGE_DEBUG=1` to see the full traceback on stderr.
@@ -42,6 +42,32 @@ A published artifact file was edited or corrupted after Forge recorded its manif
 forge run pipeline.yaml --run-id <new-run-id>
 ```
 
+## `Files in R2 need a key`
+
+```text
+forge: Files in R2 need a key, and FORGE_R2_ACCESS_KEY_ID and FORGE_R2_SECRET_ACCESS_KEY are not set. Create an R2 API token with Object Read & Write for the bucket, and set both variables to its access key ID and secret access key
+```
+
+One or both Cloudflare R2 environment variables are unset or empty. Export both variables from an R2 API token with `Object Read & Write` permission for the profile's bucket, then rerun:
+
+```bash
+export FORGE_R2_ACCESS_KEY_ID="<your-r2-access-key-id>"
+export FORGE_R2_SECRET_ACCESS_KEY="<your-r2-secret-access-key>"
+forge run pipeline.yaml --profile vast.yaml --allow-vast
+```
+
+## `Files in R2 need the boto3 package`
+
+```text
+forge: Files in R2 need the boto3 package. Install mivern-forge[vast]
+```
+
+You ran a Vast.ai profile without `boto3` installed in the active environment. Install the `vast` extra and rerun:
+
+```bash
+uv pip install "mivern-forge[vast] @ git+https://github.com/MivernLabs/mivern-forge"
+```
+
 ## `Forge cannot tell whether an earlier process of step <step> still runs`
 
 ```text
@@ -55,13 +81,26 @@ forge show <run> --all
 forge run pipeline.yaml --run-id <run> --resume
 ```
 
+## `Forge needs Python 3.11 or later`
+
+```text
+Forge needs Python 3.11 or later, and python3 of the image is <version>
+```
+
+The container supervisor on Vast.ai found a `python3` older than 3.11 on `PATH`, saved `error.json` to R2, and destroyed the machine. Switch `image` in `vast.yaml` to a digest-pinned Linux `amd64` image with Python 3.11 or later, `pydantic`, `pyyaml`, and `boto3`, then start a new run ID:
+
+```bash
+forge plan pipeline.yaml --profile vast.yaml
+forge run pipeline.yaml --run-id <new-run-id> --profile vast.yaml --allow-vast
+```
+
 ## `holds a path in the workspace`
 
 ```text
 forge: <place> holds a path in the workspace <workspace>, which a remote worker cannot reach. Pass the file as an input
 ```
 
-A step targeting Modal references a path inside the local workspace, which does not exist on the remote worker. Return the file from an upstream step via `FileExport` or `DirectoryExport`, wire it through `inputs`, and run again. `forge plan` does not find this problem, because Forge looks for such paths when it prepares the job:
+A step targeting Modal or Vast.ai references a path inside the local workspace, which does not exist on the remote worker. Return the file from an upstream step via `FileExport` or `DirectoryExport`, wire it through `inputs`, and run again. `forge plan` does not find this problem, because Forge looks for such paths when it prepares the job:
 
 ```bash
 forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
@@ -73,7 +112,7 @@ forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
 forge: <place> holds the value of HF_TOKEN. Forge does not send a token to a remote worker. Remove it from the step
 ```
 
-Step inputs or bundled source files contain the value of `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN`, which Forge refuses to upload to Modal. Fetch private or gated Hub repositories in a local step without `compute`, remove the token from step inputs, and run again. `forge plan` does not find this problem, because Forge looks for tokens when it prepares the job:
+An input value in the pipeline or a bundled source file contains the value of `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or a saved Vast.ai API key, which Forge refuses to send to a remote worker. Fetch private or gated Hub repositories in a local step without `compute`, remove the secret from step inputs or files, and run again. `forge plan` does not find this problem, because Forge looks for tokens when it prepares the job:
 
 ```bash
 forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
@@ -139,6 +178,18 @@ A child process started with `multiprocessing` (`spawn` or `forkserver`, such as
 
 ```bash
 forge run pipeline.yaml
+```
+
+## `No Vast.ai offer fits`
+
+```text
+forge: No Vast.ai offer fits: 1 t4 GPU, at most $0.15/h with 32 GiB disk, at most $0.02 per GB, verified datacenter, free for 1h. Raise a price limit or set datacenter: false. Nothing was rented
+```
+
+No verified Vast.ai offer met all price, GPU, disk, duration, region, CUDA, and datacenter filters at once. Forge rented nothing. Raise `max_price_per_hour` or `max_price_per_gb`, set `datacenter: false` to allow verified machines outside datacenters, remove `placement.region`, or lower `min_cuda`. Then approve one more attempt of the step:
+
+```bash
+forge retry <run> <step> --profile vast.yaml --allow-vast
 ```
 
 ## Planning or step startup is slow
@@ -221,11 +272,12 @@ forge: This machine cannot meet the compute request of each step:
   <step>  gpus: No GPUs are visible
 ```
 
-The local machine cannot satisfy the NVIDIA GPU, CPU, memory, or free disk requirements of one or more `compute` blocks (Apple and AMD GPUs are not supported; Modal prints `Modal cannot meet the compute request of each step` for profile or limit mismatches). Check visible NVIDIA GPUs, adjust the `compute` fields, or plan against a Modal profile:
+The local machine cannot satisfy the NVIDIA GPU, CPU, memory, or free disk requirements of one or more `compute` blocks (Apple and AMD GPUs are not supported; Modal prints `Modal cannot meet the compute request of each step` and Vast.ai prints `Vast.ai cannot meet the compute request of each step` for profile or limit mismatches). Check visible NVIDIA GPUs, adjust the `compute` fields, or plan against a Modal or Vast.ai profile:
 
 ```bash
 nvidia-smi
 forge plan pipeline.yaml --profile modal.yaml
+forge plan pipeline.yaml --profile vast.yaml
 ```
 
 ## `Unsupported pipeline state version`
@@ -251,4 +303,38 @@ You accessed `.value` on an artifact whose contract has no built-in Python decod
 
 ```bash
 forge show <run> --all
+```
+
+## `Vast.ai needs an API key`
+
+```text
+forge: Vast.ai needs an API key. Set VAST_API_KEY, or save the key with 'vastai set api-key', which writes ~/.config/vastai/vast_api_key
+```
+
+Forge found no Vast.ai API key in `VAST_API_KEY`, `$XDG_CONFIG_HOME/vastai/vast_api_key`, or `~/.vast_api_key`. Export a key with `misc`, `instance_read`, and `instance_write` permissions, or save it with `vastai set api-key`, then rerun:
+
+```bash
+export VAST_API_KEY="<your-vast-api-key>"
+forge run pipeline.yaml --profile vast.yaml --allow-vast
+```
+
+## `Vast.ai refused to ...`
+
+```text
+forge: Vast.ai refused to search for offers, because it does not know the API key
+forge: Vast.ai refused to rent an offer (HTTP 403). The API key may lack a permission
+```
+
+Vast.ai rejected the API key (`HTTP 401`) or blocked the action (`HTTP 403`). Check `VAST_API_KEY` (or the key file written by `vastai set api-key`) and confirm the key has `misc`, `instance_read`, and `instance_write` permissions. If Vast.ai answered `HTTP 429` with `Vast.ai allows no more searches today. The limit ends at midnight UTC`, wait until midnight UTC before searching again.
+
+## `With the profile <file>, steps run on Vast.ai and cost money`
+
+```text
+forge: With the profile vast.yaml, steps run on Vast.ai and cost money. Add --allow-vast to allow that
+```
+
+You passed a Vast.ai profile to `forge run` or `forge retry` without `--allow-vast`. Review the printed cost ceiling lines first, then add `--allow-vast` to authorize renting machines:
+
+```bash
+forge run pipeline.yaml --profile vast.yaml --allow-vast
 ```

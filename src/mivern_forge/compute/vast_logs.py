@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import TYPE_CHECKING
 
 from mivern_forge.compute.modal_logs import MISSING_LOG, LogView, _volume_logs
 from mivern_forge.compute.r2 import bucket_label
 from mivern_forge.compute.remote import FileLocation, ProviderRefused, ProviderUnavailable
-from mivern_forge.compute.vast_job import WorkerError, error_path
+from mivern_forge.compute.vast_job import WorkerError, bundle_path, error_path
 
 if TYPE_CHECKING:
     from mivern_forge.compute.remote import RemoteTarget
@@ -52,6 +53,26 @@ def read_vast_output(
         return _read_rest(view, target, pieces, write, follow=True)
     except (ProviderUnavailable, ProviderRefused) as error:
         return [f"Forge could not read the rest of the output. {error}"]
+
+
+def temporary_files(execution_key: str, files: Collection[str]) -> dict[str, bool]:
+    """Return what an attempt needs only until its end. A folder ends with a slash.
+
+    The value says whether it can be all that is left to show why the attempt failed. ``files`` are
+    the paths that the attempt has. The live pieces count as that unless every start of the machine
+    saved a complete log.
+    """
+    from mivern_forge.compute.vast_worker import live_folder
+
+    live = f"{live_folder(execution_key)}/"
+    log = re.compile(rf"attempts/{re.escape(execution_key)}/gen-[^/]+/log\.txt")
+    starts = {path.split("/")[3] for path in files if path.startswith(live)}
+    logs = sum(log.fullmatch(path) is not None for path in files)
+    return {
+        bundle_path(execution_key): False,
+        live: logs < len(starts),
+        error_path(execution_key): True,
+    }
 
 
 def _read_rest(

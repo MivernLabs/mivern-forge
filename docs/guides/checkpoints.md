@@ -171,7 +171,7 @@ Forge can delete
   first   model  working copies (2)  6.4 kB  this machine
   first   model  checkpoints (2)     1.1 kB  this machine
 
-Add --json to list each folder.
+Add --json to list each folder and file.
 Total: 7.5 kB in 4 folders.
 Nothing has been deleted. To delete exactly this list, run:
 → forge prune --workspace runs --confirm f96d8518f924
@@ -179,4 +179,4 @@ Nothing has been deleted. To delete exactly this list, run:
 
 Checkpoints of unfinished steps stay so you can still retry them.
 
-The same step code works on Modal with a profile, where checkpoints save to the Volume and count as outgoing network traffic. Add `--profile FILE --allow-modal` to `forge prune` to clean remote checkpoints (see [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal)). For checkpoint timeouts and error messages, see [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting).
+The same step code works with a Modal or Vast.ai profile. On Modal, checkpoints save to the Volume and count as outgoing network traffic. On Vast.ai, checkpoints save to the Cloudflare R2 bucket and count toward transfer. Add `--profile FILE --allow-modal` (or `--allow-vast` for Vast.ai) to `forge prune` to clean remote checkpoints. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast), [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting).

@@ -21,6 +21,7 @@ from mivern_forge.compute.profile import (
 from mivern_forge.compute.provider_rules import (
     PROVIDER_NAMES,
     VAST_RULES,
+    named_storage,
     require_location_rules,
     require_provider_rules,
 )
@@ -244,7 +245,7 @@ def test_a_saved_bucket_matches_only_its_own_profile() -> None:
     rules = require_location_rules(R2Location.kind)
     assert rules.provider is VAST_RULES is require_provider_rules("vast")
     saved = STORAGE.location.model_dump()
-    assert rules.matches_profile(saved, PROFILE)
+    assert rules.matches(saved, named_storage(PROFILE))
     assert rules.display_label(saved) == "R2 bucket forge-files/training"
     for change in (
         {"account": "f" * 32},
@@ -254,8 +255,10 @@ def test_a_saved_bucket_matches_only_its_own_profile() -> None:
     ):
         storage = STORAGE.model_copy(update=change)
         other = PROFILE.model_copy(update={"storage": storage})
-        assert not rules.matches_profile(saved, other)
-        assert f"with another {next(iter(change))}" in rules.profile_mismatch(saved, other)
+        assert not rules.matches(saved, named_storage(other))
+        assert f"with another {next(iter(change))}" in rules.profile_mismatch(
+            saved, named_storage(other).fields
+        )
 
 
 def test_each_provider_has_its_own_limit_of_retries() -> None:

@@ -634,11 +634,11 @@ def test_ctrl_c_right_after_a_removal(
     if training.remote:
         # Forge asks no provider after Ctrl-C, so it says what it does not know.
         assert report["deleted"] == [] and requests[-1] == first
-        assert failed.pop(first).endswith("so all or a part of it can be gone")
+        assert failed.pop(first).endswith("so all or a part of them can be gone")
     else:
         assert [item["path"] for item in report["deleted"]] == [first]
     assert len(failed) == len(listed["items"]) - 1
-    assert set(failed.values()) == {"Forge stopped before it was done with this folder"}
+    assert set(failed.values()) == {"Forge stopped before it was done with these files"}
     assert first not in {item["path"] for item in prune.confirm()["deleted"]}
 
 
@@ -804,16 +804,21 @@ def test_no_look_at_a_provider_without_a_profile(
     with monkeypatch.context() as patch:
         patch.setattr(targets, "open_profile", refuse)
         shown = Prune(far.project, far.forge, modal=False).text()
-    assert "These runs can have checkpoints there: one." in shown
+    assert "These runs can have files to delete there: one." in shown
     (line,) = [line for line in shown.splitlines() if "--allow-modal" in line]
     command = shlex.split(line)
     assert command[:2] == ["forge", "prune"] and "FILE" in command
     profile = str(far.project.root / "profile.yaml")
     listed = far.forge(*(profile if part == "FILE" else part for part in command[1:]))
     assert "delete\tone\tfit\tcheckpoints\t" in listed
-    for options in (("--allow-modal",), ("--profile", profile)):
+    for options in (
+        ("--allow-modal",),
+        ("--profile", profile),
+        ("--profile", profile, "--allow-vast"),
+    ):
         alone = Prune(far.project, far.forge, modal=False).text(*options, code=1)
-        assert "Use --profile FILE and --allow-modal together" in alone
+        assert "Looking at files on Modal needs both a profile and allow_modal" in alone
+        assert "add --profile FILE --allow-modal" in alone
 
 
 def test_volume_with_the_same_name_is_not_the_same_volume(far: Training, far_prune: Prune) -> None:
@@ -823,7 +828,7 @@ def test_volume_with_the_same_name_is_not_the_same_volume(far: Training, far_pru
     preview = far_prune.preview()
     assert preview["items"] == []
     assert all(
-        reason.startswith("Somebody deleted the Volume data, or created it")
+        reason == "The Volume 'data' with the files was deleted or created again"
         for reason in reasons(preview)
     )
     far_prune.text("--confirm", code, code=1)
@@ -864,7 +869,7 @@ def test_profile_of_another_volume(far: Training, far_prune: Prune) -> None:
     far.project.profile(volume="other")
     preview = far_prune.preview()
     assert preview["items"] == []
-    assert all("the profile names another Volume" in reason for reason in reasons(preview))
+    assert all("the profile names the Volume 'other'" in reason for reason in reasons(preview))
 
 
 @pytest.mark.parametrize("problem", ["silent", "refused"])
@@ -915,7 +920,7 @@ def test_result_on_another_volume_than_the_checkpoints(far: Training, far_prune:
     far.forge.retry("--profile", str(far.project.root / "profile.yaml"))
     for volume, reason in (
         ("data", "cannot confirm that the result"),
-        ("other", "The files are on the Volume data, and"),
+        ("other", "The files are on the Volume 'data' in"),
     ):
         far.project.profile(volume=volume)
         shown = far_prune.preview()
@@ -1022,7 +1027,7 @@ def test_text_at_a_terminal(local: Training) -> None:
     assert re.search(row.format(r"working copies \(1\)"), text)
     # Both lists count folders. One attempt has these two.
     assert re.search(row.format(r"checkpoints \(2\)") + f"    {NO_RESULT}\\.\n", text)
-    assert "Add --json to list each folder.\n" in text and "\t" not in text
+    assert "Add --json to list each folder and file.\n" in text and "\t" not in text
     code = Workspace(workspace).preview_prune().code
     assert f"→ forge prune --workspace {workspace} --confirm {code}\n" in text
     done = terminal_forge(workspace, "prune", "--confirm", code, tty="stdout")
@@ -1065,7 +1070,7 @@ def test_python(training: Training) -> None:
     retried(training)
     workspace = Workspace(training.project.workspace)
     with pytest.raises(ValueError, match="needs both a profile and allow_modal"):
-        workspace.preview_prune(profile="profile.yaml")
+        workspace.preview_prune(profile=training.project.root / "profile.yaml")
     profile = training.project.root / "profile.yaml" if training.remote else None
     modal = training.remote
     preview = workspace.preview_prune(["one"], profile=profile, allow_modal=modal)

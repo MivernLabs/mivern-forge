@@ -37,7 +37,7 @@ from mivern_forge.cli_output import (
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
 from mivern_forge.comparison import RunComparison
-from mivern_forge.compute.profile import ComputeProfile, load_modal_profile, load_profile
+from mivern_forge.compute.profile import ComputeProfile, load_profile
 from mivern_forge.compute.provider_rules import find_location_rules, require_provider_rules
 from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
@@ -563,8 +563,6 @@ def _publish(arguments: argparse.Namespace, errors: Terminal) -> int:
 def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
-    if arguments.command in ("release", "compare") and arguments.profile is not None:
-        load_modal_profile(arguments.profile, arguments.command)
     if arguments.command == "release":
         bundle = workspace.release(
             arguments.run,
@@ -576,6 +574,7 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
             card_only=arguments.card_only,
             profile=arguments.profile,
             allow_modal=arguments.allow_modal,
+            allow_vast=arguments.allow_vast,
         )
         _show_release(
             bundle, Path(arguments.workspace).resolve() / RELEASES / bundle.id / CARD_PATH
@@ -588,6 +587,7 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
             step=arguments.step,
             profile=arguments.profile,
             allow_modal=arguments.allow_modal,
+            allow_vast=arguments.allow_vast,
         )
         if not arguments.json:
             if output.interactive:

@@ -193,6 +193,6 @@ Calling `pipeline.run` with `carry` and a missing or old `confirm` code raises `
 - The carry holds for one new run. A later run without `--carry` does not use it. A run ID that already exists cannot take a carry, and a result from another workspace cannot be carried.
 - A step that runs once for each value of a list (`each`) cannot be carried yet. Forge refuses it and names the step.
 - To resume a carried run, pass its run ID and `--resume` without `--carry`. Forge reads the carried steps from the saved plan.
-- With a Modal profile, `--allow-modal` is still required even when every Modal step is carried. A carried Modal step starts no job. Files on a Modal Volume show as `at a provider, unchecked` in the preview, and the run checks them.
+- With a Modal or Vast.ai profile, the matching `--allow-modal` or `--allow-vast` flag is still required even when every remote step is carried. A carried remote step starts no job. Files on a Modal Volume or R2 bucket show as `at a provider, unchecked` in the preview, and the run checks them.
 
 See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery), [`forge run`](https://docs.mivern.ai/forge/reference/cli/run), [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan), and [Pipelines, steps and compute](https://docs.mivern.ai/forge/reference/python/pipelines) for full option details.

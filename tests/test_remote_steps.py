@@ -1524,9 +1524,9 @@ def test_saved_files_and_logs_use_their_location_entry(
         opened.append(profile)
         return open_saved({"bucket": profile.volume})
 
-    def matches(fields: Mapping[str, JsonValue], profile: ModalProfile) -> bool:
+    def storage_fields(profile: ModalProfile) -> dict[str, JsonValue]:
         assert isinstance(profile, BucketProfile)
-        return fields.get("bucket") == profile.volume
+        return {"bucket": profile.volume}
 
     checked: list[ComputeRequest] = []
 
@@ -1560,6 +1560,7 @@ def test_saved_files_and_logs_use_their_location_entry(
         check_request=check,
         placement_label=lambda _, devices: f"on Test Compute ({devices})",
         open_target=open_target,
+        storage_fields=storage_fields,
     )
     monkeypatch.setitem(provider_rules._PROVIDERS, files.kind, provider)
     monkeypatch.setitem(
@@ -1569,7 +1570,6 @@ def test_saved_files_and_logs_use_their_location_entry(
             rules,
             provider=provider,
             open_saved=open_saved,
-            matches_profile=matches,
             read_log=read_log,
             missing_storage=lambda fields, label: (
                 f"The test bucket {fields['bucket']} lost the {label}"
@@ -1603,7 +1603,10 @@ def test_saved_files_and_logs_use_their_location_entry(
     wrong = forge(
         *command, "--profile", str(project.root / "profile.yaml"), "--allow-modal", code=1
     )
-    assert "saved location is on Test Compute, and the profile is for Modal" in wrong
+    assert (
+        "output of step 'fit' in run 'one' is on Test Compute, and the profile is for Modal"
+        in wrong
+    )
     assert not opened
     refused = forge(*command, "--profile", str(bucket_profile), "--allow-modal", code=1)
     assert "Add --allow-test-compute to allow that" in refused and not opened

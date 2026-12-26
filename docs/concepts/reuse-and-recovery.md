@@ -50,7 +50,7 @@ If you fixed step code instead of a transient glitch, the plan changed. Start a 
 
 Sometimes you edit a finished step in a way that cannot alter its result, such as fixing a typo in a log message. You can carry that result into a new run with `--carry` instead of running the step again. Forge previews what changed, checks the saved files, and records your reason with the run. See [Carry a finished result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
 
-For compute steps with `replay_safe=True`, Forge also performs up to 2 automatic retries after machine or helper failures. Code errors, out-of-memory kills, timeouts, and cancellations never retry automatically.
+For compute steps with `replay_safe=True`, Forge performs up to 2 automatic retries for local and Modal steps, and at most 1 automatic retry for Vast.ai steps, after machine or helper failures. Code errors, out-of-memory kills, timeouts, and cancellations never retry automatically.
 
 ## The machine stopped or you pressed Ctrl-C
 
@@ -78,12 +78,12 @@ If an external store is unmounted or unreadable, Forge leaves saved state alone 
 
 ## Cancellation and current limits
 
-Run `forge cancel RUN` to stop a local or Modal run. It records the request, waits for active work to stop, and exits `0`. On an interrupted run with no live controller, it settles the run as `cancelled` right away. There is no public `Pipeline.cancel()` method yet.
+Run `forge cancel RUN` to stop a local, Modal, or Vast.ai run. It records the request, waits for active work to stop, and exits `0`. On an interrupted run with no live controller, it settles the run as `cancelled` right away. There is no public `Pipeline.cancel()` method yet.
 
 Compute steps stop immediately on `forge cancel`, `max_duration`, or another step's failure. In-process steps stop between steps or at `current_task_context().check_cancelled()`. A cancelled `forge run` keeps earlier verified outputs and exits with code `3`.
 
-## A job is on Modal
+## A job is on Modal or Vast.ai
 
-Rerun with the same pipeline, workspace, `run_id`, `--profile FILE`, `--allow-modal`, and `--resume`. Forge checks recorded Modal jobs before launching new work and marks unsettled jobs as unresolved so you can decide whether to run `forge retry`. Modal automatic retries, cancellation, and preemption recovery are verified against a stand-in rather than live preemptions.
+Rerun with the same pipeline, workspace, `run_id`, `--profile FILE`, `--resume`, and the matching approval flag (`--allow-modal` for Modal, `--allow-vast` for Vast.ai). Forge checks recorded remote jobs before launching new work and marks unsettled jobs as `unresolved` so you can decide whether to run `forge retry`. Modal automatic retries, cancellation, and preemption recovery are verified against a stand-in rather than live preemptions. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) and [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast).
 
 For specific error messages, see [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting). For the formal fault model, see [the maintainer guarantees design](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md). Next, read [Datasets](https://docs.mivern.ai/forge/concepts/datasets) to see how Forge checks tabular data before training.

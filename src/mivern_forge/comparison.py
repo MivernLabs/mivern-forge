@@ -12,8 +12,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import Field, JsonValue
 
 from mivern_forge.compute.copies import copy_ref, holds_copy
-from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.provider_rules import check_command_reads, require_location_rules
+from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Receipt
 from mivern_forge.compute.saved_artifacts import copy_saved_output
 from mivern_forge.compute.targets import Targets
@@ -94,7 +93,7 @@ def _read_run(
     step: str | None,
     workspace: Path,
     *,
-    profile: ModalProfile | None,
+    profile: ComputeProfile | None,
     targets: Targets,
     contracts: ContractRegistry,
 ) -> dict[str, _Saved]:
@@ -124,8 +123,6 @@ def _read_run(
             root, manifest = store.read(copy_ref(ref) if copied else ref)
             evaluation = read_evaluation(root)
         else:
-            rules = require_location_rules(result.location.get("kind"))
-            check_command_reads(rules.provider, "compare")
             with TemporaryDirectory(prefix="forge-compare-") as folder:
                 store = FileArtifactStore(folder, contracts)
                 assert result.result_id is not None
@@ -256,7 +253,7 @@ def _carried_steps(label: Literal["a", "b"], run: RunRecord) -> list[CarriedInto
 
 
 def compare_runs(
-    workspace: Path, a: RunRecord, b: RunRecord, *, step: str | None, profile: ModalProfile | None
+    workspace: Path, a: RunRecord, b: RunRecord, *, step: str | None, profile: ComputeProfile | None
 ) -> RunComparison:
     contracts = ContractRegistry()
     contracts.register(EVALUATION_PORT.contract, validate_evaluation)

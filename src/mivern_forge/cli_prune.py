@@ -9,9 +9,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from mivern_forge.cli_approval import approval_flag
 from mivern_forge.cli_output import store_label
-from mivern_forge.compute.profile import load_modal_profile
-from mivern_forge.compute.provider_rules import MODAL_RULES
+from mivern_forge.compute.provider_rules import named_storage, require_location_rules
 from mivern_forge.pipeline.parts import owning_step
 from mivern_forge.pruning import AttemptFiles, KeptFiles, PruneItem, PrunePreview
 from mivern_forge.pruning_delete import (
@@ -23,23 +23,26 @@ from mivern_forge.pruning_delete import (
 )
 from mivern_forge.terminal import BOLD, CYAN, GREEN, RED, YELLOW, Cell, Terminal
 from mivern_forge.text import clean_text
-from mivern_forge.workspace import Workspace
+from mivern_forge.workspace import Workspace, allowed_profile
 
 # How many runs with files at a provider the text names. JSON has all of them.
 _SHOWN_RUNS = 5
-_WHAT = {"work": "working copies", "checkpoints": "checkpoints"}
+_WHAT = {"work": "working copies", "checkpoints": "checkpoints", "temporary": "temporary files"}
 
 
 def run_prune(arguments: argparse.Namespace, output: Terminal) -> int:
     """Print the preview, or delete it. Return 1 if a file of the list stayed."""
-    path = arguments.profile
-    profile = None if path is None else load_modal_profile(path, "prune")
-    if (profile is not None) != arguments.allow_modal:
-        raise ValueError(f"Use --profile FILE and {MODAL_RULES.approval_flag} together")
+    profile = allowed_profile(
+        arguments.profile,
+        "Looking at files",
+        allow_modal=arguments.allow_modal,
+        allow_vast=arguments.allow_vast,
+    )
+    storage = None if profile is None else named_storage(profile)
     # Opening the workspace can repair its state, which takes the lock that a prune then holds.
     state = Workspace(arguments.workspace)._state
     if arguments.confirm is None:
-        preview = preview_prune(state, arguments.runs, profile)
+        preview = preview_prune(state, arguments.runs, storage)
         if arguments.json:
             code = preview.code if preview.items else None
             totals = {"code": code, "size_bytes": preview.size_bytes}
@@ -49,7 +52,7 @@ def run_prune(arguments: argparse.Namespace, output: Terminal) -> int:
         return 0
     status = 0
     try:
-        report = prune(state, arguments.runs, profile, confirm=arguments.confirm)
+        report = prune(state, arguments.runs, storage, confirm=arguments.confirm)
     except PreviewChanged as error:
         raise ValueError(f"{error}. See the new list with: {_command(arguments)}") from error
     except PruneInterrupted as error:
@@ -83,7 +86,10 @@ def _rows(entries: Sequence[tuple[PruneItem | KeptFiles, str]]) -> list[_Row]:
         size = sum(sizes) if len(sizes) == len(group) else None
         what = _WHAT[kind]
         if all(entry.path is not None for entry in group):
-            what = f"{what} ({len(group)})"
+            count = len(group)
+            if kind == "temporary":  # Its name says files, and one folder can have many.
+                count = sum(entry.files or 0 for entry in group)
+            what = f"{what} ({count})"
         rows.append(_Row(run_id, step, what, place, size, reason))
     return rows
 
@@ -103,26 +109,37 @@ def _show_preview(terminal: Terminal, preview: PrunePreview, arguments: argparse
                 terminal.write()
     else:
         _lines(terminal, {"delete": removed, "keep": kept})
-    if preview.remote_runs:
-        names = ", ".join(preview.remote_runs[:_SHOWN_RUNS])
-        more = len(preview.remote_runs) - _SHOWN_RUNS
-        terminal.paragraph(
-            f"Forge did not look at Modal. These runs can have checkpoints there: {names}"
-            f"{f' and {more} more' if more > 0 else ''}. To include them, run:"
-        )
-        _show_command(terminal, _command(arguments, profile="FILE"))
+    _show_unseen(terminal, preview, arguments)
     if terminal.interactive and (removed or kept):
-        terminal.paragraph("Add --json to list each folder.")
+        terminal.paragraph("Add --json to list each folder and file.")
     if not removed:
         terminal.paragraph("There is nothing to delete.")
         return
-    terminal.paragraph(f"Total: {_size(preview.size_bytes)} in {_folders(len(preview.items))}.")
+    terminal.paragraph(f"Total: {_size(preview.size_bytes)} in {_count(preview.items)}.")
     terminal.paragraph("Nothing has been deleted. To delete exactly this list, run:")
     _show_command(terminal, f"{_command(arguments)} --confirm {preview.code}")
 
 
+def _show_unseen(terminal: Terminal, preview: PrunePreview, arguments: argparse.Namespace) -> None:
+    """Name the runs in each storage that needs a profile, and the command that looks there."""
+    places: dict[tuple[str, str], list[str]] = {}
+    for storage in preview.unseen:
+        flag = require_location_rules(storage.location["kind"]).provider.approval_flag
+        # Volumes with one name can have different IDs, and the text shows only the name.
+        places.setdefault((store_label(storage.location), flag), []).extend(storage.runs)
+    for (label, flag), found in places.items():
+        runs = list(dict.fromkeys(found))
+        names = ", ".join(runs[:_SHOWN_RUNS])
+        more = len(runs) - _SHOWN_RUNS
+        terminal.paragraph(
+            f"Forge did not look at the {label}. These runs can have files to delete there: {names}"
+            f"{f' and {more} more' if more > 0 else ''}. To include them, run:"
+        )
+        _show_command(terminal, _command(arguments, ("--profile", "FILE", flag)))
+
+
 def _show_report(terminal: Terminal, report: PruneReport, arguments: argparse.Namespace) -> None:
-    deleted = f"Deleted {_folders(len(report.deleted))}, {_size(report.size_bytes)}."
+    deleted = f"Deleted {_count(report.deleted)}, {_size(report.size_bytes)}."
     failed = [(failure.item, failure.reason) for failure in report.failed]
     if terminal.interactive:
         done = terminal.mark(deleted, YELLOW if failed else GREEN)
@@ -145,7 +162,7 @@ def _show_report(terminal: Terminal, report: PruneReport, arguments: argparse.Na
 def _lines(
     terminal: Terminal, actions: Mapping[str, Sequence[tuple[PruneItem | KeptFiles, str]]]
 ) -> None:
-    """Write one line for each folder, for a program that reads it."""
+    """Write one line for each folder or file, for a program that reads it."""
     terminal.write("ACTION\tRUN ID\tSTEP\tFILES\tBYTES\tPLACE\tPATH\tREASON")
     for action, entries in actions.items():
         for entry, reason in entries:
@@ -189,16 +206,27 @@ def _show_command(terminal: Terminal, command: str) -> None:
         terminal.write(f"  {command}")
 
 
-def _command(arguments: argparse.Namespace, *, profile: str | None = None) -> str:
-    """Return the command that shows the preview with the same selection."""
-    profile = profile or arguments.profile
+def _command(arguments: argparse.Namespace, look: Sequence[str] = ()) -> str:
+    """Return the command that shows the preview with the same selection.
+
+    ``look`` has the options for a storage at a provider, if they are not those of this command.
+    """
     options = [] if arguments.workspace == ".forge" else ["--workspace", arguments.workspace]
-    options += [] if profile is None else ["--profile", profile, MODAL_RULES.approval_flag]
-    return shlex.join(["forge", "prune", *arguments.runs, *options])
+    path = arguments.profile
+    if path is not None and not look:
+        look = ("--profile", path, approval_flag(Path(path)))
+    return shlex.join(["forge", "prune", *arguments.runs, *options, *look])
 
 
-def _folders(count: int) -> str:
-    return "1 folder" if count == 1 else f"{count} folders"
+def _count(items: Sequence[PruneItem]) -> str:
+    files = sum(item.single_file for item in items)
+    folders = len(items) - files
+    parts = []
+    if folders or not files:
+        parts.append("1 folder" if folders == 1 else f"{folders} folders")
+    if files:
+        parts.append("1 file" if files == 1 else f"{files} files")
+    return " and ".join(parts)
 
 
 def _size(size_bytes: int) -> str:

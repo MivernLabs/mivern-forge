@@ -84,6 +84,6 @@ Optional integrations load lazily as adapters. Install the `pandas` extra for `P
 
 By default, Forge runs one step at a time inside your local Python process. Set `concurrency` (or `executor.concurrency` in YAML) from `2` to `64` to run independent steps in parallel. Local control requires macOS or Linux.
 
-Adding a `Compute` request runs that step in its own local process for NVIDIA GPUs and `max_duration`. Passing `--profile FILE --allow-modal` sends compute steps to Modal while keeping other steps and state local. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
+Adding a `Compute` request runs that step in its own local process for NVIDIA GPUs and `max_duration`. Passing `--profile FILE` with `--allow-modal` or `--allow-vast` sends compute steps to Modal or Vast.ai while keeping other steps and state local. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) and [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast).
 
 Next, read [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) to see how Forge stores and checks step outputs.

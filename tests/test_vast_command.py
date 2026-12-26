@@ -374,15 +374,19 @@ def test_a_run_rents_a_machine_and_destroys_it(
     secrets = [KEY, SECRET, PRIVATE, CONTAINER_KEY, "X-Amz-", create.body["env"]["FORGE_JOB"][:40]]
     assert [secret for secret in secrets if secret.encode() in saved] == []
 
-    for command in (("compare", "one", "two"), ("release", "one", "--model", "fit", "--card", "x")):
-        _, err = account.forge(*command, "--profile", str(account.profile), code=1)
-        assert f"forge {command[0]} works only with files on this machine and on Modal" in err
-    _, err = account.forge("prune", "--profile", str(account.profile), code=1)
-    assert "forge prune works only with files on this machine and on Modal" in err
-    kept = json.loads(account.forge("prune", "--json")[0])
-    assert kept["remote_runs"] == []
-    reasons = [entry["reason"] for entry in kept["kept"] if entry["step"] == "fit"]
-    assert reasons and all("forge prune cannot use files of Vast.ai steps" in it for it in reasons)
+    shown = json.loads(account.forge("prune", "--json")[0])
+    assert shown["unseen"] == [{"location": account.attempt.location, "runs": ["one"]}]
+    read = ("--profile", str(account.profile), "--allow-vast")
+    shown = json.loads(account.forge("prune", *read, "--json")[0])
+    # The local steps left their working copies, and the machine left the pieces of its live log.
+    found = {item["kind"]: item for item in shown["items"]}
+    assert found.keys() == {"work", "temporary"}
+    assert found["temporary"]["path"] == f"attempts/{account.attempt.attempt_id}/live"
+    assert shown["kept"] == shown["unseen"] == []
+    before = set(r2.objects)
+    account.forge("prune", *read, "--confirm", shown["code"])
+    assert before - r2.objects.keys() == {key for key in before if "/live/" in key} != set()
+    assert account.logs() == (logs, "")  # They come from the complete log.
 
 
 @contextmanager
