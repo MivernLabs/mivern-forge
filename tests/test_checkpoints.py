@@ -464,6 +464,8 @@ def train_rank(folder: Path) -> None:
             dist.barrier()
             if rank == 0:
                 complete_checkpoint(save)
+            # Rank 1 kills itself at step 7, so it waits until this checkpoint is complete.
+            dist.barrier()
     (folder / f"rank-{rank}").write_text(f"{start} {model.module.weight.item()}")
     dist.barrier()
     # Now and then PyTorch aborts a process that shuts down normally, and torchrun reports that.
