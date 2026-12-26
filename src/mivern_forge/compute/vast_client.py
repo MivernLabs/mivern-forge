@@ -424,8 +424,8 @@ class VastClient:
         action = f"schedule the end of instance {instance_id}"
         endpoint = f"/api/v0/instances/{instance_id}/"
         body: dict[str, JsonValue] = {
-            "start_time": start.timestamp(),
-            "end_time": end.timestamp(),
+            "start_time": int(start.timestamp()),  # Vast.ai refuses a fraction.
+            "end_time": int(end.timestamp()),
             "api_endpoint": endpoint,
             "request_method": "DELETE",
             # As the calls that Vast.ai's command line schedules.

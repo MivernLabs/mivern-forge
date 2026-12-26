@@ -204,10 +204,12 @@ class VastStandIn:
                 return {"success": True}
             case "schedule":
                 assert set(body) == _SCHEDULE_FIELDS, set(body) ^ _SCHEDULE_FIELDS
+                if any(body[name] % 1 for name in ("start_time", "end_time")):
+                    raise Refused(400, "invalid_unix_timestamp_format")
                 if any(item["instance_id"] == body["instance_id"] for item in self._scheduled()):
                     raise Refused(422)
                 number = self.new_id()
-                self.schedules[number] = {"id": number, "min_of_the_hour": None, **body}
+                self.schedules[number] = {"id": number, "min_of_the_hour": 0, **body}
                 return {"success": True}
             case "schedules":
                 return [
