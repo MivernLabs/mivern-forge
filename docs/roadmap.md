@@ -1,17 +1,9 @@
 ---
 title: Roadmap
-description: See what is in progress, planned and considered for Mivern Forge, and what works today.
+description: See what is planned and considered for Mivern Forge, and what works today.
 ---
 
-This page lists what comes next, in three groups. Work on the first group has started. The second group is decided. The third group holds ideas without a decision.
-
-## In progress
-
-### Training on several machines
-
-You can ask for a training step on [several Modal machines](https://docs.mivern.ai/forge/guides/run-on-modal#train-on-several-machines). Your training code uses its own launcher, such as `torchrun`. Forge starts the machines together and stops them together.
-
-What is missing is a run on Modal itself. Until then, the tests use a stubbed Modal server.
+This page lists what comes next, in two groups. The first group is decided. The second group holds ideas without a decision.
 
 ## Planned
 

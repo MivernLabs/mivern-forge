@@ -63,6 +63,8 @@ _KEPT_CHECKPOINTS = 2
 # How long node 0 still looks for the list of a node that sends nothing more. Modal does not say
 # that files show up in the order of their uploads, so a report can show up before a list.
 _LATE_PART_SECONDS = 5.0
+# After so many looks for the files of other nodes, the log says who is missing.
+_LOOKS_BEFORE_NOTE = 6
 _COPY_BYTES = 1024 * 1024
 _SAME_NAME = "An earlier save has the same name. Use a new folder for each save"
 _ONE_CONTENT = (
@@ -601,6 +603,7 @@ class MainSaver(_ClusterSaver):
 
     def _wait_for_parts(self, checkpoint_id: str) -> dict[int, CheckpointPart]:
         seen = len(self._seen)
+        note_after = time.monotonic() + _LOOKS_BEFORE_NOTE * self._look_seconds
         while True:
             self._check()
             parts = self._parts(checkpoint_id)
@@ -608,7 +611,7 @@ class MainSaver(_ClusterSaver):
             if not missing:
                 return parts
             self._look()
-            if len(self._seen) > seen:
+            if len(self._seen) > seen and time.monotonic() >= note_after:
                 self._note(
                     f"Checkpoint {checkpoint_id} still needs the files of {name_nodes(missing)}, "
                     "and Forge saves no newer one until then. A slow upload ends by itself. "
