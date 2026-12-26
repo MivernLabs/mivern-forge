@@ -16,7 +16,9 @@ from urllib.parse import quote
 from pydantic import JsonValue
 
 from mivern_forge.pipeline.artifacts import Producer
+from mivern_forge.pipeline.parts import PartList, is_part, owning_step, part_position
 from mivern_forge.pipeline.state_schema import (
+    PARTS_SCHEMA,
     PUBLISH_SCHEMA,
     STATE_VERSION,
     forge_version,
@@ -44,6 +46,11 @@ _LIVE = """
     ended_at IS NULL AND (status IN ('unknown', 'unresolved') OR (status = 'running'
     AND location_id IN (SELECT location_id FROM locations WHERE kind != 'local')))
 """
+
+# The rows of ``tasks`` that are steps of the user, and not parts of a step.
+_NO_PART = "instr(name, ':') = 0"
+# What an observer hears about a single part. The step of the parts has events of its own.
+_SHOWN_PART_EVENTS = {"failed", "retrying", "unknown", "unresolved"}
 
 
 def now() -> str:
@@ -119,14 +126,25 @@ def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
     return str(row["outputs_json"]) if row else None
 
 
-def _has_publishes(db: sqlite3.Connection) -> bool:
-    query = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='publishes'"
-    return db.execute(query).fetchone() is not None
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    query = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
+    return db.execute(query, (name,)).fetchone() is not None
+
+
+def part_lists(db: sqlite3.Connection, run_id: str) -> dict[str, PartList]:
+    """Read the saved list of each step of a run that has one."""
+    if not _has_table(db, "part_lists"):
+        return {}
+    rows = db.execute(
+        "SELECT step, values_json, first_json FROM part_lists WHERE run_id=? ORDER BY step",
+        (run_id,),
+    )
+    return {row["step"]: PartList.load(row["values_json"], row["first_json"]) for row in rows}
 
 
 def publish_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
     """Read every publish, oldest first. A workspace that never published has none."""
-    if not _has_publishes(db):
+    if not _has_table(db, "publishes"):
         return []
     return db.execute("SELECT * FROM publishes ORDER BY rowid").fetchall()
 
@@ -135,7 +153,7 @@ def publish_overrides(
     db: sqlite3.Connection, *, endpoint: str, repo_type: str, repo_id: str, visibility: str
 ) -> dict[str, str]:
     """Return the reason of each finding that is overridden for one repository and visibility."""
-    if not _has_publishes(db):
+    if not _has_table(db, "publishes"):
         return {}
     rows = db.execute(
         "SELECT finding_id, reason FROM publish_overrides "
@@ -348,7 +366,9 @@ def _open_attempts(db: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[
         )
         for run_id in {row["run_id"] for row in rows}
     }
-    return [_open_attempt(row, plans[row["run_id"]]["steps"][row["step"]]) for row in rows]
+    return [
+        _open_attempt(row, plans[row["run_id"]]["steps"][owning_step(row["step"])]) for row in rows
+    ]
 
 
 def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
@@ -420,11 +440,15 @@ def _add_event(
     )
     if not isinstance(db, _StateConnection) or db.events is None or db.event_run != run_id:
         return
+    if step is not None and is_part(step) and event not in _SHOWN_PART_EVENTS:
+        return
     if event == "run-started":
         pipeline = db.execute(
             "SELECT pipeline FROM run_details WHERE run_id=?", (run_id,)
         ).fetchone()
-        steps = db.execute("SELECT name FROM tasks WHERE run_id=? ORDER BY name", (run_id,))
+        steps = db.execute(
+            f"SELECT name FROM tasks WHERE run_id=? AND {_NO_PART} ORDER BY name", (run_id,)
+        )
         db.events.append(
             RunEvent(
                 run_id,
@@ -563,16 +587,25 @@ def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> Non
     A run is only complete with results for its current inputs. The rows stay valid, and the
     runner gives a step its result back if its input is still the same.
     """
-    plan = json.loads(
-        db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
-    )
-    for name, step in plan["steps"].items():
-        if any(str(value).startswith(f"step://{producer}/") for value in step["inputs"].values()):
-            db.execute(
-                "UPDATE tasks SET status='pending',result_id=NULL "
-                "WHERE run_id=? AND name=? AND result_id IS NOT NULL",
-                (run_id, name),
+    if is_part(producer):  # Only the step of the part reads it. The others read that step.
+        consumers = [owning_step(producer)]
+    else:
+        plan = json.loads(
+            db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
+        )
+        consumers = [
+            name
+            for name, step in plan["steps"].items()
+            if any(
+                str(value).startswith(f"step://{producer}/")
+                for value in (*step["inputs"].values(), *step.get("each", {}).values())
             )
+        ]
+    db.executemany(
+        "UPDATE tasks SET status='pending',result_id=NULL "
+        "WHERE run_id=? AND name=? AND result_id IS NOT NULL",
+        [(run_id, name) for name in consumers],
+    )
 
 
 def _settle_unknown(
@@ -589,6 +622,20 @@ def _settle_unknown(
         "OR (status='unresolved' AND :unresolved))",
         {"now": now(), "run": run_id, "step": step, "unresolved": unresolved},
     )
+
+
+def _failed_parts(
+    db: sqlite3.Connection, run_id: str, *, own: bool = False, step: str | None = None
+) -> dict[str, str]:
+    """Return the error of each failed part in list order. ``own`` leaves out infrastructure."""
+    rows = db.execute(
+        "SELECT name, COALESCE(attempts.error, '') FROM tasks JOIN attempts USING (attempt_id) "
+        f"WHERE tasks.run_id=? AND tasks.status='failed' AND NOT {_NO_PART}"
+        + (" AND outcome_class IS NOT 'infrastructure-failure'" if own else ""),
+        (run_id,),
+    )
+    found = {name: error for name, error in rows if step in (None, owning_step(name))}
+    return dict(sorted(found.items(), key=lambda item: part_position(item[0])))
 
 
 def _location_id(db: sqlite3.Connection, location: Location) -> int:
@@ -756,13 +803,21 @@ class StateStore:
         return row is not None
 
     def status(self, run_id: str) -> dict[str, Any]:
+        """Read a run and its steps.
+
+        ``parts`` is there only if a step has a saved list. It has the row of the part at each
+        position of the list, so equal values have the same row.
+        """
         with self.connection(snapshot=True) as db:
             run = db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
             if run is None:
                 raise UnknownRun(run_id)
             rows = _task_rows(db, run_id)
-        tasks = [
-            {key: row[key] for key in ("run_id", "name", "task_key", "status", "attempt_id")}
+            lists = part_lists(db, run_id)
+        tasks = {
+            row["name"]: {
+                key: row[key] for key in ("run_id", "name", "task_key", "status", "attempt_id")
+            }
             | {
                 "outputs": json.loads(row["outputs_json"] or "{}"),
                 "result_id": row["result_id"],
@@ -770,10 +825,14 @@ class StateStore:
                 "store": row["identity_json"],
             }
             for row in rows
-        ]
-        return {key: run[key] for key in ("run_id", "plan_key", "status", "cancel_requested")} | {
-            "tasks": tasks
         }
+        status = {key: run[key] for key in ("run_id", "plan_key", "status", "cancel_requested")}
+        status["tasks"] = [task for name, task in tasks.items() if not is_part(name)]
+        if lists:
+            status["parts"] = {
+                step: [tasks[name] for name in saved.names(step)] for step, saved in lists.items()
+            }
+        return status
 
     def task(self, run_id: str, name: str) -> dict[str, Any]:
         with self.connection(snapshot=True) as db:
@@ -782,9 +841,14 @@ class StateStore:
             raise ValueError(f"Unknown pipeline task: {name}")
         return rows[0]
 
-    def begin_run(self, run_id: str) -> None:
-        """Start or continue a run. A request that arrived after its last end has no effect."""
+    def begin_run(self, run_id: str, *, resume: bool = True) -> None:
+        """Start or continue a run. A request that arrived after its last end has no effect.
+
+        Without ``resume``, a part that failed for its own reason stays failed. Such a failure does
+        not end the run at once, so a stopped Forge process can leave one in an open run.
+        """
         with self.connection(write=True) as db:
+            kept = [] if resume else list(_failed_parts(db, run_id, own=True))
             db.execute(
                 "UPDATE tasks SET status='pending' WHERE run_id=? "
                 "AND status IN ('failed','cancelled')",
@@ -792,12 +856,83 @@ class StateStore:
             )
             _end_attempts(db, run_id, "failed")
             db.execute(
+                "UPDATE tasks SET status='pending' WHERE run_id=? AND status='failed' "
+                f"AND NOT {_NO_PART}",
+                (run_id,),
+            )
+            db.executemany(
+                "UPDATE tasks SET status='failed' WHERE run_id=? AND name=?",
+                [(run_id, name) for name in kept],
+            )
+            db.execute(
                 "UPDATE runs SET status='running', updated_at=?, cancel_requested="
                 f"CASE WHEN status IN {FINAL_STATUSES} THEN 0 ELSE cancel_requested END "
                 "WHERE run_id=?",
                 (now(), run_id),
             )
             _add_event(db, run_id, None, "run-started")
+
+    def open_parts(
+        self,
+        run_id: str,
+        step: str,
+        parts: PartList,
+        keys: Mapping[str, str],
+        *,
+        source: Mapping[str, JsonValue] | None,
+    ) -> None:
+        """Save the list of a step and a row for each part, before the first part starts.
+
+        A run that already has the list keeps it. Its results stand for exactly those values, so
+        another list needs another run. ``keys`` has the result key of each part, and ``source``
+        names the artifact that has the list.
+        """
+        with self.connection(write=True) as db:
+            db.execute(PARTS_SCHEMA)
+            saved = part_lists(db, run_id).get(step)
+            if saved is None:
+                db.execute(
+                    "INSERT INTO part_lists (run_id,step,source_json,values_json,first_json,"
+                    "created_at) VALUES (?,?,?,?,?,?)",
+                    (
+                        run_id,
+                        step,
+                        None if source is None else json.dumps(source, sort_keys=True),
+                        parts.encoded,
+                        json.dumps(parts.first),
+                        now(),
+                    ),
+                )
+                db.executemany(
+                    "INSERT INTO tasks (run_id,name,task_key,status) VALUES (?,?,?,'pending')",
+                    [(run_id, name, key) for name, key in keys.items()],
+                )
+            elif saved.encoded != parts.encoded:
+                raise PlanChanged(
+                    f"Run {run_id} started step {step} with another list of {len(saved.values)} "
+                    f"values, and the list now has {len(parts.values)}. The list of a run does not "
+                    'change. Use a new run ID. With cache="reuse", it takes the result of every '
+                    "part that this run already made"
+                )
+            db.execute(
+                "UPDATE tasks SET status='running' WHERE run_id=? AND name=? AND result_id IS NULL",
+                (run_id, step),
+            )
+            _add_event(db, run_id, step, "parts", f"{len(parts.values)} parts")
+
+    def failed_parts(self, run_id: str, step: str) -> dict[str, str]:
+        """Return the error of each part of a step that failed, in the order of the list."""
+        with self.connection() as db:
+            return _failed_parts(db, run_id, step=step)
+
+    def fail_step(self, run_id: str, step: str, error: str) -> None:
+        """Save the failure of a step that has parts and no attempt of its own."""
+        with self.connection(write=True) as db:
+            db.execute(
+                "UPDATE tasks SET status='failed',result_id=NULL WHERE run_id=? AND name=?",
+                (run_id, step),
+            )
+            _add_event(db, run_id, step, "failed", error)
 
     def mark_cancelling(self, run_id: str) -> None:
         with self.connection(write=True) as db:
@@ -853,7 +988,7 @@ class StateStore:
             if status != "succeeded":
                 for (step,) in db.execute(
                     "SELECT name FROM tasks WHERE run_id=? AND status='pending' "
-                    "AND name IS NOT ? ORDER BY name",
+                    f"AND name IS NOT ? AND {_NO_PART} ORDER BY name",
                     (run_id, refused),
                 ):
                     _add_event(db, run_id, step, "not-started", "Forge did not start the step")
@@ -975,7 +1110,7 @@ class StateStore:
             attempt_id=attempt_id,
             task_key=row["task_key"],
             accepted_at=row["accepted_at"],
-            entry=json.loads(row["plan_json"])["steps"][row["step"]],
+            entry=json.loads(row["plan_json"])["steps"][owning_step(row["step"])],
             untraced_files=tuple(receipt.get("untraced_files", ())),
             valid=row["invalid_at"] is None,
         )
@@ -1344,6 +1479,8 @@ class StateStore:
     def failed_attempts(self) -> list[FailedAttempt]:
         """List what ended a run that is still open, with a step that failed before one it stopped.
 
+        A part that failed for its own reason ends nothing, because the other parts go on.
+
         A step in the Forge process counts only if a compute step was stopped for it. Without one,
         the run goes on as after an interrupt.
         """
@@ -1352,7 +1489,8 @@ class StateStore:
                 "SELECT attempts.*, kind, identity_json FROM tasks JOIN attempts USING (attempt_id) "
                 "JOIN locations USING (location_id) JOIN runs ON runs.run_id = tasks.run_id "
                 "WHERE runs.status IN ('running','cancelling') AND attempts.error IS NOT NULL AND ("
-                "(tasks.status='failed' AND outcome_class IS NOT 'infrastructure-failure') OR "
+                "(tasks.status='failed' AND outcome_class IS NOT 'infrastructure-failure' "
+                f"AND {_NO_PART}) OR "
                 "(tasks.status='cancelled' AND cancel_reason='run-failed')) "
                 "ORDER BY attempts.status='cancelled', attempts.rowid"
             ).fetchall()

@@ -115,6 +115,17 @@ PUBLISH_SCHEMA = (
     """,
 )
 
+# The first step with ``each`` adds this table to version 2. ``first_json`` has the first position
+# with an equal value for every position. The part there is a row of ``tasks`` with the name
+# <step>:<position>. An older Forge ignores the table and shows the parts as steps.
+PARTS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS part_lists (
+        run_id TEXT NOT NULL REFERENCES runs, step TEXT NOT NULL, source_json TEXT,
+        values_json TEXT NOT NULL, first_json TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, step)
+    )
+"""
+
 # The tables that reference others come first, so that they can also be dropped in this order.
 _VERSION_1_TABLES = ("run_details", "events", "cache", "tasks", "attempts", "runs")
 

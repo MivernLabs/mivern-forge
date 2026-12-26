@@ -225,6 +225,35 @@ gone. The next `forge prune` lists what is left, and adds another event if it de
 version 1 workspace it adds a version 1 event and does not convert the state
 ([pruning_delete.py](../../src/mivern_forge/pruning_delete.py)).
 
+### `part_lists`
+
+This section is Done ([parts.py](../../src/mivern_forge/pipeline/parts.py),
+[test_each_state.py](../../tests/test_each_state.py)). A step with `each` runs once for every value
+of a list, and each of these executions is a part. The plan has one entry for the step, because
+the list can be known only in the run. Forge saves the list before the first part starts, and the
+list of a run never changes after that.
+
+| Column | Meaning |
+| --- | --- |
+| `run_id`, `step` | The run and the step with `each`. |
+| `source_json` | The identity of the artifact that has the list. Empty for a list in the pipeline. |
+| `values_json` | The values in order. |
+| `first_json` | For each position, the first position with the same value. Equal values share one part. |
+| `created_at` | When Forge saved the list. |
+
+Each different value has a row in `tasks` with the name `<step>:<position>`, for example `clean:17`.
+Its attempts and results use that name too. The step's own row and result stand for the whole list.
+A user's step cannot have a colon in its name, and the plan has no entry for a part.
+
+The first run that needs this table adds it to version 2. An older Forge ignores the table, but not
+the attempts of parts. While a part that runs in its own processes or at a provider is open, an
+older Forge stops with an error in each `forge run` and `forge cancel` of that workspace, also for
+other pipelines. It changes nothing, so its `forge cancel` does not stop a job at a provider. A
+Forge that knows `each` settles the part, and the older one then works again for other pipelines.
+
+Forge also adds two indexes on `attempts`, one on `run_id` and `step` and one on `task_key`. A
+workspace from an older Forge gets them at the next run.
+
 ### `run_details`
 
 One row per run, written when the run is registered.
