@@ -181,12 +181,22 @@ def test_an_offer_that_is_gone_comes_with_a_general_code(
     vast.offers = []
     with pytest.raises(OfferGone, match=r"\(HTTP 400, no_such_ask\)$"):
         client.create_instance(5, REQUEST)
-    for message in ("error 400/1: bad_label  no_such_ask", "no_such_ask", 5):
+    for message in (
+        "error 400/1: private_text  no_such_ask",
+        "error 404/3603: no_such_ask-private_text",
+        "no_such_ask",
+        5,
+    ):
         body = json.dumps({"error": "invalid_args", "msg": message}).encode()
         vast.faults = [Fault("create", status=400, body=body)]
-        with pytest.raises(VastRefused) as caught:
+        with pytest.raises(VastRefused, match=r"\(HTTP 400, invalid_args\)$") as caught:
             client.create_instance(5, REQUEST)
         assert type(caught.value) is VastRefused
+    # Only HTTP 400 is known to come with this code. After another one a machine can exist.
+    body = json.dumps({"error": "no_such_ask"}).encode()
+    vast.faults = [Fault("create", status=422, body=body)]
+    with pytest.raises(ProviderUnavailable, match="does not know whether an instance exists"):
+        client.create_instance(5, REQUEST)
 
 
 @pytest.mark.parametrize(
