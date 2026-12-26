@@ -8,7 +8,7 @@ import stat
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from typing import NamedTuple, Protocol
@@ -23,12 +23,13 @@ from mivern_forge.compute.records import (
     CheckpointRef,
     CheckpointSource,
     PathPart,
+    RecordRead,
     SavedCheckpoint,
     encode_record,
     read_record,
     write_atomic,
 )
-from mivern_forge.compute.remote import Content, ProviderUnavailable
+from mivern_forge.compute.remote import Content, ProviderUnavailable, WorkerReads
 from mivern_forge.pipeline.artifacts import file_digest
 
 CHECKPOINT_DIR_ENV = "FORGE_CHECKPOINT_DIR"
@@ -393,7 +394,7 @@ def _read_manifest(folder: Path) -> CheckpointManifest:
 
 
 def find_checkpoint(
-    mount: Path,
+    files: Path | WorkerReads,
     attempt: AttemptIdentity,
     source: CheckpointSource,
     chosen: CheckpointRef | None,
@@ -407,15 +408,17 @@ def find_checkpoint(
     there is none, and has to be good then. Raise CheckpointUnusable if it is not. ``check`` can
     raise SearchStopped to end the work.
     """
-    for saved in _saved_checkpoints(mount, attempt, source, note):
-        problem = _problem(mount, saved, check)
+    for saved in _saved_checkpoints(files, attempt, source, check, note):
+        problem = _problem(files, saved, check)
         if problem is None:
             return CheckpointRef(location=source.location, path=saved.path)
         note(f"Forge skips checkpoint {saved.path}. {problem}")
     if chosen is None:
         return None
-    read = read_record(mount / chosen.path / MANIFEST, SavedCheckpoint)
-    if read.record is None:
+    read = _read_checkpoint(files, f"{chosen.path}/{MANIFEST}", check)
+    if read is None:
+        reason = "There is no complete checkpoint in that folder"
+    elif read.record is None:
         reason = read.reason or "There is no complete checkpoint in that folder"
     elif read.record.path != chosen.path:
         reason = f"Its record names {read.record.path}"
@@ -424,7 +427,7 @@ def find_checkpoint(
     elif read.record.result_key != attempt.result_key:
         reason = "It belongs to a step with other code, inputs or settings"
     else:
-        problem = _problem(mount, read.record, check)
+        problem = _problem(files, read.record, check)
         if problem is None:
             return chosen
         reason = problem
@@ -432,19 +435,25 @@ def find_checkpoint(
 
 
 def _saved_checkpoints(
-    mount: Path, attempt: AttemptIdentity, source: CheckpointSource, note: Note
+    files: Path | WorkerReads,
+    attempt: AttemptIdentity,
+    source: CheckpointSource,
+    check: Callable[[], None],
+    note: Note,
 ) -> list[SavedCheckpoint]:
     """Return the checkpoints that have a whole record, newest first."""
     found = []
     for key in {attempt.execution_key, *source.earlier_attempts}:
-        for path in (mount / "attempts" / key).glob(f"gen-*/checkpoints/*/{MANIFEST}"):
-            read = read_record(path, SavedCheckpoint)
+        for path in _checkpoint_records(files, key):
+            read = _read_checkpoint(files, path, check)
+            if read is None:
+                continue  # The listing can be ahead of this worker's view of the files.
             record = read.record
+            folder = path.removesuffix(f"/{MANIFEST}")
             if record is None:
-                folder = path.parent.relative_to(mount).as_posix()
                 note(f"Forge skips checkpoint {folder}. {read.reason or 'Its record is damaged'}")
             elif (
-                record.path == path.parent.relative_to(mount).as_posix()
+                record.path == folder
                 and (record.run_id, record.step) == (attempt.run_id, attempt.step)
                 and record.result_key == attempt.result_key
             ):
@@ -452,19 +461,53 @@ def _saved_checkpoints(
     return sorted(found, key=lambda record: (record.saved_at, record.path), reverse=True)
 
 
-def _problem(mount: Path, saved: SavedCheckpoint, check: Callable[[], None]) -> str | None:
+def _checkpoint_records(files: Path | WorkerReads, key: str) -> Iterator[str]:
+    base = f"attempts/{key}"
+    pattern = f"gen-*/checkpoints/*/{MANIFEST}"
+    if isinstance(files, Path):
+        for local in (files / base).glob(pattern):
+            yield local.relative_to(files).as_posix()
+        return
+    for path in files.list(base):
+        name = PurePosixPath(path)
+        if len(name.parts) == 6 and name.is_relative_to(base) and name.match(pattern):
+            yield path
+
+
+def _read_checkpoint(
+    files: Path | WorkerReads, path: str, check: Callable[[], None]
+) -> RecordRead[SavedCheckpoint] | None:
+    if isinstance(files, Path):
+        return read_record(files / path, SavedCheckpoint)
+    try:
+        files.fetch((path,), check=check)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return RecordRead("unknown", reason="Cannot read the record")
+    return read_record(files.mount / path, SavedCheckpoint)
+
+
+def _problem(
+    files: Path | WorkerReads, saved: SavedCheckpoint, check: Callable[[], None]
+) -> str | None:
     """Compare every file of a checkpoint with its record, and say what is wrong."""
-    size = local_file_size(mount)
+    root = files if isinstance(files, Path) else files.mount
+    size = local_file_size(root)
     folder = f"{saved.path}/files"
     try:
         for file in saved.files:
-            found = size(f"{folder}/{file.path}")
+            path = f"{folder}/{file.path}"
+            if not isinstance(files, Path):
+                with suppress(OSError):
+                    files.fetch((path,), check=check)
+            found = size(path)
             if found is None:
                 return f"{file.path} is missing"
             if found != file.size_bytes:
                 return f"{file.path} has the wrong size"
         for file in saved.files:
-            if file_digest(mount / folder / file.path, check)[0] != file.sha256:
+            if file_digest(root / folder / file.path, check)[0] != file.sha256:
                 return f"The content of {file.path} is wrong"
     except OSError as error:
         return f"Forge cannot read it. {error}"
