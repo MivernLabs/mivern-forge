@@ -695,6 +695,15 @@ when the program reads `path` or `value`.
 | The deadline passes. | It cancels the job with the reason `deadline`, and the attempt is `timed-out`. |
 | An infrastructure failure of a replay-safe step. | It starts at most 2 new attempts for one step in one run. Failures that it finds after a restart count too. The limit covers what Forge starts by itself. Each `forge run` of the user can start one more attempt, as for local steps. |
 
+A step with `each` sends one job for each different value of its list, and the table applies to each
+of these parts. The one difference is a part that fails for its own reason. The other parts go on,
+and Forge cancels the running ones only after 10 different parts have failed. This is Done on a
+fake backend ([test_each_remote.py](../../tests/test_each_remote.py)).
+
+The job of a step that reads the parts names every one of them in its request. For 10,000 parts,
+which is the most that `each` takes, the inputs alone are about 3.4 MB of JSON. Whether Modal
+accepts a request of that size is `unverified`.
+
 A run follows only its own jobs. An open job of another run does not stop it. Forge acts on a cancel
 request of another run, and a problem there does not stop the active run.
 

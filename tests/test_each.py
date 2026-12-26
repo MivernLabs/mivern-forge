@@ -669,8 +669,3 @@ def test_a_caller_hears_one_failure_for_the_step(tmp_path: Path) -> None:
     ((error, failure),) = diagnostics.failures()
     assert error is caught.value and failure == StepFailure("clean", "r", worker=True)
     assert isinstance(caught.value.__cause__, FileNotFoundError)
-
-
-def test_a_provider_and_a_retry_are_refused_for_now(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="cannot run such a step at a provider or retry it yet"):
-        _corpus("a").retry("clean", tmp_path / "runs", run_id="r")

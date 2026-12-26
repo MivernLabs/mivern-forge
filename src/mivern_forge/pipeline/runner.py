@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -85,6 +85,7 @@ from mivern_forge.pipeline.diagnostics import (
 )
 from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
 from mivern_forge.pipeline.part_steps import (
+    MAX_FAILED_PARTS,
     PartGroup,
     failure_message,
     gather_step,
@@ -146,7 +147,7 @@ class ApprovalNeeded(ValueError):
     def __init__(self, run_id: str, step: str, message: str) -> None:
         super().__init__(message)
         self.run_id = run_id
-        self.step = step
+        self.step = owning_step(step)  # A user approves a step with all its parts.
 
 
 class ReplayRefused(ApprovalNeeded):
@@ -471,20 +472,37 @@ class LocalRunner:
                 f"{step.carried.run_id}, so the step cannot run in it. Start a new run without "
                 "the carry"
             )
+        if retry.checkpoint is not None and step.spec.each is not None:
+            raise ValueError(
+                f"Step {retry.step} has each, so one checkpoint cannot serve its parts. Without a "
+                "chosen checkpoint, each part goes on from its own newest one"
+            )
         if retry.checkpoint is not None and step.compute is None:
             raise ValueError(
                 f"Step {retry.step} has no compute request, so it cannot resume from a checkpoint"
             )
         unchecked = self._check_held_results(run_id, remote=True)
-        self._check_remote_content(run_id, retry.step)
-        task = self.state.task(run_id, retry.step)
-        if task["result_id"] is not None and task["result_id"] not in unchecked:
+        if self._has_results(run_id, retry.step, unchecked):
+            for name in self._step_and_parts(run_id, retry.step):
+                self._check_remote_content(run_id, name)
+        if self._has_results(run_id, retry.step, unchecked):
             raise ValueError(
                 f"Step {retry.step} already has a result in run {run_id}, so there is nothing to "
                 "retry"
             )
         if retry.checkpoint is not None:
             self._check_chosen(retry.checkpoint)
+
+    def _step_and_parts(self, run_id: str, step: str) -> dict[str, int | None]:
+        """Return the result ID of a step and of each part that it has."""
+        rows = {step: self.state.task(run_id, step)["result_id"]}
+        for part in self.state.status(run_id).get("parts", {}).get(step, ()):
+            rows[part["name"]] = part["result_id"]
+        return rows
+
+    def _has_results(self, run_id: str, step: str, unchecked: Collection[int]) -> bool:
+        results = self._step_and_parts(run_id, step).values()
+        return all(result is not None and result not in unchecked for result in results)
 
     def _check_chosen(self, checkpoint: str) -> None:
         """Refuse a checkpoint that is not there before a job starts. The wrapper checks its files."""
@@ -526,28 +544,30 @@ class LocalRunner:
     def _check_confirmed(
         self, run_id: str, retry: StepRetry, log: Callable[[str], None] | None
     ) -> None:
-        """Ask for a confirmation if Forge cannot use the files of the last attempt."""
+        """Ask for a confirmation if Forge cannot use the files of the last attempt.
+
+        One confirmation is for every part of a step, so the question names each of them.
+        """
+        questions = []
         for attempt in self.state.open_attempts():
-            if (attempt.run_id, attempt.step) != (run_id, retry.step):
+            if (attempt.run_id, owning_step(attempt.step)) != (run_id, retry.step):
                 continue
-            self._check_readable(retry.step, attempt.attempt_id, attempt.location)
+            self._check_readable(attempt.step, attempt.attempt_id, attempt.location)
             if attempt.location.remote:
                 problem = self._inspect_job(attempt, log)
-                if problem is not None and not retry.confirmed:
-                    raise ConfirmationNeeded(
-                        run_id,
-                        retry.step,
+                if problem is not None:
+                    questions.append(
                         f"{problem}. A new attempt repeats the work of the step and can cost money "
-                        f"twice, and Forge then ignores the earlier attempt {attempt.attempt_id}",
+                        f"twice, and Forge then ignores the earlier attempt {attempt.attempt_id}"
                     )
-            elif not retry.confirmed:
-                raise ConfirmationNeeded(
-                    run_id,
-                    retry.step,
-                    f"Step {retry.step} ended, but Forge cannot use its files. "
+            else:
+                questions.append(
+                    f"Step {attempt.step} ended, but Forge cannot use its files. "
                     f"{attempt.error}. A new attempt repeats its work, and Forge then ignores the "
-                    f"earlier attempt {attempt.attempt_id}",
+                    f"earlier attempt {attempt.attempt_id}"
                 )
+        if questions and not retry.confirmed:
+            raise ConfirmationNeeded(run_id, retry.step, ".\n".join(questions))
 
     def _inspect_job(self, attempt: OpenAttempt, log: Callable[[str], None] | None) -> str | None:
         """Settle the last attempt of a step before an approval, and say what stays open.
@@ -875,6 +895,16 @@ class LocalRunner:
         with self._copies:
             return upload_copy(target.files, payload, source.ref, manifest, check, again=again)
 
+    def _input_producer(self, attempt: OpenAttempt, name: str) -> str | None:
+        """Return the step or the part that made an input. An external artifact has none."""
+        if name in attempt.references:
+            return _producer(attempt.references[name])
+        # The plan has one reference to a step with each, and its reader has an input per part.
+        port, _, index = name.rpartition(".")
+        step = _producer(attempt.references[port])
+        assert step is not None
+        return self.state.part_at(attempt.run_id, step, int(index))
+
     def _settle_corrupt_input(self, attempt: OpenAttempt, name: str) -> str | None:
         """Act on an input whose content was wrong on the worker, and return the step that made it.
 
@@ -882,7 +912,7 @@ class LocalRunner:
         Forge checks the result and writes the copy again.
         """
         saved = attempt.inputs[name]
-        producer = _producer(attempt.references[name])
+        producer = self._input_producer(attempt, name)
         assert saved.location_id is not None
         location = self.state.location(saved.location_id)
         ref = ArtifactRef.model_validate(saved.artifact)
@@ -973,7 +1003,8 @@ class LocalRunner:
             if (name := end.outcome.input) is not None:
                 producer = self._settle_corrupt_input(attempt, name)
                 if producer is not None:
-                    message = f"Input {name} comes from step {producer}. {message}"
+                    made_by = self.state.step_label(run_id, producer)
+                    message = f"Input {name} comes from step {made_by}. {message}"
             directory = AttemptIdentity.model_validate(end.outcome.model_dump()).directory
             message = (
                 f"{message.rstrip('.')}. The step printed to {directory}/log.txt in "
@@ -998,20 +1029,25 @@ class LocalRunner:
         Add what came out of each step to ``results``, also before an interrupt.
 
         A step that failed for its own reason stops the others. A job that Forge cannot settle does
-        not, and neither does a failure after which a ``replay_safe`` step can start again.
+        not, and neither does a failure after which a ``replay_safe`` step can start again. A failed
+        part stops the others only once ``MAX_FAILED_PARTS`` parts of its step have failed.
         """
         attempts = [
             attempt
             for attempt in self.state.open_attempts("remote")
-            if attempt.run_id == run_id and attempt.step != skip
+            if attempt.run_id == run_id and owning_step(attempt.step) != skip
         ]
 
         def finish(attempt: OpenAttempt, end: AttemptEnd | LostJob) -> Exception | None:
             result = self._finish_job(attempt, end)
             results[attempt.step] = result
-            again = isinstance(result, _InfrastructureFailure) and attempt.step in replay_safe
+            step = owning_step(attempt.step)
+            again = isinstance(result, _InfrastructureFailure) and step in replay_safe
             if again or isinstance(result, (dict, UnsettledStep, PipelineCancelled)):
                 return None
+            if is_part(attempt.step):
+                count = len(self.state.failed_parts(run_id, step))
+                return _PartFailed(step) if count >= MAX_FAILED_PARTS else None
             return result
 
         for attempt in attempts:
@@ -1049,9 +1085,10 @@ class LocalRunner:
         except KeyboardInterrupt:
             self._report_failures(run_id, results, replay_safe)
             raise
-        if stopped is not None:
+        if stopped is not None and not isinstance(stopped, _PartFailed):
             self._report_failures(run_id, results, replay_safe)
             raise stopped
+        # After too many failed parts, the run fails when it opens the list of their step.
         failures = {s: r for s, r in results.items() if isinstance(r, _InfrastructureFailure)}
         unsettled = {s: r for s, r in results.items() if isinstance(r, UnsettledStep)}
         if unsettled and skip is None:
@@ -1948,12 +1985,7 @@ class LocalRunner:
             if expected_plan_key is not None and plan.key != expected_plan_key:
                 raise ValueError("Pipeline plan does not match the expected plan key")
 
-        with_parts = next((step.name for step in plan.steps if step.spec.each is not None), None)
-        if with_parts is not None and (plan.profile is not None or retry is not None):
-            raise ValueError(
-                f"Step {with_parts} has each. This version of Forge cannot run such a step at a "
-                "provider or retry it yet"
-            )
+        with_parts = any(step.spec.each is not None for step in plan.steps)
         if not resume:
             check_expected_key()
         run_id = run_id or plan.default_run_id
@@ -2045,7 +2077,26 @@ class LocalRunner:
                     log=log,
                 )
                 first = () if retry is None else _with_dependencies(plan, retry.step)
-                parallel = self.concurrency > 1 or with_parts is not None
+                parallel = self.concurrency > 1 or with_parts
+                run_parallel = partial(
+                    self._run_parallel,
+                    run_id=run_id,
+                    outputs=outputs,
+                    groups={},
+                    retry=retry,
+                    unchecked=unchecked,
+                    failures=failures,
+                    check_cancelled=check_cancelled,
+                    log=log,
+                    on_step_completed=on_step_completed,
+                )
+                if first and with_parts:
+                    names = {step.name for step in first}
+                    for name, problem in unsettled.items():
+                        if owning_step(name) in names:
+                            raise problem
+                    run_parallel(first)
+                    first = ()
                 serial_steps = first if parallel else plan.steps
                 for step in sorted(serial_steps, key=lambda step: step not in first):
                     if step.name in unsettled:
@@ -2088,16 +2139,7 @@ class LocalRunner:
                 if unsettled:
                     raise next(iter(unsettled.values()))
                 if parallel:
-                    self._run_parallel(
-                        plan,
-                        run_id,
-                        outputs,
-                        unchecked=unchecked,
-                        failures=failures,
-                        check_cancelled=check_cancelled,
-                        log=log,
-                        on_step_completed=on_step_completed,
-                    )
+                    run_parallel(plan.steps)
                 self._check_cancelled(run_id, check_cancelled)
             except KeyboardInterrupt:
                 if self._diagnostics is None:
@@ -2158,8 +2200,13 @@ class LocalRunner:
         inputs: Mapping[str, ArtifactRef],
         outputs: Mapping[str, Mapping[str, ArtifactRef]],
         check: Callable[[], None],
+        *,
+        again: Collection[str],
     ) -> PartGroup:
-        """Read the list of a step with ``each``, and save it before the first part starts."""
+        """Read the list of a step with ``each``, and save it before the first part starts.
+
+        ``again`` has the failed parts that can start again by themselves.
+        """
         assert step.spec.each is not None
         (values,) = step.spec.each.values()
         listed: ArtifactRef | None = None
@@ -2174,7 +2221,8 @@ class LocalRunner:
         keys = {name: part.task_key(inputs) for name, part in steps.items()}
         made_by = None if listed is None else list_identity(listed)
         self.state.open_parts(run_id, step.name, parts, keys, source=made_by)
-        return PartGroup(step, parts, steps, set(self.state.failed_parts(run_id, step.name)))
+        failed = self.state.failed_parts(run_id, step.name).keys() - set(again)
+        return PartGroup(step, parts, steps, failed)
 
     def _part_failure(self, run_id: str, group: PartGroup) -> ValueError:
         """Save and return the failure of a step whose parts failed."""
@@ -2193,10 +2241,12 @@ class LocalRunner:
 
     def _run_parallel(
         self,
-        plan: CompiledPlan,
+        steps: Sequence[PlannedStep],
+        *,
         run_id: str,
         outputs: dict[str, dict[str, ArtifactRef]],
-        *,
+        groups: dict[str, PartGroup],
+        retry: StepRetry | None,
         unchecked: set[int],
         failures: Mapping[str, _InfrastructureFailure],
         check_cancelled: Callable[[], None] | None,
@@ -2206,7 +2256,8 @@ class LocalRunner:
         """Run the steps that have no entry in ``outputs`` yet, and add their outputs to it.
 
         A step with ``each`` goes through three stages here. One task reads its list, its parts run
-        like steps, and one more task writes its result. ``outputs`` also gets those of the parts.
+        like steps, and one more task writes its result. ``outputs`` also gets those of the parts,
+        and ``groups`` keeps the lists for the steps of a later call.
 
         A remote step that Forge cannot settle, or that the provider refuses, starts no other step.
         The jobs that run already go on to their end, because their work is paid.
@@ -2215,11 +2266,10 @@ class LocalRunner:
         failure_lock, cancellation_lock, log_lock = Lock(), Lock(), Lock()
         failure: BaseException | None = None
         unsettled: UnsettledStep | ProviderRefused | None = None
-        pending = [step for step in plan.steps if step.name not in outputs]
+        pending = [step for step in steps if step.name not in outputs]
         active: dict[Future[dict[str, ArtifactRef]], PlannedStep] = {}
         opening: dict[Future[PartGroup], PlannedStep] = {}
         owned_keys: dict[str, str] = {}
-        groups: dict[str, PartGroup] = {}
 
         def check_external_cancelled() -> None:
             if check_cancelled is not None:
@@ -2235,7 +2285,11 @@ class LocalRunner:
                     if isinstance(failure, PipelineCancelled):
                         raise PipelineCancelled("The run was cancelled")
                 raise _PeerFailed("Another pipeline task stopped the run")
-            check_external_cancelled()
+            if self.concurrency == 1 and self._target is not None:
+                # A remote step can take hours, and other runs can get a cancel request.
+                self._check_requests(run_id, check_external_cancelled)
+            else:
+                check_external_cancelled()
 
         def log_message(message: str) -> None:
             if log is not None:
@@ -2266,7 +2320,9 @@ class LocalRunner:
         def open_parts(step: PlannedStep, inputs: dict[str, ArtifactRef]) -> PartGroup:
             try:
                 self._check_cancelled(run_id, check_worker_cancelled)
-                return self._open_parts(run_id, step, inputs, outputs, check_worker_cancelled)
+                return self._open_parts(
+                    run_id, step, inputs, outputs, check_worker_cancelled, again=failures
+                )
             except BaseException as error:
                 if isinstance(error, Exception) and not isinstance(error, PipelineCancelled):
                     self.state.fail_step(run_id, step.name, str(error))
@@ -2284,9 +2340,18 @@ class LocalRunner:
                 results = [outputs[name]["result"] for name in parts]
                 pending.insert(0, gather_step(group.step, results))
 
+        def is_approved(step: PlannedStep) -> bool:
+            """Say whether a retry is for this step. A part without an attempt needs no approval."""
+            if retry is None or owning_step(step.name) != retry.step:
+                return False
+            if is_part(step.name):
+                return self.state.task(run_id, step.name)["attempt_id"] is not None
+            return step.name not in groups
+
         def execute(step: PlannedStep, inputs: dict[str, ArtifactRef]) -> dict[str, ArtifactRef]:
             try:
                 self._check_cancelled(run_id, check_worker_cancelled)
+                approved = is_approved(step)
                 return self._complete_step(
                     run_id,
                     step,
@@ -2295,6 +2360,8 @@ class LocalRunner:
                     verify_new=True,
                     check_cancelled=check_worker_cancelled,
                     log=log_message,
+                    approved=approved,
+                    checkpoint=retry.checkpoint if retry is not None and approved else None,
                     failure=failures.get(step.name),
                 )
             except BaseException as error:

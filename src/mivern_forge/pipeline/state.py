@@ -934,6 +934,11 @@ class StateStore:
         others = equal - 1
         return name + (f" (and {others} equal part{'s' if others > 1 else ''})" if others else "")
 
+    def part_at(self, run_id: str, step: str, position: int) -> str:
+        """Return the part whose result is at a position of the list of a step."""
+        with self.connection() as db:
+            return part_lists(db, run_id)[step].names(step)[position]
+
     def failed_parts(self, run_id: str, step: str) -> dict[str, str]:
         """Return the error of each part of a step that failed, in the order of the list."""
         with self.connection() as db:
