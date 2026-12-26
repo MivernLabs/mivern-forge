@@ -102,6 +102,76 @@ def holds_reference(value: object) -> bool:
     return isinstance(value, (StepOutput, DatasetBinding, DatasetMetadata, TrainingRequest))
 
 
+def _check_each(step: Step) -> None:
+    """Refuse an ``each`` that Forge cannot turn into parts."""
+    from mivern_forge.pipeline.authoring import StepOutput
+
+    label = f"each of step {step.name}"
+    if not isinstance(step.each, Mapping) or len(step.each) != 1:
+        raise ValueError(f'{label} names one parameter and its list, as {{"files": files.output}}')
+    ((name, value),) = step.each.items()
+    if name in step.inputs:
+        raise ValueError(
+            f"Step {step.name} has {name} in each and in inputs. Remove it from inputs, because "
+            "every part gets its own value"
+        )
+    if isinstance(step.operation, Operation):
+        raise ValueError(
+            f"{label} needs a Python function, and the step has a registered operation"
+        )
+    owner = getattr(step.operation, "__self__", None)
+    if isinstance(owner, Adapter) and (
+        isinstance(owner, TrainingAdapter) or type(owner).bind is not Adapter.bind
+    ):
+        raise ValueError(
+            f"{label} is not possible with {type(owner).__name__}. This adapter needs every "
+            "argument when Forge plans the step. Call it from a Python function instead"
+        )
+    if isinstance(value, StepOutput):
+        if value.step.each:
+            raise ValueError(
+                f"{label} takes the output of step {value.step.name}, which has each too. Return "
+                "one list from a step between them"
+            )
+    elif not isinstance(value, (list, tuple)) or holds_reference(value):
+        raise ValueError(
+            f"{label} needs a list of plain values for {name}, or the output of one step that "
+            "returns such a list"
+        )
+
+
+def _check_part_readers(step: Step, authored: bool) -> None:
+    """Refuse the uses of an output with parts that need one artifact.
+
+    ``authored`` is false for a step that Forge added for a dataset binding.
+    """
+    from mivern_forge.pipeline.authoring import StepOutput
+
+    for name, value in step.inputs.items():
+        entries = value if isinstance(value, (list, tuple)) else (value,)
+        made_by = next(
+            (item.step for item in entries if isinstance(item, StepOutput) and item.step.each), None
+        )
+        if made_by is None:
+            continue
+        problem = f"The output of step {made_by.name} is a list with one result for each part"
+        if entries is value:
+            raise ValueError(
+                f"{problem}, so it cannot be an entry of the list {name} of step {step.name}. Give "
+                "it an input of its own"
+            )
+        training = isinstance(getattr(step.operation, "__self__", None), TrainingCall)
+        if not authored or training or name in step._dataset_checks:
+            raise ValueError(
+                f"{problem}, so it cannot be a dataset or a model of step {step.name}. Read the "
+                "list in a step that returns one"
+            )
+        if isinstance(step.operation, Operation):
+            raise ValueError(
+                f"{problem}, and the registered operation of step {step.name} cannot take a list"
+            )
+
+
 def _split_lists(step: Step) -> None:
     """Give each entry of a list of step outputs its own input port.
 
@@ -278,6 +348,9 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
         return source, checked.output
 
     for original, step in clones.items():
+        if original.each:
+            _check_each(original)
+            step.each = {name: reference(value) for name, value in original.each.items()}
         step.needs = tuple(
             clones[dependency] for dependency in original.needs if dependency in clones
         )
@@ -338,5 +411,6 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             step.inputs = inputs
     lowered = (*generated, *clones.values())
     for step in lowered:
+        _check_part_readers(step, step not in generated)
         _split_lists(step)
     return lowered

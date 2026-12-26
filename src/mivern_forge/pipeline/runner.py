@@ -1911,6 +1911,12 @@ class LocalRunner:
             if expected_plan_key is not None and plan.key != expected_plan_key:
                 raise ValueError("Pipeline plan does not match the expected plan key")
 
+        with_parts = next((step.name for step in plan.steps if step.spec.each is not None), None)
+        if with_parts is not None:
+            raise ValueError(
+                f"Step {with_parts} has each. This version of Forge can plan such a step, but it "
+                "cannot run one yet"
+            )
         if not resume:
             check_expected_key()
         run_id = run_id or plan.default_run_id

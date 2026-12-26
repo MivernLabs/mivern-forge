@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import count, takewhile
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 
@@ -44,6 +45,7 @@ from mivern_forge.pipeline.operations import (
     TaskContext,
     entry_port,
 )
+from mivern_forge.pipeline.parts import MAX_PARTS
 from mivern_forge.pipeline.planning import (
     CompiledPlan,
     ComputeSource,
@@ -86,6 +88,9 @@ class Step:
     replay_safe: bool = False
     limits: ArtifactLimits | None = None
     compute: Compute | None = None
+    # One parameter and its list. The step runs once for each value, and its output is the list of
+    # results. A step that reads that output takes a list.
+    each: Mapping[str, object] = field(default_factory=dict)
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
@@ -197,6 +202,41 @@ def _entry_annotation(label: str, annotation: Any) -> Any:
     return next(iter(get_args(annotation)), object)
 
 
+def _each_values(step: Step, annotation: Any, values: object) -> list[JsonValue]:
+    """Check the list of ``each`` against the parameter that takes one of its values."""
+    (name,) = step.each
+    label = f"each of step {step.name}"
+    if not isinstance(values, (list, tuple)):
+        raise ValueError(f"{label} needs a list for {name}, and it got a {type(values).__name__}")
+    if len(values) > MAX_PARTS:
+        raise ValueError(
+            f"{label} has {len(values)} values, and a step can have at most {MAX_PARTS} parts. Put "
+            "more work into each value"
+        )
+    unknown = annotation in (inspect.Signature.empty, Any, object)
+    try:
+        checked = _json_argument(list(values), object if unknown else list[annotation])
+    except ValueError as error:
+        raise ValueError(f"{label} has a value that does not fit {name}. {error}") from error
+    assert isinstance(checked, list)
+    return checked
+
+
+def _check_list_output(step: Step, value: StepOutput, producer: Operation) -> None:
+    if value.port not in producer.outputs:
+        raise ValueError(f"Unknown output port: {value.port}")
+    if producer.outputs[value.port] != PORTS["json"]:
+        raise ValueError(
+            f"each of step {step.name} needs a list that step {value.step.name} returns as JSON, "
+            "such as list[str]. That step returns another type"
+        )
+
+
+def _reads_parts(value: object) -> bool:
+    """Say whether an input is the output of a step with ``each``, which is a list of results."""
+    return isinstance(value, StepOutput) and bool(value.step.each)
+
+
 def _call_operation(
     step: Step,
     input_kinds: Mapping[str, ValueKind],
@@ -233,11 +273,18 @@ def _call_operation(
         )
     auxiliary = set(step._dataset_checks.values())
     lists = {
-        name: [entry_port(name, index) for index in range(count)]
-        for name, count in step._input_lists.items()
+        name: [entry_port(name, index) for index in range(length)]
+        for name, length in step._input_lists.items()
     }
     hidden = auxiliary.union(*lists.values())
-    arguments = {name: value for name, value in step.inputs.items() if name not in hidden} | lists
+    # The number of entries of these lists is known only in the run.
+    part_lists = [name for name, value in step.inputs.items() if _reads_parts(value)]
+    each = next(iter(step.each), None)
+    arguments = {
+        name: value
+        for name, value in (*step.inputs.items(), *step.each.items())
+        if name not in hidden
+    } | lists
     try:
         signature.bind(**arguments)
     except TypeError as error:
@@ -245,7 +292,7 @@ def _call_operation(
             diagnostics.fail(error, StepFailure(step.name))
         raise
     entry_annotations: dict[str, Any] = {}
-    for name, ports in lists.items():
+    for name, ports in (lists | {name: [name] for name in part_lists}).items():
         label = f"Input {name} of step {step.name}"
         entry_annotations[name] = _entry_annotation(label, hints.get(name, object))
         if len(found := {input_kinds[port] for port in ports}) > 1:
@@ -277,6 +324,16 @@ def _call_operation(
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
     if type(step.replay_safe) is not bool or type(replay_safe) is not bool:
         raise ValueError("replay_safe must be a boolean")
+    if each is not None and not replay_safe:
+        raise ValueError(
+            f"Step {step.name} has each, so it needs replay_safe=True. Forge starts a part again "
+            "after an interrupt"
+        )
+    if each is not None and value_kind(hints.get(each, object)) != "json":
+        raise ValueError(
+            f"each of step {step.name} gives {each} a JSON value, and the parameter has "
+            f"{inspect.formatannotation(hints[each])}"
+        )
     packages = (*step.packages, *(adapter.packages if adapter is not None else ()))
     if result_kind == "dataframe" or "dataframe" in input_kinds.values():
         packages = (*packages, "pandas", "pyarrow")
@@ -319,6 +376,20 @@ def _call_operation(
             _Arguments.model_validate(raw.model_dump()), semantic(binding), binding.placement
         )
 
+    def bind_each(raw: BaseModel, values: object) -> list[tuple[JsonValue, BoundParameters]]:
+        assert each is not None
+        given = _Arguments.model_validate(raw.model_dump()).arguments
+        shared = resolve_call(raw, declaring_base[0]).arguments
+        parts: list[tuple[JsonValue, BoundParameters]] = []
+        for value in _each_values(step, hints.get(each, object), values):
+            # Planning refuses an adapter with its own bind, so the arguments are the binding.
+            arguments = {**shared, each: value}
+            json_value(arguments)
+            part = _Arguments(arguments={**given, each: value})
+            bound = BoundParameters(part, semantic(CallBinding(arguments, arguments)))
+            parts.append((value, bound))
+        return parts
+
     def execute(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
         if trace().code_sha256 != planned.code_sha256:
             raise ValueError(
@@ -333,8 +404,7 @@ def _call_operation(
         }
         evidence: dict[str, JsonValue] = {}
 
-        def load(port: str, annotation: Any) -> object:
-            kind = input_kinds[port]
+        def load(port: str, kind: ValueKind, annotation: Any) -> object:
             loaded = load_value(context.inputs[port], kind)
             if port in step._dataset_checks:
                 report = load_value(context.inputs[step._dataset_checks[port]], "json")
@@ -350,17 +420,23 @@ def _call_operation(
                 return TypeAdapter(annotation).validate_json(canonical_bytes(loaded))
             return _typed_argument(loaded, annotation)
 
-        def load_entry(name: str, port: str) -> object:
+        def load_entry(name: str, port: str, kind: ValueKind) -> object:
             try:
-                return load(port, entry_annotations[name])
+                return load(port, kind, entry_annotations[name])
             except ValueError as error:
                 raise ValueError(f"Input {port} of step {step.name}: {error}") from error
 
-        for port in input_kinds:
-            if port not in hidden:
-                kwargs[port] = load(port, hints.get(port, object))
+        for port, kind in input_kinds.items():
+            if port not in hidden and port not in part_lists:
+                kwargs[port] = load(port, kind, hints.get(port, object))
         for name, ports in lists.items():
-            kwargs[name] = [load_entry(name, port) for port in ports]
+            kwargs[name] = [load_entry(name, port, input_kinds[port]) for port in ports]
+        for name in part_lists:
+            if name not in kwargs:  # An empty list is an argument.
+                found = takewhile(
+                    context.inputs.__contains__, (entry_port(name, i) for i in count())
+                )
+                kwargs[name] = [load_entry(name, port, input_kinds[name]) for port in found]
         if limits is not None:
             context = replace(context, limits=limits)
         with task_context(context, binding):
@@ -395,6 +471,7 @@ def _call_operation(
         replay_safe=replay_safe,
         default_cache=adapter.cache if adapter is not None else "never",
         trace=planned,
+        bind_each=None if each is None else bind_each,
     )
 
 
@@ -567,7 +644,9 @@ class Pipeline:
             for step in tuple(pending):
                 dependencies = set(step.needs)
                 dependencies.update(
-                    value.step for value in step.inputs.values() if isinstance(value, StepOutput)
+                    value.step
+                    for value in (*step.inputs.values(), *step.each.values())
+                    if isinstance(value, StepOutput)
                 )
                 if not dependencies <= members:
                     raise ValueError(f"Step {step.name} depends on a step outside the pipeline")
@@ -603,6 +682,9 @@ class Pipeline:
                                 break
                         else:
                             raise ValueError("Callable input requires a supported value codec")
+                    for value in step.each.values():
+                        if isinstance(value, StepOutput):
+                            _check_list_output(step, value, operations[value.step])
                     in_image = step.compute is not None and (
                         step.compute.image is not None or profile is not None
                     )
@@ -637,6 +719,17 @@ class Pipeline:
                         if diagnostics is not None:
                             diagnostics.fail(error, StepFailure(step.name, input=name))
                         raise
+            each: dict[str, str | list[JsonValue]] = {}
+            for name, value in step.each.items():
+                if isinstance(value, StepOutput):
+                    each[name] = f"step://{value.step.name}/{value.port}"
+                    continue
+                try:
+                    each[name] = _each_values(step, hints.get(name, object), value)
+                except Exception as error:
+                    if diagnostics is not None:
+                        diagnostics.fail(error, StepFailure(step.name, input=name))
+                    raise
             if isinstance(step.operation, Operation):
                 if literal:
                     raise ValueError("Registered operations take literal values through params")
@@ -649,6 +742,7 @@ class Pipeline:
                 inputs=references,
                 needs=tuple(dependency.name for dependency in step.needs),
                 cache=step.cache,
+                each=each or None,
             )
         spec = PipelineSpec(
             apiVersion="mivern.pipeline/v1", kind="Pipeline", name=self.name, steps=specifications

@@ -269,6 +269,7 @@ class _StepSpec(_StrictSpec):
     # Omitted when unset, so documents without them keep their exported form.
     limits: ArtifactLimits | None = Field(default=None, exclude_if=lambda value: value is None)
     compute: Compute | None = Field(default=None, exclude_if=lambda value: value is None)
+    each: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _PipelineSpec(_StrictSpec):
@@ -686,6 +687,9 @@ def load_pipeline_document(
             if is_training and port == "request"
             else inputs.resolve(value)
             for port, value in step.inputs.items()
+        }
+        steps[name].each = {
+            port: inputs.resolve(value) for port, value in (step.each or {}).items()
         }
         steps[name].needs = tuple(steps[dependency] for dependency in step.needs)
     pipeline = _DocumentPipeline(
