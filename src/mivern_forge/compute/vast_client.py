@@ -137,9 +137,8 @@ class VastOffer(_Answer):
     id: Id
     gpu_name: str
     num_gpus: int = Field(strict=True)
-    # In MB, for one GPU and for all of them.
+    # In MB, for one GPU.
     gpu_ram: Number
-    gpu_total_ram: Number
     dph_total: Number
     inet_up_cost: Number
     inet_down_cost: Number
@@ -190,6 +189,8 @@ class _Shown(_Answer):
 class _Listed(_Answer):
     instances: tuple[VastInstance, ...]
     next_token: str | None = None
+    # How many instances this page has.
+    instances_found: int | None = None
     # How many instances match on all pages.
     total_instances: int | None = None
 
@@ -353,9 +354,17 @@ class VastClient:
         return _decode(_Created, answer, action).new_contract
 
     def show_instance(self, instance_id: int) -> VastInstance | None:
-        """Return an instance, or None if Vast.ai says that there is none."""
+        """Return an instance, or None if Vast.ai says that there is none.
+
+        Its documentation does not say how it answers then, so null and "not found" count.
+        """
         action = f"show instance {instance_id}"
-        answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
+        try:
+            answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
+        except VastRefused as error:
+            if error.status != 404:
+                raise
+            return None
         shown = _decode(_Shown, answer, action).instances
         if shown is not None and shown.id != instance_id:
             raise ProviderUnavailable(
@@ -382,6 +391,10 @@ class VastClient:
         while True:
             path = f"/api/v1/instances/?{urlencode(query)}"
             page = _decode(_Listed, self._call("GET", path, action), action)
+            if page.instances_found not in (None, len(page.instances)):
+                raise ProviderUnavailable(
+                    "Vast.ai sent an incomplete page of the list of instances"
+                )
             found.update((item.id, item) for item in page.instances)
             token = page.next_token
             if not token:

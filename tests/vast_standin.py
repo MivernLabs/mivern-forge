@@ -103,7 +103,6 @@ def offer(number: int, **changes: object) -> dict[str, object]:
         "gpu_name": "Tesla T4",
         "num_gpus": 1,
         "gpu_ram": 15360,
-        "gpu_total_ram": 15360,
         "dph_total": 0.096,
         "inet_up_cost": 0.01,
         "inet_down_cost": 0.005,
