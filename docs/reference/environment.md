@@ -18,7 +18,7 @@ Forge reads a small set of CLI and SDK variables locally and injects layout, dev
 
 ## Compute step processes
 
-Forge sets these variables inside every local compute step process and every Modal worker step process.
+Forge sets these variables inside every local compute step process and every Modal or Vast.ai worker step process.
 
 | Variable | Owner | Effect |
 | --- | --- | --- |
@@ -31,17 +31,21 @@ Forge sets these variables inside every local compute step process and every Mod
 | `FORGE_MAIN_PORT` | Set by Forge | TCP port on node 0 for distributed launchers, when assigned. It is the same on every node. |
 | `FORGE_PROCS_PER_NODE`, `FORGE_WORLD_SIZE` | Set by Forge | Process count on the node (`max(1, gpus)`) and total world size for the step. |
 | `FORGE_EXECUTION_KEY` | Set by Forge | Attempt execution key used by Forge to identify and stop processes belonging to the attempt. |
-| `PYTHONPATH` | Extended by Forge on Modal | Holds the step's code folders and the bundled Forge package, so that processes that the step starts can import them. Forge does not change it for a local compute step. That step gets the `sys.path` of the process that runs Forge, but Python processes that it starts do not. |
+| `PYTHONPATH` | Extended by Forge on Modal and Vast.ai | Holds the step's code folders and the bundled Forge package, so that processes that the step starts can import them. Forge does not change it for a local compute step. That step gets the `sys.path` of the process that runs Forge, but Python processes that it starts do not. |
 
-## Hugging Face Hub and Modal SDKs
+## Provider and SDK variables
 
 | Variable | Owner | Effect |
 | --- | --- | --- |
-| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal job whose step inputs or bundled files contain the value of either variable, and `HubAdapter` runs with `token=False` on remote workers. |
+| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal or Vast.ai job whose step inputs or bundled files contain the value of either variable, and `HubAdapter` runs with `token=False` on remote workers. |
 | `HF_HOME` | Hub SDK | Local Hugging Face Hub cache directory used by `HubAdapter`. |
 | `HF_ENDPOINT` | Hub SDK | Custom Hugging Face Hub base URL. |
 | `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Hub and Transformers SDKs | Set either to `1` for offline mode. A new fetch then fails, because it needs the file list from the Hub. Forge can still reuse a fetch that is saved in the workspace. |
 | `HF_HUB_DISABLE_PROGRESS_BARS` | Hub SDK, checked by Forge | If set to `0` during `forge publish` when a file name matches a secret pattern, Forge refuses to continue so the Hub client cannot print that name. |
 | `MODAL_CONFIG_PATH` | Modal SDK | Selects the Modal configuration file on the local machine. Inside Modal containers, Forge strips all `MODAL_*` variables from the step environment before running step code. |
+| `VAST_API_KEY` | Read by Forge | Vast.ai API key on the local machine (needs `misc`, `instance_read` and `instance_write` permissions). When unset or empty, Forge reads `$XDG_CONFIG_HOME/vastai/vast_api_key` (default `~/.config/vastai/vast_api_key`) and then `~/.vast_api_key`. Never sent to rented machines, and Forge refuses to submit a job containing any saved Vast.ai key. |
+| `FORGE_R2_ACCESS_KEY_ID`, `FORGE_R2_SECRET_ACCESS_KEY` | Read by Forge | Cloudflare R2 API token credentials (`Object Read & Write` for the profile's bucket) used on the local machine to upload, download and sign temporary per-attempt credentials for Vast.ai workers. Forge refuses to submit a job containing `FORGE_R2_SECRET_ACCESS_KEY`, and ignores `AWS_*` variables and AWS config files when talking to R2 (standard `HTTPS_PROXY`, `NO_PROXY` and `REQUESTS_CA_BUNDLE` still apply). |
+
+Inside Vast.ai containers, the supervisor strips `CONTAINER_API_KEY`, `FORGE_JOB` and `FORGE_VAST_URL` from the environment before starting the worker and step code.
 
 When Forge records Git provenance for a run, it strips `GIT_*` variables from its `git` subprocess so external Git hook variables do not change repository detection.

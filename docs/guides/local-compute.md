@@ -149,8 +149,8 @@ Forge does not cap local CPU or RAM. It also starts one process per step, even w
 
 Forge streams step output live and saves it to `log.txt`. Run `forge show RUN` (add `--all` for passing steps) to inspect failure reasons, outcome classes, and log paths.
 
-Automatic retries apply only to `infrastructure-failure` on `replay_safe: true` steps, with a cap of 2 per step. Code errors, out-of-memory kills, and timeouts never retry on their own. Recover them with `forge run --resume` or `forge retry` (see [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)).
+Automatic retries apply only to `infrastructure-failure` on `replay_safe: true` steps, with a cap of 2 per step locally and on Modal, or 1 per step on Vast.ai. Code errors, out-of-memory kills, and timeouts never retry on their own. Recover them with `forge run --resume` or `forge retry` (see [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)).
 
 Local GPU discovery uses `nvidia-smi` and supports NVIDIA GPUs only, not Apple or AMD GPUs. See [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for host errors.
 
-To run the same `compute` block on a remote GPU instead, pass a profile as shown in [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal). To save training progress across timeouts, see [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).
+To run the same `compute` block on a remote GPU instead, pass a profile as shown in [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) or [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast). To save training progress across timeouts, see [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).

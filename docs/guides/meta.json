@@ -8,6 +8,7 @@
     "local-compute",
     "checkpoints",
     "run-on-modal",
+    "run-on-vast",
     "bind-a-dataset",
     "clean-text-with-datatrove",
     "resume-and-retry",

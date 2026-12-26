@@ -1,0 +1,10 @@
+provider: vast
+max_price_per_hour: 0.15
+max_price_per_gb: 0.02
+storage:
+  kind: r2
+  account: "00000000000000000000000000000000"
+  bucket: my-forge-files
+  root: training
+image: example.invalid/train@sha256:0000000000000000000000000000000000000000000000000000000000000000
+max_queue_time: 20m

@@ -1,13 +1,13 @@
 ---
 title: YAML schema
-description: Reference for mivern.forge/v1 pipeline files and Modal compute profile YAML files.
+description: Reference for mivern.forge/v1 pipeline files and Modal and Vast.ai compute profile YAML files.
 ---
 
-Use this page to look up every field, type, default and allowed value in a `mivern.forge/v1` pipeline file and a Modal compute profile file. Forge loads UTF-8 YAML with PyYAML's safe loader, rejects duplicate mapping keys and nonscalar keys, enforces strict types and rejects unknown fields.
+Use this page to look up every field, type, default and allowed value in a `mivern.forge/v1` pipeline file and a Modal or Vast.ai compute profile file. Forge loads UTF-8 YAML with PyYAML's safe loader, rejects duplicate mapping keys and nonscalar keys, enforces strict types and rejects unknown fields.
 
 ## Complete example
 
-This pipeline needs no Python file of your own. To plan it, put a `pairs.csv` with the columns `question` and `answer` beside it, and use a machine with a T4 or a Modal profile.
+This pipeline needs no Python file of your own. To plan it, put a `pairs.csv` with the columns `question` and `answer` beside it, and use a machine with a T4 or a Modal or Vast.ai profile.
 
 ```yaml
 apiVersion: mivern.forge/v1
@@ -119,9 +119,9 @@ Specify exactly one of `type` or `python`.
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"` or `null` (inherits the operation default). |
 | `replay_safe` | `bool` | `false` | Permits automatic replay for callable steps. An adapter method whose own default is `true` stays `true` even when this field is `false`. |
 | `code_dependencies` | `list[str]` | `[]` | File paths resolved relative to the YAML file that count as whole files toward callable code identity. See [Identity](https://docs.mivern.ai/forge/concepts/identity). |
-| `packages` | `list[str]` | `[]` | Distribution names that a callable step needs. Forge checks them while planning. It does not check them for a Modal step, so the image must have them. Every installed distribution counts toward environment identity. |
+| `packages` | `list[str]` | `[]` | Distribution names that a callable step needs. Forge checks them while planning. It does not check them for a remote step, so the container image must have them. Every installed distribution counts toward environment identity. |
 | `limits` | `Limits \| null` | `null` | Publication limits for a callable returning `FileExport`, `DirectoryExport` or `ModelExport`. Rejected on other steps. |
-| `compute` | `Compute \| null` | `null` | Compute request run in a separate local process or on Modal when a profile is supplied. `compute: {}` runs in a separate local CPU process; `null` runs inside the Forge process. |
+| `compute` | `Compute \| null` | `null` | Compute request run in a separate local process, or on Modal or Vast.ai when a profile is supplied. `compute: {}` runs in a separate local CPU process; `null` runs inside the Forge process. |
 
 ### `steps.<name>.limits`
 
@@ -136,14 +136,14 @@ Limits do not change the plan key. See [Raise a limit](https://docs.mivern.ai/fo
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `nodes` | `int` | `1` | Number of machines that run the step together. More than `1` needs a Modal profile, `gpus: 4` for `a10` or `gpus: 8` for another model except `rtx-pro-6000`, and a Python function step. Modal allows up to `32`. Every other field is for one node. |
-| `gpus` | `int` | `0` | Nonnegative integer. Local placement allows `0` through `8`; Modal allows up to `4` for `a10` and `8` for other allowed GPUs. |
-| `device_type` | `str \| null` | `null` | GPU model or `"cpu"`. Local recognizes `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`, `rtx-3090`, `rtx-4090` and `cpu`. Modal allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000` and `cpu`. Required on Modal GPU steps and on local hosts with multiple GPU models. |
+| `nodes` | `int` | `1` | Number of machines that run the step together. More than `1` needs a Modal profile, `gpus: 4` for `a10` or `gpus: 8` for another model except `rtx-pro-6000`, and a Python function step. Modal allows up to `32`; local and Vast.ai support `1` node only. Every other field is for one node. |
+| `gpus` | `int` | `0` | Nonnegative integer. Local placement allows `0` through `8`. Modal allows up to `4` for `a10` and `8` for other allowed GPUs. Vast.ai requires `1` or more. |
+| `device_type` | `str \| null` | `null` | GPU model or `"cpu"`. Local recognizes `t4`, `a10`, `a10g`, `a100-40gb`, `a100-80gb`, `l4`, `l40`, `l40s`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`, `rtx-3090`, `rtx-4090` and `cpu`. Modal allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000` and `cpu`. Vast.ai allows `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `rtx-pro-6000`, `rtx-3090` and `rtx-4090`. Required on Modal GPU steps, all Vast.ai steps, and local hosts with multiple GPU models. |
 | `precision` | `str \| null` | `null` | Passed in `FORGE_PRECISION`. Allowed values are `fp32` and `fp64` on CPU, `fp32` and `fp16` on `t4`, and `fp32`, `fp16`, `bf16` and `tf32` on other recognized GPUs. |
-| `cpu` | `int \| float \| null` | `null` | Positive core count. Checked as a lower limit locally (not enforced or reserved) and forwarded to Modal when a profile is active (`0.125` to `64` on Modal CPU-only steps). |
-| `memory` | `int \| null` | `null` | Positive MiB value. Checked as a lower limit locally and forwarded to Modal (`128` to `344064` on Modal CPU-only steps). |
-| `local_disk` | `int \| null` | `null` | Positive GiB value. Checked as a lower limit locally and forwarded to Modal (at most `3072` GiB). |
-| `max_duration` | `int \| float \| str \| null` | `null` | Positive seconds or duration text (`<number>` plus `s`, `m`, `h` or `d`, such as `30m` or `4h`). Required for Modal steps. Waiting for GPUs does not count against it. |
+| `cpu` | `int \| float \| null` | `null` | Positive core count. Checked as a lower limit locally (not enforced or reserved), forwarded to Modal (`0.125` to `64` on Modal CPU-only steps), and used as a minimum on Vast.ai offers. |
+| `memory` | `int \| null` | `null` | Positive MiB value. Checked as a lower limit locally, forwarded to Modal (`128` to `344064` on Modal CPU-only steps), and used as a minimum on Vast.ai offers. |
+| `local_disk` | `int \| null` | `null` | Positive GiB value. Checked as a lower limit locally, forwarded to Modal (at most `3072` GiB), and allocated on Vast.ai (defaults to `32` GiB when omitted). |
+| `max_duration` | `int \| float \| str \| null` | `null` | Positive seconds or duration text (`<number>` plus `s`, `m`, `h` or `d`, such as `30m` or `4h`). Required for Modal (`> 30s`) and Vast.ai (`> 5m`) steps. Waiting for GPUs does not count against it. |
 | `image` | `str \| null` | `null` | Container image pinned with `@sha256:` and 64 lowercase hex digits. Overrides the profile image and requires a profile. |
 
 A registered operation with `compute` requires a top-level `registry`. See [Compute requests](https://docs.mivern.ai/forge/reference/limits#compute-requests).
@@ -250,7 +250,7 @@ Each role object under `requirement.roles.<name>`:
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `type` | `str` | `"local"` | Literal `"local"`. `type: modal` is rejected; place Modal steps with `steps.<name>.compute` and `--profile`. |
+| `type` | `str` | `"local"` | Literal `"local"`. Remote provider names are rejected here; place Modal or Vast.ai steps with `steps.<name>.compute` and `--profile`. |
 | `concurrency` | `int` | `1` | Exact integer `1` through `64`. |
 
 ## Modal compute profile
@@ -280,3 +280,51 @@ max_queue_time: 1h
 | `max_queue_time` | `int \| float \| str` | `3600.0` (`1h`) | Positive seconds or duration text. `max_queue_time + max_duration + 30s` must stay below `7d`. |
 
 See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) to configure and run a profile.
+
+## Vast.ai compute profile
+
+Load a Vast.ai compute profile with `load_profile("vast.yaml")` or pass `--profile vast.yaml` to the CLI. All prices are in USD.
+
+```yaml
+provider: vast
+max_price_per_hour: 0.15
+max_price_per_gb: 0.02
+storage:
+  kind: r2
+  account: "00000000000000000000000000000000"
+  bucket: my-forge-files
+  root: training
+  jurisdiction: default
+image: ghcr.io/example/forge-gpu@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+max_queue_time: 20m
+datacenter: true
+placement:
+  region: US
+min_cuda: 12.4
+preemptible: false
+```
+
+| Field | Type | Default | Allowed values and rules |
+| --- | --- | --- | --- |
+| `provider` | `str` | Required | Literal `"vast"`. |
+| `max_price_per_hour` | `float` | Required | Finite number `> 0`. Maximum hourly USD price for GPUs and disk together. |
+| `max_price_per_gb` | `float` | Required | Finite number `>= 0`. Maximum USD price per GB of transfer in each direction. |
+| `storage` | `object` | Required | Cloudflare R2 location for step inputs, outputs, checkpoints and logs. See fields below. |
+| `image` | `str \| null` | `null` | Linux `amd64` container image pinned with `@sha256:` and 64 lowercase hex digits. Required in either the profile or `steps.<name>.compute.image`. Must include `python3` (`>= 3.11`), `pydantic`, `pyyaml`, `boto3` and your step's packages. |
+| `max_queue_time` | `int \| float \| str` | `1200.0` (`20m`) | Positive seconds or duration text. `max_queue_time + max_duration + 10m` must be `<= 7d`. |
+| `datacenter` | `bool` | `true` | `true` rents verified datacenter machines only. `false` also allows verified machines outside datacenters. Unverified machines are never rented. |
+| `placement` | `object \| null` | `null` | Optional mapping with `region` only, set to a 2-letter uppercase country code such as `US`, or a Vast.ai region code (`AF`, `AS`, `EU`, `LC`, `NA`, `OC`). |
+| `min_cuda` | `float \| null` | `null` | Finite number `> 0` such as `12.4`. Minimum CUDA version on rented machines. |
+| `preemptible` | `bool` | `false` | Must be `false` or omitted. Forge does not use interruptible instances on Vast.ai. |
+
+### `storage` fields
+
+| Field | Type | Default | Allowed values and rules |
+| --- | --- | --- | --- |
+| `kind` | `str` | Required | Literal `"r2"`. |
+| `account` | `str` | Required | 32-character Cloudflare account ID matching `[0-9a-f]{32}`. |
+| `bucket` | `str` | Required | Bucket name of 3 to 63 lowercase letters, digits and hyphens, starting and ending with a letter or digit. |
+| `root` | `str` | `""` | Optional folder path inside the bucket, with no leading `/`, `.` or `..` segments. |
+| `jurisdiction` | `str` | `"default"` | Cloudflare R2 jurisdiction, one of `"default"`, `"eu"`, `"us"` or `"fedramp"`. |
+
+See [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast) to configure keys, check costs and run a profile.

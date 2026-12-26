@@ -115,7 +115,7 @@ if summary.result is not None:
     print(summary.result.outputs["result"].path)
 ```
 
-Join that printed relative path with `cli-runs/artifacts/` to locate the saved files on disk.
+Join that printed relative path with `cli-runs/artifacts/` to locate the saved files on disk. For a step that ran on Modal or Vast.ai, the path is relative to the Modal Volume or Cloudflare R2 bucket shown by `forge show RUN --all`.
 
 ## Explain why a step ran
 

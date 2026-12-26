@@ -15,7 +15,7 @@ uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
 forge --version
 ```
 
-The extras `hub`, `pandas`, `sentence-transformers` and `modal` add the integrations. The [installation guide](https://docs.mivern.ai/forge/getting-started/install) says what each one brings.
+The extras `hub`, `pandas`, `sentence-transformers`, `modal` and `vast` add the integrations. The [installation guide](https://docs.mivern.ai/forge/getting-started/install) says what each one brings.
 
 ## A first pipeline
 
@@ -82,7 +82,7 @@ forge run core.yaml --workspace ./yaml-runs --run-id first
 ## What you can do with it
 
 - [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) after a crash or an interruption, without repeating the steps that finished.
-- Train on a [local NVIDIA GPU](https://docs.mivern.ai/forge/guides/local-compute) or [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), with the same pipeline file.
+- Train on a [local NVIDIA GPU](https://docs.mivern.ai/forge/guides/local-compute), [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) or [on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast), with the same pipeline file.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Fetch models and datasets](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) from the Hugging Face Hub at a fixed commit.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts.
