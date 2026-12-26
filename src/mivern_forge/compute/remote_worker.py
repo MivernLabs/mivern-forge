@@ -876,8 +876,13 @@ class _MainNode(_ClusterNode):
         """Ask the other nodes to stop their step and to save the newest checkpoint of this node."""
         try:
             request = self.saver.ask_last()
-            name = f"{SAVES_FOLDER}/{save_name(request.number)}"
-            self._save_record(name, encode_record(request))
+            confirmed = False
+            try:
+                name = f"{SAVES_FOLDER}/{save_name(request.number)}"
+                self._save_record(name, encode_record(request))
+                confirmed = True
+            finally:
+                self.saver.last_sent(request, confirmed=confirmed)
         except Exception as error:  # noqa: BLE001 - the attempt ends without the last checkpoint
             self.note(f"Forge could not ask the other nodes for the last checkpoint. {error}")
 

@@ -513,6 +513,7 @@ class MainSaver(_ClusterSaver):
         # All requests, and those that the storage has confirmed.
         self._requests: dict[str | None, CheckpointSave] = {}
         self._asked: set[str] = set()
+        self._last_failed = False
         # The nodes that send nothing more, and from when on a part of them counts as lost.
         self._gone: frozenset[int] = frozenset()
         self._lost_after = 0.0
@@ -524,8 +525,8 @@ class MainSaver(_ClusterSaver):
     def ask_last(self) -> CheckpointSave:
         """Go on with only the newest checkpoint, and return the request for it.
 
-        The step has ended on this node. The caller sends the request too, because the thread can
-        be in a long upload.
+        The step has ended on this node. The caller sends the request, because the thread can be in
+        a long upload, and then calls ``last_sent``.
         """
         with self._lock:
             self._look()
@@ -536,6 +537,12 @@ class MainSaver(_ClusterSaver):
             self._paused, self._finishing = False, True
         self._wake.set()
         return request
+
+    def last_sent(self, request: CheckpointSave, *, confirmed: bool) -> None:
+        """Say whether the storage has the last request. The thread waits for this."""
+        if confirmed and request.checkpoint_id is not None:
+            self._asked.add(request.checkpoint_id)
+        self._last_failed = not confirmed
 
     def give_up(self, nodes: Iterable[int]) -> None:
         """Wait no longer for these nodes. What they have sent already still counts."""
@@ -577,8 +584,15 @@ class MainSaver(_ClusterSaver):
         return files
 
     def _ask(self, checkpoint_id: str) -> None:
-        if checkpoint_id not in self._asked:
-            request = self._request(checkpoint_id)
+        if checkpoint_id in self._asked:
+            return
+        request = self._request(checkpoint_id)
+        while request.last and checkpoint_id not in self._asked:
+            self._check()
+            if self._last_failed:
+                raise ValueError("The other nodes did not get the request for it")
+            self._stopped.wait(min(_POLL_SECONDS, self._look_seconds))
+        if not request.last:
             self._upload(
                 f"{self._attempt.directory}/{SAVES_FOLDER}",
                 {save_name(request.number): encode_record(request)},
@@ -617,6 +631,8 @@ class MainSaver(_ClusterSaver):
         except (ProviderUnavailable, ProviderRefused):
             gone = frozenset()  # Nobody knows whether a part is lost.
         self._next_look = time.monotonic() + self._look_seconds
+        if time.monotonic() < self._lost_after:
+            self._next_look = min(self._next_look, self._lost_after)
         for rank, part in sorted(self._found.items()):
             if part.problem is not None:
                 raise ValueError(f"Node {rank}: {part.problem}")
@@ -722,6 +738,15 @@ class NodeSaver(_ClusterSaver):
         if checkpoint_id is None:
             return True
         found = [other for other in self._seen if other.checkpoint_id == checkpoint_id]
+        if checkpoint_id in self._records and found:
+            try:
+                self._check_name(found[0])
+            except ValueError:
+                # The part of an earlier try has the files of the first save. If the storage has it
+                # already, node 0 has its answer.
+                base = self._path(checkpoint_id)
+                if f"{base}/{part_name(self._rank)}" not in self._target.list(base):
+                    del self._records[checkpoint_id]
         if checkpoint_id not in self._records:
             if self._current != request.number:
                 self._current, self._before = request.number, len(self._seen)

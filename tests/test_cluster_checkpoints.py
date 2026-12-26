@@ -314,7 +314,7 @@ def test_last_request_that_fails_ends_the_wait_for_its_files(cluster: Cluster) -
     cluster.provider.change(hold_upload=None)
     cluster.finish(succeeded=False)
     assert _saved(cluster) == {"a": BOTH}
-    assert "Forge did not save checkpoint b. The fake provider refuses" in _log(cluster)
+    assert "Forge did not save checkpoint b. The other nodes did not get the request" in _log(cluster)
 
 
 def test_wait_for_the_class_includes_the_last_request(cluster: Cluster) -> None:

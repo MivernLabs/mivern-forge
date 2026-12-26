@@ -8,7 +8,6 @@ import shutil
 import time
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -202,8 +201,8 @@ class Nodes:
     def ask_last(self) -> CheckpointSave:
         request = self.main.ask_last()
         name = f"{ATTEMPT.directory}/saves/{request.number}.json"
-        with suppress(FileExistsError):  # The thread sends it too.
-            self.storage[0].put({name: encode_record(request)}, lambda: None)
+        self.storage[0].put({name: encode_record(request)}, lambda: None)
+        self.main.last_sent(request, confirmed=True)
         return request
 
 
@@ -465,6 +464,24 @@ def test_name_that_is_used_again_before_the_part(nodes: Nodes) -> None:
     part = nodes.records.parts("a")[1]
     assert part.files == () and part.problem is not None
     assert part.problem.startswith("An earlier save has the same name")
+
+
+@pytest.mark.parametrize("there", [False, True])
+def test_name_that_is_used_again_before_another_try(nodes: Nodes, there: bool) -> None:
+    """A part that the storage refused must not name the files of the first save later."""
+    nodes.storage[1].broken = ("parts/", ProviderRefused("too many requests"))
+    nodes.others[0].start()
+    nodes.complete("a")
+    nodes.others[0].answer(CheckpointSave(**ATTEMPT.model_dump(), number=1, checkpoint_id="a"))
+    until(lambda: "a" in nodes.others[0]._records)
+    if there:  # The storage has saved it although its answer was an error.
+        name = f"{ATTEMPT.directory}/checkpoints/a/parts/1.json"
+        nodes.storage[1].put({name: nodes.others[0]._records["a"]}, lambda: None)
+    _replace(nodes, "a")
+    nodes.storage[1].broken = None
+    until(lambda: not nodes.others[0]._requests)
+    part = nodes.records.parts("a")[1]
+    assert (part.problem is None) is there and (part.files != ()) is there
 
 
 def test_deleted_checkpoint_without_a_second_save_counts(nodes: Nodes) -> None:
@@ -781,16 +798,32 @@ def test_last_request_names_no_checkpoint_that_is_open_or_saved(nodes: Nodes) ->
 def test_last_request_without_an_upload_ends_the_save(nodes: Nodes) -> None:
     """Nobody was asked for b, so node 0 does not wait for its files."""
     nodes.storage[1].held = "a/files/"
-    nodes.storage[0].broken = ("saves/2.json", ProviderRefused("no login"))
     nodes.start()
     nodes.complete("a")
     nodes.until(lambda: nodes.next == 2)
     nodes.complete("b")
-    assert nodes.main.ask_last().checkpoint_id == "b"  # The upload of the wrapper fails too.
+    request = nodes.main.ask_last()
+    assert request.checkpoint_id == "b"
+    nodes.main.last_sent(request, confirmed=False)
     nodes.storage[1].held = None
     nodes.finish()
     assert nodes.saved().keys() == {"a"} and nodes.asked() == [("a", False)]
-    assert nodes.notes[0][-1] == "Forge could not save checkpoint b yet. no login"
+    problem = "The other nodes did not get the request for it"
+    assert nodes.notes[0][-1] == f"Forge did not save checkpoint b. {problem}"
+
+
+def test_only_the_wrapper_sends_the_last_request(nodes: Nodes) -> None:
+    """The thread tries the last checkpoint only once, so a second upload could lose it."""
+    nodes.start()
+    nodes.complete("a")
+    nodes.main.pause()
+    until(lambda: len(nodes.main._waiting) == 1)
+    nodes.storage[0].broken = ("saves/", ProviderRefused("too many requests"))
+    nodes.ask_last()
+    nodes.hand_on()
+    nodes.others[0].end_step()
+    nodes.finish()
+    assert nodes.saved().keys() == {"a"} and nodes.asked() == [("a", True)]
 
 
 def test_no_request_comes_after_the_last_one(nodes: Nodes, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -913,7 +946,14 @@ def test_long_upload_does_not_look_for_a_lost_part_all_the_time(nodes: Nodes) ->
     nodes.main.give_up([1])
     lists = nodes.storage[0].lists
     time.sleep(0.3)
-    assert nodes.storage[0].lists <= lists + 1
+    assert nodes.storage[0].lists <= lists + 2
+
+
+def test_look_for_a_lost_part_comes_as_soon_as_it_counts_as_lost(nodes: Nodes) -> None:
+    nodes.main._look_seconds = 1000
+    nodes.main.give_up([1])
+    assert nodes.main._parts("a") == {}
+    assert nodes.main._next_look == nodes.main._lost_after
 
 
 def test_part_that_shows_up_after_the_report_counts(

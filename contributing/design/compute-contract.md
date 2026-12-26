@@ -716,7 +716,7 @@ A remote start fetches checkpoint records first. It then fetches the payload fil
 candidate at a time, newest first, and stops when a checkpoint passes verification.
 `FORGE_RESUME_DIR` points at that checkpoint below the worker file store's local root. On Modal,
 this is a read-only folder of the Volume. Local copies are read-only files in the workspace.
-([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L851-L889),
+([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L876-L914),
 [checkpoint fetch test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py#L328))
 
 ### Checkpoints of several nodes
@@ -767,8 +767,8 @@ The rules above hold for each node, with these additions.
   the log says so. The save then reads the files of the trainer, and a checkpoint that the trainer
   has deleted before that gets no record.
 - A folder name that a node uses twice is refused, because two nodes could send different saves. A
-  node looks for a second use before the upload and once more before its list or the record. One
-  case stays open. The trainer replaces a checkpoint during the save, another node sees only the new
+  node looks for a second use before the upload, once more before its list or the record, and before
+  another try to send its list. One case stays open. The trainer replaces a checkpoint during the save, another node sees only the new
   one, and node 0 has not completed the new one before it writes the record.
 - The log of a node has each message once.
 
