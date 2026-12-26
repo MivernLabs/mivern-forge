@@ -244,7 +244,7 @@ def test_dead_node_ends_the_last_save_after_the_wait_for_the_class(
     until(lambda: _has(cluster, "outcome.json"))
     assert _saved(cluster) == {}
     assert cluster.outcome().message == "ValueError: fail. No report came from node 1"
-    assert "The files of node 1 did not arrive before the node ended" in _log(cluster)
+    until(lambda: "The files of node 1 did not arrive before the node ended" in _log(cluster))
 
 
 def test_checkpoints_of_only_node_0_do_not_delay_the_outcome(cluster: Cluster) -> None:
@@ -284,7 +284,7 @@ def test_node_that_has_ended_does_not_delay_the_outcome(cluster: Cluster, ending
     until(lambda: _has(cluster, "nodes/1/report.json"))
     cluster.touch("go")
     until(lambda: _has(cluster, "outcome.json"))
-    assert "The files of node 1 did not arrive before the node ended" in _log(cluster)
+    until(lambda: "The files of node 1 did not arrive before the node ended" in _log(cluster))
     assert _saved(cluster) == {}
 
 
