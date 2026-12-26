@@ -77,4 +77,5 @@ Not recorded  git: not_a_git_repository
 
 - `--json` always outputs the complete run record (including saved plan, attempts, paths, and [provenance details](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#what-forge-records-about-a-run)) whether or not you pass `--all`.
 - At a terminal without `--all`, Forge lists steps in plan order and expands failed, running, or retried steps. When stdout is piped without `--json`, Forge uses the detailed plain-text format.
+- For a step with `each`, Forge counts the parts by status and expands only the parts that started and have no valid result. `--json` has every part under `steps.<step>.parts`.
 - If a crash left a SQLite journal in `--workspace`, the first read needs write access to recover it. See [Inspect a run](https://docs.mivern.ai/forge/guides/inspect-a-run) for how interrupted runs appear.

@@ -227,8 +227,8 @@ version 1 workspace it adds a version 1 event and does not convert the state
 
 ### `part_lists`
 
-This section is Done ([parts.py](../../src/mivern_forge/pipeline/parts.py),
-[test_each_state.py](../../tests/test_each_state.py)). A step with `each` runs once for every value
+This section is Done ([parts.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/parts.py),
+[test_each_state.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_each_state.py)). A step with `each` runs once for every value
 of a list, and each of these executions is a part. The plan has one entry for the step, because
 the list can be known only in the run. Forge saves the list before the first part starts, and the
 list of a run never changes after that.
@@ -596,6 +596,9 @@ print(record.steps["train"].result.outputs)
   its read-only open once more. If that fails too, the error says that recovery is pending and that
   the user can try again. Without write access, the error says that recovery needs it.
 - They read records, not files. Checking a file's digest stays with the artifact store.
+- A part is not a step of the run in these records. `StepRecord.parts` has the values and the
+  parts of a step with `each`, and `RunRecord.find` also takes the name of a part. `forge status`
+  and `forge show` print counts, and name only the parts that started and have no valid result.
 - They do not ask providers. A remote step shows its last observed status and the time of it.
 - In version 1, `run_details` can be missing. The pipeline's name is then `None`.
 
@@ -610,7 +613,8 @@ Two statuses are never saved. The reader works them out, and the `status` filter
 
 - `invalid` is a step whose accepted result has an invalid mark. A finished run shows it too.
 - `interrupted` is a run that says `running` or `cancelling` while no Forge process drives it. Its
-  active steps are interrupted too, unless a step is a remote job, which keeps its last status.
+  active steps are interrupted too, unless a step is a remote job, which keeps its last status. A
+  step with `each` stays `running` while a job of one of its parts can go on.
 
 The reader learns which run is active from a second file, `active-run`. After a Forge process takes
 the workspace lock, it writes its run ID into that file, then locks the file until it exits. The

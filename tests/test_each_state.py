@@ -197,7 +197,7 @@ def test_the_failure_of_the_step_is_saved(state: StateStore) -> None:
     assert state.logs("r")[-1]["detail"] == "1 of 1 parts failed"
 
 
-def test_an_observer_hears_only_of_parts_that_fail(tmp_path: Path) -> None:
+def test_an_observer_hears_of_the_list_and_of_each_part(tmp_path: Path) -> None:
     heard: list[RunEvent] = []
     state = StateStore(tmp_path, on_event=heard.append)
     state.initialize()
@@ -210,8 +210,12 @@ def test_an_observer_hears_only_of_parts_that_fail(tmp_path: Path) -> None:
     assert [(event.step, event.event) for event in heard] == [
         (None, "run-started"),
         ("clean", "parts"),
+        (names[0], "started"),
+        (names[0], "succeeded"),
+        (names[1], "started"),
         (names[1], "failed"),
     ]
+    assert heard[1].parts == (0, 1)
     state.begin_run("r")
     assert heard[-1].steps == ("clean", "files", "report")
 

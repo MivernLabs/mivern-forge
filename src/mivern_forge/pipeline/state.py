@@ -49,8 +49,6 @@ _LIVE = """
 
 # The rows of ``tasks`` that are steps of the user, and not parts of a step.
 _NO_PART = "instr(name, ':') = 0"
-# What an observer hears about a single part. The step of the parts has events of its own.
-_SHOWN_PART_EVENTS = {"failed", "retrying", "unknown", "unresolved"}
 
 
 def now() -> str:
@@ -418,6 +416,8 @@ class RunEvent:
     request: Mapping[str, JsonValue] | None = None
     provider_ids: Mapping[str, str] | None = None
     origin: str | None = None
+    # For each value of a step with ``each``, the position of the part that runs it.
+    parts: tuple[int, ...] = ()
 
 
 class _StateConnection(sqlite3.Connection):
@@ -440,8 +440,6 @@ def _add_event(
     )
     if not isinstance(db, _StateConnection) or db.events is None or db.event_run != run_id:
         return
-    if step is not None and is_part(step) and event not in _SHOWN_PART_EVENTS:
-        return
     if event == "run-started":
         pipeline = db.execute(
             "SELECT pipeline FROM run_details WHERE run_id=?", (run_id,)
@@ -460,6 +458,11 @@ def _add_event(
                 tuple(row[0] for row in steps),
             )
         )
+        return
+    if event == "parts":
+        assert step is not None
+        first = part_lists(db, run_id)[step].first
+        db.events.append(RunEvent(run_id, step, event, detail, time, parts=first))
         return
     if event in {"reused", "carried"}:
         origin = db.execute(

@@ -5,17 +5,18 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import Field, JsonValue, TypeAdapter
 
 from mivern_forge.comparison import RunComparison, compare_runs
 from mivern_forge.compute.profile import ModalProfile, load_profile
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
+from mivern_forge.pipeline.parts import is_part, owning_step, part_position
 from mivern_forge.pipeline.planning import CarriedResult
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
@@ -24,6 +25,7 @@ from mivern_forge.pipeline.state import (
     active_run_id,
     cached_outputs,
     controller_lock,
+    part_lists,
     reusable_rows,
     state_version,
 )
@@ -115,6 +117,38 @@ class StepRecord(Record):
     attempt_id: str | None
     result: ResultRecord | None
     attempts: tuple[AttemptRecord, ...]
+    # Only a step with ``each`` whose list is known has parts.
+    parts: PartsRecord | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class PartsRecord(Record):
+    """The parts of a step with ``each``.
+
+    ``first`` has the position of the first equal value for each value. Equal values share one
+    part. ``records`` has each part under its name, such as ``clean:17``.
+    """
+
+    values: tuple[JsonValue, ...]
+    first: tuple[int, ...]
+    records: dict[str, StepRecord]
+
+    def counts(self) -> dict[str, int]:
+        """Count the values by the status of their part."""
+        return dict(sorted(Counter(part.status for part in self.at_positions()).items()))
+
+    def at_positions(self) -> tuple[StepRecord, ...]:
+        """Return the part of every value. A part can be there more than once."""
+        by_position = {part_position(name): part for name, part in self.records.items()}
+        return tuple(by_position[position] for position in self.first)
+
+    def value(self, name: str) -> JsonValue:
+        return self.values[part_position(name)]
+
+    def unfinished(self) -> tuple[StepRecord, ...]:
+        """Return the parts that started and have no valid result, in the order of the list."""
+        return tuple(
+            part for part in self.records.values() if part.attempts and part.status != "succeeded"
+        )
 
 
 class RunRecord(RunSummary):
@@ -122,6 +156,13 @@ class RunRecord(RunSummary):
     source: dict[str, str] | None
     details: dict[str, JsonValue] | None
     steps: dict[str, StepRecord]
+
+    def find(self, name: str) -> StepRecord | None:
+        """Find a step, or a part of a step by a name such as ``clean:17``."""
+        step = self.steps.get(owning_step(name))
+        if step is None or not is_part(name):
+            return step
+        return step.parts.records.get(name) if step.parts is not None else None
 
     def plan_entry(self, step: str) -> dict[str, JsonValue] | None:
         """Read what the saved plan says about a step."""
@@ -277,6 +318,27 @@ def _log_path(folder: Path, attempt: AttemptRecord, stores: Mapping[int | None, 
 def _steps(
     db: sqlite3.Connection, run_id: str, folder: Path, *, interrupted: bool
 ) -> dict[str, StepRecord]:
+    """Read the steps of a run, each with its parts."""
+    rows = _task_records(db, run_id, folder, interrupted=interrupted)
+    steps = {name: row for name, row in rows.items() if not is_part(name)}
+    for step, saved in part_lists(db, run_id).items():
+        records = {name: rows[name] for name in dict.fromkeys(saved.names(step))}
+        parts = PartsRecord(values=saved.values, first=saved.first, records=records)
+        steps[step] = steps[step].model_copy(
+            update={"parts": parts, "status": _status_with_parts(steps[step], parts)}
+        )
+    return steps
+
+
+def _status_with_parts(step: StepRecord, parts: PartsRecord) -> str:
+    """A step is not interrupted while jobs of its parts go on at a provider."""
+    going_on = any(part.status in {"running", "cancelling"} for part in parts.records.values())
+    return "running" if step.status == "interrupted" and going_on else step.status
+
+
+def _task_records(
+    db: sqlite3.Connection, run_id: str, folder: Path, *, interrupted: bool
+) -> dict[str, StepRecord]:
     version = state_version(db)
     stores: dict[int | None, str] = {}
     remote: dict[int | None, dict[str, JsonValue]] = {}
@@ -383,12 +445,20 @@ def _log_run(
     return _run_summary(row)
 
 
+def _output_of_a_part(step: str, parts: Sequence[str]) -> str:
+    message = f"Step {step!r} runs once for each value of a list, and each part has its own output"
+    if not parts:
+        return f"{message}. The list was empty"
+    return f"{message}. Choose a part, such as --step {parts[0]}. forge show RUN names those that failed"
+
+
 def _check_log_step(db: sqlite3.Connection, run_id: str, step: str) -> None:
-    steps = tuple(
+    names = [
         row[0]
         for row in db.execute("SELECT name FROM tasks WHERE run_id=? ORDER BY name", (run_id,))
-    )
-    if step not in steps:
+    ]
+    if step not in names:
+        steps = tuple(name for name in names if not is_part(name))
         raise UnknownStep(
             f"Unknown pipeline step: {step} in run {run_id}. Valid steps: {', '.join(steps) or 'none'}",
             step,
@@ -687,6 +757,8 @@ class Workspace:
                 if task is None:
                     _check_log_step(db, run_id, step)
                     raise AssertionError("Step disappeared in a read snapshot")
+                if (saved_list := part_lists(db, run_id).get(step)) is not None:
+                    raise ValueError(_output_of_a_part(step, saved_list.names(step)))
                 selected = task["attempt_id"]
                 if version == 1 and task["outputs_json"]:
                     selected = _made_by(task["outputs_json"])

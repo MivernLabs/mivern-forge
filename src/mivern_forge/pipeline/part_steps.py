@@ -22,7 +22,7 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext, entry_port
-from mivern_forge.pipeline.parts import PartList, part_name, part_position
+from mivern_forge.pipeline.parts import PartList, part_name, part_position, shown_value
 from mivern_forge.pipeline.planning import PlannedStep, StepSpec, step_reference
 from mivern_forge.pipeline.values import PARTS_PORT
 
@@ -30,8 +30,6 @@ from mivern_forge.pipeline.values import PARTS_PORT
 MAX_FAILED_PARTS = 10
 
 _GATHER = "mivern.forge.parts@1"
-# How many characters of a long value a message shows at each end. The end can name the file.
-_SHOWN_END = 40
 
 
 @dataclass
@@ -199,9 +197,7 @@ def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collectio
     lines[0] += "."
     for name, error in list(errors.items())[:MAX_FAILED_PARTS]:
         position = part_position(name)
-        value = canonical_bytes(group.parts.values[position]).decode()
-        if len(value) > 2 * _SHOWN_END:
-            value = f"{value[:_SHOWN_END]}...{value[-_SHOWN_END:]}"
+        value = shown_value(group.parts.values[position])
         equal = names.count(name) - 1
         same = f" and {equal} equal part{'s' if equal > 1 else ''}" if equal else ""
         lines.append(f"  Part {position}{same}, {value}. {error}")

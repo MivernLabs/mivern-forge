@@ -58,13 +58,14 @@ Workspace.logs(
 
 ### Catalog record types
 
-Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord` and `LogRecord` from `mivern_forge.workspace`. All six models are frozen. Fields unrecorded by state version 1 or older Forge releases are `None`.
+Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord`, `PartsRecord` and `LogRecord` from `mivern_forge.workspace`. All seven models are frozen. Fields unrecorded by state version 1 or older Forge releases are `None`.
 
 | Type | Public fields |
 | --- | --- |
 | `RunSummary` | `run_id`, `pipeline`, `plan_key`, `status`, `cancel_requested`, `updated_at`, `created_at`, `identity_version`. |
 | `RunRecord` | All `RunSummary` fields plus `plan`, `source`, `details`, `steps`. |
-| `StepRecord` | `name`, `status`, `task_key`, `attempt_id`, `result`, `attempts`. |
+| `StepRecord` | `name`, `status`, `task_key`, `attempt_id`, `result`, `attempts`, and `parts` for a step with `each`. |
+| `PartsRecord` | `values`, `first` and `records`. `records` has a `StepRecord` for each different value, under a name such as `clean:17`. `counts()` counts the values by status. |
 | `ResultRecord` | `task_key`, `outputs`, `run_id`, `step`, `attempt_id`, `result_id`, `origin_id`, `location_id`, `store`, `location`, `receipt`, `reusable`, `accepted_at`, `invalid_at`, `invalid_reason`, `migrated`. |
 | `AttemptRecord` | `attempt_id`, `run_id`, `step`, `task_key`, `status`, `error`, `created_at`, `updated_at`, `cause`, `inputs`, `adapter`, `location_id`, `request`, `start_by`, `deadline`, `provider_ids`, `observed`, `outcome_class`, `outcome`, `cancel_reason`, `ended_at`, `log_path`, `location`. |
 | `LogRecord` | `sequence`, `run_id`, `step`, `event`, `detail`, `created_at`, `attempt_id`. |

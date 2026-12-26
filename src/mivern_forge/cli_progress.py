@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import shlex
+from collections import Counter
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
@@ -13,12 +15,47 @@ from mivern_forge.cli_logs import log_command
 from mivern_forge.compute.modal import APP_KIND, CALL_KIND
 from mivern_forge.compute.steps import ADAPTER as LOCAL_PROCESS
 from mivern_forge.pipeline.authoring import PipelineResult
+from mivern_forge.pipeline.parts import is_part, owning_step, part_position, step_names
 from mivern_forge.pipeline.state import IN_PROCESS, RunEvent
 from mivern_forge.terminal import CYAN, DIM, Terminal, clean_text, duration, width
 
 # How long the end of a command waits for a step's line that a full pipe holds up.
 _CLOSE_SECONDS = 1.0
 _ENDS = {"failed", "cancelled", "unknown", "unresolved"}
+# How many lines the parts of a step get at most while they run.
+_PART_LINES = 10
+# What a part has its own line for. Everything else counts for the line of its step.
+_PART_EVENTS = {"failed", "retrying", "unknown", "unresolved"}
+
+
+@dataclass
+class _Parts:
+    """The parts of a step in this invocation. Equal values share one part."""
+
+    values: Counter[int]
+    started_at: str
+    total: int = field(init=False)
+    seen: set[int] = field(default_factory=set)
+    done: int = 0
+    shown: int = 0
+
+    def __post_init__(self) -> None:
+        self.total = self.values.total()
+
+    @property
+    def count(self) -> str:
+        return "1 part" if self.total == 1 else f"{self.total} parts"
+
+    def finish(self, position: int) -> str:
+        """Count a part with a result. Return text for a line at each tenth of the values."""
+        if position not in self.seen:
+            self.seen.add(position)
+            self.done += self.values[position]
+        share = self.done * _PART_LINES // self.total
+        if share <= self.shown or self.done == self.total:
+            return ""
+        self.shown = share
+        return f"{self.done} of {self.total} parts done"
 
 
 class RunProgress:
@@ -39,6 +76,7 @@ class RunProgress:
         self._done: set[str] = set()
         self._reused: set[str] = set()
         self._carried: set[str] = set()
+        self._parts: dict[str, _Parts] = {}
 
     def close(self) -> None:
         """Print the end of the run, and no line after it."""
@@ -65,9 +103,10 @@ class RunProgress:
                 self._write(f"forge: {message}")
 
     def waiting(self, steps: tuple[str, ...]) -> None:
-        subject = "step" if len(steps) == 1 else "steps"
+        names = step_names(steps)
+        subject = "step" if len(names) == 1 else "steps"
         self.message(
-            f"Waiting for {subject} {', '.join(steps)} to end. Press Ctrl-C again to stop now"
+            f"Waiting for {subject} {', '.join(names)} to end. Press Ctrl-C again to stop now"
         )
 
     def event(self, event: RunEvent) -> None:
@@ -131,8 +170,34 @@ class RunProgress:
         text = f"{', '.join(others)} and {last}" if others else last
         self._write(f"{line}{when}, {text}")
 
+    def _count_part(self, event: RunEvent) -> None:
+        assert event.step is not None
+        step = owning_step(event.step)
+        if event.event == "started":
+            self._started.add(event.step)
+        elif event.event in {"succeeded", "reused"} and step in self._parts:
+            if text := self._parts[step].finish(part_position(event.step)):
+                self._write_step(event, step, "running", text)
+
     def _step_line(self, event: RunEvent) -> None:
         assert event.step is not None
+        if is_part(event.step) and event.event not in _PART_EVENTS:
+            self._count_part(event)
+            return
+        if event.event == "parts":
+            self._parts[event.step] = _Parts(Counter(event.parts), event.time)
+            self._write_step(event, event.step, "running", event.detail)
+            return
+        parts = self._parts.get(event.step)
+        if parts is not None and event.event in {"started", "succeeded"}:
+            # This attempt only collects the results of the parts.
+            if event.event == "succeeded":
+                self._done.add(event.step)
+                elapsed = duration(parts.started_at, event.time)
+                text = f"{parts.count} in {elapsed}" if elapsed else parts.count
+                self._write_step(event, event.step, "done", text)
+            return
+
         state = event.event
         text = event.detail
         if state == "started":
@@ -163,17 +228,21 @@ class RunProgress:
                 state, text = "done", f"in {elapsed}" if elapsed else ""
             elif elapsed:
                 text = f"after {elapsed}"
+            else:
+                text = text.partition("\n")[0]  # The end of the command shows all of it.
         elif state == "not-started":
             state = "skipped"
         elif state not in {"retrying", "unknown", "unresolved"}:
             return
+        self._write_step(event, event.step, state, text)
 
+    def _write_step(self, event: RunEvent, step: str, state: str, text: str) -> None:
         terminal = self._terminal
         cell = terminal.state(state)
         symbol, word = cell.text.split(" ", 1)
         symbol = terminal.paint(symbol, cell.style)
         label = terminal.paint(word, cell.style)
-        name = clean_text(event.step)
+        name = clean_text(step)
         padded = name + " " * max(0, self._step_width - width(name))
         line = f"{self._prefix(event)}{symbol} {padded}  {label}"
         if text:

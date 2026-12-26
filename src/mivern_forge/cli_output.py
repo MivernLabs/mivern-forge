@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from mivern_forge.cli_logs import write_log_commands
 from mivern_forge.comparison import RunComparison, ScoreComparison
+from mivern_forge.pipeline.parts import shown_value, step_names
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.publishing import PublishRecord
 from mivern_forge.release import ReleaseBundle, show_release_value
@@ -79,12 +80,29 @@ def _where(
     return f"{where}, CPU" if gpus == 0 else where
 
 
+def parts_summary(step: StepRecord) -> str:
+    """Count the parts of a step with ``each`` by status. Any other step has none."""
+    if step.parts is None:
+        return ""
+    total = len(step.parts.values)
+    counts = step.parts.counts()
+    states = [f"{count} {status}" for status, count in counts.items()]
+    return ", ".join(["1 part" if total == 1 else f"{total} parts", *states])
+
+
 def show_status(terminal: Terminal, run: RunRecord) -> None:
     _run_heading(terminal, run)
+    steps = run.steps_in_plan_order()
+
+    def show_parts(index: int) -> None:
+        if summary := parts_summary(steps[index]):
+            terminal.paragraph(summary, indent="    ")
+
     terminal.table(
         ("STEP", "STATUS"),
-        [(Cell(step.name), terminal.state(step.status)) for step in run.steps_in_plan_order()],
+        [(Cell(step.name), terminal.state(step.status)) for step in steps],
         indent="  ",
+        after_row=show_parts,
     )
 
 
@@ -103,8 +121,13 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     times = f"Started   {started}, last change {updated}" if started else f"Updated   {updated}"
     terminal.write(terminal.paint(times, DIM))
     steps = run.steps_in_plan_order()
-    locations = [attempt.location for step in steps for attempt in step.attempts]
-    locations.extend(step.result.location for step in steps if step.result is not None)
+    executed = [
+        item
+        for step in steps
+        for item in (step, *(step.parts.records.values() if step.parts is not None else ()))
+    ]
+    locations = [attempt.location for step in executed for attempt in step.attempts]
+    locations.extend(step.result.location for step in executed if step.result is not None)
     remote = [location for location in locations if location]
     shared = remote[0] if remote and all(location == remote[0] for location in remote) else None
     if shared:
@@ -127,7 +150,8 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     terminal.write()
     rows = []
     for step in steps:
-        last = step.attempts[-1] if step.attempts else None
+        # The attempt of a step with parts only collects their results.
+        last = step.attempts[-1] if step.attempts and step.parts is None else None
         # A step can take the result of another run after its own attempt failed.
         made = last if last and (step.status != "succeeded" or last.status == "succeeded") else None
         elapsed = duration(made.created_at, made.ended_at) if made else ""
@@ -136,7 +160,7 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
                 Cell(step.name),
                 terminal.state(step.status),
                 Cell(elapsed, DIM),
-                Cell(_where(step, made, shared)),
+                Cell(_where(step, made, shared) if step.parts is None else ""),
                 Cell(last.attempt_id if last else "", DIM),
                 Cell(str(len(step.attempts)) if last else ""),
             )
@@ -145,6 +169,8 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     def show_origin(index: int) -> None:
         if (carried := run.carried(steps[index].name)) is not None:
             terminal.paragraph(f"carried from run {carried.run_id}", indent="    ")
+        if summary := parts_summary(steps[index]):
+            terminal.paragraph(summary, indent="    ")
 
     terminal.table(
         ("STEP", "STATUS", "TIME", "WHERE", "LAST ATTEMPT", "TRIES"),
@@ -155,19 +181,18 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     )
     for step in steps:
         states = [attempt.status for attempt in step.attempts]
-        if not states or (step.status == "succeeded" and states == ["succeeded"]):
-            continue
-        terminal.write()
-        count = len(step.attempts)
-        terminal.paragraph(f"{step.name}, {count} attempt{'s' if count != 1 else ''}", style=BOLD)
-        for attempt in step.attempts:
-            _show_attempt(terminal, step, attempt, shared)
+        if states and (step.status != "succeeded" or states != ["succeeded"]):
+            _show_attempts(terminal, step, step.name, shared)
+        for part in step.parts.unfinished() if step.parts is not None else ():
+            assert step.parts is not None
+            value = shown_value(step.parts.value(part.name))
+            _show_attempts(terminal, part, f"{part.name}, value {value}", shared)
 
     # A run in one of these states has a Forge process that follows its jobs.
     if run.status not in {"running", "cancelling"}:
         detached = [
             step.name
-            for step in steps
+            for step in executed
             if any(
                 attempt.location and not attempt.ended_at and attempt.status in _OPEN
                 for attempt in step.attempts
@@ -175,7 +200,7 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
         ]
         if detached:
             terminal.write()
-            names = ", ".join(detached)
+            names = ", ".join(step_names(detached))
             terminal.paragraph(
                 f"No Forge process follows this run. Provider jobs can go on and cost money for "
                 f"these steps: {names}",
@@ -188,6 +213,16 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     hint = terminal.mark(clean_text(command), CYAN)
     terminal.write(terminal.paint(hint.text, hint.style))
     terminal.paragraph("Also shows result paths, keys and saved code.", indent="  ")
+
+
+def _show_attempts(
+    terminal: Terminal, step: StepRecord, title: str, shared: dict[str, JsonValue] | None
+) -> None:
+    terminal.write()
+    count = len(step.attempts)
+    terminal.paragraph(f"{title}, {count} attempt{'s' if count != 1 else ''}", style=BOLD)
+    for attempt in step.attempts:
+        _show_attempt(terminal, step, attempt, shared)
 
 
 def _show_attempt(

@@ -7,6 +7,7 @@ import signal
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +17,12 @@ from test_remote_steps import Forge, Project, remote, until
 from test_remote_steps import forge as forge
 from test_remote_steps import project as plain_project  # noqa: F401 - a fixture
 
+from mivern_forge.cli_output import show_run
 from mivern_forge.compute.remote import ProviderUnavailable, RemoteJob, SaveId
 from mivern_forge.pipeline import part_steps, runner
 from mivern_forge.pipeline.state import StateStore
+from mivern_forge.terminal import Terminal
+from mivern_forge.workspace import Workspace
 
 _STEPS = """
 
@@ -220,7 +224,14 @@ def test_ctrl_c_leaves_the_jobs_of_the_parts(project: Project, forge: Forge) -> 
         project.until_ran(2)
         process.send_signal(signal.SIGINT)
         _, err = process.communicate(timeout=60)
-    assert process.returncode == 130 and "go on without Forge and cost money" in err
+    assert process.returncode == 130
+    assert "These steps go on without Forge and cost money: clean (2 parts)." in err
+    step = Workspace(project.workspace).run("one").steps["clean"]
+    assert step.parts is not None
+    assert (step.status, step.parts.counts()) == ("running", {"running": 2})
+    shown = StringIO()
+    show_run(Terminal(shown), Workspace(project.workspace).run("one"), workspace="runs")
+    assert "cost money for these steps: clean (2 parts)" in " ".join(shown.getvalue().split())
     _mark(project, "hold", "ab", there=False)
     forge.run()
     assert project.value("report") == "A,B"
