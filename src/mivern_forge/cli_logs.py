@@ -46,8 +46,16 @@ def log_command(
 
 
 def write_log_commands(terminal: Terminal, run: RunRecord, workspace: str) -> None:
-    """Name the commands for the output of steps that are open or ended without a result."""
-    for step in run.steps_in_plan_order():
+    """Name the commands for the output of steps that are open or ended without a result.
+
+    One part of a step stands for the others, which ``forge show`` names.
+    """
+    shown = [
+        part
+        for step in run.steps_in_plan_order()
+        for part in (step, *(step.parts.unfinished()[:1] if step.parts is not None else ()))
+    ]
+    for step in shown:
         attempt = step.attempts[-1] if step.attempts else None
         if step.result and (step.result.origin_id is not None or attempt is None):
             remote = step.result.location is not None

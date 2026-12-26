@@ -27,4 +27,5 @@ Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
 - Grouped CLI help, command help, spelling suggestions and shell tab completion for Bash, Zsh and Fish (`forge completion`).
 - Guide and runnable example for cleaning and deduplicating text with `datatrove`.
 - Inputs that take the results of several steps as one list, in Python and YAML, with a check of each result.
+- Steps that run once for each value of a list (`each`), in Python and YAML. Each part has its own result, so a failed run repeats only the parts without one. `forge status`, `forge show` and the progress lines count the parts.
 - Carrying finished step results into a new run after code or package changes (`--carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`), with reporting in `forge show`, `forge explain`, `forge compare`, and `forge release`.

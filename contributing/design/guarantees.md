@@ -75,22 +75,22 @@ This section is Done. It records the behavior that the guarantees change or keep
 
 - A normal local step completes when the runner verifies its outputs and marks the task row
   `succeeded` in SQLite
-  ([runner.py, lines 1278 to 1309](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1278-L1309),
-  [state.py, lines 1137 to 1188](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1137-L1188)).
+  ([runner.py, lines 1377 to 1408](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1377-L1408),
+  [state.py, lines 1341 to 1392](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1341-L1392)).
 - The task key is a digest of the operation identity, the semantic parameters and the input
   artifact identities
   ([tasks.py, lines 36 to 50](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/tasks.py#L36-L50)).
   [`tests/test_forge_compatibility.py`, line 59](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_forge_compatibility.py#L59)
   asserts that a historical fixture still produces its recorded task key.
 - The shared cache holds one row per task key, and a later run replaces it
-  ([state.py, lines 106 to 120](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L106-L120)). A step with
+  ([state.py, lines 120 to 134](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L120-L134)). A step with
   `cache="never"`, the default for a plain callable, never writes that row
-  ([authoring.py, line 399](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L399),
-  [runner.py, line 1296](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1296)).
+  ([authoring.py, line 480](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L480),
+  [runner.py, line 1395](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1395)).
 - A step whose earlier attempt left no verified output runs again only when it is replay-safe
-  ([runner.py, lines 1181 to 1183](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1181-L1183)).
+  ([runner.py, lines 1280 to 1282](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1280-L1282)).
   `replay_safe` defaults to `False`
-  ([authoring.py, line 89](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L89)). The
+  ([authoring.py, line 91](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L91)). The
   sentence-transformers adapter keeps that default, so a default training step is not replay-safe
   ([reuse-and-recovery.md](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)).
 
@@ -117,9 +117,9 @@ The terms are Proposed unless the row cites a decision.
 
 | Term | Meaning | Status |
 | --- | --- | --- |
-| State | The workspace's SQLite file. Only the Forge process that holds the workspace lock writes it, except for a cancel request. | Planned (Q6 as revised). The file and the lock are Done ([state.py, lines 69 to 87](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L69-L87)). |
-| Result key | The identity used for reuse. For a registered operation with no compute request it is today's task key, byte for byte. A callable step has the code and environment part of [identity version 2](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md). A compute request adds more settings to the digest (G4). | Done for a local step without a compute request ([authoring.py, lines 389 to 401](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L389-L401)). The compute part is Done too ([identity_keys.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_keys.py)). |
-| Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 1745](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1745)). |
+| State | The workspace's SQLite file. Only the Forge process that holds the workspace lock writes it, except for a cancel request. | Planned (Q6 as revised). The file and the lock are Done ([state.py, lines 83 to 101](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L83-L101)). |
+| Result key | The identity used for reuse. For a registered operation with no compute request it is today's task key, byte for byte. A callable step has the code and environment part of [identity version 2](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md). A compute request adds more settings to the digest (G4). | Done for a local step without a compute request ([authoring.py, lines 470 to 484](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L470-L484)). The compute part is Done too ([identity_keys.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_keys.py)). |
+| Attempt | One submission of one step in one run. | Done for local steps ([runner.py, line 1843](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1843)). |
 | Execution key | The attempt's random ID. Forge saves it before submit and names the provider job from it. A random ID keeps two workspaces from finding each other's jobs. | Planned (Q4) for the split from the result key. The random ID is Proposed. |
 | Generation | One start of an attempt on the provider. A provider restart begins a new generation of the same attempt. Its ID is random. | Done for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
 | Wrapper | The Forge code that starts the step, enforces its limits and saves its files. It runs on the worker, and also around each local step that has a compute request. | Done for local steps ([local.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py)), and for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
@@ -178,7 +178,7 @@ Forge never downloads a remote result to accept it.
    input before the step opens it, where the consumer runs. On a remote worker, GPU time is billed
    while it does. The wrapper hashes the inputs again after the step, as the local runner does today
    ([worker input fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L433-L453),
-   [runner.py, lines 1789 to 1791](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1789-L1791)).
+   [runner.py, lines 1887 to 1889](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1887-L1889)).
 
 Accepting a result proves that the worker finished and that its files exist. It does not prove
 that the stored bytes still match. A file that changes while the step reads it is caught only by
@@ -299,9 +299,9 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 
 | Part | Content |
 | --- | --- |
-| Promise | State holds one accepted result per run and result key that is not marked corrupt. An accepted row never changes. A deliberate `cache="never"` rerun needs a new run ID and is accepted beside the earlier runs, because the default run ID comes from the plan key ([planning.py, line 173](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L173)). |
+| Promise | State holds one accepted result per run and result key that is not marked corrupt. An accepted row never changes. A deliberate `cache="never"` rerun needs a new run ID and is accepted beside the earlier runs, because the default run ID comes from the plan key ([planning.py, line 183](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L183)). |
 | Decision | Q4 and Q5. |
-| Mechanism | Forge accepts a result in one SQLite transaction, under a unique constraint. If two generations both left a whole receipt, Forge accepts the first one it checks. The workspace lock refuses a second Forge process. A cancel request is the only write from outside the lock, as today ([state.py, lines 907 to 917](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L907-L917)). |
+| Mechanism | Forge accepts a result in one SQLite transaction, under a unique constraint. If two generations both left a whole receipt, Forge accepts the first one it checks. The workspace lock refuses a second Forge process. A cancel request is the only write from outside the lock, as today ([state.py, lines 1110 to 1120](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1110-L1120)). |
 | Covers | Two generations that both finish. A Forge process killed during acceptance. A second Forge process on the same workspace. |
 | Does not cover | Two workspaces that run the same pipeline. Both do the work. Two live copies of one workspace are outside the fault model. |
 | Test | `test_g2_one_accepted_result`. Phase 2, local workspace. The test kills Forge at each point of the transaction. State must hold no row or one whole row. A second process must be refused, and its cancel request must still arrive. One key under two run IDs must give two rows. Phase 3a, fake backend. Two generations each leave a whole receipt, and exactly one must be accepted. |
@@ -311,14 +311,14 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 | Part | Content |
 | --- | --- |
 | Promise | Forge checks the digests of every input before the step opens it, whether it comes from the same run, from a reused result or from a checkpoint. Across runs, a `cache="never"` producer is never offered for reuse, and a `cache="never"` consumer never reuses. The one exception is a result that the user carries into a named run. Forge still verifies it first. |
-| Decision | Q4. The repository rules also require artifacts to be verified before reuse. The cache opt-in keeps today's behavior ([runner.py, line 1296](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1296)). |
+| Decision | Q4. The repository rules also require artifacts to be verified before reuse. The cache opt-in keeps today's behavior ([runner.py, line 1395](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1395)). |
 | Mechanism | A `cache="reuse"` lookup is a query on accepted results in one workspace. A local file is checked at lookup. For a remote file, Forge checks at lookup that it exists, and the consumer's wrapper checks the digest. The rules below say what a failure does. |
 | Covers | A file changed or lost after acceptance. A partial upload. |
 | Does not cover | A final output that nothing downloads or publishes. |
 | Test | `test_g3_verify_and_reuse`. Phase 2, local workspace. The test changes one byte after acceptance. A `cache="reuse"` lookup must drop the hit and run a fresh attempt. An explicit resume of the same run must run a replay-safe producer again. The two `cache="never"` rules must hold. Phase 3a, fake backend. The same change in a remote file must end the consumer as `input-corrupt` before step code runs. A resume must not dispatch that consumer against the same file. A missing remote file at lookup must be a miss. Phase 3b, SkyPilot dry run, repeats the remote cases on that file location. |
 
 - At lookup, a missing file or a failed digest is a miss, and the step runs, as today
-  ([runner.py, lines 1190 to 1203](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1190-L1203)).
+  ([runner.py, lines 1289 to 1302](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1289-L1302)).
 - In a consumer or a copy, a mismatch marks the producer's result corrupt and fails the run. The
   wrapper reports `input-corrupt`, or Forge finds the mismatch when a copy arrives. Forge never
   offers that result again. The wrapper checks each input before the step and runs no step code
@@ -327,7 +327,7 @@ out and a named test. Tests run on one of five backends. All of them are Propose
 - If a worker finds wrong content in a copy that Forge uploaded, the copy can be bad and the
   producer's result good. Forge checks the result, marks it only if that check fails, and writes the
   copy again otherwise. The run still fails. This is Done on a fake backend
-  ([runner.py, lines 842 to 877](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L842-L877)).
+  ([runner.py, lines 920 to 955](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L920-L955)).
 - A worker that cannot see or read a file of an input reports an `infrastructure-failure` instead,
   and runs no step code. The upload can still show up, or the next read can work, so this does not
   mark the producer's result corrupt. This is Done on a fake backend
@@ -378,7 +378,7 @@ planning runs
 | Decision | Q5. |
 | Mechanism | At run time the scheduler keeps one running owner per run and result key. A step that turns out equal waits for that owner and takes its result. The plan keeps both steps. |
 | Covers | Duplicate registered-operation steps inside a run. |
-| Does not cover | Callable steps, because their operation names come from unique step names ([authoring.py, line 312](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L312)). Duplicate cost across two workspaces. |
+| Does not cover | Callable steps, because their operation names come from unique step names ([authoring.py, line 369](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L369)). Duplicate cost across two workspaces. |
 | Test | `test_g5_duplicate_steps_submit_once`. Phase 2, local workspace. Two equal steps must execute once. That must also hold for two steps with different `needs`, and for two that are ready at once. |
 
 Two equal steps could still get different results if the user carries only one of them, or carries
@@ -417,7 +417,7 @@ Forge looks for 60 seconds, counted from the start of the attempt. After that th
 | Part | Content |
 | --- | --- |
 | Promise | When an attempt ends without a whole receipt, Forge starts another on its own only if the step is replay-safe and the failure class allows it. |
-| Decision | Q4 and the restart rule in issue #9. This keeps today's local rule ([runner.py, lines 1181 to 1183](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1181-L1183)). The two retry classes are a remote adapter default in issue #10. |
+| Decision | Q4 and the restart rule in issue #9. This keeps today's local rule ([runner.py, lines 1280 to 1282](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1280-L1282)). The two retry classes are a remote adapter default in issue #10. |
 | Mechanism | The order of checks runs first. An infrastructure failure of a replay-safe step allows a new attempt up to the retry limit. A code failure allows none by default. The compute contract defines the classes. In every other case the user can approve one more attempt with `forge retry`, as described below. |
 | Covers | A worker, node or process lost before the receipt. A code failure. |
 | Does not cover | A step that declares itself replay-safe while it has undeclared outside effects. Forge trusts the declaration. A local process that left its process group or cleared its environment. |

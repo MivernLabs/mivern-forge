@@ -1,0 +1,490 @@
+"""Steps with ``each`` at a provider, after a stopped Forge process, and with ``forge retry``."""
+
+from __future__ import annotations
+
+import json
+import signal
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from io import StringIO
+from pathlib import Path
+from threading import Timer
+from typing import Any
+
+import pytest
+from remote_fakes import APP_KIND, CALL_KIND, FakeFiles
+from test_remote_steps import Forge, Project, remote, until
+from test_remote_steps import forge as forge
+from test_remote_steps import project as plain_project  # noqa: F401 - a fixture
+
+from mivern_forge.cli_output import show_run
+from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, RemoteJob, SaveId
+from mivern_forge.pipeline import part_steps, runner
+from mivern_forge.pipeline.state import StateStore
+from mivern_forge.terminal import Terminal
+from mivern_forge.workspace import Workspace
+
+_STEPS = """
+
+def part(name: str, folder: str) -> str:
+    here = Path(folder)
+    (here / f"{name}.ran").touch()
+    while (here / f"{name}.hold").exists():
+        time.sleep(0.02)
+    if (here / f"{name}.bad").exists():
+        raise ValueError(f"{name} is bad")
+    return name.upper()
+
+
+def joined(parts: list[str]) -> str:
+    return ",".join(parts)
+
+
+def letters(folder: str) -> list[str]:
+    while not list(Path(folder).glob("*.ran")):  # The other job runs.
+        time.sleep(0.02)
+    return ["a", "b"]
+
+
+def settings() -> str:
+    return "fine"
+
+
+def part_with(name: str, folder: str, settings: str) -> str:
+    return part(name, folder) + settings
+
+
+def gated(parts: list[str], folder: str) -> str:
+    if not Path(folder, "ready").exists():
+        raise ValueError("The gate is closed")
+    return ",".join(parts)
+"""
+
+
+@pytest.fixture
+def project(plain_project: Project) -> Iterator[Project]:  # noqa: F811 - the fixture
+    steps = plain_project.root / "steps.py"
+    steps.write_text(steps.read_text() + _STEPS)
+    yield plain_project
+
+
+def _clean(project: Project, names: str, *, at: bool = True, **settings: Any) -> dict[str, Any]:
+    """Return a step with a part for each letter, at the provider or on this machine."""
+    step = {"operation": "part", "compute": {"max_duration": 60}} if at else {"operation": "part"}
+    inputs = {"folder": str(project.shared)}
+    return {**step, "inputs": inputs, "each": {"name": list(names)}, "replay_safe": True} | settings
+
+
+JOINED = {"operation": "joined", "inputs": {"parts": "step://clean/result"}, "replay_safe": True}
+
+
+def _mark(project: Project, kind: str, names: str, *, there: bool = True) -> None:
+    for name in names:
+        path = project.shared / f"{name}.{kind}"
+        if there:
+            path.touch()
+        else:
+            path.unlink()
+
+
+def _causes(project: Project, run_id: str = "one") -> dict[str, list[tuple[str, str]]]:
+    """Return the cause and the status of each attempt of the parts."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    with closing(sqlite3.connect(project.workspace / "control.sqlite")) as db:
+        for name, cause, status in db.execute(
+            "SELECT step,cause,status FROM attempts WHERE run_id=? AND step LIKE '%:%' "
+            "ORDER BY step,rowid",
+            (run_id,),
+        ):
+            found.setdefault(name, []).append((cause, status))
+    return found
+
+
+def _payload(project: Project, part: str) -> Path:
+    task = StateStore(project.workspace).task("one", part)
+    assert task["kind"] != "local"
+    folder: str = json.loads(task["outputs_json"])["result"]["path"]
+    (path,) = (project.provider.root / "volume" / folder / "payload").iterdir()
+    return path
+
+
+def _kill_after(project: Project, count: int, *, at: bool = True) -> None:
+    """Kill Forge while this many parts run."""
+    with project.start(*project.command("one", remote=at)) as process:
+        project.until_ran(count)
+        process.kill()
+        process.communicate()
+
+
+OK = [("first", "succeeded")]
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+def test_parts_at_the_provider_feed_steps_there_and_here(
+    project: Project, forge: Forge, concurrency: int
+) -> None:
+    project.pipeline(
+        concurrency=concurrency,
+        clean=_clean(project, "aba"),
+        there=remote("joined", inputs=JOINED["inputs"]),
+        here=JOINED,
+    )
+    forge.run()
+    assert [project.value(step) for step in ("there", "here")] == ["A,B,A"] * 2
+    assert project.jobs() == 3
+    assert _causes(project) == {"clean:0": OK, "clean:1": OK}
+    # The step here has a copy of each part, and the one there reads the parts in place.
+    assert len(list((project.workspace / "artifacts/copies").iterdir())) == 2
+    assert not (project.provider.root / "volume/copies").exists()
+    forge.resume()
+    assert project.jobs() == 3
+
+
+@pytest.mark.parametrize("at", [True, False])
+def test_one_step_reads_parts_from_here_and_from_the_provider(
+    project: Project, forge: Forge, at: bool
+) -> None:
+    both = {"first": "step://clean/result", "second": "step://more/result"}
+    steps = project.root / "steps.py"
+    steps.write_text(
+        steps.read_text()
+        + "\n\ndef both(first: list[str], second: list[str]) -> str:\n"
+        + '    return ",".join(first + second)\n'
+    )
+    project.pipeline(
+        clean=_clean(project, "ab", at=False),
+        more=_clean(project, "ba"),
+        last=remote("both", inputs=both) if at else {"operation": "both", "inputs": both},
+    )
+    forge.run()
+    assert project.value("last") == "A,B,B,A"
+    assert project.jobs() == (3 if at else 2)
+
+
+def test_a_failed_part_lets_the_other_jobs_go_on(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=3, clean=_clean(project, "abc"), report=JOINED)
+    _mark(project, "bad", "b")
+    shown = forge.run(code=1)
+    assert "1 of 3 parts of step clean failed." in shown and "b is bad" in shown
+    assert shown.count("Step clean failed.") == 1 and "forge retry one clean" in shown
+    assert _causes(project) == {"clean:0": OK, "clean:1": [("first", "failed")], "clean:2": OK}
+    _mark(project, "bad", "b", there=False)
+    forge.resume()
+    assert project.value("report") == "A,B,C"
+    assert project.jobs() == 4
+
+
+@pytest.mark.parametrize("resume", [True, False])
+def test_jobs_of_a_killed_process_end_and_count(
+    project: Project, forge: Forge, resume: bool
+) -> None:
+    project.pipeline(concurrency=3, clean=_clean(project, "abcd"), report=JOINED)
+    _mark(project, "hold", "abc")
+    _kill_after(project, 3)
+    _mark(project, "bad", "b")
+    _mark(project, "hold", "abc", there=False)
+    options = ("--resume",) if resume else ()
+    assert "1 of 4 parts of step clean failed." in forge.run("one", *options, code=1)
+    # The failed part does not run twice in one command, and the last one ran.
+    assert _causes(project) == {
+        **{"clean:0": OK, "clean:1": [("first", "failed")]},
+        **{"clean:2": OK, "clean:3": OK},
+    }
+    _mark(project, "bad", "b", there=False)
+    forge.resume()
+    assert project.value("report") == "A,B,C,D"
+    assert project.jobs() == 5
+
+
+def test_too_many_failures_stop_the_jobs_of_a_killed_process(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for module in (runner, part_steps):
+        monkeypatch.setattr(module, "MAX_FAILED_PARTS", 1)
+    project.pipeline(concurrency=3, clean=_clean(project, "abcd"), report=JOINED)
+    _mark(project, "hold", "abc")
+    _kill_after(project, 3)
+    _mark(project, "bad", "b")
+    _mark(project, "hold", "b", there=False)
+    assert "stops a step after 1 different ones" in forge.resume(code=1)
+    assert _causes(project) == {
+        "clean:0": [("first", "cancelled")],
+        "clean:1": [("first", "failed")],
+        "clean:2": [("first", "cancelled")],
+    }
+    _mark(project, "bad", "b", there=False)
+    _mark(project, "hold", "ac", there=False)
+    forge.resume()
+    assert project.value("report") == "A,B,C,D"
+
+
+def test_parts_that_a_killed_process_left_here_run_again(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=3, clean=_clean(project, "abcd"), report=JOINED)
+    _mark(project, "hold", "bc")
+    _kill_after(project, 3, at=False)
+    _mark(project, "hold", "bc", there=False)
+    forge.run("one", remote=False)
+    assert project.value("report") == "A,B,C,D"
+    causes = _causes(project)
+    for part in ("clean:1", "clean:2"):  # Their processes ended with Forge or at the next start.
+        assert [cause for cause, _ in causes[part]] == ["first", "resume"]
+    assert causes["clean:3"] == OK
+
+
+def test_ctrl_c_leaves_the_jobs_of_the_parts(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=2, clean=_clean(project, "ab"), report=JOINED)
+    _mark(project, "hold", "ab")
+    with project.start(*project.command("one")) as process:
+        project.until_ran(2)
+        process.send_signal(signal.SIGINT)
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 130
+    assert "These steps go on without Forge and cost money: clean (2 parts)." in err
+    step = Workspace(project.workspace).run("one").steps["clean"]
+    assert step.parts is not None
+    assert (step.status, step.parts.counts()) == ("running", {"running": 2})
+    shown = StringIO()
+    show_run(Terminal(shown), Workspace(project.workspace).run("one"), workspace="runs")
+    assert "cost money for these steps: clean (2 parts)" in " ".join(shown.getvalue().split())
+    _mark(project, "hold", "ab", there=False)
+    forge.run()
+    assert project.value("report") == "A,B"
+    assert project.jobs() == 2
+
+
+def test_infrastructure_failures_count_for_each_part(project: Project, forge: Forge) -> None:
+    steps: dict[str, Any] = {"clean": _clean(project, "ab"), "report": JOINED}
+    project.pipeline(**steps)
+    project.provider.change(clock_offset=5000)  # Every worker starts too late.
+    project.die(CALL_KIND)
+    project.pipeline(concurrency=2, **steps)
+    assert "2 of 2 parts of step clean failed." in forge.run(code=1)
+    failed = [("first", "failed"), ("automatic", "failed"), ("automatic", "failed")]
+    assert _causes(project) == {"clean:0": failed, "clean:1": failed}
+
+
+def test_a_cancel_after_an_infrastructure_failure_is_no_failed_part(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(clean=_clean(project, "a"), report=JOINED)
+    project.provider.change(clock_offset=5000)
+
+    def cancel(*_: object) -> None:
+        raise runner.PipelineCancelled("The caller stopped the run")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner.LocalRunner, "_allow_retry", cancel)
+        forge.run(code=3)
+    assert project.status() == "cancelled"
+    project.provider.change(clock_offset=0)
+    forge.resume()
+    assert project.value("report") == "A"
+
+
+def test_a_damaged_part_there_runs_again_alone(project: Project, forge: Forge) -> None:
+    gated = {"parts": "step://clean/result", "folder": str(project.shared)}
+    project.pipeline(
+        clean=_clean(project, "abca"),
+        report=remote("gated", inputs=gated, replay_safe=True),
+    )
+    assert "The gate is closed" in forge.run(code=1)
+    (project.shared / "ready").touch()
+    _payload(project, "clean:0").write_text('"X"')
+    jobs = project.jobs()
+    assert "comes from step clean:0 (and 1 equal part)" in forge.resume(code=1)
+    assert project.jobs() == jobs + 1  # Only the worker could see it.
+    forge.resume()
+    assert project.value("report") == "A,B,C,A"
+    assert project.jobs() == jobs + 3
+    assert _causes(project) == {
+        "clean:0": [*OK, ("resume", "succeeded")],
+        "clean:1": OK,
+        "clean:2": OK,
+    }
+
+
+@pytest.fixture
+def damaged(project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return the damaged input of 12 parts, after a run in which the first part failed."""
+    inputs = {"folder": str(project.shared), "settings": "step://cfg/result"}
+    clean = _clean(project, "abcdefghijkl", operation="part_with", inputs=inputs)
+    project.pipeline(cfg=remote("settings", replay_safe=True), clean=clean)
+    _mark(project, "bad", "a")
+    with monkeypatch.context() as patch:
+        for module in (runner, part_steps):
+            patch.setattr(module, "MAX_FAILED_PARTS", 1)
+        forge.run(code=1)
+    _mark(project, "bad", "a", there=False)
+    payload = project.payload("cfg")
+    payload.write_text("x" * payload.stat().st_size)
+    return payload
+
+
+FOUND = "Step clean failed. Input settings comes from step cfg."
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_a_damaged_input_of_all_parts_stops_the_run(
+    project: Project, forge: Forge, damaged: Path, concurrency: int
+) -> None:
+    pipeline = project.root / "x.yaml"
+    pipeline.write_text(pipeline.read_text().replace("rency: 1", f"rency: {concurrency}"))
+    jobs = project.jobs()
+    shown = forge.resume(code=1)
+    assert FOUND in shown and "forge show one" in shown
+    assert "parts of step clean failed" not in shown and "No such file" not in shown
+    assert jobs < project.jobs() <= jobs + concurrency
+    forge.resume()
+    assert project.status() == "succeeded" and len(_causes(project)) == 12
+
+
+def test_a_job_of_a_killed_process_finds_a_damaged_input(
+    project: Project, forge: Forge, damaged: Path
+) -> None:
+    with project.start(*project.command("one", "--resume"), die=CALL_KIND) as process:
+        process.communicate(timeout=60)
+    jobs = project.jobs()
+    assert FOUND in forge.resume(code=1)
+    assert project.jobs() == jobs  # No other part started with the same input.
+
+
+def test_a_refusal_of_the_list_leaves_the_other_job(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.pipeline(
+        concurrency=2,
+        names=remote("letters", inputs={"folder": str(project.shared)}),
+        fit=remote("wait", inputs={"folder": str(project.shared)}),
+        clean=_clean(project, "", each={"name": "step://names/result"}),
+    )
+    download = FakeFiles.download
+    refused: list[str] = []
+
+    def refuse(files: FakeFiles, path: str, target: Path) -> None:
+        if refused or project.causes("names") != [("first", "succeeded")]:
+            return download(files, path, target)
+        refused.append(path)
+        Timer(1, project.go).start()  # The refusal comes while the other job runs.
+        raise ProviderRefused("The fake provider refuses the list")
+
+    monkeypatch.setattr(FakeFiles, "download", refuse)
+    assert "refuses the list" in forge.run(code=1)
+    assert refused and project.causes("fit") == [("first", "succeeded")]
+    assert project.jobs() == 2
+    forge.resume()
+    assert _causes(project) == {"clean:0": OK, "clean:1": OK}
+
+
+def test_a_damaged_copy_of_a_part_is_written_again(project: Project, forge: Forge) -> None:
+    gated = {"parts": "step://clean/result", "folder": str(project.shared)}
+    project.pipeline(
+        clean=_clean(project, "ab", at=False),
+        report=remote("gated", inputs=gated, replay_safe=True),
+    )
+    forge.run(code=1)
+    (project.shared / "ready").touch()
+    copies = list((project.provider.root / "volume/copies").glob("*/payload/*"))
+    assert len(copies) == 2
+    copies[0].write_text('"X"')
+    forge.resume(code=1)
+    forge.resume()
+    assert project.value("report") == "A,B"
+    assert _causes(project) == {"clean:0": OK, "clean:1": OK}
+
+
+def test_a_retry_repeats_only_the_parts_without_a_result(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=2, clean=_clean(project, "abcd"), report=JOINED)
+    project.provider.change(delays={"receipt.json": None})
+    _mark(project, "hold", "cd")
+    with project.start(*project.command("one")) as process:
+        until(lambda: len(project.events("unknown")) == 2)
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 1 and "forge retry one clean" in err
+    unknown = [("first", "unknown")]
+    assert _causes(project) == {"clean:0": unknown, "clean:1": unknown}
+    _mark(project, "hold", "cd", there=False)
+    assert "forge retry one clean" in forge.resume(code=1)
+    assert "has no step clean:0" in forge.retry(step="clean:0", code=1)
+    shown = forge.retry(step="clean", code=1)
+    assert "Step clean:0 ended" in shown and "Step clean:1 ended" in shown and "--yes" in shown
+    project.provider.change(delays={})
+    # The receipts are there now, so only the parts that never started need a job.
+    jobs = project.jobs()
+    forge.retry(step="clean")
+    assert project.value("report") == "A,B,C,D"
+    assert project.jobs() == jobs + 2 == 4
+    assert "already has a result" in forge.retry(step="clean", code=1)
+
+
+def test_a_confirmed_retry_approves_each_open_part(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "ab"), report=JOINED)
+
+    def lose(job: RemoteJob, save_id: SaveId) -> None:
+        save_id(APP_KIND, "ap-lost")
+        raise ProviderUnavailable("No answer")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(project.provider, "submit", lose)
+        forge.run(code=1)
+    assert _causes(project) == {"clean:0": [("first", "unresolved")]}
+    assert "forge retry one clean" in forge.retry(step="report", code=1)
+    assert project.jobs() == 0
+    forge.retry("--yes", step="clean")
+    assert project.value("report") == "A,B"
+    assert _causes(project) == {
+        "clean:0": [("first", "failed"), ("approved", "succeeded")],
+        "clean:1": OK,
+    }
+
+
+def test_a_retry_finds_damage_that_only_a_download_shows(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "ab"), report=JOINED)
+    forge.run()
+    _payload(project, "clean:1").write_text('"X"')
+    forge.retry(step="clean")
+    assert project.value("report") == "A,B"
+    assert _causes(project) == {"clean:0": OK, "clean:1": [*OK, ("approved", "succeeded")]}
+
+
+def test_a_retry_of_parts_takes_no_checkpoint(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "ab"), report=JOINED)
+    _mark(project, "bad", "a")
+    forge.run(code=1)
+    checkpoint = "attempts/x/gen-1/checkpoints/one"
+    shown = forge.retry("--checkpoint", checkpoint, step="clean", code=1)
+    assert "one checkpoint cannot serve its parts" in shown
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_a_run_with_parts_acts_on_the_cancel_of_another_run(
+    project: Project, forge: Forge, concurrency: int
+) -> None:
+    project.pipeline("other", fit=remote("wait", inputs={"folder": str(project.shared)}))
+    with project.start(*project.command("two", name="other"), die=CALL_KIND) as process:
+        process.communicate(timeout=60)
+    project.until_ran()
+    project.pipeline(concurrency=concurrency, clean=_clean(project, "ab"))
+    _mark(project, "hold", "ab")
+    with project.start(*project.command("one")) as process:
+        until(lambda: (project.shared / "a.ran").exists())
+        forge.cancel("two")
+        assert project.status("two") == "cancelled" and project.status() == "running"
+        _mark(project, "hold", "ab", there=False)
+        _, err = process.communicate(timeout=60)
+    assert process.returncode == 0, err
+
+
+def test_cancel_ends_the_jobs_of_the_parts(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=2, clean=_clean(project, "abc"), report=JOINED)
+    _mark(project, "hold", "abc")
+    with project.start(*project.command("one")) as process:
+        until(lambda: (project.shared / "b.ran").exists())
+        forge.cancel()
+        process.communicate(timeout=60)
+    assert project.status() == "cancelled"
+    cancelled = [("first", "cancelled")]
+    assert _causes(project) == {"clean:0": cancelled, "clean:1": cancelled}
+    _mark(project, "hold", "abc", there=False)
+    forge.resume()
+    assert project.value("report") == "A,B,C"

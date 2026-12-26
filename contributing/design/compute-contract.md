@@ -36,14 +36,14 @@ This section is Done.
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
   ([records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py)). Forge runs it through
   [local compute](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#local-compute) or through Modal. A separate Modal profile enables offline planning
-  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L239)).
+  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L249)).
 - A Modal compute profile places each requested step in a detached app with one
   function call. The adapter requests CPU, GPU, memory and disk according to the
   step and records the app ID and call ID as they arrive.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L469-L502).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L820-L840)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L888-L908)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L172-L189).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
@@ -91,8 +91,8 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L653) or
-[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L239). The
+through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L776) or
+[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L249). The
 [profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L46) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
 ([cli.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/cli.py)). The SkyPilot profile is Planned.
@@ -266,7 +266,7 @@ names.
 
 The offline Modal check is Done ([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L60)).
 The compiler reports every failing step and field together
-([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L198)), and `forge plan` prints each note
+([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L208)), and `forge plan` prints each note
 on a step. The adapter's Volume check is Done
 ([ModalVolume._open](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L172)). The SkyPilot checks are Planned.
 
@@ -277,7 +277,7 @@ on a step. The adapter's Volume check is Done
 | GPUs per node | Reject more than 8 GPUs per container, or more than 4 for A10. Modal lists RTX PRO 6000 without a model-specific count limit. Forge applies its general limit of 8 ([Modal GPUs](https://modal.com/docs/guide/gpu)). | Through the optimizer, as above. |
 | Precision | Use Forge's static precision table. It has `fp32`, `fp16`, `bf16` and `tf32` for the Blackwell models ([NVIDIA HGX](https://www.nvidia.com/en-us/data-center/hgx/), [NVIDIA RTX Blackwell](https://www.nvidia.com/content/dam/en-zz/Solutions/design-visualization/quadro-product-literature/pdf/NVIDIA-RTX-Blackwell-PRO-GPU-Architecture-v1_1.pdf#page=15)). | Same table. |
 | Attempt length | Reject `max_queue_time` plus `max_duration` and the finish margin of 7 days or more, because a start marker entry can expire after that (G9). | Set in phase 3b with the marker. |
-| Replay safety | Accept any step. The plan notes that a preemptible step that is not replay-safe may end as `replay-refused` ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L312), [Modal preemption](https://modal.com/docs/guide/preemption), G9). | Reject a step that is not replay-safe until phase 3b provides an equal marker. |
+| Replay safety | Accept any step. The plan notes that a preemptible step that is not replay-safe may end as `replay-refused` ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L333), [Modal preemption](https://modal.com/docs/guide/preemption), G9). | Reject a step that is not replay-safe until phase 3b provides an equal marker. |
 | Nodes | Reject `nodes > 1` in phase 3a. The multi-node step later rejects more than 32 nodes or more than 256 GPUs per cluster ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). | Reject `nodes > 1` on Vast.ai, which declares multi-node unsupported ([vast.py at v0.15.0, lines 28 to 31](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L28-L31)). Other clouds go through the optimizer. |
 | Partial nodes | Reject a multi-node request that does not use every GPU on each node. "Clustered functions must use the full number of GPUs per node" ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). | No such rule is documented. |
 | CPU-only multi-node | Reject it. "CPU-only clustered functions are not supported" ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). | Allowed. The YAML spec documents `num_nodes` without a GPU requirement ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
@@ -717,6 +717,18 @@ when the program reads `path` or `value`.
 | The user cancels. | It cancels the jobs at the provider and waits until they have ended. If a job still shows as active 10 minutes after the provider took the request, the command fails and names the job. The attempt stays open, and the next cancel sends the request again. |
 | The deadline passes. | It cancels the job with the reason `deadline`, and the attempt is `timed-out`. |
 | An infrastructure failure of a replay-safe step. | It starts at most 2 new attempts for one step in one run. Failures that it finds after a restart count too. The limit covers what Forge starts by itself. Each `forge run` of the user can start one more attempt, as for local steps. |
+
+A step with `each` sends one job for each different value of its list, and the table applies to each
+of these parts. The one difference is a part that fails for its own reason. The other parts go on,
+and Forge cancels the running ones only after 10 different parts have failed. A corrupt input stops
+the run at once, because all parts of the step share it. If Forge dies before it recorded the
+failure of the step, the next start leaves a part alone that failed for its own reason or has no
+automatic attempt left. Only `--resume` starts it again. This is Done on a fake backend
+([test_each_remote.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_each_remote.py)).
+
+The job of a step that reads the parts names every one of them in its request. For 10,000 parts,
+which is the most that `each` takes, the inputs alone are about 3.4 MB of JSON. Whether Modal
+accepts a request of that size is `unverified`.
 
 A run follows only its own jobs. An open job of another run does not stop it. Forge acts on a cancel
 request of another run, and a problem there does not stop the active run.

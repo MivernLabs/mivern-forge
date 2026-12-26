@@ -425,6 +425,18 @@ def test_migrated_result_with_a_damaged_origin_is_replaced(tmp_path: Path) -> No
     ]
 
 
+def test_a_run_adds_the_missing_indexes_to_an_older_workspace(tmp_path: Path) -> None:
+    runner = _runner(tmp_path, Numbers())
+    run_numbers(runner, numbers(a=number(1)), "one")
+    indexes = "SELECT name FROM sqlite_master WHERE name LIKE 'attempts_by_%' ORDER BY name"
+    for (name,) in _query(tmp_path, indexes):
+        _change(tmp_path, f"DROP INDEX {name}")
+    assert Workspace(tmp_path).run("one").status == "succeeded"
+    assert _query(tmp_path, indexes) == []  # A reader changes nothing.
+    run_numbers(runner, numbers(a=number(2)), "two")
+    assert _query(tmp_path, indexes) == [("attempts_by_key",), ("attempts_by_step",)]
+
+
 def test_cancel_after_the_last_acceptance_is_too_late(tmp_path: Path) -> None:
     runner = _runner(tmp_path, Numbers())
 

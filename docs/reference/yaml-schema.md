@@ -113,6 +113,7 @@ Specify exactly one of `type` or `python`.
 | --- | --- | --- | --- |
 | `operation` | `str \| {python: str}` | Required | `adapterAlias.publicMethod`, a registered operation name or `{python: "<ref>"}` with a nonempty Python reference. An existing adapter alias takes precedence over registry lookup. |
 | `inputs` | `dict[str, JsonValue]` | `{}` | Map of argument or port names to literals, step references, lists of step references or special input shapes below. Registered operations accept only single artifact references (`step://...` or `{artifact: ...}`); pass their settings in `params`. |
+| `each` | `dict[str, list \| str]` | `null` | Runs the step once for each value of a list. Has one argument name with a list, or with a `step://` reference to an earlier step that returns a list. Allowed only for callable steps with `replay_safe: true`. A step that reads the output receives a list with one result for each value, in the same order. |
 | `needs` | `list[str]` | `[]` | Upstream step names that must finish first without passing data. Forward references are allowed; unknown names and cycles fail. |
 | `params` | `dict[str, JsonValue] \| null` | `null` | Allowed only for registered operations (including `{}`). Validated against the operation's parameter model. |
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"` or `null` (inherits the operation default). |

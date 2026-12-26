@@ -23,6 +23,7 @@ from mivern_forge.cli_entry import main as main
 from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
     describe_location,
+    parts_summary,
     release_text,
     show_comparison,
     show_releases,
@@ -47,6 +48,7 @@ from mivern_forge.pipeline.diagnostics import (
 )
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
+from mivern_forge.pipeline.parts import shown_value, step_names
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.provenance import ProvenanceDetails, read_provenance
 from mivern_forge.pipeline.provenance_comparison import (
@@ -75,7 +77,7 @@ from mivern_forge.secret_rules import shown_paths
 from mivern_forge.suggestions import UnknownRun, UnknownStep, suggest
 from mivern_forge.terminal import CYAN, RED, Terminal
 from mivern_forge.text import clean_text
-from mivern_forge.workspace import RunRecord, Workspace
+from mivern_forge.workspace import AttemptRecord, RunRecord, Workspace
 
 
 def _show_provenance(
@@ -138,6 +140,8 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
     steps = run.steps_in_plan_order() if interactive else tuple(run.steps.values())
     for step in steps:
         write(f"  {step.name}  {step.status}")
+        if summary := parts_summary(step):
+            write(f"    {summary}")
         if (carried := run.carried(step.name)) is not None:
             write(f"    carried from run {carried.run_id}")
         if step.result:
@@ -149,21 +153,31 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
             if checkpoint := _resumed_from(step.result.receipt, step.result.store, pruned):
                 write(f"    resumed from  {checkpoint}")
         for attempt in step.attempts:
-            kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
-            write(f"    {attempt.attempt_id}  {attempt.status}{kind}")
-            if attempt.location:
-                write(
-                    f"      runs at {attempt.adapter}, files in {describe_location(attempt.location)}"
-                )
-                for entry in attempt.provider_ids or ():
-                    write(f"      {entry['kind']}  {entry['id']}")
-                if attempt.observed:
-                    seen = attempt.observed
-                    write(f"      last seen {seen['status']} at {stamp(str(seen['time']))}")
-            if attempt.log_path:
-                write(f"      log  {attempt.log_path}")
-            if attempt.error:
-                write(f"      {attempt.error}")
+            _show_attempt_details(attempt, write, stamp)
+        for part in step.parts.unfinished() if step.parts is not None else ():
+            assert step.parts is not None
+            value = shown_value(step.parts.value(part.name))
+            write(f"    {part.name}  {part.status}  value {value}")
+            for attempt in part.attempts:
+                _show_attempt_details(attempt, lambda line: write(f"  {line}"), stamp)
+
+
+def _show_attempt_details(
+    attempt: AttemptRecord, write: Callable[[str], None], stamp: Callable[[str], str]
+) -> None:
+    kind = f"  {attempt.outcome_class}" if attempt.outcome_class else ""
+    write(f"    {attempt.attempt_id}  {attempt.status}{kind}")
+    if attempt.location:
+        write(f"      runs at {attempt.adapter}, files in {describe_location(attempt.location)}")
+        for entry in attempt.provider_ids or ():
+            write(f"      {entry['kind']}  {entry['id']}")
+        if attempt.observed:
+            seen = attempt.observed
+            write(f"      last seen {seen['status']} at {stamp(str(seen['time']))}")
+    if attempt.log_path:
+        write(f"      log  {attempt.log_path}")
+    if attempt.error:
+        write(f"      {attempt.error}")
 
 
 def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iterator[str]:
@@ -244,6 +258,8 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
     for step in plan.steps:
         if step.name in carried:
             continue
+        if step.spec.each is not None:
+            print(f"forge: {_each_note(step)}", file=sys.stderr)
         if step.compute is not None:
             request = step.compute.request
             count = request.gpus_per_node
@@ -257,8 +273,27 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
             print(f"forge: {copy}", file=sys.stderr)
 
 
+def _each_note(step: PlannedStep) -> str:
+    """Say how often a step with ``each`` runs, if that is known before the run."""
+    assert step.spec.each is not None
+    ((name, values),) = step.spec.each.items()
+    if isinstance(values, str):
+        producer = step_reference(values)[0]
+        return (
+            f"{step.name} runs once for each value of {name} in the result of {producer}. Forge "
+            f"knows the number when {producer} has a result"
+        )
+    if len(values) == 1:
+        return f"{step.name} runs once, for the 1 value of {name}"
+    return f"{step.name} runs once for each of the {len(values)} values of {name}"
+
+
 def _copies(step: PlannedStep, remote: set[str]) -> Iterator[str]:
     """Name each input that the step reads somewhere else than where it was made."""
+    for name, values in (step.spec.each or {}).items():
+        # Forge reads the list itself, also for parts that run at the provider.
+        if isinstance(values, str) and step_reference(values)[0] in remote:
+            yield f"Forge downloads the list for {name} of {step.name} from the Volume"
     for name, value in step.spec.inputs.items():
         producer = step_reference(value)[0] if isinstance(value, str) else None
         if step.name in remote and producer not in remote:
@@ -582,10 +617,19 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
                 return
             if not arguments.json:
                 print(f"{run.run_id}  {run.status}")
-                for name, status in steps.items():
-                    print(f"  {name}  {status}")
+                for name, step in run.steps.items():
+                    print(f"  {name}  {step.status}")
+                    if counts := parts_summary(step):
+                        print(f"    {counts}")
                 return
             result = {"run_id": run.run_id, "status": run.status, "steps": steps}
+            parts = {
+                name: step.parts.counts()
+                for name, step in run.steps.items()
+                if step.parts is not None
+            }
+            if parts:
+                result["parts"] = parts
     print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 
@@ -1039,8 +1083,10 @@ def _show_step_errors(
         else:
             subject = f"Step {info.step} failed"
         _error_line(errors, f"forge: {subject}. {message}")
-        if not info.worker:
-            for line in _user_frames(item, base_dir, inventory):
+        # The failure of a step with parts has the error of the last part as its cause.
+        raised = item.__cause__ if info.worker else item
+        if raised is not None:
+            for line in _user_frames(raised, base_dir, inventory):
                 errors.write(clean_text(line) if errors.interactive else line)
         if info.run_id is not None:
             if info.run_id not in runs:
@@ -1059,7 +1105,11 @@ def _show_step_errors(
                     steps = "1 step" if len(pending) == 1 else f"{len(pending)} steps"
                     errors.write(clean_text(f"  {steps} did not start: {', '.join(pending)}"))
             step = run.steps.get(info.step) if run is not None else None
-            attempt = step.attempts[-1] if step and step.attempts else None
+            shown = step
+            if step is not None and step.parts is not None:
+                failed = [part for part in step.parts.unfinished() if part.status == "failed"]
+                shown = failed[0] if failed else step
+            attempt = shown.attempts[-1] if shown and shown.attempts else None
             if attempt and (
                 attempt.log_path
                 or any(entry["kind"] == CALL_KIND for entry in attempt.provider_ids or ())
@@ -1068,7 +1118,7 @@ def _show_step_errors(
                     errors,
                     log_command(
                         info.run_id,
-                        info.step,
+                        attempt.step,
                         workspace,
                         profile=(str(profile) if profile else "FILE") if attempt.location else None,
                     ),
@@ -1132,7 +1182,7 @@ def _show_interruption(
         )
         print(
             f"forge: These steps go on without Forge and cost money: "
-            f"{clean_text(', '.join(interruption.remote_steps))}. The command above follows them "
+            f"{clean_text(', '.join(step_names(interruption.remote_steps)))}. The command above follows them "
             f"again. To stop them:\n{cancel_command}",
             file=sys.stderr,
         )

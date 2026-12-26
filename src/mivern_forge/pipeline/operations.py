@@ -3,13 +3,13 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from mivern_forge.pipeline.artifacts import (
     CONTRACT,
@@ -76,6 +76,10 @@ class Operation:
     default_cache: Literal["reuse", "never"] = "never"
     # Only a callable step has one. Forge does not trace a registered operation.
     trace: CodeTrace | None = None
+    # Checks a list for ``each`` and binds each of its values. Other steps have none.
+    bind_each: Callable[[BaseModel, object], list[tuple[JsonValue, BoundParameters]]] | None = None
+    # Binds an empty list to parameters that read the parts of other steps, if there are any.
+    bind_empty: Callable[[BaseModel, Collection[str]], BoundParameters] | None = None
 
     def identity(self) -> dict[str, Any]:
         return {

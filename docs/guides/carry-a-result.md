@@ -191,6 +191,7 @@ Calling `pipeline.run` with `carry` and a missing or old `confirm` code raises `
 - Only code and environment may differ between the source run and the new plan. Forge refuses a carry if a parameter changed or a function moved to another file.
 - The confirmation code stands for exactly the carried steps and results in the preview. After another edit to a carried step, the old code no longer matches. Forge prints a new preview and starts nothing. An edit to a later step, such as `evaluate`, keeps the code. If a carried file is damaged, Forge refuses to use it and does not run the step in its place.
 - The carry holds for one new run. A later run without `--carry` does not use it. A run ID that already exists cannot take a carry, and a result from another workspace cannot be carried.
+- A step that runs once for each value of a list (`each`) cannot be carried yet. Forge refuses it and names the step.
 - To resume a carried run, pass its run ID and `--resume` without `--carry`. Forge reads the carried steps from the saved plan.
 - With a Modal profile, `--allow-modal` is still required even when every Modal step is carried. A carried Modal step starts no job. Files on a Modal Volume show as `at a provider, unchecked` in the preview, and the run checks them.
 

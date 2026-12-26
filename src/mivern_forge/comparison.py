@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,12 +25,13 @@ from mivern_forge.pipeline.evaluation import (
     read_evaluation,
     validate_evaluation,
 )
+from mivern_forge.pipeline.parts import owning_step
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.suggestions import UnknownStep
 
 if TYPE_CHECKING:
-    from mivern_forge.workspace import RunRecord
+    from mivern_forge.workspace import RunRecord, StepRecord
 
 
 class ScoreComparison(Record):
@@ -75,6 +76,18 @@ class _Saved:
     fields: JsonValue
 
 
+def _with_parts(run: RunRecord, step: str | None = None) -> Iterator[tuple[str, StepRecord]]:
+    """Name each step, and each part by its value. A part can have another position in each run."""
+    for name, record in run.steps.items():
+        if step is not None and step != name:
+            continue
+        yield name, record
+        if record.parts is not None:
+            for part in record.parts.records.values():
+                value = canonical_bytes(record.parts.value(part.name)).decode()
+                yield f"{name} {value}", part
+
+
 def _read_run(
     run: RunRecord,
     step: str | None,
@@ -85,9 +98,9 @@ def _read_run(
     contracts: ContractRegistry,
 ) -> dict[str, _Saved]:
     found: dict[str, _Saved] = {}
-    for name, record in run.steps.items():
+    for name, record in _with_parts(run, step):
         result = record.result
-        if result is None or (step is not None and step != name):
+        if result is None:
             continue
         outputs = [
             (output, ref)
@@ -136,8 +149,8 @@ def _read_run(
         message = f"Run {run.run_id!r} has no evaluation{selection}"
         if step is not None and step not in run.steps:
             evaluations = (
-                name
-                for name, record in run.steps.items()
+                owning_step(record.name)
+                for _, record in _with_parts(run)
                 if record.result is not None
                 and any(
                     ref.contract == EVALUATION_PORT.contract

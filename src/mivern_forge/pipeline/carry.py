@@ -155,7 +155,7 @@ def preview_carry(
     planned = {
         step.name: (step, _resolve_inputs(step, outputs))
         for step in plan.steps
-        if _producers(step) <= sources.keys()
+        if step.spec.each is None and _producers(step) <= sources.keys()
     }
     keys = {name: step.task_key(inputs) for name, (step, inputs) in planned.items()}
     _refuse_equal_steps(keys, sources)
@@ -344,6 +344,13 @@ def _find_sources(
 def _find_source(
     plan: CompiledPlan, state: StateStore, step: str, runs: Mapping[str, str | None]
 ) -> _Source:
+    if "each" in plan.snapshot["steps"][step]:
+        reader = next(iter(runs.values()))
+        needed = "" if reader is None else f" Step {reader} read its output, so it has to come too."
+        raise ValueError(
+            f"Step {step} cannot be carried, because it has each.{needed} Forge carries only steps "
+            "with one result. Start the run without this carry"
+        )
     attempts: dict[str, str] = {}
     for run_id, reader in runs.items():
         needed = "" if reader is None else f". Step {reader} read its output, so it has to come too"
