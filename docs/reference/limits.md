@@ -1,6 +1,6 @@
 ---
 title: Limits
-description: Hard bounds on platforms, artifacts, datasets, releases, Hub publishing, compute requests, Modal and checkpoints.
+description: Hard bounds on platforms, artifacts, datasets, releases, Hub publishing, compute requests, Modal, Vast.ai and checkpoints.
 ---
 
 Use this page to look up hard numeric bounds, units and failure behavior across Forge. For feature concepts and workflows, follow the links in each section.
@@ -128,23 +128,43 @@ See [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-comput
 
 Steps on several Modal nodes are `unverified` on Modal itself. Modal automatic retries, cancellation and preemption recovery are verified against a stubbed Modal server rather than live preemptions. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
 
+### Vast.ai compute
+
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Nodes per step | `1` | node | Planning fails with `ValueError`. |
+| GPUs per step | `>= 1` | GPUs | Planning fails with `ValueError`. CPU-only machines are unsupported. |
+| Allowed Vast.ai GPU models | `12` models | model | Planning fails with `ValueError`. Allowed models are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `rtx-pro-6000`, `rtx-3090` and `rtx-4090`. |
+| Default `local_disk` | `32` | GiB | Allocated when `local_disk` is omitted. |
+| `max_duration` | `> 5m` (`300` s) | time | Planning fails with `ValueError` (`5m` finish margin reserved to upload results). |
+| `max_queue_time + max_duration + 10m` | `<= 7` | days | Planning fails with `ValueError` (`max_queue_time` defaults to `20m`; temporary R2 keys expire `10m` after the deadline and last at most `7d`). |
+| `preemptible` | `false` | boolean | `preemptible: true` fails profile loading. Forge does not rent interruptible instances. |
+| Offer requirements | Verified, `amd64`, reliability `>= 0.98`, on-demand | filters | `datacenter: true` (default) requires verified datacenter hosts; `datacenter: false` also allows verified non-datacenter hosts. Unverified hosts are never rented. Forge tries up to `5` matching offers. |
+| Container image Python | `>= 3.11` (`python3`) | version | Supervisor rejects older `python3` versions, writes `error.json` and destroys the machine. |
+| R2 object or part transfer timeout | `600` (`10` min) | seconds | Transfer stops and retries up to `3` attempts (`64` MiB parts, up to `10,000` parts per file). |
+| R2 temporary read token size | `64` | KiB | Submission fails with `ValueError` if a step reads too many separate input and checkpoint folders. |
+| Vast.ai scheduled deletion | `deadline + 10m` for `24h`, hourly | schedule | If scheduling fails `3` times, Forge destroys the machine immediately. |
+
+See [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast).
+
 ## Checkpoints
 
 | Limit | Value | Unit | Beyond the limit |
 | --- | --- | --- | --- |
 | Final checkpoint save after failure | `600` (`10` min) | seconds | Save stops and the next attempt resumes from the previous saved checkpoint. |
-| Final checkpoint save after provider timeout | `15` after `max_duration` | seconds | Save stops inside the `30 s` finish margin. |
-| Final checkpoint save after preemption | `10` | seconds | Save stops before container termination. |
+| Final checkpoint save after provider timeout | `15` (Modal) or `150` (Vast.ai) after `max_duration` | seconds | Save stops inside the provider's finish margin (`30 s` on Modal, `300 s` on Vast.ai). |
+| Final checkpoint save after preemption or `SIGTERM` | `10` | seconds | Save stops before container termination. |
 | Modal checkpoint upload timeout | `3,600` (`1` h) | seconds | Upload fails and retries; never fails the running step. |
 | `SentenceTransformersAdapter.train` trainer copies | `2` | checkpoints | Older trainer copies in `FORGE_CHECKPOINT_DIR` are rotated; `fine_tune` saves none. |
 
-Checkpoints apply to steps with a `Compute` request, are not copied across different Volumes or stores, and consume storage until deleted by [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune). See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).
+Checkpoints apply to steps with a `Compute` request, are not copied across different Volumes, R2 buckets or stores, and consume storage until deleted by [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune). See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).
 
 ## Cancellation and automatic retries
 
 | Limit | Value | Unit | Beyond the limit |
 | --- | --- | --- | --- |
-| Automatic infrastructure retries | `2` | retries per step | Run stops and requires `forge retry` or `Pipeline.retry`. Applies only to compute steps with `replay_safe=True` after infrastructure failures, not code errors, OOM kills, timeouts or cancellations. |
+| Automatic infrastructure retries (local and Modal) | `2` | retries per step | Run stops and requires `forge retry` or `Pipeline.retry`. Applies only to compute steps with `replay_safe=True` after infrastructure failures, not code errors, OOM kills, timeouts or cancellations. |
+| Automatic infrastructure retries (Vast.ai) | `1` | retry per step | Run stops after at most `2` machines per step in one run and requires `forge retry` or `Pipeline.retry`. Applies only to `replay_safe=True` steps after infrastructure failures. |
 | Cancelled CLI exit code | `3` | exit code | Returned by `forge run` and `forge retry` on cancellation. |
 | Ctrl-C CLI exit code | `130` | exit code | Returned on `SIGINT`; Python callers receive `KeyboardInterrupt`. |
 

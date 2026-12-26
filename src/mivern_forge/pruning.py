@@ -21,10 +21,9 @@ from typing import Any, Literal, TypeVar
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from mivern_forge.compute.copies import answered, wrong_file
-from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.provider_rules import (
+    NamedStorage,
     UnknownLocationKind,
-    check_command_reads,
     require_location_rules,
 )
 from mivern_forge.compute.records import PathPart
@@ -85,21 +84,34 @@ class KeptFiles(AttemptFiles):
     size_bytes: int | None = None
 
 
+class UnseenStorage(Record):
+    """A storage at a provider at which the preview did not look."""
+
+    location: dict[str, JsonValue]
+    # The runs that can have checkpoints there.
+    runs: tuple[str, ...]
+
+
 class PrunePreview(Record):
     """What one `forge prune` would delete. Its code stands for exactly this list."""
 
     # The selected runs. Empty means every run of the workspace.
     runs: tuple[str, ...]
-    # The storage at a provider that the preview looked at.
+    # The storage at a provider that the preview looked at. A Modal Volume is also in `volume` and
+    # `environment`.
+    storage: NamedStorage | None = None
     volume: str | None = None
     environment: str | None = None
     items: tuple[PruneItem, ...]
     kept: tuple[KeptFiles, ...]
     # The runs that can have files at a provider at which the preview did not look.
     remote_runs: tuple[str, ...] = ()
+    # The same runs for each storage, because one preview looks at one storage.
+    unseen: tuple[UnseenStorage, ...] = ()
 
     @property
     def code(self) -> str:
+        # Each item names its own storage.
         facts = {
             "runs": self.runs,
             "volume": self.volume,
@@ -138,27 +150,35 @@ class _Folder:
 
 
 def plan_prune(
-    state: StateStore, runs: Sequence[str], profile: ModalProfile | None, targets: Targets
+    state: StateStore, runs: Sequence[str], named: NamedStorage | None, targets: Targets
 ) -> PrunePreview:
     """List what can go. The caller holds the workspace lock. This changes nothing."""
     selected = tuple(dict.fromkeys(runs))
-    storage = _Storage(profile, targets)
+    storage = _Storage(named, targets)
     items: list[PruneItem] = []
     kept: list[KeptFiles] = []
     remote_runs: list[str] = []
+    unseen: dict[Location, list[str]] = {}
     for run_id in selected or _all_runs(state):
         plan = _RunPlan(state, run_id, storage)
         items += plan.items
         kept += plan.kept
-        if plan.needs_profile:
+        if plan.unseen:
             remote_runs.append(run_id)
+        for location in dict.fromkeys(plan.unseen):
+            unseen.setdefault(location, []).append(run_id)
     return PrunePreview(
         runs=selected,
-        volume=None if profile is None else profile.volume,
-        environment=None if profile is None else profile.environment,
+        storage=named,
+        volume=_field(named, "volume"),
+        environment=_field(named, "environment"),
         items=tuple(items),
         kept=tuple(kept),
         remote_runs=tuple(remote_runs),
+        unseen=tuple(
+            UnseenStorage(location=_saved_place(location), runs=tuple(found))
+            for location, found in unseen.items()
+        ),
     )
 
 
@@ -200,7 +220,8 @@ class _RunPlan:
         self._remote = RemoteResults(storage.targets, state.receipt)
         self.items: list[PruneItem] = []
         self.kept: list[KeptFiles] = []
-        self.needs_profile = False
+        # Where finished steps have files at a provider, if the user allowed no look there.
+        self.unseen: list[Location] = []
         status = state.status(run_id)
         # A part of a step has its own attempts and its own result, like a step.
         tasks = chain(status["tasks"], *status.get("parts", {}).values())
@@ -238,7 +259,7 @@ class _RunPlan:
                 folders = self._checkpoints(attempt)
             except _NeedsProfile:
                 if result is not None and not _not_ended(attempt):
-                    self.needs_profile = True
+                    self.unseen.append(attempt.location)
                 continue
             except _Stays as error:
                 self._keep(attempt, "checkpoints", str(error))
@@ -340,7 +361,7 @@ class _RunPlan:
         location = attempt.location
         place: dict[str, Any] = {"root": str(self._state.workspace)}
         if location.remote:
-            place = {"location": {"kind": location.kind, **location.fields}}
+            place = {"location": _saved_place(location)}
         elif kind == "checkpoints":
             place = {"root": str(_store(self._state, location))}
         own = {"run_id": self._run_id, "step": attempt.step, "attempt_id": attempt.attempt_id}
@@ -350,8 +371,8 @@ class _RunPlan:
 class _Storage:
     """The one storage at a provider that the user allowed, if there is one."""
 
-    def __init__(self, profile: ModalProfile | None, targets: Targets) -> None:
-        self._profile = profile
+    def __init__(self, named: NamedStorage | None, targets: Targets) -> None:
+        self._named = named
         self.targets = targets
         # Why the provider is of no use for the rest of this command.
         self._problem: str | None = None
@@ -362,22 +383,15 @@ class _Storage:
             rules = require_location_rules(location.kind)
         except UnknownLocationKind as error:
             raise _Stays(str(error)) from error
-        try:
-            check_command_reads(rules.provider, "prune")
-        except ValueError as error:
-            raise _Stays(str(error)) from error
         fields = location.fields
         place = rules.storage_label(fields)
-        if self._profile is None:
+        if self._named is None:
             raise _NeedsProfile(f"The files are on {place}")
-        try:
-            rules.check_provider(self._profile)
-        except ValueError as error:
-            raise _Stays(str(error)) from error
-        if not rules.matches_profile(fields, self._profile):
-            raise _Stays(
-                f"The files are on {place}, and the profile names another {rules.provider.storage_name}"
-            )
+        if problem := rules.provider_mismatch(self._named):
+            raise _Stays(f"The files are on {place}, {problem}")
+        if not rules.matches(fields, self._named):
+            mismatch = rules.profile_mismatch(fields, self._named.fields)
+            raise _Stays(f"The files are on {mismatch}")
         if self._problem is not None:
             raise _Stays(self._problem)
         try:
@@ -388,6 +402,15 @@ class _Storage:
         except (OSError, ValueError, RuntimeError) as error:
             self._problem = str(error)
             raise _Stays(self._problem) from error
+
+
+def _field(storage: NamedStorage | None, name: str) -> str | None:
+    value = None if storage is None else storage.fields.get(name)
+    return value if isinstance(value, str) else None
+
+
+def _saved_place(location: Location) -> dict[str, JsonValue]:
+    return {"kind": location.kind, **location.fields}
 
 
 def _all_runs(state: StateStore) -> list[str]:

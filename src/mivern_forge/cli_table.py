@@ -114,10 +114,15 @@ PROFILE = Argument(
     "--profile", "Profile that says where steps with a compute request run", "FILE", value="file"
 )
 READ_PROFILE = PROFILE._replace(
-    description="YAML profile of the remote artifact store, needs --allow-modal"
+    description="YAML profile of the remote artifact store, needs --allow-modal or --allow-vast"
 )
 REMOTE_READ = Argument(
     "--allow-modal", "Allow reads from Modal, needs --profile", action="store_true"
+)
+BUCKET_READ = Argument(
+    "--allow-vast",
+    "Allow reads of Vast.ai steps from their R2 bucket, needs --profile",
+    action="store_true",
 )
 MODAL = (
     PROFILE,
@@ -324,10 +329,8 @@ COMMANDS = {
                 "--allow-vast"
             ),
             REMOTE_READ._replace(description="Allow Modal log reads, needs --profile and --output"),
-            Argument(
-                "--allow-vast",
-                "Allow log reads of Vast.ai steps, needs --profile and --output",
-                action="store_true",
+            BUCKET_READ._replace(
+                description="Allow log reads of Vast.ai steps, needs --profile and --output"
             ),
         ),
     ),
@@ -356,7 +359,7 @@ COMMANDS = {
             JSON,
             Argument("--step", "Compare only this evaluation step", "STEP", value="step"),
         ),
-        (READ_PROFILE, REMOTE_READ),
+        (READ_PROFILE, REMOTE_READ, BUCKET_READ),
     ),
     "release": Command(
         "Release",
@@ -379,7 +382,7 @@ COMMANDS = {
             CARD_ONLY,
             WORKSPACE,
         ),
-        (READ_PROFILE, REMOTE_READ),
+        (READ_PROFILE, REMOTE_READ, BUCKET_READ),
         ((MODEL, DATASET), (INCLUDE, CARD_ONLY)),
     ),
     "releases": Command(
@@ -437,12 +440,15 @@ COMMANDS = {
         ),
         (
             READ_PROFILE._replace(
-                description="YAML profile of the Volume with checkpoints, needs --allow-modal"
+                description="YAML profile of the Volume or bucket with checkpoints, needs "
+                "--allow-modal or --allow-vast"
             ),
-            Argument(
-                "--allow-modal",
-                "Allow Modal reads and with --confirm deletions, needs --profile",
-                action="store_true",
+            REMOTE_READ._replace(
+                description="Allow Modal reads and with --confirm deletions, needs --profile"
+            ),
+            BUCKET_READ._replace(
+                description="Allow reads of Vast.ai steps in R2 and with --confirm deletions, "
+                "needs --profile"
             ),
         ),
     ),

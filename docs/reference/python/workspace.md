@@ -144,6 +144,7 @@ Workspace.release(
     card_only: bool = False,
     profile: str | Path | None = None,
     allow_modal: bool = False,
+    allow_vast: bool = False,
 ) -> ReleaseBundle
 Workspace.open_release(release_id: str) -> ReleaseBundle
 Workspace.releases(
@@ -161,12 +162,13 @@ Workspace.releases(
 | `evaluation` | `str \| None` | `None` | Optional evaluation step name to attach to the bundle. Needs `model`. |
 | `include` | `Sequence[str]` | `()` | Repository-relative glob patterns selecting files to include. Mutually exclusive with `card_only=True`. |
 | `card_only` | `bool` | `False` | Releases only the card with an empty payload selection. |
-| `profile`, `allow_modal` | `str \| Path \| None`, `bool` | `None`, `False` | Pass both together with `allow_modal=True` to download a remote Modal artifact. |
+| `profile` | `str \| Path \| None` | `None` | Path of the profile that names the storage of a remote artifact. |
+| `allow_modal`, `allow_vast` | `bool` | `False` | Pass `allow_modal=True` with a Modal profile, or `allow_vast=True` with a Vast.ai profile, to download the artifact from the Volume or the R2 bucket. |
 | `release_id` | `str` | Required | Full release digest or unambiguous prefix for `open_release`. |
 | `on_damage` | `Callable[[ValueError], None] \| None` | `None` | Optional error callback for `releases`; when `None`, damaged bundles raise `ValueError`. |
 | Returns | `ReleaseBundle` or `tuple[ReleaseBundle, ...]` | | `ReleaseBundle` exposes `id` (full SHA-256 digest), `body`, `sha256`, `readme_sha256` and `created_at`. `body` records source, selection, files, lineage, evaluation and findings. |
 
-Raises `ValueError` for invalid step selections, non-succeeded runs, unreadable or invalid cards, corrupt artifacts, oversized folders, ambiguous prefixes or missing Modal authorization. Raises `RuntimeError` if Modal download is needed without the `modal` extra. See [`forge release`](https://docs.mivern.ai/forge/reference/cli/release).
+Raises `ValueError` for invalid step selections, non-succeeded runs, unreadable or invalid cards, corrupt artifacts, oversized folders, ambiguous prefixes or a profile without the option for its provider. Raises `RuntimeError` if a download needs the `modal` or `vast` extra, or the keys for Vast.ai and R2, and they are missing. See [`forge release`](https://docs.mivern.ai/forge/reference/cli/release).
 
 ### Publish a release
 
@@ -243,20 +245,21 @@ Workspace.preview_prune(
     *,
     profile: str | Path | None = None,
     allow_modal: bool = False,
+    allow_vast: bool = False,
 ) -> PrunePreview
 Workspace.prune(preview: PrunePreview) -> PruneReport
 ```
 
 | Method and parameters | Type | Default | Return and meaning |
 | --- | --- | --- | --- |
-| `preview_prune(runs, *, profile, allow_modal)` | `Sequence[str]`, `str \| Path \| None`, `bool` | `()`, `None`, `False` | Returns `PrunePreview` of removable work directories and unneeded checkpoints. Empty `runs` covers all runs. Pass `profile` and `allow_modal=True` together to include a Modal Volume. |
+| `preview_prune(runs, *, profile, allow_modal, allow_vast)` | `Sequence[str]`, `str \| Path \| None`, `bool`, `bool` | `()`, `None`, `False`, `False` | Returns `PrunePreview` of removable work directories and unneeded checkpoints. Empty `runs` covers all runs. Pass `profile` with `allow_modal=True` to include a Modal Volume, or with `allow_vast=True` to include an R2 bucket. |
 | `prune(preview)` | `PrunePreview` | Required | Returns `PruneReport`. Deletes exactly what `preview` lists without prompting again. |
 
-Raises `ValueError` if `profile` and `allow_modal` are not paired, if an unknown run ID is given or if the removable list changed since the preview. Raises `RuntimeError` if Modal access is requested without the `modal` extra. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
+Raises `ValueError` if the profile and the option for its provider are not paired, if an unknown run ID is given or if the removable list changed since the preview. If Forge cannot open the storage of the profile, for example because an extra or a key is missing, `preview_prune` keeps those checkpoints and gives the reason in `kept`. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
 
 | Type | Public fields and properties |
 | --- | --- |
-| `PrunePreview` | `runs`, `volume`, `environment`, `items`, `kept`, `remote_runs`, plus properties `code` and `size_bytes`. |
+| `PrunePreview` | `runs`, `storage` (the provider and the fields of the storage that the profile names), `volume`, `environment`, `items`, `kept`, `remote_runs`, `unseen` (the `location` and `runs` of each storage that Forge did not look at), plus properties `code` and `size_bytes`. |
 | `PruneItem` | `run_id`, `step`, `attempt_id`, `kind` (`"work"` or `"checkpoints"`), `root`, `location`, `path`, `files`, `size_bytes`. |
 | `KeptFiles` | Same fields as `PruneItem` plus `reason`. When files were not inspected, `path`, `files` and `size_bytes` are `None`. |
 | `PruneReport` | `deleted` (`tuple[PruneItem, ...]`), `failed` (tuple of records with `item` and `reason`), plus property `size_bytes`. |
@@ -310,6 +313,7 @@ Workspace.compare(
     step: str | None = None,
     profile: str | Path | None = None,
     allow_modal: bool = False,
+    allow_vast: bool = False,
 ) -> RunComparison
 ```
 
@@ -318,9 +322,9 @@ Workspace.compare(
 | `Metric` | `name: str`, `version: str`, `higher_is_better: bool` | All required | Nonblank name and version. Bump `version` when the metric definition changes. |
 | `Score` | `metric: Metric`, `value: float \| None`, `evaluated: int`, `expected: int`, `scope: str`, `reason: str \| None` | `scope="all"`, `reason=None` | `value` must be finite or `None`. `evaluated <= expected`, `value` requires `evaluated >= 1`, and partial or unmeasured scores require a nonblank `reason`. |
 | `Evaluation` | `benchmark: str`, `settings: Mapping[str, JsonValue]`, `scores: Sequence[Score]` | All required | `benchmark` names an artifact input of the step. `settings` is a JSON object where numeric types matter (`1` differs from `1.0`). `scores` must be nonempty with unique `(metric.name, scope)` pairs and one definition per metric name. |
-| `Workspace.compare` | `run_a: str`, `run_b: str`, `step: str \| None`, `profile: str \| Path \| None`, `allow_modal: bool` | `step=None`, `profile=None`, `allow_modal=False` | Returns `RunComparison` after verifying saved evaluation artifacts. Pass `profile` and `allow_modal=True` together to read remote Modal evaluations. |
+| `Workspace.compare` | `run_a: str`, `run_b: str`, `step: str \| None`, `profile: str \| Path \| None`, `allow_modal: bool`, `allow_vast: bool` | `step=None`, `profile=None`, `allow_modal=False`, `allow_vast=False` | Returns `RunComparison` after verifying saved evaluation artifacts. Pass `profile` with `allow_modal=True` or `allow_vast=True` to read evaluations from a Modal Volume or an R2 bucket. |
 | `RunComparison` | `run_a: str`, `run_b: str`, `steps: tuple[StepComparison, ...]` | | One entry for each evaluation step that is in at least one of the runs. |
 | `StepComparison` | `step: str`, `code_sha256_a: str \| None`, `code_sha256_b: str \| None`, `code_changed: bool`, `scores: tuple[ScoreComparison, ...]` | | Per-step score comparisons and evaluation code comparison. |
 | `ScoreComparison` | `metric: str`, `scope: str`, `a: Score \| None`, `b: Score \| None`, `difference: float \| None`, `better: Literal["a", "b", "tie"] \| None`, `reasons: tuple[str, ...]` | | `difference` is `B - A`, or `None` when unrankable or out of float range. |
 
-Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or unpaired Modal flags, and `RuntimeError` if Modal access is requested without the `modal` extra. See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.
+Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or a profile without the option for its provider. It raises `RuntimeError` if a download needs the `modal` or `vast` extra, or the keys for Vast.ai and R2, and they are missing. See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.

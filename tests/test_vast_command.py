@@ -374,15 +374,12 @@ def test_a_run_rents_a_machine_and_destroys_it(
     secrets = [KEY, SECRET, PRIVATE, CONTAINER_KEY, "X-Amz-", create.body["env"]["FORGE_JOB"][:40]]
     assert [secret for secret in secrets if secret.encode() in saved] == []
 
-    for command in (("compare", "one", "two"), ("release", "one", "--model", "fit", "--card", "x")):
-        _, err = account.forge(*command, "--profile", str(account.profile), code=1)
-        assert f"forge {command[0]} works only with files on this machine and on Modal" in err
-    _, err = account.forge("prune", "--profile", str(account.profile), code=1)
-    assert "forge prune works only with files on this machine and on Modal" in err
-    kept = json.loads(account.forge("prune", "--json")[0])
-    assert kept["remote_runs"] == []
-    reasons = [entry["reason"] for entry in kept["kept"] if entry["step"] == "fit"]
-    assert reasons and all("forge prune cannot use files of Vast.ai steps" in it for it in reasons)
+    shown = json.loads(account.forge("prune", "--json")[0])
+    assert shown["unseen"] == [{"location": account.attempt.location, "runs": ["one"]}]
+    read = ("--profile", str(account.profile), "--allow-vast")
+    shown = json.loads(account.forge("prune", *read, "--json")[0])
+    assert {item["kind"] for item in shown["items"]} == {"work"}  # Of the local step.
+    assert shown["kept"] == shown["unseen"] == []
 
 
 @contextmanager

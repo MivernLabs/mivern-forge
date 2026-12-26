@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, TypeVar
 from pydantic import Field, JsonValue, TypeAdapter
 
 from mivern_forge.comparison import RunComparison, compare_runs
-from mivern_forge.compute.profile import ModalProfile, load_modal_profile
+from mivern_forge.compute.profile import ComputeProfile, load_profile
+from mivern_forge.compute.provider_rules import named_storage, require_provider_rules
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record
 from mivern_forge.pipeline.parts import (
     choose_part,
@@ -486,15 +487,25 @@ def _check_log_step(db: sqlite3.Connection, run_id: str, step: str) -> None:
         )
 
 
-def _modal_profile(
-    path: str | Path | None, allow_modal: bool, action: str, command: str
-) -> ModalProfile | None:
-    if (path is not None) != allow_modal:
-        raise ValueError(
-            f"{action} on Modal needs both a profile and allow_modal. "
-            "On the command line, add --profile FILE --allow-modal"
-        )
-    return None if path is None else load_modal_profile(path, command)
+def allowed_profile(
+    path: str | Path | None, action: str, *, allow_modal: bool, allow_vast: bool
+) -> ComputeProfile | None:
+    """Load the profile of a call that uses saved files, if the user allowed its provider."""
+    allowed = {"modal": allow_modal, "vast": allow_vast}
+    profile = None if path is None else load_profile(path)
+    if profile is None:
+        provider = next((name for name, allows in allowed.items() if allows), None)
+        if provider is None:
+            return None
+    elif allowed.get(profile.provider):
+        return profile
+    else:
+        provider = profile.provider
+    rules = require_provider_rules(provider)
+    raise ValueError(
+        f"{action} on {rules.label} needs both a profile and {rules.approval_parameter}. "
+        f"On the command line, add --profile FILE {rules.approval_flag}"
+    )
 
 
 class Workspace:
@@ -579,9 +590,12 @@ class Workspace:
         step: str | None = None,
         profile: str | Path | None = None,
         allow_modal: bool = False,
+        allow_vast: bool = False,
     ) -> RunComparison:
         """Compare saved evaluations and verify their files."""
-        loaded = _modal_profile(profile, allow_modal, "Reading an evaluation", "compare")
+        loaded = allowed_profile(
+            profile, "Reading an evaluation", allow_modal=allow_modal, allow_vast=allow_vast
+        )
         folder = self._state.workspace
 
         def query(
@@ -607,11 +621,14 @@ class Workspace:
         card_only: bool = False,
         profile: str | Path | None = None,
         allow_modal: bool = False,
+        allow_vast: bool = False,
     ) -> ReleaseBundle:
         """Build and save a checked local bundle from a successful run."""
         from mivern_forge.release import build_release
 
-        loaded = _modal_profile(profile, allow_modal, "Reading a release artifact", "release")
+        loaded = allowed_profile(
+            profile, "Reading a release artifact", allow_modal=allow_modal, allow_vast=allow_vast
+        )
         return build_release(
             self,
             self._state,
@@ -688,6 +705,7 @@ class Workspace:
         *,
         profile: str | Path | None = None,
         allow_modal: bool = False,
+        allow_vast: bool = False,
     ) -> PrunePreview:
         """List the working copies and checkpoints that nothing needs, without a change.
 
@@ -695,19 +713,17 @@ class Workspace:
         """
         from mivern_forge.pruning_delete import preview_prune
 
-        loaded = _modal_profile(profile, allow_modal, "Looking at files", "prune")
-        return preview_prune(self._state, runs, loaded)
+        loaded = allowed_profile(
+            profile, "Looking at files", allow_modal=allow_modal, allow_vast=allow_vast
+        )
+        storage = None if loaded is None else named_storage(loaded)
+        return preview_prune(self._state, runs, storage)
 
     def prune(self, preview: PrunePreview) -> PruneReport:
         """Delete exactly what the preview lists. Raise ValueError if the list changed."""
         from mivern_forge.pruning_delete import prune
 
-        profile = None
-        if preview.volume is not None:
-            profile = ModalProfile(
-                provider="modal", volume=preview.volume, environment=preview.environment
-            )
-        return prune(self._state, preview.runs, profile, confirm=preview.code)
+        return prune(self._state, preview.runs, preview.storage, confirm=preview.code)
 
     def reusable(self, result_key: str) -> ResultRecord | None:
         """Read the result that a new run would try to reuse, before it verifies the files."""

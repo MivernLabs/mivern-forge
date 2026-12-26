@@ -76,8 +76,8 @@ def _values(*words: str) -> list[str]:
 
 def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert candidates(["sh"]) == [("show", COMMANDS["show"].description, "value")]
-    assert _values("run", "--allow") == ["--allow-modal", "--allow-vast"]
-    assert _values("prune", "--allow") == ["--allow-modal"]
+    for command in ("run", "prune", "compare", "release"):
+        assert _values(command, "--allow") == ["--allow-modal", "--allow-vast"]
     assert _values("show", "--allow") == []
     assert _values("runs", "--status=succ") == ["--status=succeeded"]
     assert _values("completion", "f") == ["fish"]

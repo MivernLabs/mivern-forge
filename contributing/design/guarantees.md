@@ -585,7 +585,10 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   ([pruning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pruning.py),
   [pruning_delete.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pruning_delete.py),
   [test_pruning.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_pruning.py)). Done on this machine and on a fake backend. A
-  Modal SDK test checks the request that removes files. One
+  Modal SDK test checks the request that removes files. For checkpoints of Vast.ai steps in R2 it is
+  Done against a loopback server
+  ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)),
+  and no run on a real bucket has checked it. One
   [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) deleted a finished checkpoint.
 
 The compute contract says [when the wrapper saves](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#checkpoints-of-a-step), and

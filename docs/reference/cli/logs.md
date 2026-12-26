@@ -1,9 +1,9 @@
 ---
 title: forge logs
-description: Read saved run events or follow live output from a local compute step or Modal job.
+description: Read saved run events or follow live output from a local compute step, Modal job or Vast.ai machine.
 ---
 
-Read saved lifecycle events for a run, or inspect and follow captured stdout and stderr from a local compute step or Modal job.
+Read saved lifecycle events for a run, or inspect and follow captured stdout and stderr from a local compute step, Modal job, or Vast.ai machine.
 
 ```bash
 forge logs <run> [--workspace DIR] [--json] [--step STEP] [--part N] [--output] [--follow] [--after SEQUENCE] [--limit LIMIT] [--profile FILE] [--allow-modal] [--allow-vast]
@@ -75,7 +75,7 @@ forge logs one --step clean --part 1
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Events or output printed, or `--follow` finished when the run or attempt ended (even if it failed, was cancelled, or was interrupted). |
-| `1` | Missing workspace, unknown run, step or part, missing `log.txt`, `--output` on an in-process step, or mismatched Modal profile. With `--follow`, a missing `log.txt` gives a note and exit code `0`. |
+| `1` | Missing workspace, unknown run, step or part, missing `log.txt`, `--output` on an in-process step, or mismatched provider profile. With `--follow`, a missing `log.txt` gives a note and exit code `0`. |
 | `2` | CLI usage error or incompatible option combination. |
 | `130` | Ctrl-C stopped following. Any active step keeps running. |
 
@@ -84,7 +84,7 @@ Forge enforces these option rules at parse time (exit `2`):
 - `--output` requires `--step STEP` and cannot combine with `--after`, `--limit`, or `--json`.
 - `--part N` requires `--step STEP`.
 - `--follow` cannot combine with `--limit` or `--json`.
-- `--profile FILE` and `--allow-modal` must be passed together and only with `--output`.
+- `--profile FILE` requires `--output` and the matching `--allow-modal` or `--allow-vast` flag.
 
 Behavior details:
 
@@ -93,6 +93,7 @@ Behavior details:
 - Equal values share the part at the first position. If you give a later position with the same value, Forge shows that first part and says so on stderr.
 - For local compute steps, `--output` streams raw bytes in a pipe and strips terminal control sequences at a terminal.
 - For a running Modal step, Forge polls the Modal function call log every 2 seconds. Lines delivered late by Modal can appear out of order. For a finished Modal step, Forge reads `log.txt` from the Modal Volume named in `--profile`. If a killed worker left no `log.txt`, Forge prints the `modal app logs` command for that call.
+- For a running Vast.ai step, the worker uploads live output pieces to R2 every 10 seconds and `forge logs --output --follow` polls R2 every 5 seconds. For a finished Vast.ai step, Forge reads `log.txt` from the R2 bucket named in `--profile`. If a worker failed before saving `log.txt`, Forge prints the last lines and reason from `error.json` saved by the container supervisor.
 - While a step runs on several nodes, its log has the lines of every node. Lines from nodes other than 0 start with a prefix such as `[node 1]`. After the step ends, Forge prints the log of node 0 and writes the Volume paths of the other logs to stderr.
 - With `--output --follow`, watching ends when the watched attempt ends. If Forge started a newer attempt, stderr tells you to run the command again.
 - To see why a step ran or reused a result instead of its logs, use [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain).

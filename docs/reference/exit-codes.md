@@ -13,7 +13,7 @@ Forge uses five exit codes across its CLI and separates machine-readable results
 | `1` | An error occurred during loading, planning, validation, execution, resume, authorization, verification, or result serialization (including exceeding the 1 MiB run-result JSON cap). |
 | `2` | CLI usage error, such as a missing command, unknown flag, invalid choice, or incompatible option combination. |
 | `3` | A `forge run` or `forge retry` run stopped on cancellation, even if a step failed after cancellation was requested. Stdout still contains the result summary or JSON with `"status": "cancelled"`. |
-| `130` | Ctrl-C interrupted Forge. For an active run, stderr prints the run ID, the `--resume` command, and any Modal steps that keep running along with their `forge cancel` command. |
+| `130` | Ctrl-C interrupted Forge. For an active run, stderr prints the run ID, the `--resume` command, and any Modal or Vast.ai steps that keep running along with their `forge cancel` command. |
 
 If a script checks exit codes from `forge run` or `forge retry`, handle `3` separately from `1` when you want to distinguish cancellation from failure.
 
@@ -23,7 +23,7 @@ Both `forge` and `python -m mivern_forge` exit `130` if Ctrl-C arrives while loa
 
 - **stdout** receives help text, version output, inspection tables and JSON, `forge plan` JSON, and the final summary or JSON from `forge run` and `forge retry`. While loading, planning, and running a pipeline, Forge redirects Python `sys.stdout` (including `print()`) to stderr so stdout stays clean for pipes. Subprocesses and native C extensions can still write directly to stdout.
 - **stderr** receives live run progress, redirected Python output, CLI errors (`forge: ...`), usage errors, and `forge plan` code warnings and compute placement notes.
-- **Step logs** written via `current_task_context().log()` go into `control.sqlite` for in-process steps. Compute steps write stdout and stderr to `log.txt` inside their attempt directory (and stream to the Modal app log while running on Modal).
+- **Step logs** written via `current_task_context().log()` go into `control.sqlite` for in-process steps. Compute steps write stdout and stderr to `log.txt` inside their attempt directory. On Modal they also stream to the Modal app log; on Vast.ai they upload live output pieces to R2 every 10 seconds and save `log.txt` to R2.
 
 ## Error reports and spelling suggestions
 
@@ -31,7 +31,7 @@ When a step fails, stderr prints the step name, error message (including the exc
 
 Set `FORGE_DEBUG=1` to append full Forge tracebacks and chained causes to stderr. Unexpected internal errors also print the Forge version, Python version, OS, and issue tracker URL. Tracebacks can include local paths and runtime values from your code.
 
-When Forge recognizes a close match for a misspelled command, option, run ID, step name, status, or YAML pipeline key, it prints `Did you mean ...?` on stderr while still failing with the original exit code. Forge never suggests approval flags (`--allow-modal`, `--confirm`, `--override`, `--public`, or `--yes`).
+When Forge recognizes a close match for a misspelled command, option, run ID, step name, status, or YAML pipeline key, it prints `Did you mean ...?` on stderr while still failing with the original exit code. Forge never suggests approval flags (`--allow-modal`, `--allow-vast`, `--confirm`, `--override`, `--public`, or `--yes`).
 
 ## Terminal output
 

@@ -11,7 +11,7 @@ from pydantic import JsonValue
 
 from mivern_forge.compute.copies import answered, check_files, check_manifest, fetch_copy
 from mivern_forge.compute.profile import ComputeProfile
-from mivern_forge.compute.provider_rules import require_location_rules
+from mivern_forge.compute.provider_rules import named_storage, require_location_rules
 from mivern_forge.compute.records import Receipt, ReceiptOutput
 from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.compute.remote_follow import same_storage
@@ -89,11 +89,13 @@ def saved_location(
             f"Reading it needs a profile and {provider.approval_parameter}. "
             f"On the command line, add --profile FILE {provider.approval_flag}"
         )
-    rules.check_provider(profile)
+    storage = named_storage(profile)
+    if problem := rules.provider_mismatch(storage):
+        raise ValueError(f"The {label} is on {provider.label}, {problem}{profile_advice}")
     fields = {name: value for name, value in saved.items() if name != "kind"}
-    if not rules.matches_profile(fields, profile):
+    if not rules.matches(fields, storage):
         raise ValueError(
-            f"The {label} is on {rules.profile_mismatch(fields, profile)}{profile_advice}"
+            f"The {label} is on {rules.profile_mismatch(fields, storage.fields)}{profile_advice}"
         )
     return Location(kind, json.dumps(fields, sort_keys=True))
 

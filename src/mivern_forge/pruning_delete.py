@@ -19,7 +19,7 @@ from pathlib import Path
 
 from mivern_forge.compute.checkpoints import MANIFEST
 from mivern_forge.compute.copies import answered
-from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.provider_rules import NamedStorage
 from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import Record
 from mivern_forge.pipeline.state import Location, StateStore, controller_lock, now, state_version
@@ -72,21 +72,21 @@ class PruneInterrupted(KeyboardInterrupt):
 
 
 def preview_prune(
-    state: StateStore, runs: Sequence[str], profile: ModalProfile | None
+    state: StateStore, runs: Sequence[str], storage: NamedStorage | None
 ) -> PrunePreview:
     """List what can go, while no other Forge process works in the workspace."""
     with controller_lock(state.workspace):
-        return plan_prune(state, runs, profile, Targets())
+        return plan_prune(state, runs, storage, Targets())
 
 
 def prune(
-    state: StateStore, runs: Sequence[str], profile: ModalProfile | None, *, confirm: str
+    state: StateStore, runs: Sequence[str], storage: NamedStorage | None, *, confirm: str
 ) -> PruneReport:
     """Delete the list with the code ``confirm``. Raise PreviewChanged if it is another list."""
     targets = Targets()
     with controller_lock(state.workspace):
         # The check of each result runs again here, right before its fallback goes.
-        preview = plan_prune(state, runs, profile, targets)
+        preview = plan_prune(state, runs, storage, targets)
         if not preview.items or preview.code != confirm:
             raise PreviewChanged(
                 "The files that Forge can delete are not those of that preview, so Forge deleted "
