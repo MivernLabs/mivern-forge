@@ -139,7 +139,7 @@ def test_a_search_sends_the_query_and_returns_the_offers(
         ("dph_total", True),
         ("dph_total", "0.1"),
         ("gpu_ram", None),
-        ("gpu_total_ram", False),
+        ("gpu_ram", False),
         ("num_gpus", True),
         ("inet_up_cost", None),
         ("inet_down_cost", None),
@@ -346,6 +346,7 @@ def test_a_used_up_quota_at_a_create_request_means_that_nothing_was_rented(
         {"instances": [{"id": 5}], "total_instances": 2},
         {"instances": [{"id": 5}, {"id": 5}], "total_instances": 2, "next_token": None},
         {"instances": [], "total_instances": 1, "next_token": ""},
+        {"instances": [], "instances_found": 1},
         {"success": False, "instances": []},
     ],
 )
@@ -401,6 +402,8 @@ def test_an_instance_that_is_gone_shows_as_none(vast: VastStandIn, client: VastC
     )
     assert PRIVATE not in repr(shown)
     assert client.show_instance(number + 1) is None
+    vast.faults = [Fault("show", status=404)]
+    assert client.show_instance(number) is None
 
 
 @pytest.mark.parametrize(

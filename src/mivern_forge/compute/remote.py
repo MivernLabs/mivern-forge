@@ -32,6 +32,7 @@ FORGE_FOLDER = "forge"
 
 Content = Path | bytes
 SaveId = Callable[[str, str], None]
+Note = Callable[[str], None]
 ProviderStatus = Literal[
     "queued",
     "running",
@@ -50,6 +51,17 @@ class ProviderUnavailable(RuntimeError):
 
 class ProviderRefused(RuntimeError):
     """The provider answered with a refusal, such as one of an expired login."""
+
+
+class JobNotStarted(RuntimeError):
+    """The provider certainly has no job, although Forge saved an ID for it before it asked.
+
+    ``again`` says whether the same request can work a moment later.
+    """
+
+    def __init__(self, message: str, *, again: bool) -> None:
+        super().__init__(message)
+        self.again = again
 
 
 class AttemptLimits(ComputeRecord):
@@ -199,11 +211,12 @@ class ComputeProvider(Protocol):
     def job_kind(self) -> str:
         """The kind of the IDs that ``lookup`` returns."""
 
-    def submit(self, job: RemoteJob, save_id: SaveId) -> None:
+    def submit(self, job: RemoteJob, save_id: SaveId, note: Note) -> None:
         """Start a job once. Call ``save_id(kind, id)`` for each ID as soon as it exists.
 
-        Raise ProviderUnavailable if a job can exist without an answer. Raise OSError if the
-        provider did not answer and certainly has no job.
+        ``note`` tells a person what the provider chose. Raise ProviderUnavailable if a job can
+        exist without an answer. Raise OSError if the provider did not answer and certainly has no
+        job, or JobNotStarted if an ID is already saved.
         """
 
     def lookup(self, execution_key: str) -> tuple[str, ...]:
@@ -271,6 +284,8 @@ class RemoteTarget:
     provider: ComputeProvider
     files: FileLocation
     finish_margin: float
+    # Whether the provider ends a job at its time limit by itself. If not, Forge has to do it.
+    provider_ends_jobs: bool = True
 
     @cached_property
     def location(self) -> Location:

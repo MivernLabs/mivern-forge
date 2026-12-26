@@ -8,7 +8,7 @@ import re
 import socket
 import ssl
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -89,21 +89,11 @@ class VastKey:
 
         Raise RuntimeError that names the places without a value.
         """
-        home = Path.home() if home is None else home
-        config = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
-        files = (config / "vastai" / "vast_api_key", home / ".vast_api_key")
-        if value := environment.get(API_KEY_ENV, "").strip():
-            return cls._found(value, API_KEY_ENV)
-        for path in files:
-            try:
-                value = path.read_text(encoding="ascii", errors="replace").strip()
-            except FileNotFoundError:
-                continue
-            if value:
-                return cls._found(value, str(path))
+        for place, value in saved_keys(environment, home):
+            return cls._found(value, place)
         raise RuntimeError(
             f"Vast.ai needs an API key. Set {API_KEY_ENV}, or save the key with "
-            f"'vastai set api-key', which writes {files[0]}"
+            f"'vastai set api-key', which writes {_key_files(environment, home)[0]}"
         )
 
     @classmethod
@@ -112,6 +102,27 @@ class VastKey:
             return cls(value)
         except ValueError as error:
             raise RuntimeError(f"{place} does not hold a Vast.ai API key. {error}") from error
+
+
+def saved_keys(
+    environment: Mapping[str, str] = os.environ, home: Path | None = None
+) -> Iterator[tuple[str, str]]:
+    """Return each place that holds an API key, with its value. The first one counts."""
+    if value := environment.get(API_KEY_ENV, "").strip():
+        yield API_KEY_ENV, value
+    for path in _key_files(environment, home):
+        try:
+            value = path.read_text(encoding="ascii", errors="replace").strip()
+        except FileNotFoundError:
+            continue
+        if value:
+            yield str(path), value
+
+
+def _key_files(environment: Mapping[str, str], home: Path | None) -> tuple[Path, Path]:
+    home = Path.home() if home is None else home
+    config = Path(environment.get("XDG_CONFIG_HOME") or home / ".config")
+    return config / "vastai" / "vast_api_key", home / ".vast_api_key"
 
 
 class _Answer(BaseModel):
@@ -126,14 +137,17 @@ class VastOffer(_Answer):
     id: Id
     gpu_name: str
     num_gpus: int = Field(strict=True)
-    # In MB, for one GPU and for all of them.
+    # In MB, for one GPU.
     gpu_ram: Number
-    gpu_total_ram: Number
     dph_total: Number
     inet_up_cost: Number
     inet_down_cost: Number
     # How many seconds the machine can still be rented.
     duration: Number
+    # "verified", "unverified" or "deverified".
+    verification: str | None = None
+    # 1 for a datacenter.
+    hosting_type: JsonValue = None
     geolocation: str | None = None
 
 
@@ -175,6 +189,8 @@ class _Shown(_Answer):
 class _Listed(_Answer):
     instances: tuple[VastInstance, ...]
     next_token: str | None = None
+    # How many instances this page has.
+    instances_found: int | None = None
     # How many instances match on all pages.
     total_instances: int | None = None
 
@@ -338,9 +354,17 @@ class VastClient:
         return _decode(_Created, answer, action).new_contract
 
     def show_instance(self, instance_id: int) -> VastInstance | None:
-        """Return an instance, or None if Vast.ai says that there is none."""
+        """Return an instance, or None if Vast.ai says that there is none.
+
+        Its documentation does not say how it answers then, so null and "not found" count.
+        """
         action = f"show instance {instance_id}"
-        answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
+        try:
+            answer = self._call("GET", f"/api/v0/instances/{instance_id}/?owner=me", action)
+        except VastRefused as error:
+            if error.status != 404:
+                raise
+            return None
         shown = _decode(_Shown, answer, action).instances
         if shown is not None and shown.id != instance_id:
             raise ProviderUnavailable(
@@ -367,6 +391,10 @@ class VastClient:
         while True:
             path = f"/api/v1/instances/?{urlencode(query)}"
             page = _decode(_Listed, self._call("GET", path, action), action)
+            if page.instances_found not in (None, len(page.instances)):
+                raise ProviderUnavailable(
+                    "Vast.ai sent an incomplete page of the list of instances"
+                )
             found.update((item.id, item) for item in page.instances)
             token = page.next_token
             if not token:

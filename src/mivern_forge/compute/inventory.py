@@ -45,7 +45,7 @@ _PRECISIONS: Mapping[str, frozenset[str]] = {
         name: frozenset(("fp32", "fp16", "bf16", "tf32"))
         for name in (
             *("a10", "a10g", "a100-40gb", "a100-80gb", "l4", "l40", "l40s", "h100", "h200"),
-            *("b200", "b300", "rtx-pro-6000"),
+            *("b200", "b300", "rtx-pro-6000", "rtx-3090", "rtx-4090"),
         )
     },
 }
@@ -58,7 +58,9 @@ def supports_precision(device_type: str, precision: str) -> bool:
 def parse_nvidia_smi(output: str) -> tuple[GPU, ...]:
     devices = []
     for index, uuid, name in csv.reader(output.strip().splitlines(), skipinitialspace=True):
-        model = re.sub(r"^(NVIDIA|Tesla) +", "", name, flags=re.IGNORECASE).lower()
+        model = re.sub(
+            r"^(NVIDIA GeForce|NVIDIA|GeForce|Tesla) +", "", name, flags=re.IGNORECASE
+        ).lower()
         family, *variant = re.split(r"[- ]", model)
         if family == "a100":
             family = next((f"a100-{size}" for size in variant if size in ("40gb", "80gb")), family)

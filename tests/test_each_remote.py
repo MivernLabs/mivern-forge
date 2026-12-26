@@ -21,7 +21,13 @@ from test_remote_steps import forge as forge
 from test_remote_steps import project as plain_project  # noqa: F401 - a fixture
 
 from mivern_forge.cli_output import show_run
-from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable, RemoteJob, SaveId
+from mivern_forge.compute.remote import (
+    Note,
+    ProviderRefused,
+    ProviderUnavailable,
+    RemoteJob,
+    SaveId,
+)
 from mivern_forge.pipeline import part_steps, runner
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.terminal import Terminal
@@ -455,7 +461,7 @@ def test_a_retry_repeats_only_the_parts_without_a_result(project: Project, forge
 def test_a_confirmed_retry_approves_each_open_part(project: Project, forge: Forge) -> None:
     project.pipeline(clean=_clean(project, "ab"), report=JOINED)
 
-    def lose(job: RemoteJob, save_id: SaveId) -> None:
+    def lose(job: RemoteJob, save_id: SaveId, note: Note) -> None:
         save_id(APP_KIND, "ap-lost")
         raise ProviderUnavailable("No answer")
 
@@ -477,7 +483,7 @@ def test_a_confirmed_retry_approves_each_open_part(project: Project, forge: Forg
 def test_a_retry_approves_one_part(project: Project, forge: Forge, concurrency: int) -> None:
     project.pipeline(concurrency=concurrency, clean=_clean(project, "abcd"), report=JOINED)
 
-    def lose(job: RemoteJob, save_id: SaveId) -> None:
+    def lose(job: RemoteJob, save_id: SaveId, note: Note) -> None:
         save_id(APP_KIND, "ap-lost")
         raise ProviderUnavailable("No answer")
 
@@ -518,7 +524,7 @@ def test_a_retry_names_an_equal_part_once(
 ) -> None:
     project.pipeline(clean=_clean(project, "aba"), report=JOINED)
 
-    def lose(job: RemoteJob, save_id: SaveId) -> None:
+    def lose(job: RemoteJob, save_id: SaveId, note: Note) -> None:
         save_id(APP_KIND, "ap-lost")
         raise ProviderUnavailable("No answer")
 

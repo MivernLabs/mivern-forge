@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from mivern_forge.compute.remote import (
     RemoteTask,
 )
 from mivern_forge.compute.steps import StepLaunch
+from mivern_forge.compute.vast_client import saved_keys
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_imports import ImportSources
 
@@ -34,7 +36,7 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
 
     The path of each input of ``launch`` is its folder in the file location of the job. Raise
     ValueError if a source file changed after planning, or if the job would hold a path of the
-    workspace, a token for the Hugging Face Hub or the R2 key of the user.
+    workspace, a token for the Hugging Face Hub, or the R2 or Vast.ai key of the user.
     """
     base = launch.compute.base_dir.resolve()
     operation = launch.step.operation
@@ -242,16 +244,26 @@ def _refuse_workspace(task: RemoteTask, code: set[Path], base: Path, workspace: 
             )
 
 
+def _vast_keys() -> list[tuple[str, str]]:
+    """Return the keys of a user of Vast.ai, who keeps them in a variable or in a file."""
+    keys = []
+    # Forge rents with the first key, so one after a file that it cannot read is never in use.
+    with suppress(OSError, RuntimeError):
+        for key in saved_keys():
+            keys.append(key)
+    return keys
+
+
 def _refuse_tokens(task: RemoteTask, contents: Mapping[str, bytes]) -> None:
     texts: Sequence[tuple[str, str]] = list(_texts(task.model_dump(mode="json"), task.attempt.step))
-    for variable in _TOKEN_VARIABLES:
-        token = os.environ.get(variable, "").strip()
+    tokens = [(name, os.environ.get(name, "").strip()) for name in _TOKEN_VARIABLES]
+    for origin, token in (*tokens, *_vast_keys()):
         if not token:
             continue
         places = [place for place, text in texts if token in text]
         places += [name for name, content in contents.items() if token.encode() in content]
         if places:
             raise ValueError(
-                f"{places[0]} holds the value of {variable}. Forge does not send a token to a "
+                f"{places[0]} holds the value of {origin}. Forge does not send a token to a "
                 "remote worker. Remove it from the step"
             )
