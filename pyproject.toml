@@ -1,11 +1,28 @@
 [project]
 name = "mivern-forge"
 version = "0.1.0"
-description = "Python and YAML pipelines with typed artifacts, reusable adapters and explicit execution"
+description = "Machine-learning pipelines in Python or YAML, on your machine or a cloud GPU, with saved results that later runs reuse"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [{ name = "Mivern Labs" }]
+keywords = ["machine-learning", "pipeline", "workflow", "training", "gpu", "modal", "vast.ai"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 dependencies = [
     "pydantic>=2.13.4",
     "pyyaml>=6.0.3",
@@ -30,6 +47,7 @@ forge = "mivern_forge_start:main"
 Source = "https://github.com/MivernLabs/mivern-forge"
 Documentation = "https://docs.mivern.ai/forge"
 Issues = "https://github.com/MivernLabs/mivern-forge/issues"
+Changelog = "https://github.com/MivernLabs/mivern-forge/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]
@@ -52,6 +70,8 @@ include = [
     "/examples",
     "/tests",
 ]
+# Instructions for coding agents in the repository.
+exclude = ["AGENTS.md", "CLAUDE.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

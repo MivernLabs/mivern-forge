@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12"]
+        python: ["3.11", "3.14"]
         # The whole suite takes longer than one job may run. Each part has every fourth test file.
         part: [0, 1, 2, 3]
     steps:
