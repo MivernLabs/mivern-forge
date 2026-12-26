@@ -1,7 +1,8 @@
 """A loopback server with the part of R2's S3 API that Forge uses.
 
 It exists to check the requests of Forge, so it knows one bucket and refuses what Forge does not
-send. It checks the signature of each request. A fault makes one request go wrong.
+send. It checks the signature of each request and the rights of a temporary key. A fault makes one
+request go wrong.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 import time
 from collections.abc import Iterator, Mapping
@@ -17,7 +19,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import islice
 from threading import Lock, Thread
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
@@ -198,6 +200,27 @@ def _action(method: str, key: str, query: dict[str, str]) -> str:
     }[method]
 
 
+def _claims(token: str) -> dict[str, Any]:
+    """Check a session token of the format that Cloudflare documents for local signing."""
+    kind, _, jwt = base64.b64decode(token, validate=True).decode().partition("/")
+    content, _, signature = jwt.rpartition(".")
+    expected = base64.urlsafe_b64encode(hmac.digest(SECRET.encode(), content.encode(), "sha256"))
+    if kind != "jwt" or signature != expected.decode().rstrip("="):
+        raise Refused(403, "AccessDenied")
+    claims: dict[str, Any] = json.loads(base64.urlsafe_b64decode(content.partition(".")[2] + "=="))
+    if claims["exp"] <= time.time():
+        raise Refused(403, "ExpiredRequest")
+    return claims
+
+
+def _check_rights(token: str, action: str, bucket: str, key: str, query: dict[str, str]) -> None:
+    claims = _claims(token)
+    place = query.get("prefix", "") if action == "ListObjectsV2" else key
+    allowed = any(place.startswith(prefix) for prefix in claims["paths"]["prefixPaths"])
+    if claims["bucket"] != bucket or action not in claims["actions"] or not allowed:
+        raise Refused(403, "AccessDenied")
+
+
 def _check_signature(method: str, target: str, headers: Mapping[str, str], body: bytes) -> None:
     """Sign the request again, as AWS Signature Version 4 describes."""
     found = re.fullmatch(
@@ -226,7 +249,11 @@ def _check_signature(method: str, target: str, headers: Mapping[str, str], body:
             digest,
         )
     )
-    secret = f"AWS4{SECRET}".encode()
+    key = SECRET
+    if token := headers.get("x-amz-security-token"):
+        assert "x-amz-security-token" in names.split(";")
+        key = hashlib.sha256(base64.b64decode(token).removeprefix(b"jwt/")).hexdigest()
+    secret = f"AWS4{key}".encode()
     for part in scope.split("/"):
         secret = hmac.digest(secret, part.encode(), "sha256")
     text = "\n".join(
@@ -266,6 +293,8 @@ def serve_r2() -> Iterator[R2StandIn]:
                     if fault is not None:
                         raise Refused(fault.status, fault.code)
                     _check_signature(self.command, self.path, headers, body)
+                    if token := headers.get("x-amz-security-token"):
+                        _check_rights(token, action, bucket, key, query)
                     if bucket != BUCKET:
                         raise Refused(404, "NoSuchBucket")
                     reply = r2.reply(action, key, query, headers, body)

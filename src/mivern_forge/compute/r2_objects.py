@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeVar
 
 from pydantic import Field, field_validator
 
-from mivern_forge.compute.r2_credentials import ParentKey
+from mivern_forge.compute.r2_credentials import ParentKey, SignedKey
 from mivern_forge.compute.records import ComputeRecord
 from mivern_forge.compute.remote import Content, ProviderRefused, ProviderUnavailable
 from mivern_forge.pipeline.artifacts import relative_path
@@ -60,6 +60,7 @@ _REASONS = {
     "SignatureDoesNotMatch": "The secret access key does not belong to the access key ID",
 }
 _NO_RIGHT = "This needs an Object Read & Write key for the bucket that has not expired"
+_NOT_SIGNED = "The temporary key of this attempt does not cover the request, or it has expired"
 # The transfer was damaged or cut, or its parts are gone, so a new upload can work.
 _TEMPORARY = ("BadDigest", "ClientDisconnect", "IncompleteBody", "NoSuchUpload", "RequestTimeout")
 _BAD_FILE = ("EntityTooLarge", "InvalidObjectName", "KeyTooLongError")
@@ -265,8 +266,9 @@ class R2Objects:
     not do the request, and ValueError if there is no such bucket.
     """
 
-    def __init__(self, bucket: R2Bucket, key: ParentKey) -> None:
+    def __init__(self, bucket: R2Bucket, key: ParentKey | SignedKey) -> None:
         self._bucket = bucket
+        self._no_right = _NOT_SIGNED if isinstance(key, SignedKey) else _NO_RIGHT
         self._client = _open_client(bucket, key)
 
     def check_bucket(self) -> None:
@@ -550,7 +552,7 @@ class R2Objects:
         if code in _BAD_FILE:
             return ValueError(f"R2 cannot save {key}. Its name is too long or it is too large")
         answer = code if code.isalnum() else f"status {status}"
-        reason = _REASONS.get(code, _NO_RIGHT if status in (401, 403) else None)
+        reason = _REASONS.get(code, self._no_right if status in (401, 403) else None)
         message = f"R2 refused {place}. It answered {answer}"
         return ProviderRefused(message if reason is None else f"{message}. {reason}")
 
@@ -565,7 +567,7 @@ def _parts(size: int) -> list[tuple[int, int]]:
     return [(start, min(length, size - start)) for start in range(0, size, length)]
 
 
-def _open_client(bucket: R2Bucket, key: ParentKey) -> Any:  # boto3 has no types.
+def _open_client(bucket: R2Bucket, key: ParentKey | SignedKey) -> Any:  # boto3 has no types.
     try:
         from boto3.session import Session
         from botocore.config import Config
@@ -593,6 +595,7 @@ def _open_client(bucket: R2Bucket, key: ParentKey) -> Any:  # boto3 has no types
         region_name="auto",
         aws_access_key_id=key.access_key_id,
         aws_secret_access_key=key.secret_access_key,
+        aws_session_token=key.session_token if isinstance(key, SignedKey) else None,
         config=Config(
             connect_timeout=_CONNECT_SECONDS,
             read_timeout=_ANSWER_SECONDS,

@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import JsonValue
 
 import mivern_forge
+from mivern_forge.compute.r2_credentials import SECRET_ACCESS_KEY_ENV
 from mivern_forge.compute.records import StepSource
 from mivern_forge.compute.remote import (
     CODE_FOLDER,
@@ -25,7 +26,7 @@ from mivern_forge.compute.steps import StepLaunch
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_imports import ImportSources
 
-_TOKEN_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+_TOKEN_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", SECRET_ACCESS_KEY_ENV)
 
 
 def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Path) -> RemoteJob:
@@ -33,7 +34,7 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
 
     The path of each input of ``launch`` is its folder in the file location of the job. Raise
     ValueError if a source file changed after planning, or if the job would hold a path of the
-    workspace or a token for the Hugging Face Hub.
+    workspace, a token for the Hugging Face Hub or the R2 key of the user.
     """
     base = launch.compute.base_dir.resolve()
     operation = launch.step.operation

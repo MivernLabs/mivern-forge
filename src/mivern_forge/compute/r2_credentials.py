@@ -1,10 +1,14 @@
-"""The key with which the Forge machine reaches Cloudflare R2."""
+"""The keys with which the Forge machine and a worker reach Cloudflare R2."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+
+from pydantic import ConfigDict, Field
+
+from mivern_forge.compute.records import ComputeRecord
 
 ACCESS_KEY_ID_ENV = "FORGE_R2_ACCESS_KEY_ID"
 SECRET_ACCESS_KEY_ENV = "FORGE_R2_SECRET_ACCESS_KEY"
@@ -31,3 +35,13 @@ class ParentKey:
                 "and secret access key"
             )
         return cls(*values)
+
+
+class SignedKey(ComputeRecord):
+    """A temporary key for some actions on some folders of a bucket. It goes to a worker."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    access_key_id: str = Field(repr=False)
+    secret_access_key: str = Field(repr=False)
+    session_token: str = Field(repr=False)
