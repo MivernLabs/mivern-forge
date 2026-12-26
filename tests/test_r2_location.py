@@ -11,8 +11,11 @@ import time
 import traceback
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import cast
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import pytest
 from pydantic import ValidationError
@@ -681,3 +684,45 @@ def test_saved_location_has_no_secret(r2: R2StandIn) -> None:
     assert (saved.kind, saved.fields) == ("r2-bucket", files.identity)
     for private in (KEY_ID, SECRET):
         assert private not in f"{saved!r} {files!r} {vars(files)} {ParentKey(KEY_ID, SECRET)!r}"
+
+
+def _send(method: str, url: str, body: bytes | None = None) -> bytes:
+    with urlopen(Request(url, body, method=method), timeout=10) as answer:
+        found: bytes = answer.read()
+        return found
+
+
+def test_a_signed_address_works_for_its_file_and_method_only(r2: R2StandIn) -> None:
+    files = location()
+    files.upload({"one.txt": b"one", "two.txt": b"two"})
+    get = files.sign_url("GET", "one.txt", timedelta(hours=1))
+    put = files.sign_url("PUT", "one.txt", timedelta(days=7))
+    assert SECRET not in get + put
+    assert _send("GET", get) == b"one"
+    for content in (b"new", b"newer"):
+        _send("PUT", put, content)
+        assert _send("GET", get) == content
+    for method, url in (("PUT", get), ("GET", put), ("GET", get.replace("one.txt", "two.txt"))):
+        with pytest.raises(HTTPError) as refused:
+            _send(method, url, b"x" if method == "PUT" else None)
+        assert refused.value.code == 403
+        refused.value.close()
+    assert files.read("two.txt") == b"two"
+
+
+def test_a_signed_address_expires(r2: R2StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = location()
+    files.upload({"one.txt": b"one"})
+    url = files.sign_url("GET", "one.txt", timedelta(minutes=1))
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 61)
+    with pytest.raises(HTTPError) as refused:
+        _send("GET", url)
+    assert refused.value.code == 403
+    refused.value.close()
+
+
+@pytest.mark.parametrize("expires", [timedelta(0), timedelta(days=7, seconds=1)])
+def test_a_lifetime_that_r2_refuses_is_a_wrong_value(r2: R2StandIn, expires: timedelta) -> None:
+    with pytest.raises(ValueError, match="at most 7 days"):
+        location().sign_url("GET", "one.txt", expires)

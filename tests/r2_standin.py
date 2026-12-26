@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import islice
 from threading import Lock, Thread
@@ -97,7 +98,7 @@ class R2StandIn:
             found = base64.b64encode(hashlib.md5(body).digest()).decode()
             if headers["content-md5"] != found:
                 raise Refused(400, "BadDigest")
-        elif action in ("PutObject", "UploadPart"):
+        elif action in ("PutObject", "UploadPart") and "X-Amz-Signature" not in query:
             raise Refused(400, "MissingDigest")
         stored = self.objects.get(key)
         if action == "CompleteMultipartUpload":
@@ -223,20 +224,29 @@ def _check_rights(token: str, action: str, bucket: str, key: str, query: dict[st
 
 def _check_signature(method: str, target: str, headers: Mapping[str, str], body: bytes) -> None:
     """Sign the request again, as AWS Signature Version 4 describes."""
-    found = re.fullmatch(
-        r"AWS4-HMAC-SHA256 Credential=([^/]+)/(.+), SignedHeaders=(.+), Signature=(.+)",
-        headers["authorization"],
-    )
-    assert found is not None
-    key_id, scope, names, signature = found.groups()
+    parts = urlsplit(target)
+    values = dict(parse_qsl(parts.query, keep_blank_values=True))
+    if signature := values.pop("X-Amz-Signature", ""):  # A signed address, without a header.
+        key_id, _, scope = values["X-Amz-Credential"].partition("/")
+        names, date = values["X-Amz-SignedHeaders"], values["X-Amz-Date"]
+        digest = "UNSIGNED-PAYLOAD"
+        signed = datetime.strptime(date, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC).timestamp()
+        if not signed - 60 < time.time() < signed + int(values["X-Amz-Expires"]):
+            raise Refused(403, "ExpiredRequest")
+    else:
+        found = re.fullmatch(
+            r"AWS4-HMAC-SHA256 Credential=([^/]+)/(.+), SignedHeaders=(.+), Signature=(.+)",
+            headers.get("authorization", ""),
+        )
+        if found is None:
+            raise Refused(400, "InvalidArgument")
+        key_id, scope, names, signature = found.groups()
+        date, digest = headers["x-amz-date"], headers["x-amz-content-sha256"]
+        assert digest in ("UNSIGNED-PAYLOAD", hashlib.sha256(body).hexdigest())
     if key_id != KEY_ID:
         raise Refused(401, "Unauthorized")
-    digest = headers["x-amz-content-sha256"]
-    assert digest in ("UNSIGNED-PAYLOAD", hashlib.sha256(body).hexdigest())
-    parts = urlsplit(target)
     query = sorted(
-        (quote(name, safe="-_.~"), quote(value, safe="-_.~"))
-        for name, value in parse_qsl(parts.query, keep_blank_values=True)
+        (quote(name, safe="-_.~"), quote(value, safe="-_.~")) for name, value in values.items()
     )
     canonical = "\n".join(
         (
@@ -259,7 +269,7 @@ def _check_signature(method: str, target: str, headers: Mapping[str, str], body:
     text = "\n".join(
         (
             "AWS4-HMAC-SHA256",
-            headers["x-amz-date"],
+            date,
             scope,
             hashlib.sha256(canonical.encode()).hexdigest(),
         )

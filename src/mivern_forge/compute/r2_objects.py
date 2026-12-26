@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from contextlib import suppress
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from threading import Event
@@ -63,6 +64,8 @@ _NO_RIGHT = "This needs an Object Read & Write key for the bucket that has not e
 _NOT_SIGNED = "The temporary key of this attempt does not cover the request, or it has expired"
 # The transfer was damaged or cut, or its parts are gone, so a new upload can work.
 _TEMPORARY = ("BadDigest", "ClientDisconnect", "IncompleteBody", "NoSuchUpload", "RequestTimeout")
+# The longest lifetime of a signed address that R2 accepts.
+_LONGEST_URL = timedelta(days=7)
 _BAD_FILE = ("EntityTooLarge", "InvalidObjectName", "KeyTooLongError")
 
 
@@ -351,6 +354,17 @@ class R2Objects:
     def remove_folder(self, path: str) -> None:
         with _Transfer(None) as transfer:
             transfer.run([partial(self._delete, key) for key, _ in self._keys(path)])
+
+    def sign_url(self, method: Literal["GET", "PUT"], path: str, expires: timedelta) -> str:
+        """Return an address that gets or replaces one file without a key, until it expires."""
+        if not timedelta(0) < expires <= _LONGEST_URL:
+            raise ValueError(f"An address for a file in R2 works for at most 7 days, not {expires}")
+        address: str = self._client.generate_presigned_url(
+            {"GET": "get_object", "PUT": "put_object"}[method],
+            Params={"Bucket": self._bucket.bucket, "Key": self._bucket.key(path)},
+            ExpiresIn=int(expires.total_seconds()),
+        )
+        return address
 
     def _delete(self, key: str) -> None:
         with suppress(FileNotFoundError):

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 
 from pydantic import JsonValue
 
@@ -53,6 +55,10 @@ class R2Location:
                 raise ValueError(f"The download path leaves {root}")
             files[name] = destination
         self._objects.download(files)
+
+    def sign_url(self, method: Literal["GET", "PUT"], path: str, expires: timedelta) -> str:
+        """Return an address for one file, for a program without a key. It is a secret itself."""
+        return self._objects.sign_url(method, path, expires)
 
     def remove(self, path: str, *, recursive: bool = False) -> None:
         if recursive:
