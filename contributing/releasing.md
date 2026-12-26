@@ -1,6 +1,6 @@
 # Releasing Forge
 
-Forge 0.1.0 installs from GitHub and has no release on PyPI yet. A version tag starts the [release workflow](../.github/workflows/release.yml). It builds the package, installs it on Linux and macOS with Python 3.11 to 3.14, and waits for the maintainer's approval before the upload.
+Forge publishes to PyPI from GitHub Actions. A version tag starts the [release workflow](../.github/workflows/release.yml). It builds the package, installs it on Linux and macOS with Python 3.11 to 3.14, and waits for the maintainer's approval before the upload.
 
 ## Set up PyPI once
 

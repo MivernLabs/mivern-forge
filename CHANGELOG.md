@@ -4,30 +4,36 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
-Forge 0.1.0 has no tagged release yet. This is what the first one will contain.
+## [0.1.0] - DATE
+
+Mivern Forge runs machine-learning pipelines in Python or YAML on your machine or a cloud GPU, and reuses verified results for steps whose code, inputs, parameters and packages still match. This is the first release.
 
 ### Added
 
-- Python (`Pipeline`, `Step`) and YAML (`mivern.forge/v1`) pipeline authoring with typed artifacts, verified reuse and local parallel execution (`concurrency`).
+- Python (`Pipeline`, `Step`, `Adapter`) and YAML (`mivern.forge/v1`, `forge plan`, `forge run`) pipeline authoring with typed artifacts, verified reuse and local parallel execution (`concurrency`).
 - File, directory and model output exports (`FileExport`, `DirectoryExport`, `ModelExport`) with verified downstream paths and configurable `ArtifactLimits`.
-- Dataset bindings (`DatasetBinding`, `Preparation`, `Resolve`, `DatasetMetadata`), `PandasAdapter` for CSV and Parquet, and `ParquetAdapter` for sharded Parquet tables.
+- Dataset bindings (`DatasetBinding`, `Preparation`, `Resolve`, `DatasetMetadata`), `PandasAdapter` for CSV and Parquet, and `ParquetAdapter` for sharded Parquet tables (`pandas` extra).
 - Pinned Hugging Face Hub fetches for models and datasets with `HubAdapter` (`hub` extra).
 - Embedding training with `SentenceTransformersAdapter` and `TrainingRequest`, including upstream model inputs and checkpoint resume (`sentence-transformers` extra).
-- Local compute requests (`Compute`) with NVIDIA GPU discovery, device reservation, host resource minimums and `max_duration` limits.
-- Per-step Modal execution (`modal` extra) with offline profile planning (`--profile`), detached jobs, version 2 Volume storage, live logs and `--allow-modal` confirmation.
-- Per-step execution on rented Vast.ai machines (`vast` extra) with files in a Cloudflare R2 bucket, price limits, three independent ways to end a machine, live logs and `--allow-vast` confirmation.
-- Checkpoint completion (`complete_checkpoint`), saving and selection for local and Modal compute steps.
-- Bounded automatic infrastructure retries for replay-safe compute steps and explicit step retries (`forge retry`, `Pipeline.retry`). After the approved step, a retry stops before other work if another step needs an approval too.
+- Local compute steps (`Compute`) in their own process with NVIDIA GPU discovery, device reservation, host resource minimums, `max_duration` limits and cleanup of remaining step processes, including processes that left their process group (`FORGE_EXECUTION_KEY`).
+- Per-step Modal execution (`modal` extra) with offline profile planning (`--profile`, `load_profile`), detached jobs, version 2 Volume storage, live logs and `--allow-modal` confirmation.
+- Multi-node training steps on 2 to 32 Modal machines (`Compute(nodes=...)`) with node address and rank variables (`FORGE_NUM_NODES`, `FORGE_NODE_RANK`, `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT`, `FORGE_NODE_ADDRS`), combined live logs (`forge logs --output --follow`) and a runnable two-node `torchrun` example (`examples/how-to/train-on-several-machines/`).
+- Per-step execution on rented Vast.ai machines (`vast` extra, `--profile`, `load_profile`) with files in a Cloudflare R2 bucket, price limits, three independent ways to end a machine, live logs and `--allow-vast` confirmation.
+- Checkpoint completion (`complete_checkpoint`), background saving, resume (`FORGE_RESUME_DIR`) and selection (`--checkpoint`) for local, Modal and Vast.ai compute steps, including joining the checkpoint files of several nodes into one checkpoint.
+- Bounded automatic infrastructure retries for `replay_safe` compute steps and explicit step retries (`forge retry`, `Pipeline.retry`). After the approved step, a retry stops before starting other work if another step or part also needs approval.
 - Run cancellation (`forge cancel`) and cooperative cancellation checks (`current_task_context().check_cancelled()`).
 - Workspace inspection API (`Workspace`) and CLI commands (`forge runs`, `show`, `status`, `logs`, `explain`) with saved software, source and Git provenance.
 - Local reuse preview on `forge plan --workspace` and live event or step-output following on `forge logs --follow`.
-- Typed `Evaluation` artifacts and verified score comparison across runs (`forge compare`, `Workspace.compare`).
-- Checked local release bundles (`forge release`, `forge releases`) with generated model cards, license checks and secret scanning.
-- Staged Hugging Face Hub publishing (`forge publish`) with preview confirmation codes, destination-scoped finding overrides and revision receipts.
+- Typed `Evaluation` artifacts (`Metric`, `Score`) and verified score comparison across local, Modal and R2 runs (`forge compare`, `Workspace.compare`).
+- Checked local release bundles (`forge release`, `forge releases`, `Workspace.release`, `ReleaseBundle`) for local, Modal and R2 outputs, with generated model cards, license checks and secret scanning.
+- Staged Hugging Face Hub publishing (`forge publish`, `Workspace.publish`, `hub` extra) with preview confirmation codes, destination-scoped finding overrides and revision receipts.
 - Preview and cleanup of finished step working copies and unneeded checkpoints on this machine, on Modal or in R2, and of the temporary files of Vast.ai attempts (`forge prune`, `Workspace.prune`).
 - Grouped CLI help, command help, spelling suggestions and shell tab completion for Bash, Zsh and Fish (`forge completion`).
-- Guide and runnable example for cleaning and deduplicating text with `datatrove`.
-- Inputs that take the results of several steps as one list, in Python and YAML, with a check of each result.
-- Steps that run once for each value of a list (`each`), in Python and YAML. Each part has its own result, so a failed run repeats only the parts without one. `forge status`, `forge show` and the progress lines count the parts.
-- Carrying finished step results into a new run after code or package changes (`--carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`), with reporting in `forge show`, `forge explain`, `forge compare`, and `forge release`.
+- Guide and runnable example for cleaning and deduplicating text with `datatrove` (`examples/how-to/clean-text-with-datatrove/`).
+- List inputs that combine outputs from several steps (`Step`, `step://` lists in YAML) and verify every entry.
+- Steps that run once for each value of a list (`Step(..., each=...)` in Python and `each` in YAML), with an example in `examples/how-to/run-a-step-for-each-file/`. Each part keeps its own saved result, so a failed run repeats only the parts without one. `forge status`, `forge show` and the progress lines count the parts.
+- Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
+
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.0...main
+[0.1.0]: https://github.com/MivernLabs/mivern-forge/releases/tag/v0.1.0
