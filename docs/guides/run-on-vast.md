@@ -86,7 +86,7 @@ steps:
   model:
     operation: {python: ./train.py:fit}
     inputs: {values: step://data/result}
-    compute: {gpus: 1, device_type: t4, precision: fp16, max_duration: 30m}
+    compute: {gpus: 1, device_type: rtx-3090, precision: fp16, max_duration: 30m}
   summary:
     operation: {python: ./train.py:report}
     inputs: {model: step://model/result}
@@ -95,7 +95,7 @@ steps:
 [`examples/how-to/run-on-vast/vast.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-on-vast/vast.yaml)
 ```yaml
 provider: vast
-max_price_per_hour: 0.15
+max_price_per_hour: 0.35
 max_price_per_gb: 0.02
 storage:
   kind: r2
@@ -106,7 +106,7 @@ image: example.invalid/train@sha256:00000000000000000000000000000000000000000000
 max_queue_time: 20m
 ```
 
-`data` and `summary` omit `compute` and stay local. `model` requests 1 `t4` GPU with `max_duration: 30m`, so it runs on Vast.ai.
+`data` and `summary` omit `compute` and stay local. `model` requests 1 `rtx-3090` GPU with `max_duration: 30m`, so it runs on Vast.ai.
 
 `max_price_per_hour` caps what you pay per hour in USD for GPUs and disk together. `max_price_per_gb` caps transfer cost in USD per GB in each direction. By default, `datacenter` is `true`, so Forge rents only verified datacenter machines. Set `datacenter: false` to also allow verified machines outside datacenters. Forge never rents unverified machines.
 
@@ -121,10 +121,10 @@ forge plan train.yaml --profile vast.yaml
 ```
 
 ```text
-forge: model runs on Vast.ai, with its files in R2 bucket my-forge-files/training (1 t4 GPU)
+forge: model runs on Vast.ai, with its files in R2 bucket my-forge-files/training (1 rtx-3090 GPU)
 forge: Forge uploads input values of model to the bucket, unless it is there
 forge: Forge downloads input model of summary from the bucket
-forge: model can cost at most $0.15 on one machine with a 32 GiB disk. That is $0.15/h for 30m of work, 20m of queue time and 10m to end the machine
+forge: model can cost at most $0.35 on one machine with a 32 GiB disk. That is $0.35/h for 30m of work, 20m of queue time and 10m to end the machine
 forge: Transfer can cost up to $0.02 more for each GB
 ```
 
@@ -137,7 +137,7 @@ forge run train.yaml --profile vast.yaml
 ```
 
 ```text
-forge: model can cost at most $0.15 on one machine with a 32 GiB disk. That is $0.15/h for 30m of work, 20m of queue time and 10m to end the machine
+forge: model can cost at most $0.35 on one machine with a 32 GiB disk. That is $0.35/h for 30m of work, 20m of queue time and 10m to end the machine
 forge: Transfer can cost up to $0.02 more for each GB
 forge: With the profile vast.yaml, steps run on Vast.ai and cost money. Add --allow-vast to allow that
 ```

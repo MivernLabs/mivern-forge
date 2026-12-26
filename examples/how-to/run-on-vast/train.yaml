@@ -7,7 +7,7 @@ steps:
   model:
     operation: {python: ./train.py:fit}
     inputs: {values: step://data/result}
-    compute: {gpus: 1, device_type: t4, precision: fp16, max_duration: 30m}
+    compute: {gpus: 1, device_type: rtx-3090, precision: fp16, max_duration: 30m}
   summary:
     operation: {python: ./train.py:report}
     inputs: {model: step://model/result}

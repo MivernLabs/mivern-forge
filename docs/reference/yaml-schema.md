@@ -287,7 +287,7 @@ Load a Vast.ai compute profile with `load_profile("vast.yaml")` or pass `--profi
 
 ```yaml
 provider: vast
-max_price_per_hour: 0.15
+max_price_per_hour: 0.35
 max_price_per_gb: 0.02
 storage:
   kind: r2
