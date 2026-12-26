@@ -280,8 +280,9 @@ def test_wrapper_outlives_the_search_for_processes_of_its_step(tmp_path: Path) -
     assert (tmp_path / launch.attempt.directory / "outcome.json").exists()
 
 
-@pytest.mark.parametrize("key", [_KEY, f"{_KEY}-another"])
-def test_recovery_finds_a_process_that_left_the_group(key: str) -> None:
+@pytest.mark.parametrize("matches", [True, False])
+def test_recovery_finds_a_process_that_left_the_group(matches: bool) -> None:
+    key = _KEY if matches else f"{_KEY}-another"
     leader = subprocess.Popen(_command("pass"), start_new_session=True)
     leader.wait(_TIMEOUT)
     with _listener() as (listener, port):
@@ -295,7 +296,7 @@ def test_recovery_finds_a_process_that_left_the_group(key: str) -> None:
             with conn:
                 _pid_from(conn)
                 assert recover_group(leader.pid, _KEY).state == "ended"
-                if key == _KEY:
+                if matches:
                     assert process.wait(_TIMEOUT) == -signal.SIGKILL
                 else:
                     assert process.poll() is None
