@@ -1,43 +1,27 @@
 ---
 title: First ML pipeline
-description: Read CSVs, bind dataset roles, fine-tune a local MiniLM model on CPU and evaluate retrieval in Python.
+description: Fetch a MiniLM model from the Hub, bind CSV data, fine-tune on CPU, evaluate retrieval and reuse outputs across runs.
 ---
 
-In this tutorial, you prepare a local embedding model and run [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py). The pipeline reads CSV files with `PandasAdapter`, cleans and binds the training data with `DatasetBinding` and `Preparation`, fine-tunes the model on CPU with `SentenceTransformersAdapter`, and evaluates retrieval on a small held-out benchmark.
+Train and score a small embedding model on your laptop with one command. The pipeline fetches a pinned MiniLM model from the Hugging Face Hub, cleans a CSV file and fine-tunes on CPU. It then scores retrieval on a small benchmark. At the end, you edit the benchmark and see Forge skip the work that did not change.
 
-This tutorial downloads a model once, trains for one optimizer step on four synthetic pairs, and evaluates on two queries. The printed hit rate shows that the pipeline runs end to end and does not measure model quality.
+## What you need
 
-## Prerequisites
+Start from an active virtual environment with Forge installed. See [Install Forge](https://docs.mivern.ai/forge/getting-started/install) if you have not set one up yet.
 
-Complete [Installation](https://docs.mivern.ai/forge/getting-started/install), then install the `sentence-transformers` extra in your active virtual environment from the Forge package root:
-
-```bash
-uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[sentence-transformers]'
-```
-
-## Step 1. Prepare a local model
-
-`SentenceTransformersAdapter` never downloads weights from the network. In this tutorial, it reads the model from a local directory. Forge includes [`examples/learning/minilm-smoke/prepare_model.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/prepare_model.py) to fetch and verify a pinned copy of `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). See [`examples/learning/minilm-smoke/README.md`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/learning/minilm-smoke/README.md) for the pinned revision and file inventory.
-
-From the Forge package root, pick a new absolute directory whose parent exists and download the model:
+Add the `hub` and `sentence-transformers` extras from any folder:
 
 ```bash
-MODEL_DIR="$PWD/.venv/minilm-model"
-python examples/learning/minilm-smoke/prepare_model.py --destination "$MODEL_DIR" --download
+uv pip install --exclude-newer '7 days' "mivern-forge[hub,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-What each flag changes:
+The packages take about 1 GB on disk on macOS (more on Linux with CUDA wheels). The first run needs network access to download 8 model files (about 91 MB) for `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). No Hugging Face token is needed for this public model.
 
-- `--destination "$MODEL_DIR"` sets the target folder for the model files instead of the script's default folder.
-- `--download` permits the one-time public download. Without `--download`, the script only checks an existing folder.
+## Get the example files
 
-The first download needs network access and at least 512 MiB of free disk space. The script stops with an error if the download takes longer than 120 seconds. It checks every downloaded file and never overwrites an existing folder. If the download fails, delete `$MODEL_DIR` before trying again.
+Create an empty folder. Copy `tutorial.py`, `train.csv` and `benchmark.csv` from [`examples/getting-started`](https://github.com/MivernLabs/mivern-forge/tree/main/examples/getting-started) into it.
 
-## Step 2. Inspect the CSV inputs
-
-The tutorial uses two small CSV files in `examples/getting-started/`.
-
-[`examples/getting-started/train.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/train.csv) has `question` and `paraphrase` columns, with extra spaces around the questions:
+`train.csv` holds four question and answer pairs with extra spaces around the questions:
 
 [`examples/getting-started/train.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/train.csv)
 ```csv
@@ -48,7 +32,7 @@ question,paraphrase
 " Why is the bicycle chain slipping? ",The chain may be worn or too loose.
 ```
 
-[`examples/getting-started/benchmark.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/benchmark.csv) has two held-out `query` and `positive` pairs:
+`benchmark.csv` holds two held-out query and positive pairs:
 
 [`examples/getting-started/benchmark.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/benchmark.csv)
 ```csv
@@ -57,34 +41,117 @@ How do clouds form?,Water vapor cools and condenses into droplets.
 What does a library card let me do?,You can borrow books from the library.
 ```
 
-## Step 3. Walk through `tutorial.py`
+## Run the pipeline
 
-Read the excerpts from [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py) before running the script, or open the full file.
+From the folder holding all three files, with your virtual environment active, run:
 
-### Imports and preparation function
+```bash
+python tutorial.py
+```
 
-The script imports Forge's pipeline types and adapters, then defines `strip_questions` to trim whitespace from the `question` column:
+Progress bars from the ML libraries print on stderr. On stdout, the script prints the trainer summary and a JSON line:
+
+```text
+{'train_runtime': '2.341', 'train_samples_per_second': '1.709', 'train_steps_per_second': '0.427', 'train_loss': '0.004632', 'epoch': '1'}
+{"status": "succeeded", "evaluation": {"hit_rate_at_1": 1.0, "queries": 2}}
+```
+
+On an Apple M1 Max (32 GB RAM, Python 3.11), this first run fetched 91,336,293 bytes and finished in 36 seconds.
+
+Run the same command again:
+
+```bash
+python tutorial.py
+```
+
+This time stdout prints only the final line:
+
+```text
+{"status": "succeeded", "evaluation": {"hit_rate_at_1": 1.0, "queries": 2}}
+```
+
+On the same machine, the second run finished in 4 seconds. Because nothing changed, Forge reopened the completed run in `tutorial-runs` (the [workspace](https://docs.mivern.ai/forge/reference/glossary)), verified all seven saved outputs (artifacts) and skipped every step.
+
+## Read the result
+
+The run succeeded on two benchmark queries. `hit_rate_at_1` is the fraction of queries whose top-ranked document is its paired answer (`1.0` here).
+
+One training step on four rows proves that the pipeline runs end to end, not that the model is any good.
+
+## How `tutorial.py` works
+
+Read the full script in [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py). It is built from four pieces.
+
+### Fetch the model and prepare the training CSV
 
 [`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
 ```python
-import argparse
-import json
-from pathlib import Path
-
-import pandas as pd
-
-from mivern_forge import DatasetBinding, ModelExport, Pipeline, Preparation, Step
-from mivern_forge.adapters.datasets import PandasAdapter
-from mivern_forge.adapters.training import SentenceTransformersAdapter, TrainingRequest
-
-
-def strip_questions(dataset: pd.DataFrame) -> pd.DataFrame:
-    return dataset.assign(question=dataset["question"].str.strip())
+def make_pipeline() -> Pipeline:
+    tables = PandasAdapter()
+    trainer = SentenceTransformersAdapter(device="cpu")
+    model = Step(
+        "model",
+        HubAdapter().fetch_model,
+        inputs={
+            "repo_id": "sentence-transformers/all-MiniLM-L6-v2",
+            "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+            "include": [
+                "modules.json",
+                "config.json",
+                "config_sentence_transformers.json",
+                "sentence_bert_config.json",
+                "tokenizer.json",
+                "tokenizer_config.json",
+                "model.safetensors",
+                "1_Pooling/config.json",
+            ],
+        },
+        limits=ArtifactLimits(max_bytes=100_000_000, max_files=8),
+    )
+    pairs = Step("pairs", tables.read_csv, inputs={"path": "train.csv"})
+    prepared_pairs = DatasetBinding(
+        pairs.output,
+        prepare=[Preparation(strip_questions, cache="reuse", replay_safe=True)],
+        fields={"query": "question", "positive": "paraphrase"},
+    )
 ```
 
-### Evaluation function
+`HubAdapter().fetch_model` pins 8 files at one exact commit so later runs verify the same weights. `tables.read_csv` hashes `train.csv` during planning. `DatasetBinding` runs `strip_questions` to trim spaces from the questions. It then maps the CSV columns to the `query` and `positive` roles the trainer expects. Both adapters reuse outputs across runs by default.
 
-The `evaluate` step receives a `ModelExport` from training and the benchmark `DataFrame`. It loads the exported model offline from `model.path` and encodes the benchmark queries and documents on CPU. It then checks that all dot-product scores are finite and returns `queries` and `hit_rate_at_1` as JSON. Hit rate at rank 1 is the fraction of benchmark queries whose top-scoring document is its paired positive document:
+### Train, score and wire the pipeline
+
+[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
+```python
+    training = Step(
+        "training",
+        trainer.train,
+        inputs={
+            "request": TrainingRequest(
+                model=model.output,
+                dataset=prepared_pairs,
+                recipe={"objective": "mnrl", "batch_size": 4, "max_steps": 1},
+            )
+        },
+    )
+    benchmark = Step("benchmark", tables.read_csv, inputs={"path": "benchmark.csv"})
+    evaluation = Step(
+        "evaluation",
+        evaluate,
+        inputs={"model": training.output, "benchmark": benchmark.output},
+        packages=("sentence-transformers", "torch", "numpy"),
+        cache="reuse",
+        replay_safe=True,
+    )
+    return Pipeline(
+        "minilm-tutorial",
+        [model, pairs, training, benchmark, evaluation],
+        base_dir=Path(__file__).parent,
+    )
+```
+
+`TrainingRequest` hands the fetched model, the prepared dataset and a one-step recipe to `trainer.train`. Before training, Forge inserts two dataset steps: `training.dataset.prepare.0` and `training.dataset.validate`. Bad rows fail there before training starts. The evaluation step lists its runtime `packages` so planning stops if one is missing.
+
+### Score the exported model offline
 
 [`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
 ```python
@@ -112,64 +179,14 @@ def evaluate(model: ModelExport, benchmark: pd.DataFrame) -> dict[str, int | flo
     return {"queries": len(queries), "hit_rate_at_1": hits / len(queries)}
 ```
 
-### Read CSV, bind and prepare the dataset, train, and evaluate
+The evaluation step receives a `ModelExport`, a verified folder of model files. It loads the weights offline from `model.path`, encodes the benchmark on CPU and returns plain JSON.
 
-`make_pipeline` creates `PandasAdapter` and `SentenceTransformersAdapter`, then wires four explicit steps:
-
-[`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
-```python
-def make_pipeline(model: Path) -> Pipeline:
-    tables = PandasAdapter()
-    trainer = SentenceTransformersAdapter(model=str(model.absolute()), device="cpu")
-    pairs = Step("pairs", tables.read_csv, inputs={"path": "train.csv"})
-    prepared_pairs = DatasetBinding(
-        pairs.output,
-        prepare=[Preparation(strip_questions, cache="reuse", replay_safe=True)],
-        fields={"query": "question", "positive": "paraphrase"},
-    )
-    training = Step(
-        "training",
-        trainer.train,
-        inputs={
-            "request": TrainingRequest(
-                dataset=prepared_pairs,
-                recipe={"objective": "mnrl", "batch_size": 4, "max_steps": 1},
-            )
-        },
-    )
-    benchmark = Step("benchmark", tables.read_csv, inputs={"path": "benchmark.csv"})
-    evaluation = Step(
-        "evaluation",
-        evaluate,
-        inputs={"model": training.output, "benchmark": benchmark.output},
-        packages=("sentence-transformers", "torch", "numpy"),
-        cache="reuse",
-        replay_safe=True,
-    )
-    return Pipeline(
-        "minilm-tutorial", [pairs, training, benchmark, evaluation], base_dir=Path(__file__).parent
-    )
-```
-
-How each piece behaves:
-
-- `tables.read_csv` records the exact contents of `train.csv` and `benchmark.csv` during planning and defaults to `cache="reuse"` and `replay_safe=True`.
-- `DatasetBinding` runs `strip_questions` as a `Preparation` step, then maps the physical columns `question` and `paraphrase` to the semantic roles `query` and `positive` that `mnrl` requires.
-- When Forge compiles the pipeline, it inserts `training.dataset.prepare.0` and `training.dataset.validate` ahead of `training`. The generated validation step defaults to `cache="reuse"` and `replay_safe=True`.
-- `TrainingRequest` pairs `prepared_pairs` with the training recipe (`objective="mnrl"`, `batch_size=4`, `max_steps=1`). Forge validates every row before training starts. `SentenceTransformersAdapter.train` defaults to `cache="never"` and `replay_safe=False`.
-- `evaluation` declares `packages=("sentence-transformers", "torch", "numpy")` so Forge refuses to plan it when one of these packages is not installed. Every installed package is part of its environment identity.
-
-### Run and read results
-
-`main` parses `--model`, `--workspace`, and `--run-id`, runs the pipeline, and prints a JSON report with `result.status` and the decoded `evaluation` output:
+### Run the pipeline and read one output
 
 [`examples/getting-started/tutorial.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py)
 ```python
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train and evaluate MiniLM on tiny CSVs")
-    parser.add_argument(
-        "--model", required=True, type=Path, help="Path to the prepared MiniLM model"
-    )
     parser.add_argument(
         "--workspace",
         default="tutorial-runs",
@@ -178,79 +195,90 @@ def main() -> None:
     )
     parser.add_argument("--run-id", help="Run ID within the workspace")
     args = parser.parse_args()
-    result = make_pipeline(args.model).run(args.workspace, run_id=args.run_id)
+    result = make_pipeline().run(args.workspace, run_id=args.run_id)
     print(json.dumps({"status": result.status, "evaluation": result["evaluation"].value}))
-
-
-if __name__ == "__main__":
-    main()
 ```
 
-Read the full file in [`examples/getting-started/tutorial.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/tutorial.py).
+`make_pipeline().run(...)` stores run state and artifacts in `tutorial-runs`. Reading `result["evaluation"].value` checks the stored file digest before decoding the JSON.
 
-## Step 4. Run the tutorial offline on CPU
+## Change the benchmark and run again
 
-From the Forge package root, run this command in the same shell that set `$MODEL_DIR` (or replace `"$MODEL_DIR"` with the absolute path to your model folder). Change into `examples/getting-started` and run `tutorial.py`:
+Suppose you add a third query to `benchmark.csv` and want a new score without re-downloading the model or cleaning `train.csv` again.
+
+From the same folder, append one row to `benchmark.csv`, run under a new run ID and inspect the run:
 
 ```bash
-cd examples/getting-started
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
-  TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python tutorial.py --model "$MODEL_DIR" --run-id first
+printf 'How do I boil an egg?,Place the egg in boiling water for about ten minutes.\n' >> benchmark.csv
+python tutorial.py --run-id second
+forge show second --workspace tutorial-runs
 ```
 
-What the environment variables and flags change:
-
-- `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and `HF_DATASETS_OFFLINE=1` keep Hugging Face libraries offline.
-- `TOKENIZERS_PARALLELISM=false`, `OMP_NUM_THREADS=1`, and `MKL_NUM_THREADS=1` keep CPU tokenization and math single-threaded.
-- `--model "$MODEL_DIR"` passes the prepared local model directory to `SentenceTransformersAdapter`.
-- `--workspace` (omitted here) defaults to `tutorial-runs`.
-- `--run-id first` names this run `first` inside the workspace. If you omit `--run-id`, Forge derives a default run ID from the compiled plan. See [Identity](https://docs.mivern.ai/forge/concepts/identity).
-
-Library training logs can precede the final line on stdout. Example output at the end of stdout:
+`tutorial.py` prints `{"status": "succeeded", "evaluation": {"hit_rate_at_1": 1.0, "queries": 3}}` after the trainer summary. `forge show` lists every step (timestamps, timings and the trailing hint line vary):
 
 ```text
-{'train_runtime': '0.0958', 'train_samples_per_second': '41.74', 'train_steps_per_second': '10.43', 'train_loss': '0.004632', 'epoch': '1'}
-{"status": "succeeded", "evaluation": {"hit_rate_at_1": 1.0, "queries": 2}}
+Run second  ✓ succeeded
+Pipeline  minilm-tutorial
+Started   today 20:00, last change today 20:00
+
+  STEP                        STATUS       TIME   WHERE
+  benchmark                   ✓ succeeded  0.23s  this machine
+  model                       ✓ succeeded         this machine
+  pairs                       ✓ succeeded         this machine
+  training.dataset.prepare.0  ✓ succeeded         this machine
+  training.dataset.validate   ✓ succeeded         this machine
+  training                    ✓ succeeded  16s    this machine
+  evaluation                  ✓ succeeded  0.95s  this machine
 ```
 
-The final JSON line confirms `"status": "succeeded"`, `"queries": 2`, and `"hit_rate_at_1": 1.0`. Because this run trained for one step on four synthetic pairs and evaluated two pairs, treat the score only as proof that the pipeline finished.
+The four steps with a blank `TIME` column were reused from your first run. Forge did not fetch the model or prepare the training CSV again. The benchmark and evaluation steps ran because `benchmark.csv` changed.
 
-## Step 5. Recover from an interrupted run
+Notice that `training` ran again too. `SentenceTransformersAdapter.train` defaults to `cache="never"`, so Forge never shares a training output across runs unless you opt in.
 
-If you press Ctrl-C during `training`, rerunning with the same `--run-id first` fails with `Step training: No verified output. This step does not permit replay without explicit approval`. If `training` raises an error instead, the rerun fails with `Run needs an explicit pipeline resume`, and a resume would then stop on the same replay rule. `SentenceTransformersAdapter.train` defaults to `replay_safe=False`, and this pipeline saves no checkpoints, so `Pipeline.run` refuses to replay an unfinished training step under the same run ID. In Python, `Pipeline.retry("training", workspace, run_id="first")` approves one more attempt under the same run ID when repeating training is safe.
+To share a trained model when its inputs and recipe stay the same, add `cache="reuse"` to the training step in `tutorial.py`:
 
-From `tutorial.py`, pass a new `--run-id` to start over in the same workspace without repeating finished data steps:
+```python
+    training = Step(
+        "training",
+        trainer.train,
+        inputs={
+            "request": TrainingRequest(
+                model=model.output,
+                dataset=prepared_pairs,
+                recipe={"objective": "mnrl", "batch_size": 4, "max_steps": 1},
+            )
+        },
+        cache="reuse",
+    )
+```
+
+Run once so Forge saves a reusable training output (runs saved under `cache="never"` are not shared retroactively). Then add a fourth row to `benchmark.csv` and run under a new run ID:
 
 ```bash
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
-  TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python tutorial.py --model "$MODEL_DIR" --run-id second
+python tutorial.py --run-id cached-1
+printf 'Why do leaves change color?,Chlorophyll breaks down as days shorten in autumn.\n' >> benchmark.csv
+python tutorial.py --run-id cached-2
+forge show cached-2 --workspace tutorial-runs
 ```
 
-When run `first` stops during `training`, run `second` reuses these four steps from the shared cache in `tutorial-runs` (all four finished before `training` and use `cache="reuse"`):
+The second run prints only the JSON line with `"queries": 4` and no trainer summary. `forge show` confirms the training step was reused (trailing hint line omitted):
 
-- `benchmark` (reads `benchmark.csv`)
-- `pairs` (reads `train.csv`)
-- `training.dataset.prepare.0` (runs `strip_questions`)
-- `training.dataset.validate` (validates the dataset binding)
+```text
+Run cached-2  ✓ succeeded
+Pipeline  minilm-tutorial
+Started   today 20:01, last change today 20:01
 
-Run `second` runs these two steps:
+  STEP                        STATUS       TIME   WHERE
+  benchmark                   ✓ succeeded  0.17s  this machine
+  model                       ✓ succeeded         this machine
+  pairs                       ✓ succeeded         this machine
+  training.dataset.prepare.0  ✓ succeeded         this machine
+  training.dataset.validate   ✓ succeeded         this machine
+  training                    ✓ succeeded         this machine
+  evaluation                  ✓ succeeded  16s    this machine
+```
 
-- `training` (did not finish, and `SentenceTransformersAdapter.train` defaults to `cache="never"`)
-- `evaluation` (waits for `training` and has not run yet)
+Five steps were reused, including `training`. Only `benchmark` and `evaluation` ran.
 
-Once run `second` finishes, running the same `--run-id second` command again reattaches to that completed run, verifies all six outputs including `training` and `evaluation`, and prints the JSON report without running any step again.
+## Where to go next
 
-If you start a third run with `--run-id third` in the same workspace after `second` finishes, Forge still reuses the four data and validation steps from the shared cache and runs `training` again because `SentenceTransformersAdapter.train` uses `cache="never"`.
-
-See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for the full cache, replay, and interruption rules.
-
-## Next steps
-
-Read the concept guides to see how Forge verifies and reuses work:
-
-- [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
-- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
-- [Datasets](https://docs.mivern.ai/forge/concepts/datasets)
-- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
+Read [Identity](https://docs.mivern.ai/forge/concepts/identity) and [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) to see how Forge hashes steps and recovers stopped runs. For checkpoints, a Modal GPU and a checked release bundle, follow [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings). To inspect runs and compare scores, see [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) and [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs).

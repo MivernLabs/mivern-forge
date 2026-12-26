@@ -3,16 +3,11 @@ title: Write a custom adapter
 description: Wrap a Python library in an Adapter subclass with validated settings, identity hashing and YAML support.
 ---
 
-Use this guide when you want to wrap a Python library in a reusable Forge `Adapter` with validated configuration, callable identity hashing, and default cache and replay policies. This guide covers adapters for your own operations. For a trainer, see [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings).
+When several pipelines call the same configured library, copying wrapper functions leads to drift and late config errors. Subclass `Adapter` once to validate settings up front, include them in step identity, and expose the methods in both Python and YAML.
 
-## Prerequisites
+## Subclass `Adapter`
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install). The example uses Python's standard-library `statistics.fmean`.
-- Run the commands below from `examples/how-to/wrap-a-library` with your virtual environment active.
-
-## Step 1. Subclass `Adapter`
-
-Open [`examples/how-to/wrap-a-library/averages.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/averages.py):
+Copy `examples/how-to/wrap-a-library` to a working folder and run every command below from there.
 
 [`examples/how-to/wrap-a-library/averages.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/averages.py)
 ```python
@@ -41,23 +36,9 @@ class Averages(Adapter):
         return round(fmean(values), self.digits)
 ```
 
-Implement these pieces on your `Adapter` subclass:
+Validate settings in `__init__` so invalid values fail during construction or YAML load. Return every setting that affects results from `configuration()` so Forge includes it in the step hash. Set `cache = "reuse"` and `replay_safe = True` only when the wrapped methods are deterministic and safe to repeat.
 
-1. Validate constructor arguments in `__init__` so invalid settings fail when Python creates the adapter or when Forge loads the YAML.
-2. Return every behavior-affecting setting from `configuration()`. Forge hashes this dictionary into callable identity.
-3. Set `cache = "reuse"` and `replay_safe = True` on the class when the wrapped methods are deterministic and safe to retry.
-4. Write source-backed public methods with keyword-compatible parameters and supported Forge value codecs.
-
-For more advanced adapters, [`Adapter`](https://docs.mivern.ai/forge/reference/python/adapters#adapter) exposes four optional hooks:
-
-- Set `packages` when wrapping a third-party library. Forge then refuses to plan a step when one of these packages is not installed.
-- Override `bind(method, arguments, base_dir)` to resolve external inputs before execution and keep placement out of semantic identity.
-- Override `requirements(method, arguments)` to declare consumer dataset requirements for `DatasetBinding` without reading data.
-- Implement `declaration()` returning exact `python` and `config` fields if you export a Python pipeline that uses the custom adapter to a document. Hand-authored YAML supplies those fields directly.
-
-## Step 2. Call the adapter from Python
-
-Open [`examples/how-to/wrap-a-library/wrap.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.py):
+## Run the adapter from Python
 
 [`examples/how-to/wrap-a-library/wrap.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.py)
 ```python
@@ -77,21 +58,15 @@ if __name__ == "__main__":
     main()
 ```
 
-Run `wrap.py` from `examples/how-to/wrap-a-library`:
-
 ```bash
 python wrap.py
 ```
-
-The script prints the rounded mean:
 
 ```text
 2.33
 ```
 
-## Step 3. Declare and run the adapter from YAML
-
-Open [`examples/how-to/wrap-a-library/wrap.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.yaml):
+## Run the adapter from YAML
 
 [`examples/how-to/wrap-a-library/wrap.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/wrap-a-library/wrap.yaml)
 ```yaml
@@ -108,26 +83,32 @@ steps:
     inputs: {values: [1, 1, 5]}
 ```
 
-Under `adapters.averages`, `python` points to `./averages.py:Averages` and `config` passes `{digits: 2}` as keyword arguments to `Averages.__init__`. Explicit Python references in YAML are trusted imports. The step references the method as `operation: averages.mean`.
-
-Run the YAML pipeline:
-
 ```bash
-forge run wrap.yaml --workspace yaml-runs
+forge run wrap.yaml --workspace yaml-runs --run-id first
 ```
 
-Forge publishes `2.33` as the `mean` result payload in `yaml-runs/artifacts/`.
+Output (timestamps and path vary):
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#wrap-a-library-in-an-adapter-errors).
+```text
+forge: 19:48:13 Run first of pipeline configured-average, 1 step
+forge: 19:48:13 · mean  started   in this process
+forge: 19:48:13 ✓ mean  done      in 0.01s
+forge: 19:48:13 ✓ Run first succeeded in 0.02s, 1 step done
 
-## Limits
+Results of the last steps
+  mean  result  yaml-runs/artifacts/attempts/3d8c58ca5c744e0293137c64ef889863/result
+→ forge show first --workspace yaml-runs
+```
 
-See [Limits](https://docs.mivern.ai/forge/reference/limits) for all codec, dataset, and execution bounds.
+In YAML, `python` names the adapter class (explicit Python references are trusted imports), and `config` passes keyword arguments to `__init__`. Steps then call methods as `averages.mean`.
 
-## Related pages
+## Optional hooks
 
-- [Adapters and execution](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
-- [Identity](https://docs.mivern.ai/forge/concepts/identity)
-- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
-- [Python API reference](https://docs.mivern.ai/forge/reference/python)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+| Hook | When to use it |
+| --- | --- |
+| `packages` | Name third-party libraries so planning fails if one is missing. |
+| `bind(...)` | Resolve local paths without putting machine paths into step identity. |
+| `requirements(...)` | Declare dataset role checks for `DatasetBinding`. |
+| `declaration()` | Support exporting Python pipelines with `to_document()`. |
+
+See the [adapters API reference](https://docs.mivern.ai/forge/reference/python/adapters) for hook signatures, [Identity](https://docs.mivern.ai/forge/concepts/identity) for how `configuration()` affects caching, and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for errors.

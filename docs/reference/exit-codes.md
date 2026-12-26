@@ -3,70 +3,47 @@ title: Exit codes and output
 description: Reference for CLI exit codes, stdout and stderr streams, JSON output and color controls.
 ---
 
-## Terminal output
-
-Forge formats `runs`, `show`, `status`, `compare`, `releases` and `prune` for a
-terminal. Times in these views use the local time zone. Tables drop optional
-columns when space is tight. Below 60 columns, each field gets its own line.
-Forge uses plain symbols if the output encoding is outside UTF-8.
-
-Pipes and files receive the same plain text, with tabs and UTC timestamps where
-the command uses them. Pass `--json` to get JSON at a terminal. JSON keeps the
-saved timestamps.
-
-Every command accepts `--color` and `--no-color` before or after its name.
-Forge decides separately for stdout and stderr. The first applicable rule wins:
-
-1. The last color flag on the command line sets the choice.
-2. A nonempty `NO_COLOR` turns color off.
-3. A nonempty `FORCE_COLOR` turns color on. The values `0` and `false` turn it off.
-4. A terminal uses color unless `TERM` is `dumb`. A pipe or file uses plain text.
-
-`--color` can color the `forge:` prefix of errors in a pipe. The inspection
-commands still use their pipe format.
-
-## Output streams
-
-- **stdout** receives help text, inspection output, the `forge plan` JSON line, or the summary or JSON from `forge run` and `forge retry`. While Forge loads, plans, and runs a pipeline, it redirects Python-level `sys.stdout` (such as `print(...)`) to stderr. Subprocesses and native libraries can still write directly to stdout.
-- **stderr** receives run progress, redirected Python-level output, CLI error messages (`forge: ...`), usage errors, the problems and warnings that `forge plan` finds in step code, and one line when Forge [converts a workspace](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#upgrade-a-workspace).
-- Task logs written via `current_task_context().log()` go to local SQLite (`control.sqlite`) for in-process steps. A compute worker writes `log.txt` in its attempt directory. On Modal, the output of a step also appears in the log of its app while the step runs.
+Forge uses five exit codes across its CLI and separates machine-readable results on stdout from progress and error messages on stderr.
 
 ## Exit codes
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | The command succeeded. A successful run reports `"status": "succeeded"`. |
-| `1` | An error during loading, planning, validation, execution, resume, authorization, or result serialization. |
-| `2` | CLI usage error (such as a missing subcommand or missing `pipeline` path). |
-| `3` | A local run stopped on cancellation, also if a step failed after the request. `forge logs` shows the error of that step. In a pipe or with `--json`, stdout contains one JSON line with `"status": "cancelled"`. |
-| `130` | Ctrl-C interrupted Forge. For an interrupted local run, stderr reports the run ID and the command to resume it. It also names the steps that go on at a provider and the command that cancels them. |
+| `0` | The command succeeded. A succeeded `forge run` or `forge retry` reports `"status": "succeeded"`. |
+| `1` | An error occurred during loading, planning, validation, execution, resume, authorization, verification, or result serialization (including exceeding the 1 MiB run-result JSON cap). |
+| `2` | CLI usage error, such as a missing command, unknown flag, invalid choice, or incompatible option combination. |
+| `3` | A `forge run` or `forge retry` run stopped on cancellation, even if a step failed after cancellation was requested. Stdout still contains the result summary or JSON with `"status": "cancelled"`. |
+| `130` | Ctrl-C interrupted Forge. For an active run, stderr prints the run ID, the `--resume` command, and any Modal steps that keep running along with their `forge cancel` command. |
 
-If a script previously relied on exit `0` for cancellation, handle exit `3` before treating a nonzero code as an error. The script can still read the run result from stdout.
+If a script checks exit codes from `forge run` or `forge retry`, handle `3` separately from `1` when you want to distinguish cancellation from failure.
 
-On a step failure, Forge prints the step name and its error on stderr. The
-message includes the exception type unless it is `RuntimeError`. For a step
-that ran in the Forge process, the report includes source lines from your
-code. It gives the number of steps with results and the command to inspect
-the run. If an input name is wrong, Forge prints that the step cannot run. If
-an input value is wrong, Forge prints that the step cannot use input `<name>`.
-These errors occur before Forge creates a run. `forge plan` finds the same errors.
-For a step in a separate process, find the worker traceback in its `log.txt`.
+Both `forge` and `python -m mivern_forge` exit `130` if Ctrl-C arrives while loading command code. If Ctrl-C interrupts a parallel run while an in-process step is still running, Forge names that step while waiting; press Ctrl-C a second time to exit immediately.
 
-Set `FORGE_DEBUG=1` to include Forge's traceback and any chained causes.
-Unexpected errors in Forge include the Forge and Python versions and the issue
-tracker address. Errors in your Python files include the relevant source lines.
-Tracebacks can contain paths and values from your code.
+## Output streams
 
-If Ctrl-C interrupts a parallel run while a step still runs in the Forge
-process, Forge names that step while it waits. Press Ctrl-C again to stop
-waiting.
+- **stdout** receives help text, version output, inspection tables and JSON, `forge plan` JSON, and the final summary or JSON from `forge run` and `forge retry`. While loading, planning, and running a pipeline, Forge redirects Python `sys.stdout` (including `print()`) to stderr so stdout stays clean for pipes. Subprocesses and native C extensions can still write directly to stdout.
+- **stderr** receives live run progress, redirected Python output, CLI errors (`forge: ...`), usage errors, and `forge plan` code warnings and compute placement notes.
+- **Step logs** written via `current_task_context().log()` go into `control.sqlite` for in-process steps. Compute steps write stdout and stderr to `log.txt` inside their attempt directory (and stream to the Modal app log while running on Modal).
 
-Both `forge` and `python -m mivern_forge` exit with code 130 when Ctrl-C
-interrupts the loading of command code. The installed `forge` command also
-handles Ctrl-C while Python loads Forge's entry point.
+## Error reports and spelling suggestions
 
-When Forge recognizes a likely spelling for an unknown command, option, run ID,
-step name, status or pipeline key, it prints a suggestion on stderr. The original
-command still fails with its usual exit code. Forge does not suggest a shortened
-name that fits several choices or has fewer than three letters. It never suggests
-`--allow-modal`, `--confirm`, `--override`, `--public` or `--yes`.
+When a step fails, stderr prints the step name, error message (including the exception class unless it is `RuntimeError`), relevant user source lines for in-process steps, the count of completed steps, and the next inspection or `forge retry` command. For a separate-process compute step, the worker traceback is in its `log.txt` (read with `forge logs <run> --step <step> --output`).
+
+Set `FORGE_DEBUG=1` to append full Forge tracebacks and chained causes to stderr. Unexpected internal errors also print the Forge version, Python version, OS, and issue tracker URL. Tracebacks can include local paths and runtime values from your code.
+
+When Forge recognizes a close match for a misspelled command, option, run ID, step name, status, or YAML pipeline key, it prints `Did you mean ...?` on stderr while still failing with the original exit code. Forge never suggests approval flags (`--allow-modal`, `--confirm`, `--override`, `--public`, or `--yes`).
+
+## Terminal output
+
+When stdout is a terminal, `runs`, `show`, `status`, `compare`, `releases`, and `prune` format tables with local timestamps, drop optional columns when width is narrow, and stack fields onto separate lines below 60 columns. If the stream encoding is not UTF-8, Forge uses plain ASCII symbols instead of Unicode checkmarks and arrows.
+
+When stdout is piped or redirected, `forge run` and `forge retry` emit one sorted JSON line automatically, while inspection commands print tab-separated or plain text with UTC timestamps. Pass `--json` to force JSON at a terminal; JSON always preserves saved UTC timestamps.
+
+Every command accepts `--color` and `--no-color` before or after the command name. Forge decides color independently for stdout and stderr using the first rule that applies:
+
+1. The last `--color` or `--no-color` flag on the command line wins.
+2. A nonempty `NO_COLOR` environment variable turns color off.
+3. A nonempty `FORCE_COLOR` environment variable turns color on, unless its value is `0` or `false` (which turns color off).
+4. A terminal enables color unless `TERM` is `dumb`. A pipe or file disables color.
+
+Passing `--color` colors the `forge:` prefix on stderr even in a pipe, while leaving piped table formats unchanged. See [Environment variables](https://docs.mivern.ai/forge/reference/environment) for all variables that affect Forge.

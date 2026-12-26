@@ -3,13 +3,13 @@ title: Quickstart with YAML
 description: Declare a two-step YAML pipeline, inspect its plan with forge plan and reuse cached outputs with forge run.
 ---
 
-In this guide, you declare the same two-step `(2 + 3) * 2` pipeline in YAML, inspect its compiled plan with `forge plan`, and run it twice with `forge run` to see shared cache reuse from the command line.
+You can also write a pipeline as a YAML file. The `forge` command then plans it, runs it and shows what it reused.
 
-This quickstart requires only the base Forge installation from [Installation](https://docs.mivern.ai/forge/getting-started/install).
+This page uses the same two steps as the [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-python). You need its `quickstart_steps.py` and the base package from [Install Forge](https://docs.mivern.ai/forge/getting-started/install).
 
-## Step 1. Inspect the YAML pipeline
+## Write the pipeline file
 
-The example uses [`examples/getting-started/quickstart_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart_steps.py) from the Python quickstart and defines the graph in [`examples/getting-started/quickstart.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart.yaml):
+Save `quickstart.yaml` in the same folder as `quickstart_steps.py`:
 
 [`examples/getting-started/quickstart.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/getting-started/quickstart.yaml)
 ```yaml
@@ -29,79 +29,85 @@ steps:
     replay_safe: true
 ```
 
-Key parts of this file:
+- `operation: {python: ./quickstart_steps.py:add}` names a function in a Python file. The path starts at the YAML file.
+- `step://sum/result` is the result of the step `sum`.
+- `cache: reuse` lets a later run take the saved result.
+- `replay_safe: true` says that the function may run twice without harm.
 
-- `apiVersion: mivern.forge/v1` and `kind: Pipeline` identify the Forge authoring schema.
-- `operation: {python: ./quickstart_steps.py:add}` points to a public Python function relative to the YAML file.
-- `inputs: {value: step://sum/result}` connects the default output port (`result`) of `sum` to the `value` parameter of `double`.
-- `cache: reuse` lets runs in the same workspace share verified outputs, and `replay_safe: true` allows replay after a failed attempt.
+## Plan it
 
-## Step 2. Inspect the compiled plan
-
-Loading a pipeline imports the Python files it references and runs their module-level code. Plan or run only YAML and Python files you trust.
-
-From the Forge package root with your virtual environment active, change into `examples/getting-started` and inspect the plan:
+Forge imports the Python files that a pipeline names. Plan and run only files that you trust.
 
 ```bash
-cd examples/getting-started
 forge plan quickstart.yaml --workspace yaml-runs | python -m json.tool
 ```
 
-What each argument and flag changes:
+`forge plan` checks the pipeline and runs none of its steps. It prints one JSON object. The part `reuse_preview` says what a run would do (shortened here):
 
-- `quickstart.yaml` chooses the YAML pipeline file to compile.
-- `--workspace yaml-runs` selects `yaml-runs` and adds a reuse preview. Local planning leaves a missing workspace absent.
-- `-m json.tool` runs Python's built-in JSON formatter so the single-line JSON output prints across indented lines.
+```json
+{
+    "plan_key": "91d2f810944b0c78a6361b37b08ba7ca5fa9432b8597a2327b48ca32f59808bf",
+    "reuse_preview": {
+        "doubled": {"status": "depends", "reason": "upstream_runs", "upstream": ["sum"]},
+        "sum": {"status": "runs", "reason": "no_saved_result"}
+    }
+}
+```
 
-`forge plan` compiles the graph and writes one sorted JSON line to stdout without running any step bodies. In the output, `steps` lists `sum` and `doubled` along with their `inputs`, `needs` (`doubled` depends on `sum`), `cache` policy, and step identities.
-The `reuse_preview` field shows whether a new run would reuse saved results.
+`sum` would run, because no result is saved yet. `doubled` depends on what `sum` returns. Your keys will differ, because they also cover your Python version and packages.
 
-Your exact plan and operation identifiers depend on your Python version, system, installed packages, and source files. See [Identity](https://docs.mivern.ai/forge/concepts/identity) and [CLI reference](https://docs.mivern.ai/forge/reference/cli) for the full plan JSON schema and identity rules.
-
-## Step 3. Run the pipeline and reuse outputs
-
-From `examples/getting-started`, run the pipeline under run ID `first`:
+## Run the pipeline twice
 
 ```bash
 forge run quickstart.yaml --workspace yaml-runs --run-id first
 ```
 
-What each argument and flag changes:
-
-- `quickstart.yaml` chooses the YAML pipeline file to run.
-- `--workspace yaml-runs` stores run state and outputs in `yaml-runs` instead of the default `.forge` workspace.
-- `--run-id first` names this run `first` inside the workspace instead of using Forge's default generated run ID.
-
-`forge run` prints the start and end of each step on stderr, alongside the Python output from the steps:
+Your times and the long ID in the path will differ:
 
 ```text
+forge: 19:46:57 Run first of pipeline quickstart, 2 steps
+forge: 19:46:57 · sum      started   in this process
 Running add
+forge: 19:46:57 ✓ sum      done      in 0.02s
+forge: 19:46:57 · doubled  started   in this process
 Running double
+forge: 19:46:57 ✓ doubled  done      in 0.02s
+forge: 19:46:57 ✓ Run first succeeded in 0.06s, 2 steps done
+
+Results of the last steps
+  doubled  result  yaml-runs/artifacts/attempts/5e660aa836c043eb8fdb419ef98a116d/result
 ```
 
-On stdout, Forge shows the path of the final `doubled` result. In a pipe or when you pass `--json`, it prints a JSON line with `"run_id": "first"`, `"status": "succeeded"`, and output references under `"outputs"`.
-
-Now run the same pipeline under a second run ID in the same workspace:
+Now start a second run in the same workspace:
 
 ```bash
 forge run quickstart.yaml --workspace yaml-runs --run-id second
 ```
 
-What each flag changes:
+```text
+forge: 19:46:59 Run second of pipeline quickstart, 2 steps
+forge: 19:46:59 ✓ sum      reused    from run first
+forge: 19:46:59 ✓ doubled  reused    from run first
+forge: 19:46:59 ✓ Run second succeeded in 0.01s, 2 steps reused
 
-- `--workspace yaml-runs` points at the same workspace so Forge can check cached outputs from `first`.
-- `--run-id second` starts a new run named `second` instead of reattaching to `first`.
+Results of the last steps
+  doubled  result  yaml-runs/artifacts/attempts/5e660aa836c043eb8fdb419ef98a116d/result
+```
 
-Stderr reports that Forge reused both steps from `first`. The `doubled` result path matches the first run.
+Neither function ran. Both runs point to the same saved result.
 
-See [CLI reference](https://docs.mivern.ai/forge/reference/cli) for the full run output schema and [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for how shared caching works.
+In a script, add `--json`. Forge then prints one JSON line with the status and the outputs.
 
-## Step 4. Read the output value
+## Read the saved value
 
-To read the result for `doubled`, open `payload/value.json` under the result path in the terminal summary. If you pass `--json`, open `yaml-runs/artifacts/<path>/payload/value.json`, using `outputs.doubled.result.path` for `<path>`. The file contains `10`.
+The value is in the file `payload/value.json` of the folder that `forge run` printed:
 
-See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) for the artifact reference fields, integrity verification, and how CLI paths differ from Python's `.path` property.
+```bash
+cat yaml-runs/artifacts/attempts/<attempt-id>/result/payload/value.json
+```
+
+The file contains `10`. [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) shows how to read results from Python, where Forge checks the files first.
 
 ## Next steps
 
-Follow [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline) to build a training and evaluation pipeline with dataset bindings and Sentence Transformers, or read [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema) and [CLI reference](https://docs.mivern.ai/forge/reference/cli).
+Train and evaluate a small model in the [first ML pipeline](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline). The [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) lists every field, and the [CLI reference](https://docs.mivern.ai/forge/reference/cli) every command.

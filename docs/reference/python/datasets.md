@@ -3,7 +3,27 @@ title: Datasets and tabular adapters
 description: Reference for DatasetBinding, Preparation, Resolve, DatasetMetadata, PandasAdapter, ParquetAdapter and DatasetInput.
 ---
 
+Use this page to bind, prepare, validate and scan tabular datasets in Python using Forge's dataset declarations and the `pandas` extra.
+
 ## `DatasetBinding`
+
+Import `DatasetBinding` from `mivern_forge`. Declares a dataset input with optional preparation steps, role-to-column mapping and validation rules that Forge compiles into graph steps.
+
+```python
+from mivern_forge import DatasetBinding, Step
+from mivern_forge.adapters.datasets import PandasAdapter
+from mivern_forge.datasets import DatasetInput, DatasetRequirement, RoleRequirement
+
+files = PandasAdapter()
+raw = Step("raw", files.read_csv, inputs={"path": "pairs.csv"})
+binding = DatasetBinding(
+    source=raw.output,
+    fields={"query": "question", "positive": "answer"},
+    requirement=DatasetRequirement(
+        roles={"query": RoleRequirement(kind="text"), "positive": RoleRequirement(kind="text")}
+    ),
+)
+```
 
 ```python
 DatasetBinding(
@@ -14,28 +34,34 @@ DatasetBinding(
 ) -> DatasetBinding
 ```
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `source` | `object` | Required | Step output or immutable artifact reference to a table or DataFrame. |
-| `fields` | `Mapping[str, str] \| Resolve \| object \| None` | `None` | Role-to-column mapping, `Resolve` declaration, or JSON map from a step output or artifact. `None` uses existing column names and consumer requirements. |
-| `prepare` | `Sequence[Preparation]` | `()` | Ordered transformations applied before describing, resolving, and validating. |
-| `requirement` | `DatasetRequirement \| None` | `None` | Additional dataset validation checks merged with any training adapter requirements. |
+| `source` | `object` | Required | `StepOutput` or immutable artifact reference to a table or DataFrame. |
+| `fields` | `Mapping[str, str] \| Resolve \| object \| None` | `None` | Role-to-column mapping, `Resolve` declaration or JSON map from a step output or artifact. `None` keeps existing column names. |
+| `prepare` | `Sequence[Preparation]` | `()` | Ordered transformations run before describing, resolving and validating. |
+| `requirement` | `DatasetRequirement \| None` | `None` | Validation checks merged with any training adapter requirements. |
+| Returns | `DatasetBinding` | | Frozen declaration passed as a step input or inside `TrainingRequest`. |
 
-Returns a `DatasetBinding` declaration. Construction does not validate the binding. Compilation or execution raises `ValueError` for invalid sources or mappings, invalid role values, missing columns or splits, group overlaps, cyclic bindings, or nesting deeper than 32 levels.
+Construction does not validate the binding. Compilation or execution raises `ValueError` for invalid sources or mappings, invalid role values, missing columns or splits, group overlaps, cyclic bindings or nesting deeper than 32 levels.
 
 ## `DatasetMetadata`
+
+Import `DatasetMetadata` from `mivern_forge`. Compiles into a describe step that supplies a `DatasetDescription` for a table, DataFrame or `DatasetBinding`.
 
 ```python
 DatasetMetadata(source: object) -> DatasetMetadata
 ```
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `source` | `object` | Required | Step output, artifact reference, or `DatasetBinding`. |
+| `source` | `object` | Required | `StepOutput`, immutable artifact reference or `DatasetBinding`. If a `DatasetBinding`, Forge runs its preparations and checks first. |
+| Returns | `DatasetMetadata` | | Frozen declaration that delivers a `DatasetDescription` (`columns`, `rows`, `shards`, `split_names`) to the consuming step. |
 
-Returns a `DatasetMetadata` declaration. Forge lowers it to a describe step that supplies a `DatasetDescription` (`columns: dict[str, str]`, `rows: int | None`, `shards: int`, `split_names: tuple[str, ...]`). If `source` is a `DatasetBinding`, Forge runs its preparations and checks first. Wrong or unsupported artifact inputs raise `ValueError` or an argument-validation error during compilation or decode.
+Invalid or unsupported artifact inputs raise `ValueError` or Pydantic `ValidationError` during compilation or decode.
 
 ## `Preparation`
+
+Import `Preparation` from `mivern_forge`. Wraps a callable transformation applied to a dataset inside `DatasetBinding.prepare`.
 
 ```python
 Preparation(
@@ -49,21 +75,24 @@ Preparation(
 ) -> Preparation
 ```
 
-`inputs` allocates a fresh dictionary by default.
+Each `{}` default allocates a fresh dictionary.
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `operation` | `Callable[..., object]` | Required | Callable accepting the upstream dataset via `input_name` and returning a dataset artifact value. |
 | `inputs` | `Mapping[str, object]` | `{}` | Extra declared inputs passed to `operation`. Cannot contain `input_name`. |
 | `input_name` | `str` | `"dataset"` | Parameter name receiving the upstream dataset. |
-| `code_dependencies` | `Sequence[Path]` | `()` | Extra files that count for the code identity. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra files counted for code identity. |
 | `packages` | `Sequence[str]` | `()` | Distribution names that must be installed. |
-| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `never`). |
+| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `"never"`). |
 | `replay_safe` | `bool` | `False` | Replay policy for the preparation step. |
+| Returns | `Preparation` | | Frozen preparation declaration. |
 
-Returns a `Preparation` declaration. Compilation raises `ValueError` if the function in memory differs from its source file or an `inputs` entry overwrites `input_name`. Callable signature and codec errors follow `Step`.
+Compilation raises `ValueError` if the in-memory function differs from its source file or `inputs` overwrites `input_name`. Callable signature and codec errors match [`Step`](https://docs.mivern.ai/forge/reference/python/pipelines#step).
 
 ## `Resolve`
+
+Import `Resolve` from `mivern_forge`. Wraps a callable that inspects a `DatasetDescription` after preparation and returns a role-to-column mapping.
 
 ```python
 Resolve(
@@ -77,91 +106,108 @@ Resolve(
 ) -> Resolve
 ```
 
-`inputs` allocates a fresh dictionary by default.
+Each `{}` default allocates a fresh dictionary.
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `operation` | `Callable[..., object]` | Required | Callable receiving a `DatasetDescription` via `input_name` after the preparation chain and returning a role-to-column mapping. |
+| `operation` | `Callable[..., object]` | Required | Callable receiving a `DatasetDescription` via `input_name` and returning `dict[str, str]`. |
 | `inputs` | `Mapping[str, object]` | `{}` | Extra declared inputs passed to `operation`. Cannot contain `input_name`. |
 | `input_name` | `str` | `"info"` | Parameter name receiving the `DatasetDescription`. |
-| `code_dependencies` | `Sequence[Path]` | `()` | Extra files that count for the code identity. |
+| `code_dependencies` | `Sequence[Path]` | `()` | Extra files counted for code identity. |
 | `packages` | `Sequence[str]` | `()` | Distribution names that must be installed. |
-| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `never`). |
+| `cache` | `Literal["reuse", "never"] \| None` | `None` | Shared cache policy (`None` inherits the callable default `"never"`). |
 | `replay_safe` | `bool` | `False` | Replay policy for the resolver step. |
+| Returns | `Resolve` | | Frozen resolver declaration. |
 
-Returns a `Resolve` declaration. Compilation raises `ValueError` if the function in memory differs from its source file or an `inputs` entry overwrites `input_name`. Execution validates the returned role-to-column mapping and raises `ValueError` for invalid mapping values or missing columns.
+Compilation raises `ValueError` if the in-memory function differs from its source file or `inputs` overwrites `input_name`. Execution raises `ValueError` if the returned mapping is invalid or names missing columns.
 
 ## Dataset adapters (`mivern_forge.adapters.datasets`)
 
-Import `PandasAdapter`, `ParquetAdapter`, and `SourceShard` from `mivern_forge.adapters.datasets`. Both adapters require the `pandas` extra and default to `cache="reuse"` and `replay_safe=True`.
+Import `PandasAdapter`, `ParquetAdapter` and `SourceShard` from `mivern_forge.adapters.datasets`. Both adapters require the `pandas` extra and default to `cache="reuse"` and `replay_safe=True`.
 
 ### `PandasAdapter`
 
+Reads bounded CSV or Parquet files into `pandas.DataFrame` artifacts and concatenates compatible frames.
+
 ```python
-PandasAdapter(max_source_bytes: int = 1024 * 1024) -> PandasAdapter
+PandasAdapter(max_source_bytes: int = 1048576) -> PandasAdapter
 ```
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_source_bytes` | `int` | `1048576` (1 MiB) | Maximum allowed byte size per ordinary source file. Must be an exact integer from `1` through `67,108,864` (64 MiB). |
+| `max_source_bytes` | `int` | `1048576` (1 MiB) | Maximum byte size per ordinary source file, as an exact integer from `1` through `67,108,864` (64 MiB). |
+| Returns | `PandasAdapter` | | Adapter exposing `dataset_type: type[DataFrame]` and the methods below. |
 
-Returns a `PandasAdapter` instance. Raises `ValueError` if `max_source_bytes` is outside `1` through `67,108,864` or not an exact integer. Exposes `dataset_type: type[DataFrame]`.
+Raises `ValueError` if `max_source_bytes` is outside `1` through `67,108,864` or not an exact integer.
 
 | Method | Signature | Behavior and errors |
 | --- | --- | --- |
-| `read_csv` | `(path: str) -> DataFrame` | Reads one CSV file resolved relative to `base_dir` or absolute. Fingerprints exact bytes at binding and rechecks before parsing. Raises `OSError` for missing or unreadable paths, `ValueError` for nonordinary, oversized, or changed files, and Pandas parse errors on malformed CSV. |
-| `read_parquet` | `(path: str) -> DataFrame` | Reads one Parquet file with the same path resolution, byte fingerprinting, and error rules as `read_csv`. |
-| `concat` | `(left: DataFrame, right: DataFrame) -> DataFrame` | Appends `left` and `right` rows and resets the index. Bind first when physical column names differ and need alignment. |
+| `read_csv` | `(path: str) -> DataFrame` | Reads one CSV file resolved relative to `base_dir` or absolute, pinning exact bytes at binding and rechecking before parse. Raises `OSError` for missing or unreadable paths, `ValueError` for nonordinary, oversized or changed files, and Pandas parse errors on malformed CSV. |
+| `read_parquet` | `(path: str) -> DataFrame` | Reads one Parquet file with the same path resolution, byte pinning and error rules as `read_csv`. |
+| `concat` | `(left: DataFrame, right: DataFrame) -> DataFrame` | Appends `left` and `right` rows and resets the index. Bind first if physical column names differ. |
 
 ### `ParquetAdapter`
 
+Assembles pinned Parquet shards into a verified sharded table artifact.
+
+```python
+from mivern_forge import Step
+from mivern_forge.adapters.datasets import ParquetAdapter, SourceShard
+
+parquet = ParquetAdapter()
+shards = [
+    SourceShard(
+        path="part-000.parquet",
+        sha256="0" * 64,
+        size_bytes=4096,
+    )
+]
+load = Step("load", parquet.read_shards, inputs={"files": shards})
+```
+
 ```python
 ParquetAdapter(
-    max_source_bytes: int = 8 * 1024**3,
+    max_source_bytes: int = 8589934592,
     max_shards: int = 4095,
 ) -> ParquetAdapter
 ```
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_source_bytes` | `int` | `8589934592` (8 GiB) | Maximum total declared bytes across all shards. Must be an exact positive integer at most 8 GiB. |
-| `max_shards` | `int` | `4095` | Maximum shard count. Must be an exact positive integer at most 4,095. |
+| `max_source_bytes` | `int` | `8589934592` (8 GiB) | Maximum total declared bytes across all shards (`1` through `8 GiB`). |
+| `max_shards` | `int` | `4095` | Maximum shard count (`1` through `4,095`). |
+| Returns | `ParquetAdapter` | | Adapter exposing `dataset_type: type[DatasetInput]` and `read_shards`. |
 
-Returns a `ParquetAdapter` instance. Raises `ValueError` for invalid bounds. Exposes `dataset_type: type[DatasetInput]`.
+Raises `ValueError` for invalid or out-of-range bounds.
 
 | Method | Signature | Behavior and errors |
 | --- | --- | --- |
-| `read_shards` | `(files: list[SourceShard]) -> TableExport` | Copies bounded ordinary Parquet files in the given order, verifies pinned SHA-256 digests and byte counts, and returns a task-private `TableExport`. The sharded-table codec checks schema agreement across shards and adds `table.json` during publication. Binding raises `ValueError` for empty, duplicate, or oversized inventories and Pydantic `ValidationError` for malformed shard fields. Execution and publication raise `OSError` for unreadable sources and `ValueError` for invalid shard contents or conflicting schemas. |
+| `read_shards` | `(files: list[SourceShard]) -> TableExport` | Copies ordinary Parquet files in order, verifies pinned SHA-256 digests and byte counts, checks schema agreement and publishes `table.json`. Raises `ValueError` for empty, duplicate, oversized or schema-conflicting shards, Pydantic `ValidationError` for malformed shard fields, and `OSError` for unreadable files. |
 
 ### `SourceShard`
+
+Immutable pin for one Parquet shard file passed to `ParquetAdapter.read_shards`.
 
 ```python
 SourceShard(*, path: str, sha256: str, size_bytes: int) -> SourceShard
 ```
 
-| Parameter | Type | Default | Meaning |
+| Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `path` | `str` | Required | Nonempty file path. |
-| `sha256` | `str` | Required | Lowercase 64-character hex SHA-256 digest of the file. |
+| `sha256` | `str` | Required | Lowercase 64-character hex SHA-256 digest. |
 | `size_bytes` | `int` | Required | Nonnegative integer byte count. |
+| Returns | `SourceShard` | | Frozen validated shard pin. |
 
-Returns a validated `SourceShard`. Malformed fields raise Pydantic `ValidationError`.
+Invalid or missing fields raise Pydantic `ValidationError`.
 
-### Supporting dataset value types
+## Supporting dataset value types (`mivern_forge.datasets`)
 
-Import these types from `mivern_forge.datasets`:
+Import `DatasetDescription`, `DatasetInput`, `DatasetRequirement`, `RoleRequirement` and `TableExport` from `mivern_forge.datasets`.
 
-```python
-from mivern_forge.datasets import (
-    DatasetDescription,
-    DatasetInput,
-    DatasetRequirement,
-    RoleRequirement,
-    TableExport,
-)
-```
+### `DatasetRequirement` and `RoleRequirement`
 
-#### `DatasetRequirement` and `RoleRequirement`
+Validate semantic roles, required splits and group disjointness during dataset execution.
 
 ```python
 DatasetRequirement(
@@ -188,21 +234,34 @@ RoleRequirement(
 | `RoleRequirement` | `min_items` | `int` | `1` | Minimum list length for `text_list` (`>= 0`). |
 | `RoleRequirement` | `max_items` | `int \| None` | `None` | Optional maximum list length for `text_list` (`>= min_items`). |
 
-Pydantic raises `ValidationError` for unknown or invalid types, blank keys or split names, duplicate split names, or `max_items < min_items`.
+Invalid types, blank keys or split names, duplicate splits or `max_items < min_items` raise Pydantic `ValidationError`.
 
-#### `DatasetInput` and `TableExport`
+### `DatasetDescription`, `TableExport` and `DatasetInput`
 
-`TableExport(path: Path) -> TableExport` represents a closed, task-private directory containing only schema-consistent Parquet shards. Forge validates it at publish and raises `ValueError` for unsafe roots, nonordinary files, bad shards, or incompatible schemas.
+```python
+DatasetDescription(
+    *,
+    columns: dict[str, str],
+    rows: int | None,
+    shards: int,
+    split_names: tuple[str, ...] = (),
+) -> DatasetDescription
+TableExport(path: Path) -> TableExport
+```
 
-`DatasetInput` is the verified table reader passed to annotated callables and returned by `.value` for sharded table artifacts:
+`DatasetDescription` is a frozen summary returned by `DatasetInput.describe()` and delivered by `DatasetMetadata`. `TableExport` wraps a closed, task-private directory containing only schema-consistent Parquet shards; publication raises `ValueError` for unsafe roots, nonordinary files, bad shards or incompatible schemas.
 
-| Member | Signature / Type | Behavior and errors |
+`DatasetInput` is a read-only handle for verified table or DataFrame data in the current process, passed to annotated callables and returned by `.value` for sharded table artifacts.
+
+| Member | Signature or type | Behavior and errors |
 | --- | --- | --- |
-| `from_dataframe` | `(frame: pd.DataFrame) -> DatasetInput` | Adapts an in-memory Pandas DataFrame. |
+| `from_dataframe` | `(frame: pd.DataFrame) -> DatasetInput` | Class method adapting an in-memory Pandas DataFrame. |
 | `physical_schema` | `pa.Schema` | Reports physical Arrow columns. |
 | `fields` | `Mapping[str, str]` | Active semantic role-to-column projection. |
 | `describe` | `() -> DatasetDescription` | Returns `DatasetDescription(columns, rows, shards, split_names)`. |
 | `select` | `(fields: Mapping[str, str]) -> DatasetInput` | Projects physical columns under semantic role names. Invalid projections raise `ValueError`. |
-| `scan_physical` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates physical columns (all physical columns when `columns=None`). `batch_size` must be `1` through `65,536`. |
-| `scan` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates logical role columns (all available names when `columns=None`). `batch_size` must be `1` through `65,536`. |
-| `to_pandas` | `(*, max_rows: int = 100000, max_bytes: int = 64 * 1024**2) -> pd.DataFrame` | Materializes a DataFrame within nonnegative row and byte limits. Raises `ValueError` for invalid or exceeded allowances. |
+| `scan_physical` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates physical columns (all when `columns=None`). `batch_size` must be `1` through `65,536` or raises `ValueError`. |
+| `scan` | `(*, columns: Sequence[str] \| None = None, batch_size: int = 1024) -> Iterator[pa.RecordBatch]` | Iterates logical role columns (all available when `columns=None`). `batch_size` must be `1` through `65,536` or raises `ValueError`. |
+| `to_pandas` | `(*, max_rows: int = 100000, max_bytes: int = 67108864) -> pd.DataFrame` | Materializes a DataFrame within nonnegative row and byte limits. Raises `ValueError` for invalid or exceeded limits. |
+
+Read [Bind and validate a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) for end-to-end examples.

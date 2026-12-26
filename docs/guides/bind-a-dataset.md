@@ -3,22 +3,19 @@ title: Bind and validate a dataset
 description: Attach preparation steps, map columns to semantic roles and scan CSV or sharded Parquet batches.
 ---
 
-Use this guide when a Python step needs a validated CSV or sharded Parquet dataset outside a training adapter. It shows how to attach a preparation step, map semantic roles to physical columns, enforce split and group rules, and scan batches through `DatasetInput`.
+A bad column name, an empty text field, or a group leaked across train and test splits can ruin a training run hours in. Bind the dataset in Forge so preparation runs first, every row is checked before your step starts, and rows stream in batches.
 
-## Prerequisites
+## Install the pandas extra
 
-- Install the base Forge package from [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Install the `pandas` extra from the Forge package root for Pandas and PyArrow support:
+Install Forge with the `pandas` extra (see [Install Forge](https://docs.mivern.ai/forge/getting-started/install)):
 
 ```bash
-uv pip install --exclude-newer '7 days' --python .venv/bin/python '.[pandas]'
+uv pip install "mivern-forge[pandas] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-- Run the commands below from `examples/how-to/bind-a-dataset` with your virtual environment active.
+Copy `examples/how-to/bind-a-dataset` to a working folder and run every command below from there.
 
-## Step 1. Inspect the CSV data and step functions
-
-The example reads [`examples/how-to/bind-a-dataset/text.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/text.csv):
+## Inspect the data and step functions
 
 [`examples/how-to/bind-a-dataset/text.csv`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/text.csv)
 ```csv
@@ -27,8 +24,6 @@ sentence,partition,family
 beta  ,test,b
  gamma ,train,c
 ```
-
-The preparation and consumer functions live in [`examples/how-to/bind-a-dataset/dataset_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/dataset_steps.py):
 
 [`examples/how-to/bind-a-dataset/dataset_steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/dataset_steps.py)
 ```python
@@ -50,11 +45,7 @@ def count_by_split(dataset: DatasetInput) -> dict[str, int]:
     return counts
 ```
 
-`clean_text` trims leading and trailing spaces from `sentence`. `count_by_split` annotates its `dataset` parameter as `DatasetInput` and calls `dataset.scan(columns=("text", "split"), batch_size=2)` to read projected Arrow batches. `DatasetInput.scan` accepts `batch_size` values from `1` through `65,536` rows.
-
-## Step 2. Bind and validate the CSV in Python
-
-Open [`examples/how-to/bind-a-dataset/bind.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.py):
+## Bind and validate a CSV in Python
 
 [`examples/how-to/bind-a-dataset/bind.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.py)
 ```python
@@ -89,23 +80,19 @@ if __name__ == "__main__":
     main()
 ```
 
-Forge inserts ordered preparation and validation steps before `counts`. `PandasAdapter` defaults to 1 MiB per source file and allows up to 64 MiB when configured. Validation checks every row against the `text` role requirement, required splits `train` and `test`, and `disjoint_groups=True` before handing the projected view to `count_by_split`. Exact `disjoint_groups` validation caps its group index at 1,000,000 groups.
-
-Run `bind.py` from `examples/how-to/bind-a-dataset`:
+Run the script:
 
 ```bash
 python bind.py
 ```
 
-The script prints the row counts by split:
-
 ```text
 {"test": 1, "train": 2}
 ```
 
-## Step 3. Bind and validate the same CSV in YAML
+Forge adds two steps before `counts`. First `clean_text` trims spaces. Next, Forge checks every row for nonempty text, both required splits, and disjoint groups across splits. Only after every check passes does `count_by_split` receive the projected `DatasetInput`.
 
-Open [`examples/how-to/bind-a-dataset/bind.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.yaml):
+## Bind the same CSV in YAML
 
 [`examples/how-to/bind-a-dataset/bind.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/bind.yaml)
 ```yaml
@@ -132,19 +119,36 @@ steps:
           disjoint_groups: true
 ```
 
-A YAML binding outside a training request requires an explicit binding key such as `fields` in addition to `from`.
-
-Run the YAML pipeline:
+Run the pipeline:
 
 ```bash
-forge run bind.yaml --workspace yaml-runs
+forge run bind.yaml --workspace yaml-runs --run-id first
 ```
 
-The `counts` step publishes `{"test": 1, "train": 2}`. Its manifest records the 3 validated rows at `provenance["mivern.forge.input_checks/v1"]["dataset"]["reports"][0]["checked_rows"]`.
+Output shows the added preparation and validation steps (timestamps and path vary):
 
-## Step 4. Bind a pinned sharded Parquet dataset
+```text
+forge: 19:47:14 Run first of pipeline bind-text, 4 steps
+forge: 19:47:14 · source                    started   in this process
+forge: 19:47:15 ✓ source                    done      in 0.13s
+forge: 19:47:15 · counts.dataset.prepare.0  started   in this process
+forge: 19:47:15 ✓ counts.dataset.prepare.0  done      in 0.06s
+forge: 19:47:15 · counts.dataset.validate   started   in this process
+forge: 19:47:15 ✓ counts.dataset.validate   done      in 0.02s
+forge: 19:47:15 · counts                    started   in this process
+forge: 19:47:15 ✓ counts                    done      in 0.21s
+forge: 19:47:15 ✓ Run first succeeded in 0.62s, 4 steps done
 
-For an already prepared sharded source, pass `SourceShard` pins with `path`, `size_bytes`, and `sha256` to `ParquetAdapter().read_shards`. See the excerpt below from [`examples/how-to/bind-a-dataset/sharded.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/sharded.py):
+Results of the last steps
+  counts  result  yaml-runs/artifacts/attempts/0cd88d563e424a60a277e38c008300fe/result
+→ forge show first --workspace yaml-runs
+```
+
+Outside a training request, a YAML binding needs at least one of `fields`, `prepare`, or `requirement` alongside `from`.
+
+## Bind pinned Parquet shards
+
+For datasets too large for a single CSV, pin Parquet shards with `ParquetAdapter().read_shards`. Your step then scans Arrow batches directly without loading a DataFrame.
 
 [`examples/how-to/bind-a-dataset/sharded.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/sharded.py)
 ```python
@@ -166,32 +170,24 @@ def main() -> None:
     print(json.dumps(result[counts].value, sort_keys=True))
 ```
 
-In the full script [`examples/how-to/bind-a-dataset/sharded.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/bind-a-dataset/sharded.py), `write_fixture_shards()` cleans `text.csv` and writes two synthetic Parquet files into `shards/`. `count_by_split` scans the sharded table directly without converting it to a DataFrame. `ParquetAdapter` allows up to 4,095 shards and 8 GiB of declared source bytes, and the published table including `table.json` must stay within 8 GiB.
-
-Run `sharded.py`:
-
 ```bash
 python sharded.py
 ```
-
-The script prints the sharded table contract and the split counts:
 
 ```text
 mivern.forge.table/v1
 {"test": 1, "train": 2}
 ```
 
-In YAML, declare a `type: parquet` adapter (for example under alias `tables`) and call `operation: tables.read_shards`. Give each `inputs.files` entry `path`, `size_bytes`, and `sha256`, then point the consumer binding's `from` field at that step's `result`.
+In YAML, declare a `parquet` adapter and call its `read_shards` method. Give each file entry a `path`, `size_bytes`, and `sha256`.
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#bind-a-dataset-to-a-consumer-errors).
+## Limits and problems
 
-## Limits
+| Component | Limit |
+| --- | --- |
+| `PandasAdapter` | 1 MiB per file by default (up to 64 MiB). |
+| `ParquetAdapter` | Up to 4,095 shards and 8 GiB total. |
+| `DatasetInput.scan` | Batch size from 1 through 65,536 rows. |
+| `disjoint_groups` | Up to 1,000,000 distinct groups. |
 
-See [Limits](https://docs.mivern.ai/forge/reference/limits) for all dataset adapter, `DatasetInput.to_pandas()`, and codec bounds.
-
-## Related pages
-
-- [Datasets](https://docs.mivern.ai/forge/concepts/datasets)
-- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
-- [Optional extras](https://docs.mivern.ai/forge/getting-started/install)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+See [Datasets](https://docs.mivern.ai/forge/concepts/datasets) for how bindings work, [Limits](https://docs.mivern.ai/forge/reference/limits) for `to_pandas()` bounds, and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for validation errors.

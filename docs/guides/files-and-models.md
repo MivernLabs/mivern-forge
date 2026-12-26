@@ -3,16 +3,11 @@ title: Pass files and models between steps
 description: Export files, directories and trained models from Python steps and raise publication limits when needed.
 ---
 
-Use this guide when a step writes a data file or a directory, such as JSONL rows, tokenized data, images or predictions, and a later step reads it. For model files, see [Publish files from a step](https://docs.mivern.ai/forge/guides/files-and-models).
+A step that writes predictions, shards, or model weights cannot return them as a small JSON value. If you return a plain `Path`, Forge stores only the path string and does not track the file. Return `FileExport`, `DirectoryExport`, or `ModelExport` instead so Forge saves the bytes and verifies them before the next step reads them.
 
-## Prerequisites
+## Pass a file and a directory
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Run the commands below from `examples/how-to/pass-files-between-steps` with your virtual environment active.
-
-## Step 1. Write the steps
-
-Open [`examples/how-to/pass-files-between-steps/pass_files.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/pass_files.py):
+Copy `examples/how-to/pass-files-between-steps` to a working folder and run the commands in this section from there.
 
 [`examples/how-to/pass-files-between-steps/pass_files.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/pass_files.py)
 ```python
@@ -80,54 +75,20 @@ if __name__ == "__main__":
     main()
 ```
 
-Follow these rules in your step functions:
-
-1. Write output under `current_task_context().workdir`, and close every file before you return.
-2. Annotate the return type as `FileExport` or `DirectoryExport`, and return that class around the path.
-3. Annotate the reading parameter as `Path`. Forge verifies the artifact and passes the path of the file or directory.
-4. Do not write to a path that you receive. The stored files are read-only, and Forge fails the step if its inputs changed. To edit a file, copy it to the work directory with `shutil.copyfile`, which leaves the read-only mode behind. `shutil.copytree` does the same with `copy_function=shutil.copyfile`.
-
-A plain `Path` return annotation does not store the file. Forge stores the path text as a JSON value.
-
-## Step 2. Run the pipeline
+Run the script:
 
 ```bash
 python pass_files.py
 ```
-
-The script prints the two artifact kinds and the row counts:
 
 ```text
 file directory
 {'label-0.jsonl': 3, 'label-1.jsonl': 2}
 ```
 
-The file keeps its name. `result[predictions].path` is the verified directory that holds `predictions.jsonl`, and `result[predictions].value.path` is the file itself.
+The exported file keeps its filename. Read the file itself through `result[predictions].value.path`.
 
-## Step 3. Raise a limit and resume
-
-A file, directory or model output may hold 512 MiB and 4,096 files by default. The example raises the byte limit of `predictions` to 2 GiB with `ArtifactLimits`. To see a refusal, set a limit that is too small:
-
-```bash
-rm -rf file-runs
-python pass_files.py --max-bytes 10
-```
-
-The command exits with status `1`, commits no artifact, and prints:
-
-```text
-ValueError: File export exceeds 10 bytes; raise max_bytes in limits
-```
-
-Limits are not part of the plan key, so you can raise the limit and continue the same run. The step runs again, which it permits with `replay_safe=True`:
-
-```bash
-python pass_files.py --resume
-```
-
-## Run the same steps from YAML
-
-Open [`examples/how-to/pass-files-between-steps/pass_files.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/pass_files.yaml):
+You can run the same three steps from YAML:
 
 [`examples/how-to/pass-files-between-steps/pass_files.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/pass_files.yaml)
 ```yaml
@@ -151,27 +112,26 @@ steps:
 forge run pass_files.yaml --workspace yaml-runs
 ```
 
-## Related pages
+Output (timestamps and run ID vary):
 
-- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
-- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
+```text
+forge: 19:46:34 Run run-a1bd4d7d9c4b56f88d4f4dc1-81225168 of pipeline pass-files, 3 steps
+forge: 19:46:34 · predictions  started   in this process
+forge: 19:46:34 ✓ predictions  done      in 0.03s
+forge: 19:46:34 · groups       started   in this process
+forge: 19:46:35 ✓ groups       done      in 0.10s
+forge: 19:46:35 · counts       started   in this process
+forge: 19:46:35 ✓ counts       done      in 0.08s
+forge: 19:46:35 ✓ Run run-a1bd4d7d9c4b56f88d4f4dc1-81225168 succeeded in 0.25s, 3 steps done
 
-## Publish model files from a step
+Results of the last steps
+  counts  result  yaml-runs/artifacts/attempts/ab9b44e1f4184d8494f414d56b3a31c0/result
+→ forge show run-a1bd4d7d9c4b56f88d4f4dc1-81225168 --workspace yaml-runs
+```
 
-Use this guide when a Python step produces a directory of model files instead of a JSON value. It shows how to acquire the active `TaskContext`, write files into a private child directory, and return a `ModelExport` so Forge inventories and verifies the files.
+## Export a model directory
 
-For a data file or a directory that is not a model, see [Pass files between steps](https://docs.mivern.ai/forge/guides/files-and-models).
-
-### Prerequisites
-
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Put your step function in an inspectable `.py` source file with named, keyword-compatible parameters.
-- Run the commands below from `examples/how-to/publish-step-files` with your virtual environment active.
-
-### Step 1. Write the export step and pipeline
-
-Open [`examples/how-to/publish-step-files/publish.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/publish-step-files/publish.py):
+Copy `examples/how-to/publish-step-files` to a working folder and run the commands below from there.
 
 [`examples/how-to/publish-step-files/publish.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/publish-step-files/publish.py)
 ```python
@@ -208,50 +168,60 @@ if __name__ == "__main__":
     main()
 ```
 
-Follow these rules in your step function:
-
-1. Import `Pipeline`, `Step`, `ModelExport` and `current_task_context` from `mivern_forge`.
-2. Annotate the step function's return type as `ModelExport`.
-3. Call `current_task_context()` inside the step to access `workdir`, `log`, and `check_cancelled`.
-4. Create a child directory inside `context.workdir`.
-5. Write and close your model files inside that child directory.
-7. Call `context.check_cancelled()` at safe boundaries.
-8. Call `context.log(message)` for status updates.
-9. Return `ModelExport(export)` so Forge inventories and verifies the files during publication.
-
-Forge commits only the directory passed to `ModelExport`. Forge leaves files written elsewhere in scratch out of the model payload. The exported directory must be a private child directory under `context.workdir` with at least 1 ordinary file, no symlinks, and by default at most 4,096 files, 8,192 filesystem entries, and 512 MiB total. [Raise the limits](https://docs.mivern.ai/forge/reference/limits#raise-a-limit) on the step for a larger model. Forge checks the file inventory, not the model format. Check the format in your step before you return the `ModelExport`.
-
-### Step 2. Run the pipeline
-
-Run `publish.py` from `examples/how-to/publish-step-files`:
+Run the script:
 
 ```bash
 python publish.py
 ```
-
-The script prints the artifact kind and the contents of `weights.txt`:
 
 ```text
 model
 weight=3
 ```
 
-After the run succeeds, Forge leaves verified records in `model-runs`:
+Forge saves only the folder you pass to `ModelExport`. Scratch files elsewhere in `context.workdir` stay out of the artifact.
 
-- `result[step].path` points to the verified payload directory, where `weights.txt` is the sole file.
-- `model-runs/artifacts/attempts/<attempt-id>/result/artifact.json` records contract `mivern.forge.model/v1` and lists `weights.txt` in `payloads`.
-- `model-runs/control.sqlite` stores the `log` event `Prepared the model export` for step `model`.
+Calling `context.log(...)` records a log message for `forge logs`. Calling `context.check_cancelled()` stops the step cleanly after a cancel request.
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#publish-files-from-a-step-errors).
+If you run `python publish.py --empty`, the script stops with `ValueError: Model export is empty`. The failed attempt saves no new artifact, and any earlier saved artifact in `model-runs` stays intact.
 
-### Limits
+## Rules for file exports
 
-See [Limits](https://docs.mivern.ai/forge/reference/limits) for all model export, artifact, and codec bounds.
+| Export type | Return value | Downstream type | Default cap |
+| --- | --- | --- | --- |
+| Single file | `FileExport(path)` | `Path` or `FileExport` | 512 MiB, 1 file |
+| Directory | `DirectoryExport(dir)` | `Path` or `DirectoryExport` | 512 MiB, 4,096 files |
+| Model folder | `ModelExport(dir)` | `ModelExport` or `Path` | 512 MiB, 4,096 files |
 
-### Related pages
+Follow four rules in every step that writes or reads files:
 
-- [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish)
-- [Pass files between steps](https://docs.mivern.ai/forge/guides/files-and-models)
-- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
-- [Python API reference](https://docs.mivern.ai/forge/reference/python)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+- Write output inside `current_task_context().workdir` and close every file before returning.
+- Annotate the return type with the export class. A plain `Path` return stores text, not the file.
+- Exported directories need at least one ordinary file and no symlinks. Forge checks bytes, not model formats.
+- Never edit a path you receive. Stored files are read-only, and Forge fails the step if an input changes. Copy files with `shutil.copyfile` into `workdir` before editing.
+
+## Raise a size limit and resume
+
+From your `pass-files-between-steps` folder, force a limit failure:
+
+```bash
+rm -rf file-runs
+python pass_files.py --max-bytes 10
+```
+
+```text
+ValueError: File export exceeds 10 bytes; raise max_bytes in limits
+```
+
+Limits do not change the plan key. Raise the limit and resume the same run when `replay_safe=True`:
+
+```bash
+python pass_files.py --resume
+```
+
+```text
+file directory
+{'label-0.jsonl': 3, 'label-1.jsonl': 2}
+```
+
+See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) for verification details, [Limits](https://docs.mivern.ai/forge/reference/limits) for all bounds, and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for export errors.

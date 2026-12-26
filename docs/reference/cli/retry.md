@@ -3,48 +3,61 @@ title: forge retry
 description: Approve one replacement attempt for a step, optionally pick a checkpoint and continue its run.
 ---
 
+Approve one additional attempt for a step in a saved run, optionally pick a saved checkpoint, and continue the rest of the run.
+
 ```bash
-forge retry <run> <step> [--workspace DIR] [--pipeline FILE] [--checkpoint PATH] [--profile FILE --allow-modal] [--yes] [--json]
+forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--profile FILE] [--allow-modal]
 ```
 
-| Argument or flag | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `RUN` | Positional string | Required | Saved local run ID in the workspace. |
-| `STEP` | Positional string | Required | Step name in that run to approve for one more attempt. |
-| `--json` | Boolean flag | Off | Print the result as JSON even at a terminal. |
-| `--pipeline FILE` | Option | Saved path | Path to the `mivern.forge/v1` YAML pipeline file. Omit to use the file that the run started from. Pass this option if the file moved or the run started from Python. |
-| `--yes` | Boolean flag | Off | Confirm another attempt if an earlier attempt finished and Forge cannot use its files, or if Forge cannot find its job at the provider. |
-| `--no-input` | Boolean flag | Off | Suppress prompts. Pass it before or after the command name. |
-| `--checkpoint PATH` | Option | Newest good one | Folder of the checkpoint to resume from, relative to the file location of the step, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. The log of the step prints it. |
-| `--profile FILE` | Option | Saved path | [Profile](https://docs.mivern.ai/forge/reference/cli/run#run-steps-at-a-provider) of the provider. Omit to use the file that the run started with. |
-| `--allow-modal` | Boolean flag | Off | Authorizes steps on Modal, which cost money. Required when the run has a profile, and refused when it has none. |
+## Arguments and options
 
-`forge retry` approves one more attempt of `STEP` in local run `RUN` and continues the run. It works for steps with or without a compute request, including steps with `replay_safe: false`. You judge whether repeating the step is safe.
-
-Forge loads the pipeline file recorded in the saved run unless you pass `--pipeline`. Results that the run already holds stay accepted after Forge verifies them. Forge runs `STEP` and the steps it needs first, then continues with the remaining steps. Another step that needs approval stops the run afterward with its own message and needs its own `forge retry`.
-
-Forge refuses `forge retry` in these cases:
-
-- The compiled plan changed since the run started.
-- `RUN` does not exist in the workspace, or `STEP` is not in `RUN`.
-- `STEP` already has a verified result in `RUN`.
-- A process of an earlier attempt in `RUN` can still be alive.
-- The artifact store that holds an earlier attempt or result of `STEP` is not available.
-- An earlier attempt of `STEP` finished, and Forge has no permission to read one of its files.
-- `--checkpoint` names a folder without a complete checkpoint, or `STEP` has no compute request.
-
-A step with a compute request resumes from the newest checkpoint that passes its check. Forge looks at the checkpoints that earlier attempts of `STEP` in `RUN` saved with the same code, inputs and settings. If none passes, the step starts from the beginning. If you pass `--checkpoint` and that checkpoint is damaged, the attempt fails before your code runs. At a provider, the check of the files happens on the worker, so the provider charges for it.
-
-If another run already has a result for `STEP` with the same code, inputs and settings, and the step allows reuse, Forge takes that result. It then starts no attempt and does not use the checkpoint.
-
-A checkpoint that Forge saved while the provider stopped the worker can be missing from the log. The newest good checkpoint still includes it.
-
-Forge does not copy checkpoints between file locations. If you change the Volume, Forge prints that the step starts without a checkpoint.
-
-If an earlier attempt of `STEP` finished but Forge cannot use its files, Forge can prompt `Run the step again? [y/N]` on stderr. Answering `y` or `yes` rechecks the workspace and repeats the step if the files are still unusable. Answering anything else stops with `forge: Nothing was started`. The prompt requires both stdin and stderr to be terminals, no `--no-input`, and an empty or unset `CI` variable. When Forge needs confirmation and cannot prompt, it exits `1` and names `--yes`.
-
-`forge retry` uses the same [progress lines, summary, JSON output and exit codes](https://docs.mivern.ai/forge/reference/cli/run#run-json-output-and-artifact-paths) as `forge run`. It works for runs in the local workspace, including runs with Modal steps.
+| Argument or option | Description |
+| --- | --- |
+| `<run>` | Saved run ID in the workspace. |
+| `<step>` | Step name in `<run>` to approve for one more attempt. |
+| `--workspace DIR` | Folder with the saved run state. |
+| `--json` | Print the run result as one JSON line on stdout even at a terminal. |
+| `--pipeline FILE` | Path to the YAML pipeline file. Defaults to the path recorded when the run started. |
+| `--yes` | Confirm another attempt without prompting when earlier output files are unusable or a provider job cannot be found. |
+| `--checkpoint PATH` | Relative checkpoint folder in the step's store, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. Defaults to the newest valid checkpoint. |
+| `--profile FILE` | YAML compute profile. Defaults to the profile recorded when the run started. |
+| `--allow-modal` | Authorize Modal jobs for this run, which cost money. Required when the run has a profile. |
 
 The default for `--workspace` is `.forge`.
 
-See [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Run from a copy of `examples/how-to/save-checkpoints/` after an initial run `train-1` failed mid-training and saved a checkpoint:
+
+```bash
+forge retry train-1 model
+```
+
+Output at a terminal:
+
+```text
+forge: 19:48:25 Run train-1 of pipeline save-checkpoints, 1 step
+forge: 19:48:25 ! model  retrying  One more attempt approved
+forge: 19:48:25 · model  started   on this machine in its own process, at most 10m
+Training starts after step 50
+forge: Saved checkpoint attempts/0724c949193f46df9b1a7791bd694494/gen-4f447c313bb6/checkpoints/step-100
+forge: 19:48:28 ✓ model  done      in 2s
+forge: 19:48:28 ✓ Run train-1 succeeded in 2s, 1 step done
+
+Results of the last steps
+  model  result  .forge/artifacts/attempts/0724c949193f46df9b1a7791bd694494/gen-4f447c313bb6/outputs/result
+→ forge show train-1
+```
+
+## Exit codes and option rules
+
+`forge retry` uses the same output format and exit codes as [`forge run`](https://docs.mivern.ai/forge/reference/cli/run) (`0` on success, `1` on error or refusal, `2` on usage error, `3` when cancelled, and `130` on Ctrl-C).
+
+- `--pipeline FILE` is required if the run started from Python or if the original YAML file moved. If the compiled plan changed since the run started, Forge refuses to retry and exits `1`.
+- `--allow-modal` is required whenever the run uses a profile (either passed with `--profile` or loaded from the saved run). Passing `--allow-modal` when the run has no profile exits `1`.
+- `--checkpoint PATH` requires `<step>` to have a compute request and a complete checkpoint at `PATH`. If a chosen checkpoint is damaged, the attempt fails before step code runs. Without `--checkpoint`, Forge selects the newest verified checkpoint saved by `<step>` in `<run>` with matching identity, or starts fresh if none passes. Forge does not copy checkpoints across different Modal Volumes.
+- `--yes` skips confirmation when an earlier attempt finished without usable files or a remote job cannot be found. Without `--yes`, Forge prompts `Run the step again? [y/N]` on stderr only when stdin and stderr are terminals, `--no-input` is unset, and `CI` is empty or unset. Otherwise it exits `1` and tells you to pass `--yes`.
+- Forge refuses `forge retry` with exit `1` if `<step>` already has a verified result in `<run>`, if an earlier process of `<run>` may still be alive, if the artifact store is unavailable, or if Forge lacks read permission on an earlier attempt's files.
+- If another run already holds a verified reusable result matching `<step>` and reuse is allowed, Forge reuses that result without starting a new attempt or loading a checkpoint.

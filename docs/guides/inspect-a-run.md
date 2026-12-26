@@ -3,16 +3,11 @@ title: Inspect a run and its artifacts
 description: Query saved runs from the CLI or Workspace, explain cache decisions and verify artifact integrity.
 ---
 
-Use this guide to inspect saved local runs, explain why a step ran, and verify its output files.
+After a run finishes or fails, you want to read saved outputs, learn why a step reran, and confirm files were not modified. Forge provides CLI commands and `Workspace` for all three.
 
-## Prerequisites
+## Read verified results in Python
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Run the commands below from `examples/how-to/inspect-a-run` with your virtual environment active.
-
-## Step 1. Read verified results in Python
-
-Open [`examples/how-to/inspect-a-run/inspect_run.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect_run.py):
+Copy `examples/how-to/inspect-a-run` to a working folder and run every command below from there.
 
 [`examples/how-to/inspect-a-run/inspect_run.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect_run.py)
 ```python
@@ -44,27 +39,24 @@ if __name__ == "__main__":
     main()
 ```
 
-`PipelineResult` accepts either a step name (`result["summary"]`) or a `Step` object (`result[step]`). On a single-output `StepResult`, `summary.value` verifies and decodes a built-in codec payload. Local `.value` decodes only built-in codecs. `summary.path` verifies and returns the `payload` directory. `result.as_dict()` serializes the run ID, plan key, status, and output references rather than payload contents, and Forge caps its canonical JSON at 1 MiB.
-
-Run `inspect_run.py` from `examples/how-to/inspect-a-run`:
+Run the script:
 
 ```bash
 python inspect_run.py
 ```
 
-The script prints these first three lines on stdout:
+Output (fourth line shortened):
 
 ```text
 first succeeded
 {"rows": 3}
 payload
+{"outputs": {"summary": {"result": {"artifact_id": "b8e4817d...", "contract": "mivern.forge.json/v1", "kind": "value", ...}}}, "plan_key": "96ea6f1f...", "run_id": "first", "status": "succeeded"}
 ```
 
-The script prints `result.as_dict()` on the fourth line as JSON containing the run ID, plan key, status, and port reference for `summary`.
+`summary.value` checks the saved files and decodes built-in types (JSON, DataFrame, Evaluation, and file or model exports). `summary.path` checks the files and returns the `payload` folder. `result.as_dict()` returns output references capped at 1 MiB.
 
-## Step 2. Map CLI JSON references to workspace files
-
-Open [`examples/how-to/inspect-a-run/inspect.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect.yaml):
+## Inspect saved runs from the CLI and `Workspace`
 
 [`examples/how-to/inspect-a-run/inspect.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/inspect-a-run/inspect.yaml)
 ```yaml
@@ -76,25 +68,41 @@ steps:
     operation: {python: ./inspect_run.py:summarize}
 ```
 
-Run the pipeline from the CLI:
+Run the pipeline, then inspect the workspace:
 
 ```bash
 forge run inspect.yaml --workspace cli-runs --run-id first
-```
-
-Once the run starts, use these commands from another terminal or after it exits.
-
-```bash
 forge runs --workspace cli-runs
 forge status first --workspace cli-runs
 forge show first --workspace cli-runs
 forge logs first --workspace cli-runs --step summary
 ```
 
-`forge runs` lists the most recently registered runs first. `forge status`
-displays `interrupted` if the controller stopped while the run was still active,
-and `invalid` if a later check found changed or missing files. To inspect the same state
-from Python, open the workspace by path.
+Here is what `forge runs`, `forge show`, and `forge logs` print (timestamps and IDs vary):
+
+```text
+RUN ID  PIPELINE        STATUS       UPDATED
+first   inspect-output  ✓ succeeded  today 19:47
+```
+
+```text
+Run first  ✓ succeeded
+Pipeline  inspect-output
+Started   today 19:47, last change today 19:47
+
+  STEP     STATUS       TIME   WHERE
+  summary  ✓ succeeded  0.01s  this machine
+
+→ forge show first --all --workspace cli-runs
+  Also shows result paths, keys and saved code.
+```
+
+```text
+2	2026-12-26T00:47:54.431180+00:00	summary	started	a910648b4ca44f70a4fec960cd289d30
+3	2026-12-26T00:47:54.439924+00:00	summary	succeeded	a910648b4ca44f70a4fec960cd289d30
+```
+
+Add `--all` to `forge show` for artifact paths and provenance, or `--json` for machine-readable output. To query the same workspace from Python without loading the pipeline:
 
 ```python
 from mivern_forge import Workspace
@@ -107,22 +115,11 @@ if summary.result is not None:
     print(summary.result.outputs["result"].path)
 ```
 
-Use `forge show first --workspace cli-runs --json` to get the full saved record
-as JSON. Read `steps.summary.result.outputs.result.path` from that record
-and prefix it with `cli-runs/artifacts/` to locate the files on disk. If
-`steps.summary.result.store` is set, the files are in another artifact store. Prefix
-the path with that folder instead. Use `forge show --all` to print the full path in text.
+Join that printed relative path with `cli-runs/artifacts/` to locate the saved files on disk.
 
-The default store and the workspace hold these files:
+## Explain why a step ran
 
-- `cli-runs/artifacts/<path>/artifact.json` holds the manifest with contract `mivern.forge.json/v1`, producer metadata, payload file digests, and lineage.
-- `cli-runs/artifacts/<path>/payload/value.json` holds the JSON payload `{"rows": 3}`.
-- `cli-runs/control.sqlite` stores run and task state, and `cli-runs/controller.lock` guards local controller access.
-- `cli-runs/work/<attempt-id>/` holds the step's working directory, where `<attempt-id>` matches the attempt folder inside `outputs.summary.result.path`.
-
-## Step 3. Preview and explain reuse
-
-Preview what Forge can reuse for a second run, then give the run its own ID.
+Preview reuse before starting a second run, then ask why `summary` ran:
 
 ```bash
 forge plan inspect.yaml --workspace cli-runs
@@ -130,21 +127,18 @@ forge run inspect.yaml --workspace cli-runs --run-id second
 forge explain second summary --workspace cli-runs
 ```
 
-For this example, the preview shows `summary` as `runs` because its policy
-defaults to `cache: never`. The explanation compares `second` with `first`
-and shows the same result key and the policy that caused Forge to run the step.
-Use `--against RUN` to select a different comparison run, or `--json` to read
-the full comparison in a script.
+```text
+second  summary  succeeded
+The step uses cache="never".
+```
 
-The [reuse preview](https://docs.mivern.ai/forge/reference/cli/plan#local-reuse-preview) also reports when
-a cached result fails verification or a step must wait for a producer's output
-before Forge can compute its key.
+Pass `--against RUN` to compare against a specific earlier run, or `--json` for scripts. See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what triggers a rerun.
 
-## Step 4. Verify tamper detection on a modified payload
+## Verify tamper detection
 
-Reading `payload/value.json` directly from the raw CLI JSON path performs no manifest or digest verification. Reading through `StepResult.path` or `StepResult.value` verifies the manifest and payload bytes against the recorded size and SHA-256 digest.
+Opening `payload/value.json` directly skips hash checks. Reading through `.path` or `.value` verifies every file against its recorded SHA-256 digest.
 
-Run the tamper check from `examples/how-to/inspect-a-run` in a fresh temporary workspace so each invocation produces the same digest-mismatch error:
+Test this in a temporary workspace:
 
 ```bash
 python -c '
@@ -161,23 +155,10 @@ with TemporaryDirectory() as workspace:
 '
 ```
 
-The command exits with status `1` and ends with an error of this form:
+The command exits with code 1 and ends with (attempt ID varies):
 
 ```text
-ValueError: Unverified artifact at attempts/<attempt-id>/result: Artifact payload digest/size mismatch: value.json
+ValueError: Unverified artifact at attempts/fdd5e8d9b8a74cd794e39e3011b16649/result: Artifact payload digest/size mismatch: value.json
 ```
 
-If a committed payload file in an existing workspace is modified and you rerun the same `run_id`, Forge invalidates the unverified owned output. Because callable steps default to `replay_safe=False`, Forge then raises `ValueError: Step summary: No verified output. This step does not permit replay without explicit approval` (and the CLI prints a second line naming `forge retry`). Leave files under `artifacts/` unmodified. Run `forge retry` (or call `Pipeline.retry`) to repeat the step in the same run, or start a run with a new `run_id` or a fresh workspace to start over.
-
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#inspect-a-run-and-its-artifacts-errors).
-
-## Limits
-
-See [Limits](https://docs.mivern.ai/forge/reference/limits) for all artifact, codec, and result size bounds.
-
-## Related pages
-
-- [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts)
-- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
-- [Python API reference](https://docs.mivern.ai/forge/reference/python)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+Never edit files under `artifacts/`. If a saved file is modified, repeat the step with `forge retry` or start a new run ID. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for more details.

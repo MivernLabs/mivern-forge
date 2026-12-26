@@ -3,91 +3,76 @@ title: forge publish
 description: Preview a release against a Hugging Face Hub repository, override findings and upload with confirmation.
 ---
 
-```bash
-forge publish <release> --to OWNER/NAME [--workspace DIR] [--public] [--files] [--confirm CODE] [--override FINDING --reason TEXT]
-```
+Preview a saved release bundle against a Hugging Face Hub repository, record finding overrides when needed, and upload the verified bundle after confirmation.
 
 ```bash
-forge publish RELEASE --to OWNER/NAME [--public] [--files]
-forge publish RELEASE --to OWNER/NAME [--public] --confirm CODE
-forge publish RELEASE --to OWNER/NAME [--public] --override FINDING --reason TEXT
+forge publish <release> --to OWNER/NAME [--workspace DIR] [--confirm CODE] [--public] [--files] [--override FINDING --reason TEXT]
 ```
 
-Publishing needs the [`hub` extra](https://docs.mivern.ai/forge/getting-started/install) and a login of the Hub client on
-this machine whose token can write to the repository.
+## Arguments and options
 
-## Preview
-
-Without `--confirm`, the command shows what it would change and sends nothing.
-It names the repository, its visibility, the commit on `main`, the upload size,
-the counts of added and replaced files, and each file that it would delete. The
-last line has the code for `--confirm`.
-
-A release of all files makes the repository equal to the release, so it deletes
-every other file on `main`. `.gitattributes` always stays. A release that you
-made with `--include` or `--card-only` deletes nothing.
-
-If the repository does not exist, Forge creates it as a private one after you
-confirm. Forge never creates a public repository and never changes who can see
-one. For a repository that is public already, add `--public` to every command.
-
-## Findings
-
-Each finding of the release blocks the publish. The preview lists them and
-exits with code `1`. Correct the cause and build a new release, or accept the
-finding with `--override FINDING --reason TEXT`. `FINDING` is an ID from the
-preview or its first characters.
-
-An override holds for that finding in one repository with one visibility. If
-the repository becomes public, you decide again. A later release with the same
-finding uses the same override.
-
-## Confirm
-
-`--confirm CODE` sends exactly what the preview with that code showed. The code
-stands for the release, the card, the repository and its visibility, the commit
-on `main`, the changed files, and the overrides with their reasons. If one of
-them is different now, Forge refuses the code and you preview again.
-
-Forge uploads the files to a temporary branch and compares every file there with
-the release. It then moves them to `main` in one commit, only if `main` did not
-move since the preview. It reads that commit back, compares it again and saves a
-receipt. Last, it deletes the temporary branch.
-
-After an interruption or a network error, run the same command again. Forge
-looks up what reached the repository and goes on from there. If the last step
-may have reached the Hub, Forge waits up to two minutes for the commit.
-
-If `main`, the name or the visibility of the repository changed during a
-publish, Forge stops that publish. If the history cannot show whether the last
-step reached `main`, Forge says so and writes no receipt. Preview the release
-again to compare it with what is on `main` now. Confirming that preview ends the
-earlier publish. If `main` already has exactly the files of the release, the
-preview itself ends it.
-
-Publish a release with the same version of the check rules that built it. If
-the rules changed in a newer Forge, build the release again.
-
-| Argument or flag | Effect |
+| Argument or option | Description |
 | --- | --- |
-| `RELEASE` | Full release ID or an unambiguous prefix. |
-| `--to OWNER/NAME` | The Hub repository. Required. The release decides whether it is a model or a dataset. |
-| `--public` | Allow a repository that is public already. |
-| `--files` | List the added and replaced files in the preview too. |
-| `--confirm CODE` | Send what the preview with this code showed. |
-| `--override FINDING` | Accept one finding. Needs `--reason`. |
-| `--reason TEXT` | Why you accept the finding. Forge saves it in the workspace and in the receipt. |
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | The preview can be confirmed or has nothing to publish, the override is saved, or the release is on `main` with a receipt. |
-| `1` | A finding blocks the publish, or Forge refused or could not finish it. |
-| `130` | You pressed Ctrl-C. |
-
-See [Publish limits](https://docs.mivern.ai/forge/reference/limits#publish-limits) for the limits, and
-[Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish) for a
-full walkthrough.
+| `<release>` | Full 64-character release ID or an unambiguous prefix from `forge releases`. |
+| `--to OWNER/NAME` | Target Hugging Face Hub repository. Required. The release type chooses model or dataset. |
+| `--workspace DIR` | Folder with the saved release bundles and publish state. |
+| `--confirm CODE` | Upload the exact change set shown by the preview that printed `CODE`. Cannot be used with `--override`. |
+| `--public` | Allow targeting a repository that is already public. Required on preview, override, and confirm for public repositories. |
+| `--files` | List every added and replaced file path during preview. |
+| `--override FINDING` | Accept one blocking finding ID (or prefix) for this repository and visibility. Needs `--reason` and cannot combine with `--confirm`. |
+| `--reason TEXT` | Explanation recorded in the workspace and receipt for `--override`. Needs `--override`. |
 
 The default for `--workspace` is `.forge`.
 
-See [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Publishing requires the `hub` extra (`mivern-forge[hub]`) and a local Hub login or `HF_TOKEN` with write permission on the target repository. Preview a release without sending any files (output shape from Forge's Hub stand-in and private Hub check):
+
+```bash
+forge publish 1f9776cf671e --to acme/support-model
+```
+
+```text
+Repository  https://huggingface.co/acme/support-model  (model, new)
+Visibility  private
+Release     1f9776cf671e, all files
+Uploads     9 bytes
+Adds        2 files (list them with --files)
+Replaces    0 files
+Deletes     0 files
+Unchanged   0 files
+Scan        finds secrets with known prefixes. It cannot find passwords or personal data.
+Nothing has been sent. To publish exactly this, add: --confirm a1b2c3d4e5f6
+```
+
+Run the same command with `--confirm` to stage the upload on a temporary branch, verify every file, promote to `main` in one commit, save a receipt, and delete the temporary branch:
+
+```bash
+forge publish 1f9776cf671e --to acme/support-model --confirm a1b2c3d4e5f6
+```
+
+```text
+Published acme/support-model at 0123456789abcdef0123456789abcdef01234567  (private)
+Receipt   publish 9f8e7d6c5b4a, verified 2 files
+```
+
+Automated tests run the real Hub client against a local stand-in; live Hub verification covers one private model upload.
+
+## Exit codes and option rules
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Preview is ready to confirm or has nothing to publish, an override was recorded, or the publish reached `main` with a saved receipt. |
+| `1` | Preview has changes and unresolved findings, option pairs are invalid, confirmation code is stale, Hub auth or network failed, or the upload could not be confirmed. |
+| `2` | CLI usage error, including omitting `--to OWNER/NAME`. |
+| `130` | Ctrl-C interrupted Forge. Rerun the exact same command to reconcile what reached the Hub. |
+
+- `--override FINDING` and `--reason TEXT` must be passed together, and cannot combine with `--confirm`. Recording an override changes the preview and its confirmation code, so preview again afterward.
+- Each override applies only to that finding in one repository at one visibility. If the repository later becomes public, you must override again with `--public`.
+- If the repository does not exist, Forge creates a private repository after `--confirm`. Forge never creates a public repository and never changes repository visibility.
+- A full release replaces all files on `main` except `.gitattributes`. A release built with `--include` or `--card-only` deletes nothing on `main`.
+- The 12-character confirmation code commits to the release, card, repository, visibility, `main` revision, file changes, and overrides. If anything changes before `--confirm`, Forge refuses the code and asks you to preview again.
+- After an interruption or network error, rerun the same `--confirm` command. Forge checks what reached the Hub and waits up to 2 minutes if the final promotion may already be in flight.
+- See [Publish limits](https://docs.mivern.ai/forge/reference/limits#publish-limits) and [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish).

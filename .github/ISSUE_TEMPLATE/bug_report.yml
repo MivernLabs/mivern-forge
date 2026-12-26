@@ -1,0 +1,47 @@
+name: Bug report
+description: Report unexpected behavior or a crash in Mivern Forge.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share enough detail to reproduce the issue locally. Never paste tokens, API keys or private credentials.
+  - type: input
+    id: forge_version
+    attributes:
+      label: Forge version
+      description: Output of `forge --version` or the git commit you installed.
+      placeholder: "forge 0.1.0 (commit abc1234)"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python version and OS
+      description: Output of `python --version` and your operating system.
+      placeholder: "Python 3.11.15, macOS 15 arm64"
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened and what you expected
+      description: Describe the observed behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal pipeline or steps to reproduce
+      description: Include the smallest Python script, YAML pipeline or command that triggers the bug.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output and stderr
+      description: Paste the full error output. Re-run with `FORGE_DEBUG=1` for a traceback if needed.
+      render: text
+    validations:
+      required: false

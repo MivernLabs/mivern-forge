@@ -3,16 +3,45 @@ title: Environment variables
 description: Reference for every environment variable Forge reads or sets in local processes and remote workers.
 ---
 
-| Variable | Effect |
-| --- | --- |
-| `CUDA_VISIBLE_DEVICES` | Restricts which GPUs local compute can use. |
-| `FORGE_DEBUG` | Set to `1` to show a traceback for an unexpected CLI error. |
-| `FORGE_PRECISION` | Passes the requested precision to the step. |
-| `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT`, `FORGE_WORLD_SIZE`, `FORGE_PROCS_PER_NODE`, `FORGE_NUM_NODES`, `FORGE_NODE_ADDRS`, `FORGE_NODE_RANK` | Describe the step's process and node layout for its launcher. |
-| `FORGE_CHECKPOINT_DIR` | Points to the local folder for new checkpoints. |
-| `FORGE_RESUME_DIR` | Points to the read-only folder for the chosen checkpoint, when one exists. |
-| `HF_HOME` | Sets the Hugging Face Hub cache location. |
-| `HF_TOKEN` | Supplies the Hugging Face Hub token. |
-| `HF_ENDPOINT` | Sets a custom Hub endpoint. |
-| `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Enable offline mode for Hub access. |
-| `NO_COLOR`, `FORCE_COLOR`, `TERM` | Control terminal colors under the [CLI color rules](https://docs.mivern.ai/forge/reference/exit-codes#terminal-output). |
+Forge reads a small set of CLI and SDK variables locally and injects layout, device, and checkpoint variables into compute step processes.
+
+## CLI and local control
+
+| Variable | Owner | Effect |
+| --- | --- | --- |
+| `FORGE_DEBUG` | Read by Forge | Set to `1` to print full Python tracebacks and chained causes on stderr for CLI errors. Output may contain local paths and runtime values. |
+| `CI` | Read by Forge | Any nonempty value suppresses interactive prompts on `forge retry` (same as `--no-input`). |
+| `NO_COLOR` | Read by Forge | Any nonempty value disables ANSI color unless `--color` is passed. See [Terminal output](https://docs.mivern.ai/forge/reference/exit-codes#terminal-output). |
+| `FORCE_COLOR` | Read by Forge | Any nonempty value other than `0` or `false` enables ANSI color unless `--no-color` or `NO_COLOR` is set. |
+| `TERM` | Read by Forge | Setting `TERM=dumb` disables automatic terminal color. |
+| `_FORGE_COMPLETE_SHELL` | Internal to completion | Set by generated shell completion scripts (`bash`, `zsh`, `fish`) when calling `forge __complete`. |
+
+## Compute step processes
+
+Forge sets these variables inside every local compute step process and every Modal worker step process.
+
+| Variable | Owner | Effect |
+| --- | --- | --- |
+| `CUDA_VISIBLE_DEVICES` | Read locally, set in worker | Locally, restricts which NVIDIA GPUs Forge can discover and reserve (accepts indices or UUIDs). Inside a compute step, Forge replaces it with the reserved GPU UUIDs, or an empty string for a CPU-only step. |
+| `FORGE_CHECKPOINT_DIR` | Set by Forge | Path to the writable local folder where the step writes new checkpoints before calling `complete_checkpoint()`. |
+| `FORGE_RESUME_DIR` | Set by Forge | Path to the read-only folder containing the verified checkpoint to resume from. Unset when starting without a checkpoint. |
+| `FORGE_PRECISION` | Set by Forge | Requested `precision` string from `Compute`, when set. Unset otherwise. |
+| `FORGE_NUM_NODES`, `FORGE_NODE_RANK` | Set by Forge | Single-node topology values for launchers (`1` and `0`). |
+| `FORGE_MAIN_ADDR`, `FORGE_NODE_ADDRS` | Set by Forge | Loopback address (`127.0.0.1`) for single-node launchers. |
+| `FORGE_MAIN_PORT` | Set by Forge | Allocated local TCP port for distributed launchers, when assigned. |
+| `FORGE_PROCS_PER_NODE`, `FORGE_WORLD_SIZE` | Set by Forge | Process count on the node (`max(1, gpus)`) and total world size for the step. |
+| `FORGE_EXECUTION_KEY` | Set by Forge | Attempt execution key used by Forge to identify and stop processes belonging to the attempt. |
+| `PYTHONPATH` | Extended by Forge | Compute workers prepend the step's code directories (and on Modal, the bundled Forge package) ahead of any existing `PYTHONPATH`. |
+
+## Hugging Face Hub and Modal SDKs
+
+| Variable | Owner | Effect |
+| --- | --- | --- |
+| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal job whose step inputs or bundled files contain the value of either variable, and `HubAdapter` runs with `token=False` on remote workers. |
+| `HF_HOME` | Hub SDK | Local Hugging Face Hub cache directory used by `HubAdapter`. |
+| `HF_ENDPOINT` | Hub SDK | Custom Hugging Face Hub base URL. |
+| `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Hub and Transformers SDKs | Enable offline mode. `HubAdapter` fails with an offline error if a fetch requires network access while either variable is set. |
+| `HF_HUB_DISABLE_PROGRESS_BARS` | Hub SDK, checked by Forge | If set to `0` during `forge publish` when a file name matches a secret pattern, Forge refuses to continue so the Hub client cannot print that name. |
+| `MODAL_CONFIG_PATH` | Modal SDK | Selects the Modal configuration file on the local machine. Inside Modal containers, Forge strips all `MODAL_*` variables from the step environment before running step code. |
+
+When Forge records Git provenance for a run, it strips `GIT_*` variables from its `git` subprocess so external Git hook variables do not change repository detection.

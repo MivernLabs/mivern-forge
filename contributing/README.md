@@ -1,8 +1,10 @@
 # Maintainer documentation
 
-- [Design specifications](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/README.md) cover the execution contracts and persisted formats.
-- [Release guide](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/releasing.md) covers distribution checks and the docs sync.
-- [Learning bindings](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/internals/learning-operations.md) and [Fit and evaluate a custom model](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/internals/custom-learning-example.md) describe internal training modules used by Mivern Embed.
-- [Validation records](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/README.md) record the scope and results of earlier checks.
+These files hold specifications, release procedures, internal module notes and historical validation receipts for Forge maintainers. They stay outside `docs/` and out of the source distribution.
 
-[Contributing](https://github.com/MivernLabs/mivern-forge/blob/main/CONTRIBUTING.md) covers package-local checks and distribution acceptance.
+- [Design specifications](design/README.md) document execution guarantees, compute placement contracts, identity version 2 and persisted workspace state formats.
+- [Release guide](releasing.md) covers wheel and source-distribution checks, version tagging, PyPI readiness and syncing `docs/` to `docs.mivern.ai`.
+- [Learning bindings](internals/learning-operations.md) and [Fit and evaluate a custom model](internals/custom-learning-example.md) document internal learning modules still used by Mivern Embed.
+- [Validation records](validation/README.md) store measured scope and immutable JSON receipts from local and live Modal exercises.
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for local environment setup, test commands and distribution acceptance checks.

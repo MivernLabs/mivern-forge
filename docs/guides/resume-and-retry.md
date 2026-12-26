@@ -3,17 +3,11 @@ title: Resume or retry a run
 description: Recover failed or interrupted runs with --resume and approve replacement attempts with forge retry.
 ---
 
-Use this guide when a local run fails or stops on `SIGINT` and you want to recover without repeating verified upstream steps. It shows when `--resume` replays a failed step, when Forge refuses replay, and how an interrupted `running` state behaves.
+When a late step fails or stops on Ctrl-C, you want to recover without repeating the finished steps before it. Forge keeps every verified upstream result in the run. Use `--resume` for steps marked safe to replay, or `forge retry` to approve one more attempt when replay is blocked.
 
-## Prerequisites
+## Set up the example
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Keep the step source code, Python environment, inputs, and compiled plan unchanged when resuming an existing `run_id`.
-- Run the commands below from `examples/how-to/resume-a-run` with your virtual environment active.
-
-## Step 1. Inspect the fixture functions and pipelines
-
-[`examples/how-to/resume-a-run/recovery.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/recovery.py) defines two steps where `ready.txt` gates when `double` can return without changing the successful output value:
+Copy `examples/how-to/resume-a-run` to a working folder and run every command below from there. Keep code, inputs, and packages unchanged while recovering a run.
 
 [`examples/how-to/resume-a-run/recovery.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/recovery.py)
 ```python
@@ -36,8 +30,6 @@ def double(value: int) -> int:
     return value * 2
 ```
 
-[`examples/how-to/resume-a-run/retry.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/retry.yaml) marks `double` as `replay_safe: true`:
-
 [`examples/how-to/resume-a-run/retry.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/retry.yaml)
 ```yaml
 apiVersion: mivern.forge/v1
@@ -52,8 +44,6 @@ steps:
     cache: never
     replay_safe: true
 ```
-
-[`examples/how-to/resume-a-run/blocked.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/blocked.yaml) marks `double` as `replay_safe: false`:
 
 [`examples/how-to/resume-a-run/blocked.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/resume-a-run/blocked.yaml)
 ```yaml
@@ -70,127 +60,120 @@ steps:
     replay_safe: false
 ```
 
-## Step 2. Fail and resume a replay-safe step
+## Resume a replay-safe step
 
-Start in a fresh directory without `ready.txt` and run `retry.yaml`:
+Run `retry.yaml` without `ready.txt`:
 
 ```bash
 forge run retry.yaml --workspace retry-runs --run-id first
 ```
 
-The command exits with status `1`. Its stderr includes:
+`prepare` finishes, then `double` fails and exits with code 1 (timestamps vary):
 
 ```text
+forge: 19:47:38 Run first of pipeline retry-locally, 2 steps
+forge: 19:47:38 · prepare  started   in this process
 Preparing input
+forge: 19:47:38 ✓ prepare  done      in 0.01s
+forge: 19:47:38 · double   started   in this process
+forge: 19:47:38 ✗ double   failed    after 0.01s
+forge: 19:47:38 ✗ Run first failed in 0.03s, 1 step done
 forge: Step double failed. ValueError: Waiting for ready.txt
 ```
 
-Create `ready.txt`:
+Create `ready.txt` and try the same command again without `--resume`:
 
 ```bash
 printf 'ready\n' > ready.txt
-```
-
-Run the exact same command without `--resume`:
-
-```bash
 forge run retry.yaml --workspace retry-runs --run-id first
 ```
-
-Forge refuses to resume implicitly, exits with status `1`, and prints on stderr:
 
 ```text
 forge: Run needs an explicit pipeline resume
 ```
 
-Pass `--resume` to continue run `first`:
+Forge never replays a failed run silently. Pass `--resume` to continue run `first`:
 
 ```bash
 forge run retry.yaml --workspace retry-runs --run-id first --resume
 ```
 
-Forge writes `Doubling input` on stderr and shows the result path in the terminal summary. To get the path relative to the artifact store, pass `--json` and set `RESULT_PATH` to `outputs.double.result.path` and read `retry-runs/artifacts/<path>/payload/value.json` to see `12`:
+```text
+forge: 19:47:43 Run first of pipeline retry-locally, 2 steps
+forge: 19:47:43 ✓ prepare  reused    verified result of this run
+forge: 19:47:43 · double   started   in this process
+Doubling input
+forge: 19:47:43 ✓ double   done      in 0.03s
+forge: 19:47:43 ✓ Run first succeeded in 0.06s, 1 step reused and 1 done
 
-```bash
-cat "retry-runs/artifacts/$RESULT_PATH/payload/value.json"
+Results of the last steps
+  double  result  retry-runs/artifacts/attempts/4d7c90b4ada64e15862d376377e76c29/result
+→ forge show first --workspace retry-runs
 ```
 
-Forge reuses the verified `prepare` output owned by `first` even though `prepare` defaults to `cache: never`.
+`prepare` is reused inside `first` even though it defaults to `cache: never`. In Python, call `Pipeline.run(workspace, run_id="first", resume=True)`.
 
-Running `forge run retry.yaml --workspace retry-runs --run-id first` again reports both steps as reused.
+## Approve a retry when replay is blocked
 
-In Python, call `Pipeline.run(workspace, run_id="first", resume=True)` and mark steps that can safely retry with `Step(..., replay_safe=True)`. Use `replay_safe=True` only when repeating work after a partial or failed attempt is safe. `replay_safe` allows replacement attempts when verified owned outputs are missing, while `cache="reuse"` controls cross-run shared hits in the same workspace. The default local pipeline provides no checkpoint publisher, and `resume=True` does not restore optimizer state.
-
-## Step 3. Recover when a failed step is not replay-safe
-
-Delete `ready.txt` and run `blocked.yaml` in a fresh workspace:
+By default, steps set `replay_safe: false` so Forge will not repeat work with side effects without asking. Delete `ready.txt`, run `blocked.yaml`, create `ready.txt`, and try `--resume`:
 
 ```bash
 rm -f ready.txt
 forge run blocked.yaml --workspace blocked-runs --run-id first
-```
-
-The command exits with status `1` and prints `forge: Step double failed. ValueError: Waiting for ready.txt` on stderr. Create `ready.txt` and attempt `--resume`:
-
-```bash
 printf 'ready\n' > ready.txt
 forge run blocked.yaml --workspace blocked-runs --run-id first --resume
 ```
-
-Forge exits with status `1` and prints on stderr:
 
 ```text
 forge: Step double: No verified output. This step does not permit replay without explicit approval
 forge: If it is safe to run the step again, approve one more attempt with: forge retry first double --workspace blocked-runs
 ```
 
-If you check that running `double` again is safe, approve one more attempt and finish run `first`:
+Once you confirm repeating `double` is safe, approve one more attempt:
 
 ```bash
 forge retry first double --workspace blocked-runs
 ```
 
-Forge finds `blocked.yaml` from the saved run, keeps the verified `prepare` output, and runs `double` once more. It writes `Doubling input` on stderr, reports success, and writes `12` to `blocked-runs/artifacts/<path>/payload/value.json`. In Python, call `Pipeline.retry("double", "blocked-runs", run_id="first")`.
-
-To start over instead of continuing run `first`, run under a new run ID without `--resume`:
-
-```bash
-forge run blocked.yaml --workspace blocked-runs --run-id second
+```text
+forge: 19:47:48 Run first of pipeline blocked-locally, 2 steps
+forge: 19:47:48 ✓ prepare  reused    verified result of this run
+forge: 19:47:48 ! double   retrying  One more attempt approved
+forge: 19:47:48 · double   started   in this process
+Doubling input
+forge: 19:47:48 ✓ double   done      in 0.01s
+forge: 19:47:48 ✓ Run first succeeded in 0.18s, 1 step reused and 1 done
 ```
 
-Forge runs both `prepare` and `double`, writes `Preparing input` and `Doubling input` on stderr, and writes `12` to `blocked-runs/artifacts/<path>/payload/value.json`.
+Forge reloads the saved pipeline, keeps `prepare`, and runs `double` once more. In Python, call `Pipeline.retry("double", "blocked-runs", run_id="first")`. To start fresh instead, choose a new run ID without `--resume`.
 
-## Step 4. Recover after a `SIGINT` interruption
+## Recover after Ctrl-C (`SIGINT`)
 
-Use a separate `interrupt-runs` workspace, write `interrupt` to `ready.txt`, and run `retry.yaml`:
+Write `interrupt` to `ready.txt` so the example sends `SIGINT` to itself:
 
 ```bash
 printf 'interrupt\n' > ready.txt
 forge run retry.yaml --workspace interrupt-runs --run-id first
 ```
 
-The fixture sends `SIGINT` to itself during `double`. The command exits `130` without a traceback. It prints `forge: Run first interrupted. To resume:` and a command with absolute paths on stderr. The run and the `double` task remain `running` in `interrupt-runs/control.sqlite`.
+Forge exits with code 130 and prints the exact resume command (path shortened):
 
-Replace `ready.txt` with `ready` and paste the resume command Forge printed. From the example directory, the following command does the same thing:
+```text
+forge: Run first interrupted. To resume:
+forge run .../retry.yaml --workspace .../interrupt-runs --run-id first --resume
+```
+
+Replace `ready.txt` and resume:
 
 ```bash
 printf 'ready\n' > ready.txt
 forge run retry.yaml --workspace interrupt-runs --run-id first --resume
 ```
 
-Forge replays the replay-safe `double` step, writes `Doubling input` on stderr, and writes `12` to `interrupt-runs/artifacts/<path>/payload/value.json`.
+Forge keeps `prepare` and reruns `double`. If an interrupted step has `replay_safe: false`, Forge names it in the exit message so you can approve it with `forge retry`.
 
-If an interrupted step is not replay-safe and needs to run again, Forge names it in the interruption message. Use `forge retry` to approve another attempt even if the step saved a checkpoint. Run `forge retry RUN STEP` to continue the interrupted run when repeating the step is safe, or use a new run ID to start over.
+## Choices and problems
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#resume-a-failed-or-interrupted-local-run-errors).
+`--resume` starts a failed step over from the beginning unless that step saves checkpoints. See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) to resume mid-training.
 
-## Limits
-
-See [Limits](https://docs.mivern.ai/forge/reference/limits) for all local cancellation, replay, and checkpoint bounds.
-
-## Related pages
-
-- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
-- [Identity](https://docs.mivern.ai/forge/concepts/identity)
-- [CLI reference](https://docs.mivern.ai/forge/reference/cli)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) for `cache` and `replay_safe` rules, [Identity](https://docs.mivern.ai/forge/concepts/identity) for why code edits need a new run ID, and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for resume errors.

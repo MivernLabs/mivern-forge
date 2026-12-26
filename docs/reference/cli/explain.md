@@ -3,44 +3,69 @@ title: forge explain
 description: Explain why a step ran or reused a cached result by comparing its task key against an earlier run.
 ---
 
+Explain why a step ran or reused a saved result by comparing its task key and recorded provenance against an earlier run.
+
 ```bash
-forge explain <run> <step> [--workspace DIR] [--against RUN] [--json]
+forge explain <run> <step> [--workspace DIR] [--json] [--against RUN]
 ```
 
-The default output is a text table or list. With `--json`, Forge prints one
-JSON line with sorted keys.
+## Arguments and options
 
-By default, `explain` compares the step with the newest earlier run of the same
-pipeline that contains the step. Use `--against RUN` to pick another run that has
-the step. The comparison covers the operation, code and environment digests, semantic
-parameters, inputs, cache policy, and the keys and artifact IDs from upstream inputs.
-The text output names only what changed. Use `--json` to see every part.
-When a digest changes, Forge uses the saved provenance to list the source files,
-packages, Python version or system that changed. If provenance is missing, Forge
-reports that gap. A comment does not count as a change of a file.
-
-If Forge could not tell which code the step runs, the output says why and what to do.
-If an older Forge made one of the two runs, the output says that the two runs have
-step keys of different versions.
-
-`explain --json` returns the run ID and step status, the current and previous task
-keys, `parts`, `previous_parts`, `changed_parts`, and any available differences
-in `source_files`, `packages`, `python`, or `system`. `problems` and `warnings` say
-what Forge could not follow in the step's code. `identity_version` and
-`previous_identity_version` name the version of the step keys of each run. The `decision` and `reason` fields
-describe what the saved execution records establish. A step that ran and was then kept
-by `--resume` has the decision `ran`. A step that took the result of an equal step in
-the same run has the decision `reused`, and the reason names that step. Forge uses `null` for
-missing details or when there is no comparison run. An empty list of file or
-package changes means the recorded values match.
-
-
-
-The inspection commands use existing local SQLite state. A missing workspace,
-run ID, or step for `explain` or `logs --step` prints `forge: <message>` to stderr and exits with code 1. If a crash left a
-SQLite journal, the first read needs write access to the workspace to recover it. See
-[Inspect a run](https://docs.mivern.ai/forge/guides/inspect-a-run) for how Forge displays an interrupted run.
+| Argument or option | Description |
+| --- | --- |
+| `<run>` | Saved run ID to inspect. |
+| `<step>` | Step name in `<run>` to explain. |
+| `--workspace DIR` | Folder with the saved run state. |
+| `--json` | Print the full explanation record, including every part of both task keys. |
+| `--against RUN` | Earlier run ID to compare against. Defaults to the newest earlier run of the same pipeline containing `<step>`. |
 
 The default for `--workspace` is `.forge`.
 
-See [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Explain why step `doubled` in run `second` reused a cached result from run `first` in a copy of `examples/getting-started/`:
+
+```bash
+forge explain second doubled --against first
+```
+
+Output:
+
+```text
+second  doubled  succeeded
+Forge reused a verified saved result.
+The result key is the same as in run first.
+```
+
+After changing `right: 3` to `right: 4` in `quickstart.yaml` and running as `third`, explain why `sum` ran again:
+
+```bash
+forge explain third sum --against first
+```
+
+Output (abridged to the parameter change):
+
+```text
+third  sum  succeeded
+No reusable saved result was available.
+Changed since run first:
+  params
+    binding.right  3 to 4
+```
+
+## Exit codes and option rules
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Explanation printed, including when no earlier run exists to compare against. |
+| `1` | Missing workspace, unknown run ID, unknown step name in `<run>` or `--against`, or unreadable SQLite state. |
+| `2` | CLI usage error. |
+| `130` | Ctrl-C interrupted Forge. |
+
+- Text output lists only the parts of the task key that changed. Pass `--json` to see `parts`, `previous_parts`, `changed_parts`, `decision`, `reason`, `source_files`, `packages`, `python`, `system`, `problems`, `warnings`, `identity_version`, and `previous_identity_version`.
+- When `code_sha256` or `environment_sha256` changes, Forge uses saved provenance to list the changed source files, packages, Python version, or system. If provenance was not recorded for both runs, Forge says so.
+- For traced Python files, comments do not change `code_sha256`. Files listed explicitly in `code_dependencies` are hashed as whole files, so comment edits there do change the digest.
+- A step that ran and was later kept by `--resume` reports `decision: "ran"`. A step that shared the result of an equal step in the same run reports `decision: "reused"` and names that step.
+- See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what goes into a task key.

@@ -3,39 +3,42 @@ title: CLI commands
 description: Look up every forge command, general flags, terminal formatting and output stream behavior.
 ---
 
-Run Forge from the command line with `forge` or `python -m mivern_forge`.
+Run Forge from the command line with `forge` or `python -m mivern_forge`. Running `forge` with no command prints the top-level help to stderr and exits `2`.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `forge --help` / `forge -h` | Print top-level usage and exit `0`. |
-| `forge --version` / `forge -V` | Print the installed Forge version and exit `0`. |
-| [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan) | Compile a `mivern.forge/v1` YAML pipeline and print the plan JSON. |
-| [`forge run`](https://docs.mivern.ai/forge/reference/cli/run) | Run or resume a `mivern.forge/v1` YAML pipeline and show its results. |
-| [`forge runs`](https://docs.mivern.ai/forge/reference/cli/runs) | List saved local runs, most recently registered first. |
-| [`forge show`](https://docs.mivern.ai/forge/reference/cli/show) | Show a run's pipeline, step states and attempts. Add `--all` for full details. |
-| [`forge status`](https://docs.mivern.ai/forge/reference/cli/status) | Show a saved run's status and the status of each step. |
-| [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs) | Show saved events or the output of one step. |
-| [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain) | Show a saved step's result key, what changed, and why the step ran or reused a result when Forge recorded the decision. |
-| [`forge compare`](https://docs.mivern.ai/forge/reference/cli/compare) | Compare scores from evaluation artifacts in two saved runs. |
+| `forge --help`, `forge -h` | Print top-level usage and exit `0`. |
+| `forge --version`, `forge -V` | Print the installed Forge version and exit `0`. |
+| [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan) | Validate a YAML pipeline, print its compiled plan JSON, and preview local reuse. |
+| [`forge run`](https://docs.mivern.ai/forge/reference/cli/run) | Run or resume a YAML pipeline and reuse matching verified results. |
+| [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) | Approve one replacement attempt for a step and continue its run. |
+| [`forge cancel`](https://docs.mivern.ai/forge/reference/cli/cancel) | Request cancellation of a run and wait until active work stops. |
+| [`forge runs`](https://docs.mivern.ai/forge/reference/cli/runs) | List saved runs in a workspace, newest first. |
+| [`forge show`](https://docs.mivern.ai/forge/reference/cli/show) | Inspect one saved run, its steps, attempts, and outputs. |
+| [`forge status`](https://docs.mivern.ai/forge/reference/cli/status) | Print the current status of a saved run and each of its steps. |
+| [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs) | Read saved run events or follow captured output from a compute step. |
+| [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain) | Explain why a step ran or reused a saved result. |
+| [`forge compare`](https://docs.mivern.ai/forge/reference/cli/compare) | Verify and compare evaluation scores across two saved runs. |
 | [`forge release`](https://docs.mivern.ai/forge/reference/cli/release) | Build a checked local release bundle for a model or dataset. |
-| [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish) | Preview a release for a Hugging Face Hub repository, and send it after you confirm. |
-| [`forge releases`](https://docs.mivern.ai/forge/reference/cli/releases) | List saved release bundles and where they were published. |
-| [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) | List the working copies and checkpoints that nothing needs, and delete them after you confirm. |
-| [`forge cancel`](https://docs.mivern.ai/forge/reference/cli/cancel) | Cancel a local run and wait until it has ended. |
-| [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) | Approve one more attempt of a step and resume its local run. |
-| [`forge completion SHELL`](https://docs.mivern.ai/forge/reference/cli/completion) | Print the completion script for Bash, Zsh or Fish. |
+| [`forge releases`](https://docs.mivern.ai/forge/reference/cli/releases) | Verify and list saved release bundles and their Hub publish receipts. |
+| [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish) | Preview a release against a Hugging Face Hub repository and upload it after confirmation. |
+| [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) | Preview and delete finished step work folders and unneeded checkpoints. |
+| [`forge completion`](https://docs.mivern.ai/forge/reference/cli/completion) | Print a tab-completion script for Bash, Zsh, or Fish. |
 
-Run `forge <command> --help` for the options of a command. Running `forge` on its own prints the full help to stderr and exits `2`. Use the full spelling of long options.
+Run `forge <command> --help` to see a command's options and examples. Always spell long options in full.
 
 ## General options
 
-- `--help` or `-h` prints help for Forge or the selected command.
-- `--version` or `-V` prints the installed Forge version from the top-level command.
-- `--no-input` suppresses prompts.
-- `--color` and `--no-color` control terminal colors.
+Pass `--help`, `--no-input`, `--color`, or `--no-color` before or after any command name. Pass `--version` only at the top level.
 
-Pass the help, prompt and color options before or after a command name.
+| Option | Effect |
+| --- | --- |
+| `-h`, `--help` | Show help for Forge or for the chosen command and exit `0`. |
+| `-V`, `--version` | Show the installed Forge version and exit `0`. |
+| `--no-input` | Never ask interactive questions. |
+| `--color` | Force ANSI color, including on error messages in a pipe. |
+| `--no-color` | Turn off ANSI color. |
 
-See [Exit codes and output](https://docs.mivern.ai/forge/reference/exit-codes) for terminal formatting and output streams.
+See [Exit codes and output](https://docs.mivern.ai/forge/reference/exit-codes) for stream separation, terminal layout, and color precedence, or [Environment variables](https://docs.mivern.ai/forge/reference/environment) for variables Forge reads.

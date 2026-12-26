@@ -3,17 +3,11 @@ title: Run a step on a local GPU
 description: Request local NVIDIA GPUs, host resource minimums and step time limits with Compute.
 ---
 
-Use this guide when a local step needs NVIDIA GPUs, minimum CPU, memory, or disk space, or a time limit. It shows how to declare a compute request in Python and YAML, check the machine before running, and inspect step logs and failures.
+Heavy training code can hang, leak memory, or fight another step for the same GPU. Add a `compute` request so Forge checks host resources first and isolates the step in its own process. Forge also reserves NVIDIA GPUs and kills the process if its time limit expires.
 
-## Prerequisites
+## Run a local compute step in Python
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Run the commands below from `examples/how-to/request-compute` with your virtual environment active.
-- Step 3 requires an NVIDIA GPU and `nvidia-smi`. Steps 1 and 2 run without a GPU.
-
-## Step 1. Run a step with a compute request in Python
-
-Open [`examples/how-to/request-compute/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.py):
+Copy `examples/how-to/request-compute` to a working folder and run every command below from there. The first two examples run on any CPU machine.
 
 [`examples/how-to/request-compute/fit.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.py)
 ```python
@@ -49,30 +43,20 @@ if __name__ == "__main__":
     main()
 ```
 
-Run the script from `examples/how-to/request-compute`:
+Run the script:
 
 ```bash
 python fit.py
 ```
-
-The script prints the step log live and then prints the returned dictionary:
 
 ```text
 Fitting 4 values, GPUs: none
 {'gpus': 'none', 'mean': 3.0}
 ```
 
-How Forge executes these two steps:
+`data` has no `compute` block, so it runs inside Forge. `model` sets `compute`, so Forge runs it in its own local process group. Because `model` asks for no GPUs, Forge clears `CUDA_VISIBLE_DEVICES`. If `max_duration` expires, Forge kills the whole process group.
 
-- `data` has no compute request and runs inside the Forge process.
-- `model` declares `compute=Compute(cpu=1, memory=256, max_duration="10m")`, so Forge runs it on the same machine in its own Python process. Starting that process adds about a second on a laptop.
-- `cpu` (cores), `memory` (MiB), and `local_disk` (GiB of free space) are lower limits that Forge checks at planning time. Forge does not cap or reserve them.
-- `max_duration` stops the step and any processes it started once the limit expires.
-- Because `model` does not ask for GPUs, Forge sets `CUDA_VISIBLE_DEVICES` to an empty string for that process.
-
-## Step 2. Plan and run the YAML pipeline
-
-Open [`examples/how-to/request-compute/fit.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.yaml):
+## Plan and run in YAML
 
 [`examples/how-to/request-compute/fit.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit.yaml)
 ```yaml
@@ -88,25 +72,36 @@ steps:
     compute: {cpu: 1, memory: 256, max_duration: 10m}
 ```
 
-Check whether the machine meets each compute request without running any step:
+Check host resources without running any step, then run:
 
 ```bash
 forge plan fit.yaml
+forge run fit.yaml --run-id first
 ```
 
-`forge plan` prints `forge: model runs on this machine in its own process (CPU only)` on stderr and prints the compiled plan JSON on stdout.
+`forge plan` prints where the step will run on stderr (and plan JSON on stdout):
 
-Run the pipeline:
-
-```bash
-forge run fit.yaml
+```text
+forge: model runs on this machine in its own process (CPU only)
 ```
 
-`forge run` prints `Fitting 4 values, GPUs: none` alongside the step progress on stderr. It shows the result path on stdout at a terminal. Pass `--json` for a JSON reference.
+`forge run` streams step output live (timestamps and path vary):
 
-## Step 3. Request an NVIDIA GPU
+```text
+forge: 19:46:49 Run first of pipeline request-compute, 2 steps
+forge: 19:46:49 · data   started   in this process
+forge: 19:46:49 ✓ data   done      in 0.01s
+forge: 19:46:49 · model  started   on this machine in its own process, at most 10m
+Fitting 4 values, GPUs: none
+forge: 19:46:52 ✓ model  done      in 2s
+forge: 19:46:52 ✓ Run first succeeded in 2s, 2 steps done
 
-Open [`examples/how-to/request-compute/fit-gpu.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit-gpu.yaml):
+Results of the last steps
+  model  result  .forge/artifacts/attempts/d188f087fa6e470f956a59394adf314d/gen-832bd5f43f69/outputs/result
+→ forge show first
+```
+
+## Request a local NVIDIA GPU
 
 [`examples/how-to/request-compute/fit-gpu.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/request-compute/fit-gpu.yaml)
 ```yaml
@@ -123,52 +118,39 @@ steps:
     compute: {gpus: 1, max_duration: 4h}
 ```
 
-Plan and run on a machine with an NVIDIA GPU:
+Plan and run on an NVIDIA GPU host with `nvidia-smi`:
 
 ```bash
 forge plan fit-gpu.yaml
 forge run fit-gpu.yaml
 ```
 
-On a machine with an `h100`, `forge plan` prints `forge: model runs on this machine in its own process (1 h100 GPU)` on stderr. During `forge run`, Forge selects a free GPU, sets `CUDA_VISIBLE_DEVICES` to its UUID, and `fit` prints that UUID in place of `none`.
+On a machine without NVIDIA GPUs, `forge plan` stops before running anything:
 
-Key GPU behaviors:
+```text
+forge: This machine cannot meet the compute request of each step:
+  model  gpus: No GPUs are visible
+```
 
-- Omit `device_type` to use the GPU model on the machine. Set `device_type` when the machine has more than one GPU model.
-- Set `precision` to pass its value to the step in `FORGE_PRECISION`. Forge does not change your training code.
-- Inside one workspace, two steps never hold the same GPU at the same time. If every GPU is busy, a ready step waits, `forge logs` records a `waiting` event, and waiting time does not count against `max_duration`.
-- Forge starts one process for the step, not one per GPU. A multi-GPU step starts its own launcher, such as `torchrun` with `--nproc-per-node $FORGE_PROCS_PER_NODE`. Forge also sets `FORGE_MAIN_ADDR`, `FORGE_MAIN_PORT`, `FORGE_WORLD_SIZE`, `FORGE_PROCS_PER_NODE`, `FORGE_NUM_NODES`, and `FORGE_NODE_RANK`.
+On an NVIDIA host, Forge reserves a free GPU by UUID and sets `CUDA_VISIBLE_DEVICES`. Two steps in the same workspace never share a GPU. If every GPU is busy, a ready step waits, and wait time does not count against `max_duration`.
 
-See [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#compute) and [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema#stepsnamecompute) for all `Compute` fields, supported GPU models, and allowed precisions.
+## Local compute options
 
-## Inspect logs and failures
+| Field | Local effect |
+| --- | --- |
+| `cpu`, `memory`, `local_disk` | Host minimums checked at plan time (cores, MiB, free GiB). |
+| `max_duration` | Kills the process group when time expires (`s`, `m`, `h`, or `d`). |
+| `gpus`, `device_type` | Reserves up to 8 NVIDIA GPUs. Set `device_type` on mixed hosts. |
+| `precision` | Passed to the step in `FORGE_PRECISION`. |
 
-Forge streams step output live to the terminal and saves it in `log.txt`. If the step fails, the step error from `forge run` includes `The step printed to <path of log.txt>`.
+Forge does not cap local CPU or RAM. It also starts one process per step, even when `gpus > 1`. Launch multi-GPU workers inside your step with `torchrun --nproc-per-node $FORGE_PROCS_PER_NODE`. See [Environment variables](https://docs.mivern.ai/forge/reference/environment) for worker variables and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for all `compute` fields.
 
-Run `forge show RUN` to see the log path, the failure reason and an outcome class
-(`code-failure`, `timed-out`, `infrastructure-failure`, `cancelled`, `input-corrupt` or
-`receipt-invalid`).
-For a timed-out step, Forge lists its attempt under the step table. The block
-includes the attempt ID, a line such as `✗ failed after 2s, timed-out`, the
-reason `The local step reached max_duration` and the path to `log.txt`.
-Use `forge show RUN --all` to include details of successful attempts.
+## Logs, failures, and limits
 
-Forge automatically starts a new attempt only when a step has a compute request, sets `replay_safe: true`, and ends with `infrastructure-failure` (the machine or a Forge helper process failed, not the step code). Each step gets at most 2 automatic attempts in one run, and this limit has no setting. Forge records a `retrying` event in `forge logs` for each automatic attempt.
+Forge streams step output live and saves it to `log.txt`. Run `forge show RUN` (add `--all` for passing steps) to inspect failure reasons, outcome classes, and log paths.
 
-A failure of the step code, a timeout, or a cancel gets no automatic attempt. A step killed by a signal, for example when it runs out of memory, counts as `code-failure` and gets no automatic attempt. To run a failed step again later, use `forge run --resume` when `replay_safe: true`, or approve one more attempt with `forge retry RUN STEP`.
+Automatic retries apply only to `infrastructure-failure` on `replay_safe: true` steps, with a cap of 2 per step. Code errors, out-of-memory kills, and timeouts never retry on their own. Recover them with `forge run --resume` or `forge retry` (see [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)).
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#run-a-step-on-a-gpu-or-with-a-time-limit-errors).
+Local GPU discovery uses `nvidia-smi` and supports NVIDIA GPUs only, not Apple or AMD GPUs. See [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for host errors.
 
-## Limits
-
-Compute requests run on the local machine by default and require NVIDIA GPUs for `gpus`. Apple GPUs and AMD GPUs are not supported. To run the steps with a request on Modal instead, pass a [profile](https://docs.mivern.ai/forge/reference/cli/run#run-steps-at-a-provider) as shown in [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal). See [Limits](https://docs.mivern.ai/forge/reference/limits#compute-requests) for GPU caps, multi-workspace isolation, concurrency slots, and process cleanup rules.
-
-## Related pages
-
-- [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints)
-- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
-- [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#compute)
-- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema#stepsnamecompute)
-- [Identity](https://docs.mivern.ai/forge/concepts/identity)
-- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
-- [Limits](https://docs.mivern.ai/forge/reference/limits#compute-requests)
+To run the same `compute` block on a remote GPU instead, pass a profile as shown in [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal). To save training progress across timeouts, see [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).

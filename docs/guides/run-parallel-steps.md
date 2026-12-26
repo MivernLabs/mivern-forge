@@ -3,16 +3,11 @@ title: Run independent steps in parallel
 description: Order branches with needs, join outputs downstream and run ready local steps concurrently.
 ---
 
-Use this guide when a local pipeline has independent branches that share an ordering prerequisite and feed a join step. It shows how to wire ordering with `needs`, join outputs with `Step.output` or `step://` references, and set local concurrency in Python and YAML.
+By default, Forge runs one step at a time. When two branches do not depend on each other, set `concurrency` above `1` so ready steps run together and feed a downstream join step.
 
-## Prerequisites
+## Run parallel branches in Python
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Run the commands below from `examples/how-to/run-parallel-steps` with your virtual environment active.
-
-## Step 1. Build and run the Python pipeline
-
-Open [`examples/how-to/run-parallel-steps/branches.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.py):
+Copy `examples/how-to/run-parallel-steps` to a working folder and run every command below from there.
 
 [`examples/how-to/run-parallel-steps/branches.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.py)
 ```python
@@ -57,27 +52,17 @@ if __name__ == "__main__":
     main()
 ```
 
-Each part of `main()` sets up one boundary of the graph:
-
-1. `needs=[ready]` orders both `words` and `letters` after `ready` without passing data between them.
-2. `inputs={"words": words.output, "letters": letters.output}` passes each branch's single return port to `summary`. For a multi-output step, select a named port with `Step.outputs[port]`.
-3. `concurrency=2` lets up to two ready steps run at once in a local thread pool. The default is `1`. Use an exact integer from `1` through `64`.
-
-Run the Python script from `examples/how-to/run-parallel-steps`:
+Run the script:
 
 ```bash
 python branches.py
 ```
 
-The script prints the joined dictionary:
-
 ```text
 {'letters': 14, 'words': 3}
 ```
 
-## Step 2. Plan and run the YAML pipeline
-
-Open [`examples/how-to/run-parallel-steps/branches.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.yaml):
+## Run the same graph in YAML
 
 [`examples/how-to/run-parallel-steps/branches.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-parallel-steps/branches.yaml)
 ```yaml
@@ -101,36 +86,39 @@ steps:
     inputs: {words: step://words/result, letters: step://letters/result}
 ```
 
-Inspect the compiled dependency graph before executing:
+Plan first, then run:
 
 ```bash
 forge plan branches.yaml --workspace yaml-runs
+forge run branches.yaml --workspace yaml-runs --run-id first
 ```
 
-In the printed JSON plan, both `words` and `letters` list `["ready"]` in `needs`. The `summary` step lists `["letters", "words"]` in `needs` and maps `words` to `step://words/result` and `letters` to `step://letters/result`.
+Output shows `letters` and `words` starting together after `ready` finishes (timestamps and path vary):
 
-Run the YAML pipeline:
+```text
+forge: 19:46:41 Run first of pipeline parallel-counts, 4 steps
+forge: 19:46:41 · ready    started   in this process
+forge: 19:46:41 ✓ ready    done      in 0.02s
+forge: 19:46:41 · letters  started   in this process
+forge: 19:46:41 · words    started   in this process
+forge: 19:46:41 ✓ words    done      in 0.05s
+forge: 19:46:41 ✓ letters  done      in 0.06s
+forge: 19:46:41 · summary  started   in this process
+forge: 19:46:41 ✓ summary  done      in 0.01s
+forge: 19:46:41 ✓ Run first succeeded in 0.14s, 4 steps done
 
-```bash
-forge run branches.yaml --workspace yaml-runs
+Results of the last steps
+  summary  result  yaml-runs/artifacts/attempts/0161b91a93814be494561e5dc04e1265/result
+→ forge show first --workspace yaml-runs
 ```
 
-After `ready` verifies, both `words` and `letters` become ready, so up to two ready steps run at once. Forge releases `summary` only after both branch outputs verify. `forge run` shows the final path in the terminal summary. To get the path relative to the artifact store, pass `--json` and set `RESULT_PATH` to `outputs.summary.result.path` and read `yaml-runs/artifacts/<path>/payload/value.json` to inspect `{"letters": 14, "words": 3}`:
+`summary` waits until both branches finish and verify.
 
-```bash
-cat "yaml-runs/artifacts/$RESULT_PATH/payload/value.json"
-```
+## Choices and limits
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#run-independent-steps-in-parallel-errors).
+- Use `needs` to order steps without passing data.
+- Use `Step.output` (or `step://STEP/result` in YAML) to pass data between steps.
+- `concurrency` accepts an integer from 1 through 64 and defaults to 1.
+- In-process steps share a local thread pool. Each step with a `compute` request holds one concurrency slot while Forge follows it.
 
-## Limits
-
-With a Modal profile, a step with a compute request uses one concurrency slot
-while Forge follows its job. See [Limits](https://docs.mivern.ai/forge/reference/limits) for execution
-and platform bounds.
-
-## Related pages
-
-- [Pipelines, steps, and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs)
-- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+For dependency cycles or port errors, see [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) and [Limits](https://docs.mivern.ai/forge/reference/limits). Next, see [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-compute) to isolate heavy steps in their own process.

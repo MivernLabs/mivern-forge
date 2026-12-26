@@ -45,7 +45,7 @@ OFFLINE = (
     ("dataset_pipeline.py", "work-dataset"),
     ("number_pipeline.py", "work-number"),
     ("learning_pipeline.py", "work-learning"),
-    ("getting-started/quickstart.py",),
+    ("getting-started/quickstart.py", "first"),
     ("how-to/bind-a-dataset/bind.py",),
     ("how-to/bind-a-dataset/sharded.py",),
     ("how-to/inspect-a-run/inspect_run.py",),

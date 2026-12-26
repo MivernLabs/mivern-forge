@@ -3,16 +3,11 @@ title: Save and resume checkpoints
 description: Persist verified training checkpoints with complete_checkpoint and resume PyTorch or Hugging Face Trainer runs.
 ---
 
-Use this guide to save checkpoints from a training step so a later attempt resumes from the last good checkpoint after a failure or time limit.
+If a long training step crashes or hits its time limit, starting over from step 0 wastes compute. Save verified checkpoints as training runs so the next attempt picks up right after the last completed checkpoint.
 
-## Prerequisites
+## Write a checkpointing step
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install).
-- Run the commands below from `examples/how-to/save-checkpoints` with your virtual environment active.
-
-## Step 1. Write the trainer
-
-Open [`examples/how-to/save-checkpoints/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.py):
+Copy `examples/how-to/save-checkpoints` to a working folder and run every command below from there.
 
 [`examples/how-to/save-checkpoints/train.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.py)
 ```python
@@ -48,8 +43,6 @@ def save(step: int, weight: float) -> None:
     complete_checkpoint(folder)
 ```
 
-Open [`examples/how-to/save-checkpoints/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.yaml):
-
 [`examples/how-to/save-checkpoints/train.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/save-checkpoints/train.yaml)
 ```yaml
 apiVersion: mivern.forge/v1
@@ -62,67 +55,75 @@ steps:
     compute: {max_duration: 10m}
 ```
 
-How Forge handles checkpoints for this step:
+## Fail, retry, and inspect
 
-- A step needs a compute request (`compute` in YAML or `Compute(...)` in Python) to get `FORGE_CHECKPOINT_DIR`. Setting `max_duration` alone is enough.
-- Forge passes an empty local folder in `FORGE_CHECKPOINT_DIR`. Your code must write each checkpoint to a new folder inside it and call `complete_checkpoint(folder)`.
-- Forge checks for completed checkpoints every 0.5 seconds and saves them in the background while your code continues.
-- Your trainer can delete its own old folders. Forge keeps the files of a checkpoint until its save ends, even if your trainer deletes the folder.
-- A checkpoint counts only after `complete_checkpoint` finishes and every byte verifies. If the newest checkpoint fails its byte check, Forge logs a line, skips it, and uses the one before it.
-- On a later attempt, Forge passes the read-only folder of the chosen checkpoint in `FORGE_RESUME_DIR`. Forge leaves `FORGE_RESUME_DIR` unset when no good checkpoint exists.
-
-See [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step) for `complete_checkpoint` details and the `checkpoint.json` format.
-
-## Step 2. Fail and resume
-
-Run the pipeline:
+Run the pipeline without `ready.txt`:
 
 ```bash
 forge run train.yaml --workspace runs --run-id first
 ```
 
-The command exits with code `1`. Stderr includes `Training starts after step 0`, a traceback ending with `RuntimeError: Waiting for ready.txt`, a line `forge: Saved checkpoint attempts/c642732a.../gen-72373d75e22b/checkpoints/step-50`, and `forge: Step model failed. Waiting for ready.txt. The step printed to <path>/log.txt`.
+It saves `step-50` and then fails at step 60 (traceback trimmed, timestamps and IDs vary):
 
-Do not edit `train.py` or change `steps` between attempts. Forge then refuses `forge retry`, and a new run does not use the old checkpoints.
+```text
+forge: 19:46:55 Run first of pipeline save-checkpoints, 1 step
+forge: 19:46:55 · model  started   on this machine in its own process, at most 10m
+Training starts after step 0
+...
+RuntimeError: Waiting for ready.txt
+forge: Saved checkpoint attempts/2a833b1b13034e60b80e6b21294ab6af/gen-b7ad86baa785/checkpoints/step-50
+forge: 19:46:58 ✗ model  failed    after 2s
+forge: 19:46:58 ✗ Run first failed in 2s, 0 steps done
+```
 
-Create `ready.txt` and retry the step:
+Create `ready.txt` and retry `model`, keeping the step code and YAML unchanged:
 
 ```bash
 printf 'ready\n' > ready.txt
 forge retry first model --workspace runs
 ```
 
-The command exits with code `0`. Forge prints `Training starts after step 50` on stderr and shows the result path on stdout at a terminal. Pass `--json` for a JSON reference. Forge can also print `forge: Saved checkpoint .../checkpoints/step-100` on stderr. That line is not certain because a step that succeeds does not wait for its last save.
+```text
+forge: 19:47:00 Run first of pipeline save-checkpoints, 1 step
+forge: 19:47:00 ! model  retrying  One more attempt approved
+forge: 19:47:00 · model  started   on this machine in its own process, at most 10m
+Training starts after step 50
+forge: Saved checkpoint attempts/1b56f0f69e1f4425a6c6cf96316f6bf2/gen-5c12bc14dc28/checkpoints/step-100
+forge: 19:47:03 ✓ model  done      in 2s
+forge: 19:47:03 ✓ Run first succeeded in 2s, 1 step done
 
-Inspect the run with `forge show --all`:
-
-```bash
-forge show first --workspace runs --all
+Results of the last steps
+  model  result  runs/artifacts/attempts/1b56f0f69e1f4425a6c6cf96316f6bf2/gen-5c12bc14dc28/outputs/result
+→ forge show first --workspace runs
 ```
 
-Under `model  succeeded`, Forge prints the checkpoint path that the attempt resumed from:
+Run `forge show first --workspace runs --all` to see which checkpoint the retry loaded:
 
 ```text
-    resumed from  attempts/<attempt>/gen-<start>/checkpoints/step-50
+    resumed from  attempts/2a833b1b13034e60b80e6b21294ab6af/gen-b7ad86baa785/checkpoints/step-50
 ```
 
-After a time limit or a code failure, start the next attempt with `forge retry` (or `forge run --resume` when `replay_safe: true`). An automatic second attempt after a machine failure (`replay_safe: true`) resumes from the checkpoint too.
+How Forge saves and restores checkpoints:
 
-The same step code works on Modal with a [profile](https://docs.mivern.ai/forge/guides/run-on-modal). Forge then saves checkpoints to the Volume. In one [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md), a killed training resumed from a checkpoint of 5.9 GB. Each checkpoint that a worker sends counts as outgoing network traffic there. See [what limits cost](https://docs.mivern.ai/forge/guides/run-on-modal#what-limits-cost-and-what-does-not).
+- A step needs a `compute` block (even `max_duration` alone) to receive `FORGE_CHECKPOINT_DIR`.
+- Write each checkpoint to a new subfolder inside `FORGE_CHECKPOINT_DIR`, then call `complete_checkpoint(folder)`.
+- Forge polls every 0.5 seconds, copies completed folders in the background, and verifies every byte.
+- On the next attempt, Forge sets `FORGE_RESUME_DIR` to the newest verified checkpoint (read-only). If none exists, it leaves `FORGE_RESUME_DIR` unset.
+- If the newest checkpoint fails verification, Forge logs a warning and falls back to the previous verified checkpoint.
 
-## Step 3. Pick one checkpoint
+## Pick a specific checkpoint
 
-To resume from one specific checkpoint instead of the newest one, pass `--checkpoint` with the path from the log:
+While a step has no verified result yet, pass `--checkpoint` to resume from an earlier saved checkpoint instead of the newest one:
 
 ```bash
 forge retry first model --workspace runs --checkpoint attempts/<attempt>/gen-<start>/checkpoints/step-50
 ```
 
-This option works only while the step has no result. Once a step has a verified result, `forge retry` refuses another attempt. See [CLI reference](https://docs.mivern.ai/forge/reference/cli/retry) for all `forge retry` options.
+Once a step has a verified result, `forge retry` refuses another attempt. See [forge retry](https://docs.mivern.ai/forge/reference/cli/retry) for all options.
 
-## Use it with PyTorch or the Hugging Face Trainer
+## Use with Hugging Face Trainer or PyTorch
 
-With Hugging Face `Trainer`, pass `FORGE_CHECKPOINT_DIR` as `output_dir`, pass `FORGE_RESUME_DIR` to `resume_from_checkpoint`, and complete each checkpoint in a callback. This pattern ran with `transformers` 5.27.1 in one process on a CPU and resumed from `checkpoint-6`:
+For Hugging Face `Trainer`, pass `FORGE_CHECKPOINT_DIR` as `output_dir` and `FORGE_RESUME_DIR` to `resume_from_checkpoint`. Complete each saved folder in a callback (verified on CPU with `transformers` 5.27.1):
 
 ```python
 class CompleteCheckpoints(TrainerCallback):
@@ -138,45 +139,41 @@ trainer = Trainer(model, args, train_dataset=data, callbacks=[CompleteCheckpoint
 trainer.train(resume_from_checkpoint=os.environ.get("FORGE_RESUME_DIR"))
 ```
 
-`save_total_limit` deletes old folders of the trainer, not the checkpoints that Forge saved. Save the final model in another folder.
+`save_total_limit` deletes only the trainer's working folders, not checkpoints Forge already saved. Write the final exported model to a separate folder.
 
-With multi-process PyTorch, write one file per rank into a shared step folder, call `dist.barrier()`, and call `complete_checkpoint` only on rank 0. A test with `torchrun`, two processes, and `gloo` on a CPU killed one process at step 7. The retry resumed both processes from step 6 and ended with the same weight as a run without the kill:
+For multi-process PyTorch, write one file per rank into a shared step folder and sync with `dist.barrier()`. Call `complete_checkpoint` on rank 0 only (verified on CPU with 2-process `torchrun` and `gloo`):
 
 ```python
 folder = Path(os.environ["FORGE_CHECKPOINT_DIR"], f"step-{step}")
 folder.mkdir(exist_ok=True)
 torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step}, folder / f"rank-{rank}.pt")
-dist.barrier()  # Every process has written its file.
+dist.barrier()
 if rank == 0:
     complete_checkpoint(folder)
 ```
 
-When Forge sets `FORGE_RESUME_DIR`, read it into `resume` and load each rank's file with `torch.load(Path(resume, f"rank-{rank}.pt"))`. The retry must use the same number of processes.
+On resume, load each rank's file from `FORGE_RESUME_DIR` with the same number of processes.
 
-## Free the disk space
+## Free checkpoint disk space
 
-Checkpoints stay after the step has its result. List what Forge no longer needs:
+Forge keeps saved checkpoints until you prune them. Preview removable checkpoints and working copies:
 
 ```bash
 forge prune --workspace runs
 ```
 
-The list has the checkpoints of finished steps and the working copies in `runs/work/`. To delete exactly that list, run the command that the last line prints. The checkpoints of a step without a result stay, so you can still retry it.
+```text
+Forge can delete
+  RUN ID  STEP   FILES               SIZE    PLACE
+  first   model  working copies (2)  6.4 kB  this machine
+  first   model  checkpoints (2)     1.1 kB  this machine
 
-For checkpoints on a Volume, add `--profile FILE --allow-modal`. See [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) for the rules.
+Add --json to list each folder.
+Total: 7.5 kB in 4 folders.
+Nothing has been deleted. To delete exactly this list, run:
+→ forge prune --workspace runs --confirm f96d8518f924
+```
 
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#save-and-resume-checkpoints-errors).
+Checkpoints of unfinished steps stay so you can still retry them.
 
-## Limits
-
-Forge keeps every checkpoint until you delete it. See [Limits](https://docs.mivern.ai/forge/reference/limits#checkpoints) for upload timeouts, storage duplication, verification timing, and adapter rules.
-
-## Related pages
-
-- [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish)
-- [Train an embedding model](https://docs.mivern.ai/forge/guides/train-embeddings)
-- [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute)
-- [Run a step on a Modal GPU](https://docs.mivern.ai/forge/guides/run-on-modal)
-- [Python API reference](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step)
-- [CLI reference](https://docs.mivern.ai/forge/reference/cli/retry)
-- [Limits](https://docs.mivern.ai/forge/reference/limits#checkpoints)
+The same step code works on Modal with a profile, where checkpoints save to the Volume and count as outgoing network traffic. Add `--profile FILE --allow-modal` to `forge prune` to clean remote checkpoints (see [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal)). For checkpoint timeouts and error messages, see [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting).

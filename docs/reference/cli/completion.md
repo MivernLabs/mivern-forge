@@ -3,35 +3,59 @@ title: forge completion
 description: Print and install tab-completion scripts for bash, zsh and fish.
 ---
 
+Print a shell tab-completion script for Bash, Zsh, or Fish so pressing Tab completes Forge commands, options, statuses, saved run IDs, steps, and release IDs.
+
 ```bash
 forge completion <shell>
 ```
 
-## Enable shell completion
+## Arguments and options
 
-Add the line for your shell to its startup file:
+| Argument or option | Description |
+| --- | --- |
+| `<shell>` | Target shell to generate the completion script for. |
 
-| Shell | File | Line |
+Choices for `shell` are `bash`, `zsh`, and `fish`.
+
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Print the Bash completion script (truncated after the first lines):
+
+```bash
+forge completion bash
+```
+
+```bash
+_forge_complete() {
+    local kind value description
+    COMPREPLY=()
+    while IFS= read -r -d '' kind &&
+          IFS= read -r -d '' value &&
+          IFS= read -r -d '' description; do
+        # ...
+```
+
+Install completion by adding the line for your shell to its startup file:
+
+| Shell | Startup file | Command |
 | --- | --- | --- |
 | Bash | `~/.bashrc` | `eval "$(forge completion bash)"` |
 | Zsh | `~/.zshrc` | `autoload -Uz compinit && compinit && source <(forge completion zsh)` |
 | Fish | `~/.config/fish/config.fish` | `forge completion fish \| source` |
 
-If you installed Forge in a virtual environment, activate it before loading the
-script. Completion works while the environment is active.
+If you installed Forge inside a virtual environment, activate that environment before loading the script. Completion stays active while the environment is active.
 
-## Shell completion
+## Exit codes and option rules
 
-Tab completes commands, options, statuses, saved run IDs, steps and release IDs.
-For saved runs, Forge reads the newest 100 records from `.forge` or the directory
-you already typed after `--workspace`. It skips saved names that Forge could not
-have created, because a shell could run a command inside such a name. The shell
-completes file paths. Bash 3, the version that macOS includes, also offers file
-names where Forge has no match.
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Completion script printed to stdout. |
+| `2` | Missing or unknown `<shell>` argument. |
+| `130` | Ctrl-C interrupted Forge. |
 
-Completion reads local state without creating or upgrading a workspace. It loads
-no pipeline code and contacts no provider. It offers no value for `--confirm`.
-
-Choices for `shell` are `bash`, `zsh` and `fish`.
-
-See [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+- Completion queries local SQLite read-only for the newest 100 runs from `.forge` (or the path already typed after `--workspace`). It never creates or upgrades a workspace, loads pipeline code, or contacts any remote provider.
+- The shell itself completes file and directory paths. Bash 3 (the default on macOS) also falls back to file names when Forge has no match.
+- Completion skips saved names that do not match Forge's safe run-ID pattern and never completes approval values such as `--confirm`.
+- See [Install Forge](https://docs.mivern.ai/forge/getting-started/install) for virtual environment setup.

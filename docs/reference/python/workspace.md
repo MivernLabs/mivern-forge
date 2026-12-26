@@ -3,44 +3,75 @@ title: Workspace, evaluation and publishing
 description: Reference for Workspace, Evaluation, RunComparison, ReleaseBundle, PublishPreview, PublishReceipt and pruning types.
 ---
 
+Use this page to inspect saved runs, explain cache decisions, evaluate models, build release bundles, publish to Hugging Face Hub and prune unneeded workspace files.
+
 ## `Workspace`
 
-Import `Workspace` from `mivern_forge`. Open an existing local workspace with
-`Workspace(path)`, where `path` is a `str` or `Path`. A path without local
-pipeline state raises `ValueError` and Forge creates nothing.
+Import `Workspace` from `mivern_forge`. Opens an existing local Forge workspace without creating files or upgrading its SQLite schema.
 
-| Method | Return value |
+```python
+from mivern_forge import Workspace
+
+workspace = Workspace(".forge")
+for summary in workspace.runs(limit=5):
+    print(summary.run_id, summary.status)
+```
+
+```python
+Workspace(path: str | Path) -> Workspace
+```
+
+| Parameter or return | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | `str \| Path` | Required | Path to an existing local workspace directory containing Forge state. |
+| Returns | `Workspace` | | Read and management handle over local runs, releases, publishes and prunes. |
+
+Raises `ValueError` if `path` has no local pipeline state or if SQLite hot-journal recovery needs write access or is still pending. Each read opens a SQLite snapshot; hot-journal recovery uses the workspace lock and requires local write access.
+
+### Querying runs and logs
+
+```python
+Workspace.runs(
+    limit: int = 50,
+    before: str | None = None,
+    pipeline: str | None = None,
+    status: str | None = None,
+) -> tuple[RunSummary, ...]
+Workspace.run(run_id: str) -> RunRecord
+Workspace.reusable(result_key: str) -> ResultRecord | None
+Workspace.logs(
+    run_id: str,
+    step: str | None = None,
+    after: int = 0,
+    limit: int = 100,
+) -> tuple[LogRecord, ...]
+```
+
+| Method and parameters | Type | Default | Return and meaning |
+| --- | --- | --- | --- |
+| `runs(limit, before, pipeline, status)` | `int`, `str \| None`, `str \| None`, `str \| None` | `50`, `None`, `None`, `None` | Returns `tuple[RunSummary, ...]` in reverse registration order. Pass the last run ID of a page as `before`. Filters match pipeline name and displayed status. |
+| `run(run_id)` | `str` | Required | Returns `RunRecord` with summary fields, saved plan, source paths, provenance `details` and `steps: dict[str, StepRecord]`. |
+| `reusable(result_key)` | `str` | Required | Returns `ResultRecord \| None` for the saved result a new run would try first. `store` is the artifact store path, or `None` for the workspace's own `artifacts/` folder or state version 1 records. |
+| `logs(run_id, step, after, limit)` | `str`, `str \| None`, `int`, `int` | Required, `None`, `0`, `100` | Returns `tuple[LogRecord, ...]` in sequence order. Pass the last sequence number as `after` for the next page. |
+
+`runs`, `run` and `logs` raise `ValueError` for unknown run IDs, unknown step names, nonpositive limits or negative cursors. Catalog queries read saved metadata without verifying payload files; verification runs when opening artifacts, comparing scores or previewing local CLI reuse.
+
+### Catalog record types
+
+Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord` and `LogRecord` from `mivern_forge.workspace`. All six models are frozen. Fields unrecorded by state version 1 or older Forge releases are `None`.
+
+| Type | Public fields |
 | --- | --- |
-| `runs(limit=50, before=None, pipeline=None, status=None)` | A tuple of `RunSummary` records in reverse registration order. Pass the last run ID from a page as `before`. The optional filters match the pipeline name and displayed status. |
-| `run(run_id)` | A `RunRecord` with summary fields, the saved plan, source paths, [what the run was made from](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs#what-forge-records-about-a-run) as `details`, and a map of step names to `StepRecord` records. Each step lists its saved attempts. It has a result if it has saved outputs. |
-| `compare(run_a, run_b, *, step=None, profile=None, allow_modal=False)` | A `RunComparison` of verified saved evaluations. Pass the profile path and set `allow_modal=True` together to read from Modal. |
-| `release(run_id, *, card, model=None, dataset=None, evaluation=None, include=(), card_only=False, profile=None, allow_modal=False)` | A checked `ReleaseBundle` from a successful run. Supply exactly one of `model` and `dataset` as a step name. |
-| `open_release(release_id)` | A saved `ReleaseBundle` with its record, card and artifact verified. Accepts a full ID or an unambiguous prefix. |
-| `releases(*, on_damage=None)` | Saved release bundles in reverse creation order. Checks the records and cards. Raises on damage unless `on_damage` handles each error. |
-| `override_finding(release_id, finding_id, *, to, reason, public=False)` | A `PublishOverride`. Accepts one finding of a release for the Hub repository `to`, with the visibility that it has now. |
-| `preview_publish(release_id, *, to, public=False)` | A `PublishPreview` of what a publish to the repository `to` would change. |
-| `publish(preview)` | A `PublishReceipt`. Sends exactly what the preview shows, and raises `ValueError` if a fact in it changed. |
-| `publishes(release_id=None)` | A tuple of `PublishRecord` records, oldest first. Pass a full release ID to read the publishes of one release. |
-| `preview_prune(runs=(), *, profile=None, allow_modal=False)` | A `PrunePreview` of the working copies and checkpoints that nothing needs. Without `runs` it covers every run. |
-| `prune(preview)` | A `PruneReport`. Deletes exactly what the preview lists, and raises `ValueError` if the list changed. |
-| `reusable(result_key)` | A `ResultRecord` for the saved result that a new run would try first, or `None` when there is none. `outputs` maps output names to saved `ArtifactRef` records. `store` is the full path of the artifact store that holds the files, or `None` for the workspace's own `artifacts/` folder. It is also `None` for a result from state version 1, which did not save the store. |
-| `logs(run_id, step=None, after=0, limit=100)` | A tuple of `LogRecord` entries in sequence order. Set `step` to include only that step and pass the last sequence number as `after` to continue reading. |
-
-Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord` and `LogRecord` from `mivern_forge.workspace`. These models are frozen.
-Fields that the workspace did not record are `None`. For example, a run
-registered by an older Forge has no pipeline name, source paths or details.
-The reader opens state versions 1 and 2 and never converts a workspace. Fields
-that only version 2 has, such as `created_at` and `result_id`, are `None` in
-version 1.
-Each call reads its records in a SQLite snapshot. The reader uses the workspace
-lock to roll back an unfinished SQLite transaction when a crash leaves a hot
-journal. This recovery needs write access.
-
-The catalog reads saved metadata. Artifact stores verify files when the runner
-opens or reuses a result and when `compare` reads evaluation scores. The local
-CLI reuse preview also verifies files before it predicts a cache hit.
+| `RunSummary` | `run_id`, `pipeline`, `plan_key`, `status`, `cancel_requested`, `updated_at`, `created_at`, `identity_version`. |
+| `RunRecord` | All `RunSummary` fields plus `plan`, `source`, `details`, `steps`. |
+| `StepRecord` | `name`, `status`, `task_key`, `attempt_id`, `result`, `attempts`. |
+| `ResultRecord` | `task_key`, `outputs`, `run_id`, `step`, `attempt_id`, `result_id`, `origin_id`, `location_id`, `store`, `location`, `receipt`, `reusable`, `accepted_at`, `invalid_at`, `invalid_reason`, `migrated`. |
+| `AttemptRecord` | `attempt_id`, `run_id`, `step`, `task_key`, `status`, `error`, `created_at`, `updated_at`, `cause`, `inputs`, `adapter`, `location_id`, `request`, `start_by`, `deadline`, `provider_ids`, `observed`, `outcome_class`, `outcome`, `cancel_reason`, `ended_at`, `log_path`, `location`. |
+| `LogRecord` | `sequence`, `run_id`, `step`, `event`, `detail`, `created_at`, `attempt_id`. |
 
 ### Compare saved steps
+
+Import `compare_step` and `explain_step` from `mivern_forge.explanation`. Both return a frozen `StepExplanation` describing why a step ran or reused a cached result.
 
 ```python
 from mivern_forge import Workspace
@@ -57,14 +88,34 @@ print(record.changed_parts, record.reason)
 print(explain_step(workspace, "second", "summary").reason)
 ```
 
-`compare_step(run, step, previous=None, *, events=())` returns a frozen
-`StepExplanation` from saved records. It compares with `previous` when supplied.
-Pass the step's saved events in sequence order to include the runner's cache
-decision. Use the `after` cursor on `Workspace.logs` for additional pages.
-`explain_step(workspace, run_id, step, *, against=None)` loads the events and
-selects the same comparison run as [the CLI](https://docs.mivern.ai/forge/guides/inspect-a-run).
+```python
+compare_step(
+    run: RunRecord,
+    step: str,
+    previous: RunRecord | None = None,
+    *,
+    events: Iterable[LogRecord] = (),
+) -> StepExplanation
+explain_step(
+    workspace: Workspace,
+    run_id: str,
+    step: str,
+    *,
+    against: str | None = None,
+) -> StepExplanation
+```
+
+| Function and parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `compare_step(run, step, previous, *, events)` | `RunRecord`, `str`, `RunRecord \| None`, `Iterable[LogRecord]` | Required, Required, `None`, `()` | Compares `step` in `run` against `previous` using saved records and optional step `events` in sequence order. |
+| `explain_step(workspace, run_id, step, *, against)` | `Workspace`, `str`, `str`, `str \| None` | Required, Required, Required, `None` | Loads events from `workspace` and selects the comparison run with the same rules as [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain). |
+| Returns | `StepExplanation` | | Frozen explanation with `changed_parts`, `decision` (`"ran"`, `"reused"`, `"unknown"`), `reason`, `problems`, `warnings` and detail diffs. |
+
+Both raise `ValueError` for unknown runs, unknown steps or missing saved plan data.
 
 ### Release a saved result
+
+Import `ReleaseBundle` from `mivern_forge`. `Workspace.release` builds a checked release bundle from a successful run, while `open_release` and `releases` verify and read saved bundles.
 
 ```python
 from mivern_forge import Workspace
@@ -76,15 +127,45 @@ release = workspace.release(
 print(release.id)
 ```
 
-`card` accepts a path. Pass `include` as a sequence of repository-relative glob
-patterns or set `card_only=True` for an empty payload selection. Supply both
-`profile` and `allow_modal=True` when Forge needs to download a remote artifact.
-`ReleaseBundle.id` is the full digest. The bundle's `body` contains the source,
-selection, files, lineage, evaluation and findings about licenses, secrets and
-files that the scan could not read. See [Release bundles](https://docs.mivern.ai/forge/reference/cli/release#release-bundles)
-for the input rules.
+```python
+Workspace.release(
+    run_id: str,
+    *,
+    card: str | Path,
+    model: str | None = None,
+    dataset: str | None = None,
+    evaluation: str | None = None,
+    include: Sequence[str] = (),
+    card_only: bool = False,
+    profile: str | Path | None = None,
+    allow_modal: bool = False,
+) -> ReleaseBundle
+Workspace.open_release(release_id: str) -> ReleaseBundle
+Workspace.releases(
+    *,
+    on_damage: Callable[[ValueError], None] | None = None,
+) -> tuple[ReleaseBundle, ...]
+```
+
+| Parameter or return | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `run_id` | `str` | Required | Successful run ID to release from. |
+| `card` | `str \| Path` | Required | Path to the Markdown card file. |
+| `model` | `str \| None` | `None` | Model step name. Supply exactly one of `model` and `dataset`. |
+| `dataset` | `str \| None` | `None` | Dataset step name. Supply exactly one of `model` and `dataset`. |
+| `evaluation` | `str \| None` | `None` | Optional evaluation step name to attach to the bundle. |
+| `include` | `Sequence[str]` | `()` | Repository-relative glob patterns selecting files to include. Mutually exclusive with `card_only=True`. |
+| `card_only` | `bool` | `False` | Releases only the card with an empty payload selection. |
+| `profile`, `allow_modal` | `str \| Path \| None`, `bool` | `None`, `False` | Pass both together with `allow_modal=True` to download a remote Modal artifact. |
+| `release_id` | `str` | Required | Full release digest or unambiguous prefix for `open_release`. |
+| `on_damage` | `Callable[[ValueError], None] \| None` | `None` | Optional error callback for `releases`; when `None`, damaged bundles raise `ValueError`. |
+| Returns | `ReleaseBundle` or `tuple[ReleaseBundle, ...]` | | `ReleaseBundle` exposes `id` (full SHA-256 digest), `body`, `sha256`, `readme_sha256` and `created_at`. `body` records source, selection, files, lineage, evaluation and findings. |
+
+Raises `ValueError` for invalid step selections, non-succeeded runs, unreadable or invalid cards, corrupt artifacts, oversized folders, ambiguous prefixes or missing Modal authorization. Raises `RuntimeError` if Modal download is needed without the `modal` extra. See [`forge release`](https://docs.mivern.ai/forge/reference/cli/release).
 
 ### Publish a release
+
+Import `PublishPreview` and `PublishReceipt` from `mivern_forge`. Import `PublishRecord` and `PublishOverride` from `mivern_forge.publishing`. Requires the `hub` extra.
 
 ```python
 from mivern_forge import Workspace
@@ -98,28 +179,46 @@ receipt = workspace.publish(preview)
 print(receipt.revision)
 ```
 
-`preview_publish` changes nothing on the Hub. Check the preview before you pass
-it to `publish`, because `publish` does not ask again. The rules are those of
-[`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish). Pass `public=True` to
-`preview_publish` for a repository that is public already.
+```python
+Workspace.override_finding(
+    release_id: str,
+    finding_id: str,
+    *,
+    to: str,
+    reason: str,
+    public: bool = False,
+) -> PublishOverride
+Workspace.preview_publish(
+    release_id: str,
+    *,
+    to: str,
+    public: bool = False,
+) -> PublishPreview
+Workspace.publish(preview: PublishPreview) -> PublishReceipt
+Workspace.publishes(release_id: str | None = None) -> tuple[PublishRecord, ...]
+```
 
-After an interruption, call `preview_publish` with the same release and pass the
-result to `publish`. Forge goes on with the unfinished publish if nothing else
-changed. If the earlier publish had reached `main`, the new preview has no
-changes, and `publishes()` returns its receipt.
+| Method and parameters | Type | Default | Return and meaning |
+| --- | --- | --- | --- |
+| `override_finding(release_id, finding_id, *, to, reason, public)` | `str`, `str`, `str`, `str`, `bool` | Required except `public=False` | Returns `PublishOverride`. Records an exception for one finding scoped to repository `to` and its current visibility. |
+| `preview_publish(release_id, *, to, public)` | `str`, `str`, `bool` | Required, Required, `False` | Returns `PublishPreview` without modifying the Hub. Set `public=True` for an existing public repository. |
+| `publish(preview)` | `PublishPreview` | Required | Returns `PublishReceipt`. Uploads exactly what `preview` shows without prompting again. |
+| `publishes(release_id)` | `str \| None` | `None` | Returns `tuple[PublishRecord, ...]`, oldest first. Pass a full release ID to filter to one release. |
 
-| Type | Fields |
+`preview_publish` and `publish` raise `ValueError` for unresolved blocking findings, missing `hub` extra, public-repository mismatches, over 100 changed files, Hub errors or any change between preview and publish. After an interruption, call `preview_publish` again and pass the new preview to `publish` to resume or reconcile against `main`.
+
+| Type | Public fields and properties |
 | --- | --- |
-| `PublishPreview` | `release_id`, `readme_sha256`, `selection`, `repo_type`, `endpoint`, `repo_id`, `url`, `new`, `visibility`, `base_revision`, `added`, `replaced`, `deleted`, `unchanged`, `upload_bytes`, `findings`, `overrides`, `notices`. `findings` holds only those that still block the publish. `base_revision` is the commit on `main`, or `None` for a new repository. The property `code` is the code of the command line, and `changes` counts the changed files. |
-| `PublishReceipt` | `api_version`, `publish_id`, `release_id`, `endpoint`, `repo_type`, `repo_id`, `visibility`, `previous_revision`, `staging_revision`, `revision`, `files`, `deleted`, `overrides`, `started_at`, `finished_at`. `revision` is the commit on `main` that Forge compared with the release. Pin it to fetch these files again. |
-| `PublishRecord` | `publish_id`, `release_id`, `endpoint`, `repo_type`, `repo_id`, `visibility`, `status`, `code`, `staging_branch`, `revision`, `receipt`, `error`, `created_at`, `updated_at`. [`status`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#publishes) says how far the publish came. |
+| `PublishPreview` | `release_id`, `readme_sha256`, `selection`, `repo_type`, `endpoint`, `repo_id`, `url`, `new`, `visibility`, `base_revision`, `added`, `replaced`, `deleted`, `unchanged`, `upload_bytes`, `findings` (remaining blockers only), `overrides`, `notices`, plus properties `code` and `changes`. |
+| `PublishReceipt` | `api_version`, `publish_id`, `release_id`, `endpoint`, `repo_type`, `repo_id`, `visibility`, `previous_revision`, `staging_revision`, `revision` (pin this commit to fetch again), `files`, `deleted`, `overrides`, `started_at`, `finished_at`. |
+| `PublishRecord` | `publish_id`, `release_id`, `endpoint`, `repo_type`, `repo_id`, `visibility`, `status`, `code`, `staging_branch`, `revision`, `receipt`, `error`, `created_at`, `updated_at`. |
 | `PublishOverride` | `finding_id`, `rule`, `message`, `reason`. |
 
-The names in `added`, `replaced`, `deleted` and `files` are the real ones. The
-command line hides recognized secrets in them, and these records do not.
-Import `PublishRecord` and `PublishOverride` from `mivern_forge.publishing`.
+File names in `added`, `replaced`, `deleted` and `files` are unredacted raw paths (unlike CLI output). See [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish).
 
 ### Delete files that nothing needs
+
+Import `PrunePreview` and `PruneReport` from `mivern_forge`. Import `PruneItem` and `KeptFiles` from `mivern_forge.pruning`. Import `PruneInterrupted` from `mivern_forge.pruning_delete`.
 
 ```python
 from mivern_forge import Workspace
@@ -133,36 +232,84 @@ report = workspace.prune(preview)
 print(report.size_bytes, report.failed)
 ```
 
-The rules are those of [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune). Check the preview
-before you pass it to `prune`, because `prune` does not ask again. To include a
-Volume, pass `profile` and `allow_modal=True` to `preview_prune`. `prune` then
-contacts Modal too. Ctrl-C during the deletion raises `PruneInterrupted`, a
-`KeyboardInterrupt` with the `report` so far.
+```python
+Workspace.preview_prune(
+    runs: Sequence[str] = (),
+    *,
+    profile: str | Path | None = None,
+    allow_modal: bool = False,
+) -> PrunePreview
+Workspace.prune(preview: PrunePreview) -> PruneReport
+```
 
-| Type | Fields |
+| Method and parameters | Type | Default | Return and meaning |
+| --- | --- | --- | --- |
+| `preview_prune(runs, *, profile, allow_modal)` | `Sequence[str]`, `str \| Path \| None`, `bool` | `()`, `None`, `False` | Returns `PrunePreview` of removable work directories and unneeded checkpoints. Empty `runs` covers all runs. Pass `profile` and `allow_modal=True` together to include a Modal Volume. |
+| `prune(preview)` | `PrunePreview` | Required | Returns `PruneReport`. Deletes exactly what `preview` lists without prompting again. |
+
+Raises `ValueError` if `profile` and `allow_modal` are not paired, if an unknown run ID is given or if the removable list changed since the preview. Raises `RuntimeError` if Modal access is requested without the `modal` extra. Ctrl-C during deletion raises `PruneInterrupted` (a `KeyboardInterrupt` subclass with `report: PruneReport` holding work completed so far).
+
+| Type | Public fields and properties |
 | --- | --- |
-| `PrunePreview` | `runs`, `volume`, `environment`, `items`, `kept`, `remote_runs`. `remote_runs` names the runs that can have files on Modal if the preview did not look there. The properties `code` and `size_bytes` are those of the command line. |
-| `PruneItem` | One folder, with `run_id`, `step`, `attempt_id`, `kind`, `path`, `root`, `location`, `files`, `size_bytes`. `kind` is `"work"` or `"checkpoints"`. `path` starts at the folder `root`, or at the storage in `location`. |
-| `KeptFiles` | One folder with the fields of `PruneItem` and a `reason`. If Forge did not look at the files, `path`, `files` and `size_bytes` are `None`, and the entry stands for all such folders of the attempt. |
-| `PruneReport` | `deleted`, a tuple of items, and `failed`, a tuple of records with an `item` and a `reason`. The property `size_bytes` adds up the deleted items. |
-
-Import `PruneItem` and `KeptFiles` from `mivern_forge.pruning`. Import `PruneInterrupted` from `mivern_forge.pruning_delete`.
+| `PrunePreview` | `runs`, `volume`, `environment`, `items`, `kept`, `remote_runs`, plus properties `code` and `size_bytes`. |
+| `PruneItem` | `run_id`, `step`, `attempt_id`, `kind` (`"work"` or `"checkpoints"`), `root`, `location`, `path`, `files`, `size_bytes`. |
+| `KeptFiles` | Same fields as `PruneItem` plus `reason`. When files were not inspected, `path`, `files` and `size_bytes` are `None`. |
+| `PruneReport` | `deleted` (`tuple[PruneItem, ...]`), `failed` (tuple of records with `item` and `reason`), plus property `size_bytes`. |
 
 ## Evaluation results
 
-| Type | Fields |
-| --- | --- |
-| `Metric` | `name`, `version`, `higher_is_better`. Change the version when the metric definition changes. |
-| `Score` | `metric`, `value`, and by keyword `evaluated`, `expected`, `scope="all"`, `reason=None`. Values must be finite or `None`. Give a reason for a partial or unmeasured score. |
-| `Evaluation` | `benchmark` names a step artifact input. `settings` holds the protocol as a JSON object. The type of a number counts, so `1` and `1.0` are different settings. `scores` takes a list or tuple of scores with unique metric and scope pairs and one definition per metric name. |
-| `RunComparison` | `run_a`, `run_b`, `steps`. |
-| `StepComparison` | `step`, `code_sha256_a`, `code_sha256_b`, `code_changed`, `scores`. |
-| `ScoreComparison` | `metric`, `scope`, `a`, `b`, `difference`, `better`, `reasons`. `a` and `b` are scores or `None` for missing scores. `better` is `"a"`, `"b"`, `"tie"` or `None`. The difference is `B - A`, or `None` if Forge cannot rank the scores or the difference is too large for a float. |
+Import `Evaluation`, `Metric`, `Score`, `RunComparison`, `StepComparison` and `ScoreComparison` from `mivern_forge`. Return `Evaluation` as the whole return annotation of an evaluation step, and compare two saved runs with `Workspace.compare`.
 
-`Evaluation` is the whole return annotation of an evaluation step. A later
-step can accept the output with an `Evaluation` parameter annotation.
-Forge trusts the reported counts and settings. Comparisons require matching
-benchmark content and [dataset fields](https://docs.mivern.ai/forge/reference/python/datasets#datasetbinding), protocol settings,
-metric definitions and complete coverage. Forge does not compare the other inputs
-of the step, so put everything that the scores depend on in the one benchmark artifact.
-See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs).
+```python
+from mivern_forge import Evaluation, Metric, Score, Workspace
+
+
+def evaluate_model(benchmark: list[str]) -> Evaluation:
+    mrr = Metric("mrr", "1", higher_is_better=True)
+    return Evaluation(
+        benchmark="benchmark",
+        settings={"k": 10},
+        scores=[Score(mrr, 0.84, evaluated=len(benchmark), expected=len(benchmark))],
+    )
+
+
+comparison = Workspace(".forge").compare("baseline", "candidate")
+```
+
+```python
+Metric(name: str, version: str, higher_is_better: bool) -> Metric
+Score(
+    metric: Metric,
+    value: float | None,
+    *,
+    evaluated: int,
+    expected: int,
+    scope: str = "all",
+    reason: str | None = None,
+) -> Score
+Evaluation(
+    benchmark: str,
+    settings: Mapping[str, JsonValue],
+    scores: Sequence[Score],
+) -> Evaluation
+Workspace.compare(
+    run_a: str,
+    run_b: str,
+    *,
+    step: str | None = None,
+    profile: str | Path | None = None,
+    allow_modal: bool = False,
+) -> RunComparison
+```
+
+| Type or method | Parameters or fields | Default | Meaning and constraints |
+| --- | --- | --- | --- |
+| `Metric` | `name: str`, `version: str`, `higher_is_better: bool` | All required | Nonblank name and version. Bump `version` when the metric definition changes. |
+| `Score` | `metric: Metric`, `value: float \| None`, `evaluated: int`, `expected: int`, `scope: str`, `reason: str \| None` | `scope="all"`, `reason=None` | `value` must be finite or `None`. `evaluated <= expected`, `value` requires `evaluated >= 1`, and partial or unmeasured scores require a nonblank `reason`. |
+| `Evaluation` | `benchmark: str`, `settings: Mapping[str, JsonValue]`, `scores: Sequence[Score]` | All required | `benchmark` names an artifact input of the step. `settings` is a JSON object where numeric types matter (`1` differs from `1.0`). `scores` must be nonempty with unique `(metric.name, scope)` pairs and one definition per metric name. |
+| `Workspace.compare` | `run_a: str`, `run_b: str`, `step: str \| None`, `profile: str \| Path \| None`, `allow_modal: bool` | `step=None`, `profile=None`, `allow_modal=False` | Returns `RunComparison` after verifying saved evaluation artifacts. Pass `profile` and `allow_modal=True` together to read remote Modal evaluations. |
+| `RunComparison` | `run_a: str`, `run_b: str`, `steps: tuple[StepComparison, ...]` | | Top-level comparison across matching evaluation steps. |
+| `StepComparison` | `step: str`, `code_sha256_a: str \| None`, `code_sha256_b: str \| None`, `code_changed: bool`, `scores: tuple[ScoreComparison, ...]` | | Per-step score comparisons and evaluation code comparison. |
+| `ScoreComparison` | `metric: str`, `scope: str`, `a: Score \| None`, `b: Score \| None`, `difference: float \| None`, `better: Literal["a", "b", "tie"] \| None`, `reasons: tuple[str, ...]` | | `difference` is `B - A`, or `None` when unrankable or out of float range. |
+
+Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or unpaired Modal flags, and `RuntimeError` if Modal access is requested without the `modal` extra. See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.

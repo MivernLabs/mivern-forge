@@ -3,41 +3,67 @@ title: forge release
 description: Build a checked local release bundle with a generated card, license checks and secret scan.
 ---
 
-## Release bundles
+Build a verified local release bundle for a model or dataset output from a succeeded run, generating its card and running license and secret checks.
 
 ```bash
-forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation STEP] [--include GLOB | --card-only] [--workspace DIR] [--profile FILE --allow-modal]
+forge release <run> (--model STEP | --dataset STEP) --card FILE [--evaluation STEP] [--include GLOB | --card-only] [--workspace DIR] [--profile FILE] [--allow-modal]
 ```
 
-Choose a step from a successful run. Choose a model output with `--model`, or
-a directory, file, table or DataFrame output with `--dataset`. An evaluation
-must have exactly one model input and it must match the released model.
+## Arguments and options
 
-Pass a Markdown card with optional YAML front matter. For a model release,
-Forge adds the Hub datasets from the accepted result's lineage. If there is one
-Hub base model, Forge adds it to the card. If several Hub models appear in the lineage, set
-`base_model` to the repository name used as the base. Forge refuses a
-`base_model` that contradicts the saved lineage. When you supply an evaluation,
-the card shows each score with its coverage and reason.
-Forge keeps the user's card text and front matter, including any user-supplied
-`datasets` or `model-index` entries. Forge cannot check whether those entries
-are true. For a dataset release, Forge changes no
-front matter and lists the sources in the card's provenance section.
-
-| Option | Effect |
+| Argument or option | Description |
 | --- | --- |
-| `--include GLOB` | Keep matching artifact files. Quote the pattern to pass it to Forge. Repeat for more patterns. Each pattern must match an eligible file. |
-| `--card-only` | Create a bundle with an empty payload selection. |
-| `--profile FILE --allow-modal` | Download and verify remote outputs when Forge has no verified local copy. |
-
-Forge replaces the root `README.md` and leaves out `.gitattributes` and
-`.gitignore` in every folder. The bundle records the selected files and their digests. Forge
-reads Hub card metadata at pinned revisions to check source licenses. If the
-Hub refuses a read or cannot be reached, the release fails and names the
-source. Forge also scans the selected files and the card for secrets. The bundle
-holds the findings about licenses, secrets and files that the scan could not
-read.
+| `<run>` | Saved run ID of a succeeded run in the workspace. |
+| `--model STEP` | Step whose model output (`ModelExport`) to release. Cannot be used with `--dataset`. |
+| `--dataset STEP` | Step whose directory, file, table, or DataFrame output to release. Cannot be used with `--model`. |
+| `--evaluation STEP` | Evaluation step with scores for the released model. Requires `--model`. |
+| `--card FILE` | Path to a Markdown card file with optional YAML front matter. Required. |
+| `--include GLOB` | Keep only payload files matching `GLOB`. Repeat for multiple patterns. Cannot be used with `--card-only`. |
+| `--card-only` | Build a bundle containing only the generated `README.md` card. Cannot be used with `--include`. |
+| `--workspace DIR` | Folder with the saved run state and releases directory. |
+| `--profile FILE` | YAML profile of the remote artifact store. Needs `--allow-modal`. |
+| `--allow-modal` | Allow downloading and verifying remote outputs from Modal when no local copy exists. Needs `--profile`. |
 
 The default for `--workspace` is `.forge`.
 
-See [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Build a model release bundle from a succeeded run in a copy of `examples/how-to/publish-step-files/` with a local `card.md` (card path shortened here):
+
+```bash
+forge release run-1b49fb93b5de33e0b351fca0 --model model --card card.md --workspace model-runs
+```
+
+Output:
+
+```text
+Release 1f9776cf671e  model  from run run-1b49fb93b5de33e0b351fca0, step model
+Files       1 payload files, 9 bytes
+Card        .../model-runs/releases/1f9776cf671ed7cf418aa2bbe76736a03cf7763e39eaad017ece6689e79352bd/README.md
+Licence     apache-2.0
+```
+
+## Release bundles
+
+Forge saves the release metadata and generated `README.md` under `<workspace>/releases/<release-id>/`, replaces any root `README.md` from the artifact payload, and excludes `.gitattributes` and `.gitignore` in every folder.
+
+- For a `--model` release, Forge adds Hub datasets from the accepted result's lineage to the card front matter. If one Hub base model appears in the lineage, Forge sets `base_model`. If several Hub models appear, set `base_model` yourself in `--card`; Forge refuses a `base_model` that contradicts saved lineage.
+- When you pass `--evaluation STEP`, the evaluation step must take exactly one model input matching the released model, and Forge adds each score with its coverage and reason to the card.
+- For a `--dataset` release, Forge leaves your card front matter unchanged and lists lineage sources in the card's provenance section.
+- Forge reads Hub card metadata at pinned revisions to check source licenses, even for local artifacts that came from the Hub. If the Hub cannot be reached or refuses the read, `forge release` fails and names the source.
+- Forge scans selected payload files and the card for secrets with known prefixes and records license, secret, and unreadable-file findings in the bundle. Review the generated `Card` file before publishing with [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish).
+
+## Exit codes and option rules
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Release bundle saved (even if it contains findings that will block `forge publish`). |
+| `1` | Run did not succeed, invalid step or evaluation selection, Hub license lookup failure, unmatched `--include` pattern, or damaged artifact. |
+| `2` | CLI usage error, including omitting `--card`, passing neither or both of `--model` and `--dataset`, or combining `--include` with `--card-only`. |
+| `130` | Ctrl-C interrupted Forge. |
+
+- Quote each `--include GLOB` pattern so your shell does not expand it. Every pattern must match at least one eligible file.
+- `--profile FILE` and `--allow-modal` must be passed together when remote artifacts need downloading.
+- See [Release bundle limits](https://docs.mivern.ai/forge/reference/limits#release-bundle-limits) for file count limits and what the scanner checks.

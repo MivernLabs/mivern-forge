@@ -3,31 +3,57 @@ title: forge compare
 description: Verify and compare Evaluation scores across two saved runs in a workspace.
 ---
 
+Verify saved `Evaluation` artifacts from two runs in a workspace and compare their scores by metric name and scope.
+
 ```bash
-forge compare <run_a> <run_b> [--workspace DIR] [--step STEP] [--profile FILE --allow-modal] [--json]
+forge compare <run_a> <run_b> [--workspace DIR] [--json] [--step STEP] [--profile FILE] [--allow-modal]
 ```
 
-The default output is a text table or list. With `--json`, Forge prints one
-JSON line with sorted keys.
+## Arguments and options
 
-`compare` matches evaluation steps by name and scores by metric name and scope.
-Use `--step STEP` to select one evaluation step in both runs. Forge verifies
-the saved artifacts without loading the pipelines or changing the workspace.
-It prints both values of each score. If it can rank them, it prints which run is
-better and by how much. Otherwise it lists every reason. A terminal shows long
-scores with six digits. `--json` and pipes keep the full value. A change in the evaluation
-step's code appears as a note. Forge trusts the protocol settings and counts
-that the step reports.
-
-An evaluation that ran on Modal needs `--profile FILE --allow-modal`, unless this
-machine already has a verified copy. The profile must name the saved Volume and
-environment of both evaluations, so two evaluations on different Volumes cannot be
-compared without local copies. Forge verifies a temporary copy.
-`compare --json` prints a [comparison record](https://docs.mivern.ai/forge/reference/python/workspace#evaluation-results).
-The command exits `0` after a comparison, including when the scores cannot be
-ranked. A missing run, missing evaluation or invalid artifact exits `1`.
-See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for an example.
+| Argument or option | Description |
+| --- | --- |
+| `<run_a>` | First saved run ID (baseline). |
+| `<run_b>` | Second saved run ID (candidate). |
+| `--workspace DIR` | Folder with the saved run state. |
+| `--json` | Print the full comparison record as one JSON line with full numeric precision. |
+| `--step STEP` | Compare only the named evaluation step present in both runs. |
+| `--profile FILE` | YAML profile of the remote artifact store. Needs `--allow-modal`. |
+| `--allow-modal` | Allow reading Modal evaluation artifacts when no verified local copy exists. Needs `--profile`. |
 
 The default for `--workspace` is `.forge`.
 
-See [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
+
+## Examples
+
+Compare runs `baseline` and `candidate` from a copy of `examples/how-to/compare-evaluations/`:
+
+```bash
+forge compare baseline candidate
+```
+
+Output at a terminal:
+
+```text
+evaluate
+  METRIC    SCOPE  baseline  candidate  DIFFERENCE  RESULT
+  accuracy  all    0.75      1.0        +0.25       ✓ candidate is better
+  errors    all    1.0       0.0        -1          ✓ candidate is better
+```
+
+In a pipe without `--json`, Forge prints plain text lines labeling the runs `A` and `B` with full score precision. At a terminal, long numbers display with six significant digits.
+
+## Exit codes and option rules
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Comparison completed, including when one or more scores cannot be ranked. |
+| `1` | Missing workspace, unknown run ID, missing evaluation artifact, damaged payload, or missing or mismatched Modal options. |
+| `2` | CLI usage error. |
+| `130` | Ctrl-C interrupted Forge. |
+
+- `--profile FILE` and `--allow-modal` must be passed together when reading evaluation artifacts stored on Modal without verified local copies. The profile must match the saved Volume and environment of both evaluations. Two evaluations on different Modal Volumes cannot be compared without local copies.
+- Forge verifies both evaluation artifacts before comparing them without loading pipeline code or changing run state. If the evaluation step's code changed between the two runs, Forge prints a note.
+- Forge ranks two scores only when their benchmark content and fields, protocol settings, metric definition, and coverage agree. Otherwise it prints every reason ranking was refused and still exits `0`.
+- See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for the full list of ranking checks and Python access through `Workspace.compare()`.

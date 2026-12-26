@@ -3,59 +3,28 @@ title: Clean and deduplicate text with datatrove
 description: Filter and deduplicate local JSONL files inside a Forge step with datatrove.
 ---
 
-Use this guide when you want to filter or deduplicate text files with Hugging Face
-[datatrove](https://github.com/huggingface/datatrove) inside a Forge step. Record-level filtering
-and whole-corpus deduplication belong in a data engine such as datatrove. Forge runs that engine
-inside a step, checks every output file, and reuses the verified directory on later runs.
-
-The example runs locally in a few seconds on 12 short JSONL notes with no downloads and no Hub
-token.
+Record-level text filtering and whole-corpus deduplication belong in a data engine like Hugging Face [datatrove](https://github.com/huggingface/datatrove). Run datatrove inside a Forge step so Forge tracks your inputs, hashes every cleaned shard, and reuses the result on later runs.
 
 ## What you need
 
-- Install the base Forge package by following [Installation](https://docs.mivern.ai/forge/getting-started/install) on
-  macOS or Linux with Python 3.11 or later. Forge does not include datatrove in its base install or
-  in an extra.
-- Install datatrove and the packages that its JSONL and deduplication modules import into the same
-  virtual environment:
+Install Forge (see [Install Forge](https://docs.mivern.ai/forge/getting-started/install)), then add datatrove and its JSONL and deduplication dependencies to the same virtual environment:
 
-  ```bash
-  uv pip install --exclude-newer '7 days' --python .venv/bin/python \
-    'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3'
-  source .venv/bin/activate
-  ```
+```bash
+uv pip install 'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3'
+```
 
-  `JsonlReader` and `JsonlWriter` require `orjson`. Importing from `datatrove.pipeline.dedup` loads
-  `regex` and `tokenizers`. The example uses SHA-1 hashing (`HashConfig(hash_fc="sha1")`), so it
-  does not need `xxhash`.
+`JsonlReader` and `JsonlWriter` need `orjson`. Importing deduplication stages loads `regex` and `tokenizers`.
 
-## Copy the example folder
-
-Copy `examples/how-to/clean-text-with-datatrove/` to a new folder outside the Forge checkout so
-`.forge` stays out of the repository:
+Copy `examples/how-to/clean-text-with-datatrove` to a working folder and run every command below from there:
 
 ```bash
 cp -R examples/how-to/clean-text-with-datatrove my-datatrove-clean
 cd my-datatrove-clean
 ```
 
-The folder holds four files:
+The folder contains two JSONL shards with 12 short notes (4 fail the filters, and 2 are exact duplicates).
 
-- [`clean.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/clean.yaml) declares the two-step
-  pipeline.
-- [`steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/steps.py) defines `clean` and
-  `report`.
-- [`raw/notes-00.jsonl`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/raw/notes-00.jsonl) and
-  [`raw/notes-01.jsonl`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/raw/notes-01.jsonl) hold
-  12 fictional garden notes across two shards. Four notes fail the length or draft filters, and two
-  are exact duplicates (one within a shard and one across shards).
-
-The commands in this guide ran on an Apple silicon Mac with Python 3.11.15, `mivern-forge` 0.1.0,
-`datatrove` 0.11.0, `orjson` 3.13.0, `regex` 2026.12.10, and `tokenizers` 0.23.3.
-
-## Step 1. Inspect the step functions and pipeline
-
-Open [`examples/how-to/clean-text-with-datatrove/steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/steps.py):
+## Write the step and pipeline
 
 [`examples/how-to/clean-text-with-datatrove/steps.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/steps.py)
 ```python
@@ -169,8 +138,6 @@ def report(cleaned: Path) -> dict[str, int]:
     }
 ```
 
-Open [`examples/how-to/clean-text-with-datatrove/clean.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/clean.yaml):
-
 [`examples/how-to/clean-text-with-datatrove/clean.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/clean-text-with-datatrove/clean.yaml)
 ```yaml
 apiVersion: mivern.forge/v1
@@ -191,47 +158,28 @@ steps:
     cache: reuse
 ```
 
-Key design choices in `steps.py` and `clean.yaml`:
+## Plan, run, and verify reuse
 
-- `clean` imports datatrove inside the function and lists `[datatrove, orjson, regex, tokenizers]`
-  under `packages`. Forge then refuses to plan if any of those packages is missing.
-- `clean` writes every intermediate directory, its final `cleaned` directory, and every
-  `logging_dir` under `current_task_context().workdir`. It returns `DirectoryExport(output_dir)` so
-  Forge hashes and verifies every JSONL shard before `report` reads it.
-- `JsonlReader` sets `add_file_path=False` so local absolute paths do not leak into the exported
-  JSONL records.
-- `clean.yaml` lists both local input files in `code_dependencies`. Editing either JSONL file
-  changes the code digest of `clean` and forces a fresh run. Forge does not watch the `raw` folder
-  itself. If you add a third file, add it to the list too, or Forge reuses the old result. For larger
-  datasets, fetch pinned files in an earlier step with `HubAdapter.fetch_dataset` or read Parquet
-  shards with `ParquetAdapter` instead of putting large files in `code_dependencies`.
-- Both steps set `cache: reuse`, because plain Python steps default to `cache: never`.
-- `clean` sets `replay_safe: true` and `compute: {cpu: 1, max_duration: 10m}` so Forge runs it in
-  its own process group, enforces the time limit, and lets `--resume` start a fresh attempt after
-  an interruption.
-
-## Step 2. Plan, run, and inspect reuse
-
-Plan the pipeline first without running any step:
+Plan first, then run the pipeline:
 
 ```bash
 forge plan clean.yaml
-```
-
-Stderr confirms that `clean` runs locally in its own process:
-
-```text
-forge: clean runs on this machine in its own process (CPU only)
-```
-
-Run the pipeline:
-
-```bash
 forge run clean.yaml --run-id first
 ```
 
-On an Apple silicon Mac, `first` finished in 7 seconds. To print the verified `report` payload from
-the workspace, run:
+`forge plan` confirms `clean` runs in its own local process. On an Apple silicon Mac, `first` finishes in about 10 seconds (datatrove logs trimmed):
+
+```text
+forge: 19:47:23 Run first of pipeline clean-text-with-datatrove, 2 steps
+forge: 19:47:23 · clean   started   on this machine in its own process, at most 10m
+...
+forge: 19:47:33 ✓ clean   done      in 10s
+forge: 19:47:33 · report  started   in this process
+forge: 19:47:33 ✓ report  done      in 0.04s
+forge: 19:47:33 ✓ Run first succeeded in 10s, 2 steps done
+```
+
+Read the `report` result from `.forge`:
 
 ```bash
 python -c '
@@ -245,92 +193,33 @@ print(json.loads(payload.read_text(encoding="utf-8")))
 '
 ```
 
-The command prints the counts from the two cleaned shards:
-
 ```text
 {'documents': 6, 'duplicates_removed': 2, 'files': 2, 'words': 84}
 ```
 
-Run the same pipeline under a new run ID to verify reuse:
+Run again with a new run ID to confirm reuse (timestamps vary):
 
 ```bash
 forge run clean.yaml --run-id second
 ```
 
-Stderr shows that Forge verified and reused both outputs in less than a second without starting
-datatrove again:
-
 ```text
-forge: 23:31:44Z Run second of pipeline clean-text-with-datatrove, 2 steps
-forge: 23:31:44Z ✓ clean   reused    from run first
-forge: 23:31:44Z ✓ report  reused    from run first
-forge: 23:31:44Z ✓ Run second succeeded in 0.02s, 2 steps reused
+forge: 19:47:36 Run second of pipeline clean-text-with-datatrove, 2 steps
+forge: 19:47:36 ✓ clean   reused    from run first
+forge: 19:47:36 ✓ report  reused    from run first
+forge: 19:47:36 ✓ Run second succeeded in 0.04s, 2 steps reused
 ```
 
-If you append a new clean note to `raw/notes-01.jsonl` and run with `--run-id third`, Forge sees
-the changed file in `code_dependencies`, runs `clean` and `report` again, and records 7 documents.
+Run `forge prune` later to delete datatrove's intermediate folders while keeping the verified outputs.
 
-Run `forge show first --all` to find the verified artifact directory and the attempt log file. When
-you finish with a workspace, run `forge prune` to list the step working copies (including
-datatrove's intermediate folders and logs) that you can delete without touching the verified
-artifacts.
+## Pitfalls to avoid
 
-## Why `logging_dir` must stay inside `workdir`
-
-datatrove writes an empty marker file in `logging_dir/completions/<rank>` when a task finishes
-(`src/datatrove/executor/base.py` in `huggingface/datatrove`). By default (`skip_completed=True`),
-datatrove skips any rank that has a marker file without checking whether your inputs or pipeline
-code changed.
-
-Never point `logging_dir` at a shared folder outside `current_task_context().workdir`. Inside
-`workdir`, Forge creates a fresh empty folder for every attempt of a step. A new attempt never
-reads stale completion markers from an earlier attempt or from changed inputs.
-
-Because every attempt starts with an empty `workdir`, a failed or interrupted `clean` step starts
-again from the beginning. If your datatrove job has expensive stages and you want to keep completed
-stages after a later failure, split those stages into separate Forge steps that pass a
-`DirectoryExport` (or `TableExport` with `ParquetWriter` and the `pandas` extra) between them.
-
-## Worker processes, start methods, and Ctrl-C
-
-`LocalPipelineExecutor` spawns a `multiprocess` worker pool when `workers > 1`. Three rules keep
-those workers reliable inside Forge:
-
-- Use built-in datatrove stages and installed or standard-library callables when `workers > 1` with
-  `start_method="forkserver"` or `start_method="spawn"`. Forge loads `./steps.py` under a synthetic
-  module name and removes the YAML folder from `sys.path` after import. A lambda or helper defined
-  in `steps.py` (or in an uninstalled sibling `.py` file) cannot be imported by `dill` inside a
-  `forkserver` or `spawn` worker, which causes the pool to hang. That is why `steps.py` uses
-  `RegexFilter` and `operator.attrgetter("text")` instead of `LambdaFilter(lambda ...)`. If you
-  need custom Python callables with multiple workers, install them in a package (for example with
-  `uv pip install -e .`), or set `workers=1`.
-- Both in-process steps (without `compute`) and compute steps (with `compute: {cpu: 1, ...}`) work
-  with `start_method` set to `"forkserver"`, `"spawn"`, or `"fork"`. On macOS, `"forkserver"`
-  (datatrove's default) and `"spawn"` avoid `fork` safety issues with multithreaded libraries.
-- Pressing Ctrl-C exits with code `130` and leaves no datatrove worker process behind, both with
-  and without `compute`. Adding `compute: {cpu: 1, max_duration: ...}` is still recommended for
-  long jobs because Forge runs the step in its own process group and kills the whole group on
-  timeout or cancellation even if a worker ignores `SIGINT`.
-
-See [common errors](https://docs.mivern.ai/forge/troubleshooting#clean-and-deduplicate-text-with-datatrove-errors).
+- Keep `logging_dir` inside `current_task_context().workdir`. datatrove skips ranks that already have completion markers without checking whether inputs changed. Starting every attempt in an empty `workdir` prevents stale skips.
+- Split long datatrove jobs into separate Forge steps if you want to keep early stages after a late failure. Pass `DirectoryExport` between them.
+- Avoid lambdas or helper functions from `./steps.py` when `workers > 1`. Worker pools using `forkserver` or `spawn` cannot import them and will hang. Use built-in datatrove stages, standard-library callables like `operator.attrgetter`, installed package functions, or `workers=1`.
+- Keep `compute` with `max_duration` on long jobs. Forge then runs datatrove in its own process group and kills every worker on timeout, `forge cancel`, or Ctrl-C.
+- Use `code_dependencies` only for small local fixtures. For larger corpora, fetch pinned files with `HubAdapter` or read Parquet shards with `ParquetAdapter`.
 
 ## Limits
 
-- The 12-note fixture runs in seconds on one laptop and shows only how Forge wraps datatrove. It
-  does not measure throughput on large corpora.
-- This example stores local raw files in `code_dependencies`, which is suitable only for small
-  local fixtures. For larger inputs, fetch pinned files with `HubAdapter` or read Parquet shards
-  with `ParquetAdapter`.
-- `DirectoryExport` defaults to 512 MiB and 4,096 files. Raise `limits` on `clean` when your
-  cleaned shards exceed those bounds. See [Limits](https://docs.mivern.ai/forge/reference/limits).
-- A failed or interrupted single-step datatrove run starts again from the beginning.
-
-## Related pages
-
-- [Pass files between steps](https://docs.mivern.ai/forge/guides/files-and-models)
-- [Run a step on a GPU or with a time limit](https://docs.mivern.ai/forge/guides/local-compute)
-- [Wrap a library in an adapter](https://docs.mivern.ai/forge/guides/write-an-adapter)
-- [Identity](https://docs.mivern.ai/forge/concepts/identity)
-- [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery)
-- [YAML schema reference](https://docs.mivern.ai/forge/reference/yaml-schema)
-- [Limits](https://docs.mivern.ai/forge/reference/limits)
+This 12-note fixture checks wiring only and does not measure large-corpus throughput. `DirectoryExport` caps outputs at 512 MiB and 4,096 files by default, so raise `limits` on `clean` for larger shards. See [Identity](https://docs.mivern.ai/forge/concepts/identity), [Limits](https://docs.mivern.ai/forge/reference/limits), and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for details.

@@ -3,112 +3,81 @@ title: Install Forge
 description: Install Mivern Forge 0.1.0 from GitHub with uv, add optional extras and verify the forge CLI.
 ---
 
-Install Mivern Forge from GitHub with `uv`. The base package requires Python 3.11 or later and depends directly on Pydantic and PyYAML. See [the extras summary](https://docs.mivern.ai/forge/getting-started/install#extras-summary) for exact version constraints.
+Install Mivern Forge 0.1.0 into your project's virtual environment from GitHub. The base package needs Python 3.11 or later on macOS or Linux and depends only on Pydantic and PyYAML.
 
-## Supported platforms
-
-Forge supports macOS and Linux for local runs. Forge does not support native Windows. See [Limits](https://docs.mivern.ai/forge/reference/limits) for local platform requirements.
-
-## Prerequisites
-
-Install `uv` by following the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
+Forge does not support native Windows because local run control uses POSIX file locks. See [Limits](https://docs.mivern.ai/forge/reference/limits) for platform bounds.
 
 ## Install the base package
 
-Create and activate a virtual environment:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do not have it. You can also install a built wheel with `pip`, though the examples here use `uv`.
+
+From your project folder, create a virtual environment and install Forge:
 
 ```bash
 uv venv --python 3.11 .venv
 source .venv/bin/activate
-```
-
-Install Forge:
-
-```bash
 uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-Clone the repository if you want to run the examples from a checkout:
+The base install pulls `pydantic >=2.13.4` and `pyyaml >=6.0.3`. It covers Python and YAML pipeline authoring, planning, local execution, JSON, file, directory and `ModelExport` artifacts, verified reuse, workspace inspection, and the `forge` CLI.
 
-```bash
-git clone https://github.com/MivernLabs/mivern-forge.git
-cd mivern-forge
-```
-
-The `uv`-managed environment does not include `pip`, so run package installs with `uv pip`.
-
-## Install optional extras
-
-Install optional dependencies only for the adapters you use. From your virtual environment, run:
-
-```bash
-uv pip install --exclude-newer '7 days' --python .venv/bin/python "mivern-forge[EXTRA] @ git+https://github.com/MivernLabs/mivern-forge"
-```
-
-Replace `EXTRA` with one or more comma-separated extra names:
-
-| Extra | What it enables |
-| --- | --- |
-| `hub` | `HubAdapter` for pinned model and dataset files |
-| `pandas` | `PandasAdapter`, `ParquetAdapter`, DataFrame and sharded table artifacts |
-| `sentence-transformers` | Everything in `pandas`, plus `SentenceTransformersAdapter` for local training |
-| `modal` | Per-step Modal execution with an existing version 2 Volume |
-
-The `sentence-transformers` extra installs only Python packages and does not download model weights. You prepare local model files separately in [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline).
-
-See [the extras summary](https://docs.mivern.ai/forge/getting-started/install#extras-summary) for exact package names and version ranges.
+A `uv` virtual environment does not include `pip`, so run later package installs with `uv pip`.
 
 ## Verify the installation
 
-Check that the `forge` command works in your active environment:
+Check the installed version and command list in your active environment:
 
 ```bash
+forge --version
 forge --help
 ```
 
-`--help` prints the command groups to stdout and exits with status `0`. Run
-`forge run --help` for a command's arguments, options and examples.
-Use `forge --version` to see the installed version. You can also run
-`python -m mivern_forge --help`. See the [CLI reference](https://docs.mivern.ai/forge/reference/cli).
+`forge --version` prints `forge 0.1.0` and exits with status `0`. `forge --help` prints the command groups (output shortened):
 
-## Next steps
+```text
+Usage  forge <command> [options]
 
-Build and run your first pipeline in [Quickstart with Python](https://docs.mivern.ai/forge/getting-started/quickstart-python), or run the YAML version in [Quickstart with YAML](https://docs.mivern.ai/forge/getting-started/quickstart-yaml). Both quickstarts need only the base installation.
+Plan, run and inspect Forge pipelines.
 
-Mivern Forge keeps its base installation small and loads optional adapters lazily. Install only the extras your pipelines require.
+Run
+  plan        Check a pipeline file and show what it would do
+  run         Run a pipeline, and reuse the results that still match
+  retry       Approve one more attempt of a step, and continue its run
+  cancel      Stop a run and wait until it has ended
+...
+```
 
-## Base installation
+You can also invoke the CLI with `python -m mivern_forge --help`, or pass `--help` to any command such as `forge run --help`.
 
-The base package requires Python 3.11 or later and installs:
+## Optional extras
 
-- `Pydantic >=2.13.4`
-- `PyYAML >=6.0.3`
-
-The base package supports Python and YAML pipeline authoring, planning, local execution, JSON artifacts, verified caching, and the `forge` CLI.
-
-## Extras summary
+Forge loads optional adapters lazily. Install only the extras your pipelines use:
 
 | Extra | Packages installed | What it enables |
 | --- | --- | --- |
-| `hub` | `huggingface_hub >=2.1,<3`, `httpx2 >=2,<3` | `HubAdapter` for [fetching pinned model and dataset files](https://docs.mivern.ai/forge/guides/fetch-from-the-hub), and [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish). |
-| `pandas` | `Pandas >=3,<4`, `PyArrow >=24,<25` | `PandasAdapter` (`read_csv`, `read_parquet`, `concat`), DataFrame artifact codec, `ParquetAdapter` (`read_shards`, `SourceShard`), and sharded Parquet table codec (`TableExport`, `DatasetInput`). |
-| `sentence-transformers` | Everything in `pandas`, plus `Sentence Transformers >=5.6,<6`, `Datasets >=5,<6`, `Accelerate >=1.14,<2` | `SentenceTransformersAdapter` (`train`, `fine_tune`), `TrainingRequest` execution with `SentenceTransformersTrainConfig`, and local model export verification. |
-| `modal` | `Modal SDK 1.7.0` | Per-step Modal execution with an existing version 2 Volume. |
+| `hub` | `huggingface_hub >=2.1,<3`, `httpx2 >=2,<3` | `HubAdapter` for [fetching pinned Hub files](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) and [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish). |
+| `pandas` | `pandas >=3,<4`, `pyarrow >=24,<25` | `PandasAdapter`, `ParquetAdapter`, DataFrame artifacts, and sharded table artifacts (`TableExport`, `DatasetInput`). |
+| `sentence-transformers` | Everything in `pandas`, plus `sentence-transformers >=5.6,<6`, `datasets >=5,<6`, `accelerate >=1.14,<2` | `SentenceTransformersAdapter` (`train`, `fine_tune`), `TrainingRequest`, and native model-directory checks. |
+| `modal` | `modal ==1.7.0` | Per-step Modal execution with an existing version 2 Volume. |
 
-## Install command
-
-From a `uv` virtual environment, install one or more extras with:
+Install one extra from your active environment:
 
 ```bash
-uv pip install --exclude-newer '7 days' "mivern-forge[pandas] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install --exclude-newer '7 days' "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-To install multiple extras together, separate them with commas:
+Combine several extras with commas:
 
 ```bash
 uv pip install --exclude-newer '7 days' "mivern-forge[modal,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
 ```
 
-## Model weights are not installed by extras
+The `sentence-transformers` extra installs Python packages only and never downloads model weights. Fetch a pinned model in an earlier step with [`HubAdapter`](https://docs.mivern.ai/forge/guides/fetch-from-the-hub), or pass a local model folder.
 
-Installing the `sentence-transformers` extra installs only Python packages. Neither the installer nor `SentenceTransformersAdapter` downloads model weights. Fetch a pinned model in an earlier step with [`HubAdapter`](https://docs.mivern.ai/forge/guides/fetch-from-the-hub), which needs the `hub` extra, or prepare a local model directory as shown in [Train and evaluate a model](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline).
+If you want to run the example scripts from a local checkout of the repository, clone `https://github.com/MivernLabs/mivern-forge.git` into a separate folder.
+
+## Shell completion
+
+`forge completion` prints tab-completion scripts for `bash`, `zsh` and `fish`. See [`forge completion`](https://docs.mivern.ai/forge/reference/cli/completion) for the one-line setup for each shell.
+
+Next, run your first pipeline in [Quickstart with Python](https://docs.mivern.ai/forge/getting-started/quickstart-python) or [Quickstart with YAML](https://docs.mivern.ai/forge/getting-started/quickstart-yaml).
