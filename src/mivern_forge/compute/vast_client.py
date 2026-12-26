@@ -145,6 +145,10 @@ class VastOffer(_Answer):
     inet_down_cost: Number
     # How many seconds the machine can still be rented.
     duration: Number
+    # "verified", "unverified" or "deverified".
+    verification: str | None = None
+    # 1 for a datacenter.
+    hosting_type: JsonValue = None
     geolocation: str | None = None
 
 

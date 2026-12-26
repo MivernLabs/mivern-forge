@@ -108,6 +108,8 @@ def offer(number: int, **changes: object) -> dict[str, object]:
         "inet_up_cost": 0.01,
         "inet_down_cost": 0.005,
         "duration": 1234567.89,
+        "verification": "verified",
+        "hosting_type": 1,
         "geolocation": "Quebec, CA",
         "hostname": None,
         **changes,

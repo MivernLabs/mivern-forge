@@ -134,15 +134,17 @@ class VastProvider:
             save_id(SCHEDULE_KIND, schedule)
 
     def lookup(self, execution_key: str) -> tuple[str, ...]:
+        listed = self._client.list_instances()
         found = tuple(
-            str(instance.id)
-            for instance in self._client.list_instances()
-            if _is_label_of(instance.label, execution_key)
+            str(instance.id) for instance in listed if _is_label_of(instance.label, execution_key)
         )
         if found:
             return found
         # A job that is over has destroyed its instance, and only its files name it.
+        others = {str(instance.id) for instance in listed}
         for number in self._reported_instances(execution_key):
+            if number in others:
+                continue
             shown = self._client.show_instance(int(number))
             if shown is None or _is_label_of(shown.label, execution_key):
                 return (number,)
@@ -391,7 +393,7 @@ def _label_start(key: str) -> str:
 
 
 def _is_label_of(label: str | None, key: str) -> bool:
-    return label is not None and label.startswith(_label_start(key))
+    return re.fullmatch(f"{re.escape(_label_start(key))}[0-9]+", label or "") is not None
 
 
 def _key(label: str) -> str:

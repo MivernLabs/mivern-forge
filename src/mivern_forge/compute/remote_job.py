@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 
@@ -245,10 +246,12 @@ def _refuse_workspace(task: RemoteTask, code: set[Path], base: Path, workspace: 
 
 def _vast_keys() -> list[tuple[str, str]]:
     """Return the keys of a user of Vast.ai, who keeps them in a variable or in a file."""
-    try:
-        return list(saved_keys())
-    except (OSError, RuntimeError):
-        return []  # Without a readable key, Forge cannot rent a machine either.
+    keys = []
+    # Forge rents with the first key, so one after a file that it cannot read is never in use.
+    with suppress(OSError, RuntimeError):
+        for key in saved_keys():
+            keys.append(key)
+    return keys
 
 
 def _refuse_tokens(task: RemoteTask, contents: Mapping[str, bytes]) -> None:

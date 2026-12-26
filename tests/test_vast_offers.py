@@ -90,12 +90,22 @@ def test_the_search_asks_for_what_the_step_needs(vast: VastStandIn) -> None:
         {"geolocation": "Ontario, US"},
         {"geolocation": "CA, US"},
         {"geolocation": None},
+        {"verification": "unverified"},
+        {"verification": "deverified"},
+        {"verification": None},
+        {"hosting_type": 0},
+        {"hosting_type": None},
     ],
 )
 def test_an_ignored_filter_rents_nothing(vast: VastStandIn, change: dict[str, object]) -> None:
     terms = replace(TERMS, region="CA")
     vast.offers = [offer(1, **change), offer(2, dph_total=0.15, inet_up_cost=0.02, duration=6720.0)]
     assert find(vast, terms) == [2]
+
+
+def test_a_community_machine_has_to_be_verified_too(vast: VastStandIn) -> None:
+    vast.offers = [offer(1, hosting_type=0), offer(2, hosting_type=0, verification="unverified")]
+    assert find(vast, replace(TERMS, datacenter=False)) == [1]
 
 
 def test_the_cheapest_whole_run_comes_first(vast: VastStandIn) -> None:

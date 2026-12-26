@@ -165,11 +165,14 @@ class JobFollower:
         self._found: tuple[str, ...] = ()
         self._cancel_reason = attempt.cancel_reason
         self._cancel_sent_at: float | None = None
+        # When the provider first agreed to stop the job, whoever wanted it.
+        self._stopping_since: float | None = None
         self._interval = _FIRST_POLL_SECONDS
         self._next_look = 0.0
         self._heard_at, self._told = clock(), False
         self._ended_at = attempt.ended_at
-        self._looking_since = attempt.created_at
+        # Nothing else ends a job that Forge does not find here, so a new process looks again.
+        self._looking_since = attempt.created_at if target.provider_ends_jobs else now()
         # Why Forge stopped a job that it did not cancel.
         self._stop_message: str | None = None
         # The end with a receipt, while Forge waits until the job is gone.
@@ -218,7 +221,7 @@ class JobFollower:
 
     def cancel(self, reason: CancelReason) -> None:
         """Ask the provider to stop the job. The next look sends the request."""
-        if self._cancel_reason is None:
+        if self._cancel_reason is None and self._finished is None:
             self._cancel_reason = reason
             self._save_cancel_reason(reason)
             self._next_look = 0.0
@@ -255,6 +258,7 @@ class JobFollower:
             if self._ids:
                 provider.cancel(self._ids)
             self._cancel_sent_at = self._clock()
+            self._note_stop()
         unread: Exception | None = None
         try:
             same_files = same_storage(self._target, self.attempt.location)
@@ -284,12 +288,14 @@ class JobFollower:
             return self._keep_silence(status.provider)
         if status.status not in ("exited", "timed_out", "cancelled"):
             self.running = True
-            if self._past_deadline():
+            if status.status == "cancelling":
+                self._note_stop()
+            if self._stopping_since is None and self._past_deadline():
                 self.cancel("deadline")
             elif not ends_jobs and status.status == "queued":
                 self._stop_late_job()
-            sent = self._cancel_sent_at
-            if sent is not None and self._clock() - sent >= STOP_SECONDS:
+            since = self._stopping_since
+            if since is not None and self._clock() - since >= STOP_SECONDS:
                 raise LostJob(
                     "unknown",
                     f"The provider took the request to stop the job, but {STOP_SECONDS / 60:.0f} "
@@ -400,6 +406,11 @@ class JobFollower:
             "one gives it more time"
         )
         self._target.provider.cancel(self._ids)
+        self._note_stop()
+
+    def _note_stop(self) -> None:
+        if self._stopping_since is None:
+            self._stopping_since = self._clock()
 
     def _can_still_start(self) -> bool:
         """Say whether a request to start the job can still be on its way after a cancel.
@@ -431,6 +442,8 @@ class JobFollower:
             if self._past_deadline():
                 self.cancel("deadline")
                 return None
+            if self.silence is not None and not self._target.provider_ends_jobs:
+                raise ProviderUnavailable(problem)  # The user pays for a job that Forge gives up.
             age = (self._now() - self._looking_since).total_seconds()
             if age >= LOOKUP_SECONDS:
                 raise LostJob("unresolved", f"{problem} ({self.names})")
@@ -518,7 +531,6 @@ def follow_jobs(
     check: Callable[[], None],
     reason: Callable[[Exception], CancelReason],
     finish: Callable[[OpenAttempt, AttemptEnd | LostJob], Exception | None],
-    wait: Callable[[float], None] = lambda seconds: time.sleep(seconds),
 ) -> Exception | None:
     """Follow jobs until Forge knows the end of each, and return the error that stopped them.
 
@@ -556,5 +568,5 @@ def follow_jobs(
                 if (failure := finish(follower.attempt, end)) is not None:
                     stop(failure)
         if left:
-            wait(SLICE_SECONDS)
+            time.sleep(SLICE_SECONDS)
     return stopped

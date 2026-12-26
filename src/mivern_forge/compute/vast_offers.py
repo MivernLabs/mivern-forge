@@ -163,6 +163,9 @@ def _fits(offer: VastOffer, request: ComputeRequest, terms: RentalTerms, seconds
         big = offer.gpu_ram >= _A100_SPLIT
         if big != (request.device_type == "a100-80gb"):
             return False
+    # The answer has other names for these two than the search.
+    if offer.verification != "verified" or (terms.datacenter and offer.hosting_type != 1):
+        return False
     if terms.region is not None:
         # Such as "Quebec, CA", or only "CA".
         country = (offer.geolocation or "").rpartition(",")[2].strip()

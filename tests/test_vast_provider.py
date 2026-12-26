@@ -528,6 +528,32 @@ def test_a_container_that_ended_is_destroyed(
     assert not own_schedules(rental)
 
 
+@pytest.mark.parametrize("why", ["ended", "late"])
+def test_a_machine_that_does_not_go_is_reported(rental: Rental, why: str) -> None:
+    rental.submit()
+    rental.vast.keep = {rental.instance}
+    if why == "ended":
+        rental.says("exited")
+    else:
+        assert rental.follow(QUEUE + 59 - rental.time.seconds) is None
+    with pytest.raises(LostJob, match="10 minutes later the job still shows as active") as lost:
+        rental.follow(600 + 2 * LOOK)
+    assert lost.value.status == "unknown" and rental.reason is None
+
+
+def test_the_deadline_does_not_replace_an_earlier_reason(rental: Rental) -> None:
+    rental.submit()
+    rental.starts()
+    rental.says("running")
+    assert rental.follow(DEADLINE - 60 - rental.time.seconds) is None
+    rental.vast.keep = {rental.instance}
+    rental.says("exited")
+    assert rental.follow(120) is None
+    rental.vast.keep = set()
+    end = rental.end()
+    assert end.failure == "infrastructure-failure" and rental.reason is None
+
+
 @pytest.mark.parametrize(("faults", "looks"), DESTROY)
 @pytest.mark.parametrize("status", [None, "created", "loading", "running"])
 def test_a_worker_that_never_starts_is_stopped(
@@ -583,7 +609,7 @@ def test_a_lost_create_answer_is_found_by_its_label(rental: Rental, killed: bool
     assert rental.ids.keys() == {LABEL_KIND}
     (number,) = [n for n, item in vast.instances.items() if item["label"] == rental.ids[LABEL_KIND]]
     if killed:
-        rental.created_at = rental.time.now()
+        rental.time.wait(300)
         rental.open()
     vast.unlisted.add(number)
     assert rental.follow(50) is None and INSTANCE_KIND not in rental.ids
@@ -592,6 +618,18 @@ def test_a_lost_create_answer_is_found_by_its_label(rental: Rental, killed: bool
     assert rental.ids[INSTANCE_KIND] == str(number)
     assert vast.count("create") == 1
     assert len(own_schedules(rental)) == 1
+
+
+def test_a_failed_look_is_no_missing_job(rental: Rental) -> None:
+    rental.vast.faults = [Fault("create", "after")]
+    rental.submit()
+    rental.vast.faults = [Fault("list", status=500)] * 60
+    assert rental.follow(120) is None
+    assert INSTANCE_KIND not in rental.ids
+    assert "Forge cannot see the job of the step now" in rental.notes[-1]
+    rental.vast.faults = []
+    assert rental.follow(LOOK) is None
+    assert rental.instance in rental.vast.instances
 
 
 @pytest.mark.parametrize("fault", [Fault("create"), Fault("create", status=500)])
@@ -761,8 +799,19 @@ def test_a_machine_with_another_label_is_not_touched(rental: Rental) -> None:
     assert "mine now" not in "".join(rental.notes)
 
 
+def test_a_label_has_to_match_to_its_end(rental: Rental) -> None:
+    rental.vast.faults = [Fault("create")]
+    rental.submit()
+    other = rental.vast.add_instance(f"forge-{rental.key}-other-1798326022")
+    assert rental.follow(30) is None
+    assert INSTANCE_KIND not in rental.ids and other in rental.vast.instances
+
+
+@pytest.mark.parametrize("unshown", [False, True])
 @pytest.mark.parametrize("place", ["starts", "reports"])
-def test_a_file_can_name_only_a_machine_of_the_attempt(rental: Rental, place: str) -> None:
+def test_a_file_can_name_only_a_machine_of_the_attempt(
+    rental: Rental, place: str, unshown: bool
+) -> None:
     vast = rental.vast
     vast.faults = [Fault("create", "after")]
     rental.submit()
@@ -777,6 +826,7 @@ def test_a_file_can_name_only_a_machine_of_the_attempt(rental: Rental, place: st
 
     name(foreign)
     vast.unlisted.add(own)
+    vast.unshown = {int(foreign)} if unshown else set()
     assert rental.follow(40) is None and INSTANCE_KIND not in rental.ids
 
     # The machine is gone before Forge looks, so only the file has its ID.
@@ -862,6 +912,18 @@ def test_a_receipt_counts_once_the_machine_is_gone(
 
 
 @pytest.mark.usefixtures("gpu")
+def test_a_receipt_leaves_no_reason_for_a_later_cancel(rental: Rental) -> None:
+    rental.submit()
+    rental.vast.keep = {rental.instance}
+    rental.works()
+    assert rental.follow(LOOK) is None
+    rental.follower.cancel("run-failed")
+    rental.vast.keep = set()
+    end = rental.end()
+    assert end.receipt is not None and rental.reason is None
+
+
+@pytest.mark.usefixtures("gpu")
 def test_a_receipt_counts_after_a_minute_anyway(rental: Rental) -> None:
     rental.submit()
     rental.works()
@@ -910,7 +972,7 @@ def test_a_storage_that_does_not_answer_is_no_missing_worker(rental: Rental) -> 
 # The keys of the user.
 
 
-@pytest.mark.parametrize("place", ["variable", "file"])
+@pytest.mark.parametrize("place", ["variable", "variable beside an unreadable file", "file"])
 def test_a_job_with_the_key_of_the_user_is_refused(
     project: R2Project,  # noqa: F811 - a fixture
     tmp_path: Path,
@@ -925,15 +987,17 @@ def test_a_job_with_the_key_of_the_user_is_refused(
     )
     step = project.launch(project.step("numbers"))
     project.build(step)  # Without a key of the user, this is only a text.
-    if place == "variable":
+    if place != "file":
         monkeypatch.setenv("VAST_API_KEY", KEY)
+        if place != "variable":
+            path.mkdir(parents=True)
     else:
         path.parent.mkdir(parents=True)
         path.write_text(f"{KEY}\n")
         monkeypatch.setenv("VAST_API_KEY", "another-key")
     with pytest.raises(ValueError, match="helper.py holds the value of ") as error:
         project.build(step)
-    assert ("VAST_API_KEY" if place == "variable" else str(path)) in str(error.value)
+    assert (str(path) if place == "file" else "VAST_API_KEY") in str(error.value)
     assert KEY not in str(error.value)
 
 
