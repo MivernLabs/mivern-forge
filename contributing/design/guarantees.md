@@ -49,12 +49,12 @@ also confirmed the path without failures. Another
 [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md) saved checkpoints and resumed from one after
 the step process was killed.
 
-- The worker's side of G4, G9, G11, G13 and G14 is Done on a fake backend
+- The worker's side of G4, G9, G11, G13 and G14 is Done on fake file stores with and without a mount
   ([test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py)).
-- Forge's side of G1, G2, G3, G4, G6, G7, G8, G10 and G11 is Done on the same backend
+- Forge's side of G1, G2, G3, G4, G6, G7, G8, G10 and G11 is Done on the mounted fake backend
   ([test_remote_steps.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_steps.py)). The compute contract describes it under
   [Remote steps in a run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#remote-steps-in-a-run).
-- G12 is Done on the same backend ([test_checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py)).
+- G12 is Done on both fake file stores ([test_checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py)).
 - The Modal adapter's side of G6, G7, G9, G11, G12 and G13 is Done with native SDK payloads
   ([test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py)).
 
@@ -103,10 +103,10 @@ This section is Done. It records the behavior that the guarantees change or keep
 - Forge saves the attempt before submission and records the app and function call
   IDs as it receives them. If the function call ID is missing, Forge looks for
   the start marker and can report the attempt as unresolved. See G6 and G7.
-  [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L465-L475).
+  [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L492-L502).
 - A provider restart uses the first start marker to enforce the original time
   limit. The worker refuses to repeat a step that was not marked replay-safe.
-  [Worker claim](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L264-L291).
+  [Worker claim](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L345-L372).
 - A later `forge run --resume` can follow a job using the local workspace. The
   worker writes its terminal evidence to the Volume. Forge checks that evidence
   before accepting a result. [Modal run guide](https://docs.mivern.ai/forge/guides/run-on-modal#follow-interrupt-and-resume-a-run).
@@ -174,10 +174,11 @@ Forge never downloads a remote result to accept it.
    whole, that it names a current attempt, that it covers every declared output, and that every
    listed file exists with the listed size. Modal's `FileEntry` carries a size (`modal/types.py`,
    lines 448 to 455 in the 1.7.0 package).
-3. The consumer hashes each input before the step opens it, where the consumer runs. On a remote
-   worker, GPU time is billed while it does. The wrapper hashes the inputs again after the step,
-   as the local runner does today
-   ([runner.py, lines 1788 to 1790](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1788-L1790)).
+3. A remote worker fetches the declared input files below its local root. The consumer hashes each
+   input before the step opens it, where the consumer runs. On a remote worker, GPU time is billed
+   while it does. The wrapper hashes the inputs again after the step, as the local runner does today
+   ([worker input fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L433-L453),
+   [runner.py, lines 1788 to 1790](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1788-L1790)).
 
 Accepting a result proves that the worker finished and that its files exist. It does not prove
 that the stored bytes still match. A file that changes while the step reads it is caught only by
@@ -196,8 +197,9 @@ attempt directory in the workspace, and the receipt last.
   The step gets a read-only mount instead, writes to local disk, and the wrapper uploads the
   files. See "Worker access" in the compute contract.
 - "You need to explicitly reload the Volume to see changes made since it was first mounted" (same
-  page). The wrapper therefore reloads the Volume before it looks for receipts and checkpoints,
-  and before step code opens a file.
+  page). The worker lists receipts and checkpoint records through its file store. When it
+  fetches a file for a local read, Modal reloads the mount if it has no current snapshot.
+  ([Modal fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L308-L321))
 - The pages do not say when an upload becomes visible to other readers, or whether it becomes
   visible as a whole. Forge treats a receipt that fails its own digest as not written yet, and
   reads more than once before it gives up. See "Order of checks".
@@ -251,7 +253,7 @@ still accepts one result.
 
 | Target | An attempt has ended when |
 | --- | --- |
-| Modal | The function call has settled and the app is stopped with zero tasks. A second container can settle the call while the first one still uploads, so Forge first waits for zero tasks. The adapter stops the app itself and checks again ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L559-L574)). In the [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md), a detached app stopped on its own within seconds after its calls. |
+| Modal | The function call has settled and the app is stopped with zero tasks. A second container can settle the call while the first one still uploads, so Forge first waits for zero tasks. The adapter stops the app itself and checks again ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L586-L601)). In the [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md), a detached app stopped on its own within seconds after its calls. |
 | SkyPilot | The job has a final status. |
 | Local compute | No process of the attempt's process group is alive. "Local compute" in the compute contract says how Forge recognizes them. |
 
@@ -390,7 +392,7 @@ takes a result or starts. This is Done ([test_carry.py](https://github.com/Miver
 | --- | --- |
 | Promise | Forge saves an attempt row before it submits, and saves each provider ID on that row before it waits on the job. Forge submits a given execution key at most once. |
 | Decision | The remote adapter defaults in issue #10 for recording the provider job ID before waiting. Q4 for the execution key. |
-| Mechanism | Each save is its own SQLite transaction. On Modal the IDs are the app ID, then the function call ID. On SkyPilot they are the launch request ID, then the managed job ID. Submission is detached ([modal.py, lines 465 to 475](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L465-L475)). |
+| Mechanism | Each save is its own SQLite transaction. On Modal the IDs are the app ID, then the function call ID. On SkyPilot they are the launch request ID, then the managed job ID. Submission is detached ([modal.py, lines 492 to 502](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L492-L502)). |
 | Covers | A Forge process that dies after it saved the function call ID on Modal, or the request ID or job ID on SkyPilot. The next one reattaches. |
 | Does not cover | A process that dies earlier. A Modal app ID alone names no job, so G7 covers it. |
 | Test | `test_g6_ids_saved_before_wait`. Phase 3a, fake backend and Modal dry run. The test kills Forge after the call ID is saved. The next process must reattach and must not submit again. Phase 3b, SkyPilot dry run, repeats it after the request ID and after the job ID. |
@@ -467,8 +469,11 @@ backend. `Pipeline.retry` does the same from Python.
 
 On every start, the wrapper does the following.
 
-1. It looks for a whole receipt from an earlier generation. If there is one, it exits with
-   success.
+1. It looks for an acceptable receipt from an earlier generation. It retries unanswered reads
+   and listings within a separate ten-second window and uses successful answers that arrive
+   after the window. An acceptable receipt ends the start with success. If storage still fails
+   to answer, the worker reports an `infrastructure-failure` before it tries to add or read the
+   start marker.
 2. It tries to add the start marker. The marker holds the generation ID, the start time and the
    function call ID.
 3. It reads the first start time from the marker. If that time is after `start_by`, or the marker
@@ -498,7 +503,7 @@ The live tests have to cause a restart.
   its first start. Modal ran the input again with the same function call ID, although `retries`
   was 0, so the acceptance test can cause a restart in this way. Modal retries container crashes
   in ephemeral apps ([Modal retries](https://modal.com/docs/guide/retries)), which Forge uses
-  ([modal.py, line 465](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L465)).
+  ([modal.py, line 492](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L492)).
 - On SkyPilot, `recover_on_exit_codes` triggers recovery for the listed codes
   ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). Only
   this live test sets it, for a replay-safe step.
@@ -587,10 +592,10 @@ the state format has [the files](https://github.com/MivernLabs/mivern-forge/blob
 | --- | --- |
 | Promise | A remote worker has no access to Forge's state, to the run's code snapshot or to hub tokens. Those stay on the Forge machine. A mistake in step code cannot change another attempt's files. |
 | Decision | Worker access rules in issue #10, with Q6 as revised. |
-| Mechanism | The step sees the Volume through a read-only mount and writes to local disk. Only the wrapper uploads, only into its attempt directory, and an upload never overwrites a file. The Modal mechanism is Done. The worker removes `MODAL_*` variables from the step environment. See [Worker access](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#worker-access) and [the worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L347-L374). |
+| Mechanism | The step sees the Volume through a read-only mount and writes to local disk. Only the wrapper uploads, only into its attempt directory, and an upload never overwrites a file. The Modal mechanism is Done. The worker removes `MODAL_*` variables from the step environment. See [Worker access](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#worker-access) and [the worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L374-L401). |
 | Covers | Step code that writes to the wrong path or deletes an input. |
 | Does not cover | A local step. It runs as the user on the Forge machine, as local steps do today, so it can reach everything that user can. Forge still checks its input digests before and after the step. Reads of undeclared files on the same Volume, which issue #10 accepts. Hostile step code. A Modal function can reach the other resources of its Modal workspace. A step that writes a wrong result in its own output is not caught. |
-| Test | `test_g13_worker_access_confined`. Phase 3a, fake backend. A write to an input and a write elsewhere on the file location must fail. A second upload to one path must fail. Done offline. The Modal SDK test checks the read-only mount and duplicate upload refusal with native payloads. The job-builder test checks that the job request holds no hub token and no workspace path. ([test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py), [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py#L636)) A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) uploaded from inside a container, measured when the Forge machine and a second container saw the files, and got an error for a write to the mount and for a second upload to one path. Phase 3b adds a live probe that lists the credential files on a SkyPilot node. |
+| Test | `test_g13_worker_access_confined`. Phase 3a, fake backend. A write to an input and a write elsewhere on the file location must fail. A second upload to one path must fail. Done offline. The Modal SDK test checks the read-only mount and duplicate upload refusal with native payloads. The job-builder test checks that the job request holds no hub token and no workspace path. ([test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py), [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py#L777)) A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) uploaded from inside a container, measured when the Forge machine and a second container saw the files, and got an error for a write to the mount and for a second upload to one path. Phase 3b adds a live probe that lists the credential files on a SkyPilot node. |
 
 ### G14. No half-written record is ever trusted
 

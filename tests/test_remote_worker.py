@@ -14,12 +14,15 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 import yaml
 from remote_fakes import APP_KIND, CALL_KIND, FakeProvider
 
 from mivern_forge.compute.acceptance import ReceiptAcceptance, accept_receipt, read_outcome
+from mivern_forge.compute.checkpoints import SearchStopped
 from mivern_forge.compute.records import (
     AttemptIdentity,
     CheckpointLocation,
@@ -28,8 +31,17 @@ from mivern_forge.compute.records import (
     Outcome,
     Receipt,
 )
-from mivern_forge.compute.remote import AttemptLimits, ProviderUnavailable, RemoteJob, generations
+from mivern_forge.compute.remote import (
+    AttemptLimits,
+    Content,
+    ProviderUnavailable,
+    RemoteJob,
+    RemoteTask,
+    WorkerFiles,
+    generations,
+)
 from mivern_forge.compute.remote_job import build_remote_job
+from mivern_forge.compute.remote_worker import _RetryWindow, _Start, _WorkerFileReads
 from mivern_forge.compute.steps import StepLaunch, new_attempt
 from mivern_forge.compute.worker import SentCode, StepTask, _check_contracts, _InputFailed
 from mivern_forge.config import load_pipeline
@@ -114,7 +126,7 @@ def change_input(values: list[int]) -> int:
 
 def vandal(values: list[int]) -> list[str]:
     payload = _input()
-    mount = next(path for path in payload.parents if (path / "attempts").is_dir())
+    mount = next(path.parent for path in payload.parents if path.name == "attempts")
     errors = []
     for change in (
         lambda: payload.write_text("[1,3]"),
@@ -325,14 +337,17 @@ def alive(pid: int) -> bool:
     return state.stdout.strip()[:1] not in ("", "Z")
 
 
-@pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Project]:
+@pytest.fixture(params=[False, True], ids=["mounted", "unmounted"])
+def project(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Project]:
     empty = tmp_path / "modal.toml"
     empty.touch()
     monkeypatch.setenv("MODAL_CONFIG_PATH", str(empty))
     for name in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     project = Project(tmp_path)
+    project.provider.change(unmounted_files=request.param)
     monkeypatch.syspath_prepend(str(project.root))
     # A test of another file can leave its own helper in this process.
     monkeypatch.delitem(sys.modules, "helper", raising=False)
@@ -498,6 +513,10 @@ def test_g9_restart_after_the_receipt_ends_with_success(project: Project) -> Non
     call = project.submit(launch)
     until(lambda: project.receipts(launch) != [])
     receipt = project.receipt(launch)
+    directory = f"attempts/{launch.attempt.execution_key}/gen-{receipt.generation}"
+    project.provider.change(
+        hidden_from_mount=f"{directory}/receipt.json", worker_list_failures={directory: 1}
+    )
     project.provider.signal(call, signal.SIGKILL)
     until(lambda: project.provider.containers(call) == 2)
     project.provider.change(hold_end=False)
@@ -506,12 +525,134 @@ def test_g9_restart_after_the_receipt_ends_with_success(project: Project) -> Non
     assert project.ran() == 1 and project.outcomes(launch) == []
 
 
+def test_worker_retries_receipt_discovery_and_input_listing(project: Project) -> None:
+    receipt, _ = project.input()
+    ref = receipt.outputs["result"].ref
+    launch = project.launch(project.reader("total"), {"values": ref})
+    project.provider.change(
+        worker_list_failures={
+            f"attempts/{launch.attempt.execution_key}": 1,
+            f"{ref.path}/payload": 1,
+        }
+    )
+    project.run(launch)
+    assert project.value(launch) == 4
+
+
+def test_slow_successful_receipt_listing_allows_the_first_start(project: Project) -> None:
+    launch = project.launch(project.step("numbers"))
+    project.provider.change(worker_list_delays={f"attempts/{launch.attempt.execution_key}": 11})
+    project.run(launch)
+    assert project.value(launch) == [1, 2]
+
+
+@pytest.mark.parametrize("fault", ["read", "late-list", "slow-list", "no-read", "no-list"])
+def test_restart_confirms_a_receipt_before_claiming(project: Project, fault: str) -> None:
+    project.provider.change(restarts=1, hold_end=True)
+    step = project.step("look", inputs={"folder": str(project.shared)}, replay_safe=True)
+    launch = project.launch(step)
+    call = project.submit(launch)
+    until(lambda: project.receipts(launch) != [])
+    receipt = project.receipt(launch)
+    directory = f"attempts/{launch.attempt.execution_key}/gen-{receipt.generation}"
+    path = f"{directory}/receipt.json"
+    project.provider.change(
+        worker_read_failures={path: 10 if fault == "no-read" else int(fault == "read")},
+        worker_list_failures={directory: 10 if fault == "no-list" else int(fault == "late-list")},
+        worker_list_delays={f"attempts/{launch.attempt.execution_key}": 11}
+        if fault == "slow-list"
+        else {},
+        clock_offset=5000 if fault == "late-list" else 0,
+    )
+    project.provider.signal(call, signal.SIGKILL)
+    until(lambda: project.provider.containers(call) == 2)
+    project.provider.change(hold_end=False)
+    assert project.provider.wait(call).succeeded == (not fault.startswith("no-"))
+    assert project.receipts(launch) == [receipt]
+    assert project.ran() == 1
+    assert project.classes(launch) == (
+        ["infrastructure-failure"] if fault.startswith("no-") else []
+    )
+
+
+def test_listing_retry_stops_at_the_attempt_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = 0.0
+    attempts: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal elapsed
+        elapsed += seconds
+
+    def list_files(path: str) -> dict[str, int]:
+        attempts.append(elapsed)
+        raise ProviderUnavailable(path)
+
+    files = cast(
+        WorkerFiles, SimpleNamespace(mount=tmp_path, read=None, fetch=None, list=list_files)
+    )
+    monkeypatch.setattr("mivern_forge.compute.remote_worker.time.sleep", sleep)
+    with pytest.raises(SearchStopped):
+        _WorkerFileReads(files, _RetryWindow(lambda: 2 - elapsed, SearchStopped)).list(
+            "attempts/one"
+        )
+    assert attempts == [0, 1]
+    assert elapsed == 2
+
+
+def test_step_listing_still_rejects_an_answer_after_its_deadline(tmp_path: Path) -> None:
+    elapsed = 0.0
+
+    def list_files(path: str) -> dict[str, int]:
+        nonlocal elapsed
+        elapsed += 3
+        return {path: 0}
+
+    files = cast(
+        WorkerFiles, SimpleNamespace(mount=tmp_path, read=None, fetch=None, list=list_files)
+    )
+    with pytest.raises(SearchStopped):
+        _WorkerFileReads(files, _RetryWindow(lambda: 2 - elapsed, SearchStopped)).list(
+            "inputs/payload"
+        )
+
+
+def test_input_fetch_stops_at_the_attempt_limit(project: Project) -> None:
+    receipt, _ = project.input()
+    ref = receipt.outputs["result"].ref
+    launch = project.launch(project.reader("mark"), {"values": ref})
+    project.provider.change(hold_fetch=f"{ref.path}/payload/")
+    call = project.submit(launch)
+    until(lambda: (project.provider.root / "fetch-held").is_file())
+    project.provider.change(clock_offset=61)
+    assert not project.provider.wait(call).succeeded
+    (outcome,) = project.outcomes(launch)
+    assert outcome.outcome_class == "timed-out" and outcome.exit_code is None
+    assert project.receipts(launch) == []
+
+
+def test_input_fetch_without_an_answer_is_an_infrastructure_failure(project: Project) -> None:
+    receipt, _ = project.input()
+    ref = receipt.outputs["result"].ref
+    launch = project.launch(project.reader("mark"), {"values": ref})
+    project.provider.change(silent=("fetch",))
+    assert not project.provider.wait(project.submit(launch)).succeeded
+    (outcome,) = project.outcomes(launch)
+    assert outcome.outcome_class == "infrastructure-failure" and outcome.exit_code is None
+    assert "Input values failed its check" in outcome.message
+
+
 @pytest.mark.parametrize("replay_safe", [True, False])
-def test_g9_late_first_start_runs_no_step_code(project: Project, replay_safe: bool) -> None:
+@pytest.mark.parametrize("late", [6, 5000])
+def test_g9_late_first_start_runs_no_step_code(
+    project: Project, replay_safe: bool, late: int
+) -> None:
     project.provider.change(hold_end=True)
     step = project.step("look", inputs={"folder": str(project.shared)}, replay_safe=replay_safe)
     launch = project.launch(step, max_queue_time=5.0)
-    call = project.submit(launch, late=6)
+    project.provider.change(clock_offset=late)
+    call = project.submit(launch)
     until(lambda: len(project.outcomes(launch)) == 1)
     project.provider.start_again(call)
     until(lambda: len(project.outcomes(launch)) == 2)
@@ -568,10 +709,10 @@ def test_g11_attempt_limits(project: Project) -> None:
     assert not alive(child)
 
 
-@pytest.mark.parametrize("left", [3, 0])
+@pytest.mark.parametrize("left", [10, 0])
 def test_g11_restart_shares_the_stop_time(project: Project, left: int) -> None:
     project.provider.change(restarts=1)
-    launch = project.launch(project.waiting(replay_safe=True), max_queue_time=10.0)
+    launch = project.launch(project.waiting(replay_safe=True), max_queue_time=30.0)
     call = project.submit(launch)
     until(lambda: project.ran() == 1)
     # The restart comes after start_by, and the first start was in time.
@@ -583,8 +724,8 @@ def test_g11_restart_shares_the_stop_time(project: Project, left: int) -> None:
     assert project.ran() == (2 if left else 1)
     marker = project.provider.marker(launch.attempt.execution_key)
     assert marker is not None
-    # A stop time of its own would give the second start another 60 seconds.
-    assert (outcome.finished_at - marker.started_at).total_seconds() < 90
+    # A fresh stop time could run until the overall queue and run deadline.
+    assert (outcome.finished_at - marker.started_at).total_seconds() < 75
     assert not any(map(alive, project.children()))
 
 
@@ -812,12 +953,18 @@ def test_input_that_differs_from_its_digest(project: Project, problem: str) -> N
     else:
         assert (outcome.outcome_class, outcome.input) == ("input-corrupt", "values")
     assert outcome.message.startswith("Input values failed its check.")
+    assert outcome.exit_code == 1
     if problem != "changed-by-step":
         log = f"attempts/{launch.attempt.execution_key}/gen-{outcome.generation}/log.txt"
         printed = project.files.read(log) or b""
         assert b"step code runs" not in printed
         # The check of a contract needs the registry, which the file of the step can hold.
         assert (b"step file loads" in printed) is (problem == "extra-file")
+        assert b"Traceback" in printed
+    if problem == "manifest":
+        requests = (project.provider.root / "jobs" / call).glob("containers/*-requested.json")
+        for path in requests:
+            assert json.loads(path.read_text()) == [f"{ref.path}/artifact.json"]
 
 
 @pytest.mark.parametrize(
@@ -933,6 +1080,142 @@ def test_lost_answer_to_an_upload_keeps_the_result(project: Project, saved: str)
     launch = project.launch(project.step("look", inputs={"folder": str(project.shared)}))
     project.run(launch)
     assert project.ran() == 1 and project.outcomes(launch) == []
+
+
+@pytest.mark.parametrize(
+    ("elapsed_on_release", "saved"),
+    [(35, "all"), (55, "all"), (55, "half")],
+    ids=["within-window", "past-window-all", "past-window-partial"],
+)
+def test_lost_output_upload_answer_in_the_finish_margin(
+    project: Project, elapsed_on_release: int, saved: str
+) -> None:
+    project.provider.change(hold_upload="/outputs/", lose_upload_answer=saved)
+    launch = project.launch(project.step("numbers"))
+    call = project.submit(launch, margin=30)
+    until(lambda: (project.provider.root / "held").is_file())
+    marker = project.provider.marker(launch.attempt.execution_key)
+    assert marker is not None
+    elapsed = (datetime.now(UTC) - marker.started_at).total_seconds()
+    offset = elapsed_on_release - elapsed
+    project.provider.change(clock_offset=offset, hold_upload=None)
+    assert project.provider.wait(call).succeeded == (saved == "all")
+    if saved == "all":
+        assert project.value(launch) == [1, 2]
+        assert project.outcomes(launch) == []
+    else:
+        (outcome,) = project.outcomes(launch)
+        assert outcome.outcome_class == "infrastructure-failure"
+        assert outcome.message == "Cannot confirm that the output files were saved"
+        assert project.receipts(launch) == []
+
+
+@pytest.mark.parametrize("listing", ["listed", "empty", "reload-unavailable", "no-answer"])
+def test_output_recovery_confirms_each_listed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: str
+) -> None:
+    start = object.__new__(_Start)
+    start.attempt = new_attempt("one", "step", "a" * 64, "work")
+    start.clock = lambda: datetime.now(UTC)
+    start.stop_time = start.clock() + timedelta(minutes=1)
+    start.task = cast(RemoteTask, SimpleNamespace(limits=SimpleNamespace(finish_margin=30)))
+    start.store = tmp_path / "output"
+    start.store.mkdir()
+    keys = [f"{start.attempt.directory}/{name}" for name in ("unreadable", "saved")]
+    outputs = {key: start.store / key for key in keys}
+    mount = tmp_path / "mounted"
+    for key, path in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+        target = mount / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x")
+    uploads: list[list[str]] = []
+    fetched: list[str] = []
+    listings: list[str] = []
+    waits: list[float] = []
+
+    def upload(files: Mapping[str, Content]) -> None:
+        uploads.append(list(files))
+        if listing == "no-answer" or len(uploads) <= (2 if listing == "reload-unavailable" else 1):
+            raise ProviderUnavailable("The answer to the upload is lost")
+
+    def list_files(path: str) -> dict[str, int]:
+        listings.append(path)
+        if listing == "no-answer":
+            raise ProviderUnavailable("The listing had no answer")
+        return {} if listing == "empty" else dict.fromkeys(keys, 1)
+
+    def fetch(paths: list[str], check: Callable[[], None] | None) -> None:
+        if check is not None:
+            check()
+        fetched.extend(paths)
+        if listing == "reload-unavailable" and len(fetched) == 1:
+            raise ProviderUnavailable("The first reload had no answer")
+        if keys[0] in paths:
+            raise PermissionError(keys[0])
+
+    start.files = cast(
+        WorkerFiles,
+        SimpleNamespace(mount=mount, upload=upload, read=None, list=list_files, fetch=fetch),
+    )
+    monkeypatch.setattr("mivern_forge.compute.remote_worker.time.sleep", waits.append)
+    if listing == "no-answer":
+        with pytest.raises(
+            ProviderUnavailable, match="^Cannot confirm that the output files were saved$"
+        ):
+            start._upload_outputs(outputs)
+        assert len(listings) == 3 and waits == [1, 5]
+        assert fetched == [] and uploads == [keys, keys, keys]
+        return
+    start._upload_outputs(outputs)
+    if listing == "reload-unavailable":
+        assert len(listings) == 2
+        assert fetched == [keys[0], *keys]
+        assert uploads == [keys, keys, keys[:1]]
+    else:
+        assert len(listings) == 1
+        assert fetched == ([] if listing == "empty" else keys)
+        assert uploads == [keys, keys if listing == "empty" else keys[:1]]
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "path.exists()",
+        "path.is_file()",
+        "path.stat()",
+        "path.lstat()",
+        "os.access(path, os.R_OK)",
+        "list(root.glob(path.name))",
+        "glob.glob(path.name, root_dir=root)",
+        "path.read_bytes()",
+    ],
+)
+def test_unmounted_guard_catches_worker_file_probes(tmp_path: Path, probe: str) -> None:
+    root = tmp_path / "store"
+    root.mkdir()
+    (root / "known").write_bytes(b"known")
+    (tmp_path / "store-requested.json").write_text('["known"]')
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import glob, os, sys\nfrom pathlib import Path\n"
+        "root = Path(sys.argv[1])\npath = root / 'unfetched'\n"
+        "assert (root / 'known').is_file()\n"
+        f"{probe}\n"
+    )
+    guard = Path(__file__).with_name("remote_file_guard.py")
+    result = subprocess.run(
+        [sys.executable, "-P", str(guard), str(root), "probe", str(root)],
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    failure = (tmp_path / "store-unfetched.txt").read_text()
+    assert str(root / "unfetched") in failure and "without fetching it" in failure
+    assert failure in result.stderr
 
 
 def test_download_gives_the_content_of_a_folder(project: Project, tmp_path: Path) -> None:

@@ -204,13 +204,15 @@ class Training:
         return [attempt.outcome_class for attempt in self.project.attempts()]
 
 
-@pytest.fixture(params=["local", "remote"])
+@pytest.fixture(params=["local", "mounted", "unmounted"])
 def training(request: pytest.FixtureRequest, project: Project, forge: Forge) -> Training:
-    return Training(project, forge, remote=request.param == "remote")
+    project.provider.change(unmounted_files=request.param == "unmounted")
+    return Training(project, forge, remote=request.param != "local")
 
 
-@pytest.fixture
-def remote_training(project: Project, forge: Forge) -> Training:
+@pytest.fixture(params=[False, True], ids=["mounted", "unmounted"])
+def remote_training(request: pytest.FixtureRequest, project: Project, forge: Forge) -> Training:
+    project.provider.change(unmounted_files=request.param)
     return Training(project, forge, remote=True)
 
 
@@ -321,6 +323,76 @@ def test_g12_checkpoint_needs_completion_manifest_at_an_automatic_retry(
     training.run([*saves("a", "b"), "crash"], DONE)
     assert training.found() == [None, "b"]
     assert training.project.causes() == [("first", "failed"), ("automatic", "succeeded")]
+
+
+def test_unmounted_worker_fetches_only_the_selected_checkpoint(
+    project: Project, forge: Forge
+) -> None:
+    project.provider.change(unmounted_files=True)
+    training = Training(project, forge, remote=True)
+    training.run([*saves("a", "b"), "fail"], DONE, code=1)
+    forge.retry()
+
+    assert training.found() == [None, "b"]
+    assert training.resumed_from() == training.path("b")
+    first, second = (training.path(name) for name in ("a", "b"))
+    roots = project.provider.root.glob("jobs/*/containers/*-mount")
+    (resuming,) = (root for root in roots if (root / second / "checkpoint.json").is_file())
+    assert (resuming / first / "checkpoint.json").is_file()
+    assert not (resuming / first / "files").exists()
+    assert sorted(path.name for path in (resuming / second / "files").iterdir()) == [
+        "rank-0",
+        "rank-1",
+    ]
+
+
+@pytest.mark.parametrize("wrong_size", [False, True])
+def test_missing_checkpoint_file_preserves_the_file_diagnostic(
+    remote_training: Training, wrong_size: bool
+) -> None:
+    training = remote_training
+    training.run([*saves("a", "b"), "fail"], DONE, code=1)
+    files = training.folder("b") / "files"
+    (files / "rank-1").unlink()
+    if wrong_size:
+        (files / "rank-0").write_bytes(b"")
+    training.forge.retry()
+
+    assert training.found() == [None, "a"]
+    problem = "rank-0 has the wrong size" if wrong_size else "rank-1 is missing"
+    assert f"Forge skips checkpoint {training.path('b')}. {problem}" in training.logs()
+
+
+def test_checkpoint_listing_retries_and_skips_a_record_missing_from_the_mount(
+    project: Project, forge: Forge
+) -> None:
+    training = Training(project, forge, remote=True)
+    training.run([*saves("a", "b"), "fail"], DONE, code=1)
+    first_attempt = "/".join(training.path("b").split("/")[:2])
+    project.provider.change(
+        hidden_from_mount=f"{training.path('b')}/checkpoint.json",
+        worker_list_failures={first_attempt: 1},
+    )
+    forge.retry()
+
+    assert training.found() == [None, "a"]
+    assert f"Forge skips checkpoint {training.path('b')}" not in training.logs()
+
+
+def test_checkpoint_fetch_stops_at_the_attempt_limit(remote_training: Training) -> None:
+    training = remote_training
+    training.run([*saves("a"), "fail"], DONE, code=1)
+    provider = training.project.provider
+    provider.change(hold_fetch=f"{training.path('a')}/files/")
+    with training.project.start(
+        "retry", "one", "fit", "--workspace", str(training.project.workspace), "--allow-modal"
+    ) as process:
+        until(lambda: (provider.root / "fetch-held").is_file())
+        provider.change(clock_offset=61)
+        out, err = process.communicate(timeout=30)
+    assert process.returncode == 1, (out, err)
+    assert training.classes() == ["code-failure", "timed-out"]
+    assert training.found() == [None]
 
 
 def test_g12_checkpoint_needs_completion_manifest_from_any_attempt(training: Training) -> None:

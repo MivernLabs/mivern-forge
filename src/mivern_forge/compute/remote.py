@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -137,7 +137,15 @@ class JobStatus:
     result_lost: bool = False
 
 
-class FileLocation(Protocol):
+class FileReader(Protocol):
+    """Read records and list sizes by path relative to the file location."""
+
+    def read(self, path: str) -> bytes | None: ...
+
+    def list(self, path: str) -> dict[str, int]: ...
+
+
+class FileLocation(FileReader, Protocol):
     """Where a provider keeps files, seen from the Forge machine.
 
     Paths are relative to the root of the location. Each call has a time limit and raises
@@ -207,34 +215,39 @@ class ComputeProvider(Protocol):
     def cancel(self, ids: Mapping[str, str]) -> None: ...
 
 
-class WorkerFiles(Protocol):
-    """The same file location, seen from the wrapper on a worker.
-
-    Step code gets paths below ``mount`` only. An upload that raises ProviderUnavailable can still
-    have saved some of its files.
-    """
+class WorkerReads(FileReader, Protocol):
+    """Read the file location from the wrapper on a worker."""
 
     @property
     def mount(self) -> Path:
-        """A folder that shows the location and cannot be written."""
+        """The local root where fetched files are readable. It may be a mount or local storage."""
 
-    def reload(self) -> None:
-        """Make ``mount`` show what other machines have saved."""
+    def fetch(self, paths: Sequence[str], check: Callable[[], None] | None = None) -> None:
+        """Make each named file readable below the local root, or raise.
 
-    def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
-        """Save files. Raise FileExistsError if one exists, and ValueError if one is refused.
-
-        An upload with ``check`` does not hold up one without it, and an exception from ``check``
-        ends it.
+        An empty request lets the store prepare its local root at the start of an attempt.
+        Raise FileNotFoundError for a missing file and ProviderUnavailable if storage does not
+        answer. An exception from ``check`` ends the fetch. Callers still verify the content.
         """
 
     def read(self, path: str) -> bytes | None:
-        """Read a file from the location itself, not from ``mount``."""
+        """Read a record directly from the file location."""
 
     def list(self, path: str) -> dict[str, int]:
         """Return the size of each file below a folder of the location itself, by its path.
 
-        Unlike ``reload`` this works while a step has files of ``mount`` open.
+        This works while a step has fetched files open.
+        """
+
+
+class WorkerFiles(WorkerReads, Protocol):
+    """The file location seen from the wrapper, which also publishes files."""
+
+    def upload(self, files: Mapping[str, Content], check: Callable[[], None] | None = None) -> None:
+        """Save files. Raise FileExistsError if one exists, and ValueError if one is refused.
+
+        An upload that raises ProviderUnavailable can still have saved files. An upload with
+        ``check`` does not hold up one without it, and an exception from ``check`` ends it.
         """
 
 
