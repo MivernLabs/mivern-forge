@@ -16,7 +16,7 @@ From your project folder, create a virtual environment and install Forge:
 ```bash
 uv venv --python 3.11 .venv
 source .venv/bin/activate
-uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install mivern-forge
 ```
 
 The base install pulls `pydantic >=2.13.4` and `pyyaml >=6.0.3`. It covers Python and YAML pipeline authoring, planning, local execution, JSON, file, directory and `ModelExport` artifacts, verified reuse, workspace inspection, and the `forge` CLI.
@@ -64,13 +64,13 @@ Forge loads optional adapters lazily. Install only the extras your pipelines use
 Install one extra from your active environment:
 
 ```bash
-uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub]"
 ```
 
 Combine several extras with commas:
 
 ```bash
-uv pip install "mivern-forge[modal,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[modal,sentence-transformers]"
 ```
 
 The `sentence-transformers` extra installs Python packages only and never downloads model weights. Fetch a pinned model in an earlier step with [`HubAdapter`](https://docs.mivern.ai/forge/guides/fetch-from-the-hub), or pass a local model folder.

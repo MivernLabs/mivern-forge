@@ -11,7 +11,7 @@ Forge needs Python 3.11 or later on macOS or Linux. The base package depends onl
 ```bash
 uv venv --python 3.11 .venv
 source .venv/bin/activate
-uv pip install "mivern-forge @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install mivern-forge
 forge --version
 ```
 

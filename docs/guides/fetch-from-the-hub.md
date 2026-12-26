@@ -10,7 +10,7 @@ Weights and datasets on the Hugging Face Hub can change on `main` without warnin
 Install Forge with the `hub` extra (see [Install Forge](https://docs.mivern.ai/forge/getting-started/install)):
 
 ```bash
-uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub]"
 ```
 
 ## Pin a commit and run the fetch

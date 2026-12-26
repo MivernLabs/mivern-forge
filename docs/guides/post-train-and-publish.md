@@ -10,7 +10,7 @@ Fine-tune a pinned Hugging Face model on CPU with checkpoints, compare it agains
 Install Forge with the `hub` extra plus the libraries `steps.py` imports (see [Install Forge](https://docs.mivern.ai/forge/getting-started/install)):
 
 ```bash
-uv pip install "mivern-forge[hub] @ git+https://github.com/MivernLabs/mivern-forge" \
+uv pip install "mivern-forge[hub]" \
   torch transformers accelerate pyarrow
 ```
 

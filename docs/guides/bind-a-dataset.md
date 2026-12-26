@@ -10,7 +10,7 @@ A bad column name, an empty text field, or a group leaked across train and test 
 Install Forge with the `pandas` extra (see [Install Forge](https://docs.mivern.ai/forge/getting-started/install)):
 
 ```bash
-uv pip install "mivern-forge[pandas] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[pandas]"
 ```
 
 From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/bind-a-dataset` to a working folder and run every command below from there.

@@ -12,7 +12,7 @@ Live Modal runs have verified CPU, T4 and A10 steps, `forge retry` from a checkp
 Install the `modal` extra, sign in with `modal setup`, and create a version 2 Volume:
 
 ```bash
-uv pip install "mivern-forge[modal] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[modal]"
 modal setup
 modal volume create --version=2 my-forge-files
 ```

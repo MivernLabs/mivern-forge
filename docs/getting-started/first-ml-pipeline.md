@@ -12,7 +12,7 @@ Start from an active virtual environment with Forge installed. See [Install Forg
 Add the `hub` and `sentence-transformers` extras from any folder:
 
 ```bash
-uv pip install "mivern-forge[hub,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub,sentence-transformers]"
 ```
 
 The packages take about 1 GB on disk on macOS (more on Linux with CUDA wheels). The first run needs network access to download 8 model files (about 91 MB) for `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). No Hugging Face token is needed for this public model.

@@ -10,7 +10,7 @@ Fine-tune a public Sentence Transformers model on your own question-and-answer C
 Install Forge with the `hub` and `sentence-transformers` extras (this also installs Pandas and PyArrow; see [Install Forge](https://docs.mivern.ai/forge/getting-started/install)):
 
 ```bash
-uv pip install "mivern-forge[hub,sentence-transformers] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[hub,sentence-transformers]"
 ```
 
 From your [copy of the repository](https://docs.mivern.ai/forge/getting-started/install#get-the-examples), copy `examples/how-to/train-an-embedding-model` to a working folder and run every command below from there:

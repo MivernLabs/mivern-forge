@@ -65,7 +65,7 @@ forge: Files in R2 need the boto3 package. Install mivern-forge[vast]
 You ran a Vast.ai profile without `boto3` installed in the active environment. Install the `vast` extra and rerun:
 
 ```bash
-uv pip install "mivern-forge[vast] @ git+https://github.com/MivernLabs/mivern-forge"
+uv pip install "mivern-forge[vast]"
 ```
 
 ## `Forge cannot tell whether an earlier process of step <step> still runs`
