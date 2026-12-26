@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import re
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -71,6 +72,8 @@ class R2StandIn:
         self.faults: list[Fault] = []
         self.can_write = True
         self.page_size = 1000
+        # How long the server waits after each twentieth of an answer.
+        self.pause = 0.0
         self.lock = Lock()
 
     def count(self, action: str) -> int:
@@ -95,6 +98,8 @@ class R2StandIn:
         elif action in ("PutObject", "UploadPart"):
             raise Refused(400, "MissingDigest")
         stored = self.objects.get(key)
+        if action == "CompleteMultipartUpload":
+            self._upload(query)
         if headers.get("if-none-match") == "*" and stored is not None:
             self.uploads.pop(query.get("uploadId", ""), None)
             raise Refused(412, "PreconditionFailed")
@@ -266,6 +271,7 @@ def serve_r2() -> Iterator[R2StandIn]:
                     reply = r2.reply(action, key, query, headers, body)
                     fault = r2.fault(action, "after")
                 except Refused as error:
+                    fault = fault or r2.fault(action, "after")
                     # S3 repeats what it knows of the request, which Forge must not show.
                     answer = _xml(
                         "Error",
@@ -286,7 +292,11 @@ def serve_r2() -> Iterator[R2StandIn]:
             if self.command != "HEAD":
                 cut = None if fault is None else fault.cut
                 self.close_connection = cut is not None
-                self.wfile.write(reply.body[:cut])
+                content = reply.body[:cut]
+                step = len(content) // 20 + 1 if r2.pause else len(content) or 1
+                for start in range(0, len(content), step):
+                    self.wfile.write(content[start : start + step])
+                    time.sleep(r2.pause)
 
         do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = handle_request
 

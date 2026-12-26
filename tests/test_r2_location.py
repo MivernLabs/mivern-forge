@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import socket
 import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +16,7 @@ from typing import cast
 
 import pytest
 from pydantic import ValidationError
-from r2_standin import BUCKET, KEY_ID, SECRET, Fault, R2StandIn, serve_r2
+from r2_standin import BUCKET, KEY_ID, SECRET, Fault, R2StandIn, Reply, serve_r2
 
 from mivern_forge.compute import r2_objects
 from mivern_forge.compute.copies import fetch_copy, holds_copy, upload_copy
@@ -145,6 +148,25 @@ def test_upload_loses_against_a_file_that_appears_meanwhile(
     assert not r2.uploads
 
 
+def test_lost_refusal_at_the_completion_is_a_file_of_somebody_else(
+    r2: R2StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files, reply = location(), r2.reply
+    files.upload({"other": b"theirs"})
+
+    def appears(action: str, *rest: object) -> object:
+        if action == "CompleteMultipartUpload":
+            r2.objects["training/a"] = r2.objects["training/other"]
+        return reply(action, *rest)  # type: ignore[arg-type]  # The arguments pass unchanged.
+
+    monkeypatch.setattr(r2, "reply", appears)
+    r2.faults = [Fault("CompleteMultipartUpload", "after")]
+    with pytest.raises(FileExistsError):
+        files.upload({"a": content(2 * PART)})
+    assert r2.count("CompleteMultipartUpload") == 2 and not r2.faults
+    assert r2.objects["training/a"].data == b"theirs"
+
+
 def test_silence_ends_after_a_few_requests_and_leaves_no_parts(r2: R2StandIn) -> None:
     files = location()
     r2.faults = [Fault("CompleteMultipartUpload")] * 9
@@ -192,6 +214,84 @@ def test_download_asks_again_after_a_broken_answer(r2: R2StandIn, tmp_path: Path
     with pytest.raises(ProviderUnavailable, match="whole file"):
         files.download("d", tmp_path / "other")
     assert not any((tmp_path / "other").iterdir())
+
+
+def test_read_never_mixes_two_versions(r2: R2StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
+    files, reply = location(), r2.reply
+    files.upload({"a": b"old version", "new": b"new"})
+
+    def replaced(action: str, *rest: object) -> object:
+        if r2.count("GetObject") == 2:
+            r2.objects["training/a"] = r2.objects["training/new"]
+        return reply(action, *rest)  # type: ignore[arg-type]  # The arguments pass unchanged.
+
+    monkeypatch.setattr(r2, "reply", replaced)
+    r2.faults = [Fault("GetObject", "after", cut=8)]
+    assert files.read("a") == b"new"
+
+
+def test_download_counts_the_bytes_of_each_part(
+    r2: R2StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files, reply = location(), r2.reply
+    files.upload({"d/a": content(2 * PART)})
+
+    def short(action: str, *rest: object) -> Reply:
+        answer = reply(action, *rest)  # type: ignore[arg-type]  # The arguments pass unchanged.
+        if action == "GetObject":
+            answer.body = answer.body[:-1]
+        return answer
+
+    monkeypatch.setattr(r2, "reply", short)
+    with pytest.raises(ProviderUnavailable, match=f"{PART - 1} bytes of d/a and not {PART}"):
+        files.download("d", tmp_path)
+    assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("size", [1000, 3 * PART])
+@pytest.mark.parametrize("change", ["shorter", "same size"])
+def test_source_that_changes_is_not_uploaded(
+    r2: R2StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int, change: str
+) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(content(size))
+    os.utime(source, (1, 1))
+    monkeypatch.setattr(r2_objects, "_THREADS", 1)
+    md5, calls = r2_objects._Body.md5, []
+
+    def md5_and_change(body: r2_objects._Body) -> str:
+        def change_source() -> None:
+            source.write_bytes(b"x" if change == "shorter" else bytes(size))
+
+        calls.append(body)
+        if size > PART and len(calls) == 2:
+            change_source()  # Between two parts, so each part has the right digest.
+        digest = md5(body)
+        if size < PART:
+            change_source()
+        return digest
+
+    monkeypatch.setattr(r2_objects._Body, "md5", md5_and_change)
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="source of a changed during its upload") as caught:
+        location().upload({"a": source})
+    assert chain(caught.value) == [caught.value]
+    assert time.monotonic() - started < 10
+    assert not r2.objects and not r2.uploads
+
+
+def test_request_ends_when_its_file_gets_shorter(r2: R2StandIn, tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(content(1000))
+    upload = r2_objects._Source("a", source)
+    source.write_bytes(b"x")
+    objects = location()._objects
+    with (
+        r2_objects._Body(upload, 0, 1000, lambda: None) as body,
+        pytest.raises(ValueError, match="changed during its upload"),
+    ):
+        objects._request("put_object", Key="a", Body=body, ContentLength=1000)
+    assert not r2.objects
 
 
 def test_download_never_mixes_two_versions(
@@ -258,6 +358,68 @@ def test_check_ends_a_transfer_between_its_parts(
     assert list(r2.objects) == ["training/there"]
     assert r2.count("AbortMultipartUpload") == (action == "UploadPart")
     assert not target.parent.exists() or not any(target.parent.iterdir())
+
+
+def test_no_part_starts_after_the_abort(
+    r2: R2StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, reply = tmp_path / "source", r2.reply
+    source.write_bytes(content(50 * PART))
+
+    def slow_reply(action: str, *rest: object) -> object:
+        if action == "UploadPart":
+            time.sleep(0.03)
+        return reply(action, *rest)  # type: ignore[arg-type]  # The arguments pass unchanged.
+
+    def check() -> None:
+        if r2.count("UploadPart") >= 2:
+            raise Ended
+
+    aborts: list[int] = []
+    end = r2_objects._Transfer.end
+
+    def note_end(transfer: r2_objects._Transfer) -> None:
+        aborts.append(r2.count("AbortMultipartUpload"))
+        end(transfer)
+
+    monkeypatch.setattr(r2, "reply", slow_reply)
+    monkeypatch.setattr(r2_objects._Transfer, "end", note_end)
+    with pytest.raises(Ended):
+        location()._objects.upload({"new": source}, check=check)
+    assert aborts[0] == 0 and r2.count("AbortMultipartUpload") == 1
+
+
+def test_a_stop_inside_of_boto3_is_not_repeated(
+    r2: R2StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stops = []
+
+    def limit() -> Callable[[], None]:
+        def check() -> None:
+            # Over HTTPS, urllib3 is the first to read the body.
+            if any("urllib3" in frame.filename for frame in traceback.extract_stack()):
+                stops.append(1)
+                raise ProviderUnavailable("The transfer to or from R2 is too slow")
+
+        return check
+
+    monkeypatch.setattr(r2_objects, "_time_limit", limit)
+    with pytest.raises(ProviderUnavailable, match="too slow") as caught:
+        location().upload({"a": b"x"})
+    assert len(stops) == 1 and chain(caught.value) == [caught.value]
+    assert not r2.objects
+
+
+def test_a_slow_answer_meets_the_time_limit(r2: R2StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = location()
+    files.upload({"a": content(PART), "b": content(5 * PART)}, overwrite=True)
+    # The whole answer takes 4 seconds.
+    r2.pause = 0.2
+    monkeypatch.setattr(r2_objects, "_PART_SECONDS", 0.5)
+    started = time.monotonic()
+    with pytest.raises(ProviderUnavailable, match="too slow"):
+        files.read("b")
+    assert time.monotonic() - started < 2
 
 
 def test_a_slow_transfer_has_a_time_limit(
@@ -328,6 +490,29 @@ def test_a_refusal_says_why(r2: R2StandIn, status: int, code: str, message: str)
         location().read("a")
 
 
+@pytest.mark.parametrize("body", [b"", b"<Error><Message>private-response-text</Message></Error>"])
+def test_an_answer_without_a_code_is_a_refusal(
+    r2: R2StandIn, monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    monkeypatch.setattr(r2, "reply", lambda *_: Reply(body, status=400))
+    refusal(location(), "It answered status 400|It answered 400")
+
+
+def test_an_error_of_boto3_itself_stays_inside(r2: R2StandIn) -> None:
+    with pytest.raises(RuntimeError, match="HeadObject in bucket .*ParamValidation") as caught:
+        location()._objects._request("head_object", Key="")
+    assert chain(caught.value) == [caught.value]
+    assert not r2.requests
+
+
+def test_only_a_missing_key_is_a_missing_file(r2: R2StandIn) -> None:
+    files = location()
+    assert files.read("a") is None
+    r2.faults = [Fault("GetObject", status=404, code="NotFound")]
+    with pytest.raises(ProviderRefused, match="GetObject in bucket .*NotFound"):
+        files.read("a")
+
+
 def test_a_file_that_r2_cannot_hold_is_a_wrong_value(r2: R2StandIn) -> None:
     r2.faults = [Fault("PutObject", status=400, code="InvalidObjectName")]
     with pytest.raises(ValueError, match="cannot save training/a"):
@@ -366,20 +551,56 @@ def test_a_name_that_could_lead_elsewhere_is_refused(change: dict[str, str]) -> 
         R2Bucket.model_validate({"account": ACCOUNT, "bucket": BUCKET, **change})
 
 
-def test_settings_for_aws_do_not_count(r2: R2StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name, value in {
-        "AWS_PROFILE": "missing",
-        "AWS_CONFIG_FILE": "/dev/null/missing",
-        "AWS_ACCESS_KEY_ID": "of-aws",
-        "AWS_SECRET_ACCESS_KEY": "of-aws",
-        "AWS_SESSION_TOKEN": "of-aws",
-        "AWS_ENDPOINT_URL": "http://127.0.0.1:9",
-        "AWS_USE_FIPS_ENDPOINT": "true",
-        "AWS_REQUEST_CHECKSUM_CALCULATION": "when_supported",
-    }.items():
-        monkeypatch.setenv(name, value)
+def test_settings_for_aws_do_not_count(
+    r2: R2StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = tmp_path / "broken"
+    broken.write_text("this is no section")
+    models = tmp_path / "models/s3/2099-01-01"
+    models.mkdir(parents=True)
+    (models / "service-2.json").write_text("{}")
+    # As if they were in ~/.aws/models.
+    monkeypatch.setattr("botocore.loaders.Loader.CUSTOMER_DATA_PATH", str(tmp_path / "models"))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as monitor:
+        monitor.bind(("127.0.0.1", 0))
+        monitor.settimeout(0.2)
+        for name, value in {
+            "AWS_PROFILE": "missing",
+            "AWS_CONFIG_FILE": str(broken),
+            "AWS_SHARED_CREDENTIALS_FILE": str(broken),
+            "AWS_ACCESS_KEY_ID": "of-aws",
+            "AWS_SECRET_ACCESS_KEY": "of-aws",
+            "AWS_SESSION_TOKEN": "of-aws",
+            "AWS_ENDPOINT_URL": "http://127.0.0.1:9",
+            "AWS_USE_FIPS_ENDPOINT": "true",
+            "AWS_USE_DUALSTACK_ENDPOINT": "true",
+            "AWS_REQUEST_CHECKSUM_CALCULATION": "when_supported",
+            "AWS_DEFAULTS_MODE": "wrong",
+            "AWS_MAX_ATTEMPTS": "wrong",
+            "AWS_CA_BUNDLE": " ",
+            "AWS_DATA_PATH": str(tmp_path / "models"),
+            "AWS_CSM_ENABLED": "true",
+            "AWS_CSM_PORT": str(monitor.getsockname()[1]),
+        }.items():
+            monkeypatch.setenv(name, value)
+        location().upload({"a": b"x"})
+        with pytest.raises(TimeoutError):
+            monitor.recv(1)
+    assert r2.objects["training/a"].data == b"x"
+
+
+def test_settings_of_the_machine_count(r2: R2StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("NO_PROXY", "no_proxy", "http_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    # The server plays the proxy of a company network, the only way to the other host.
+    monkeypatch.setattr(R2Bucket, "endpoint", "http://r2.invalid")
+    monkeypatch.setenv("http_proxy", r2.endpoint)
     location().upload({"a": b"x"})
     assert r2.objects["training/a"].data == b"x"
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/missing/bundle.pem")
+    monkeypatch.setattr(R2Bucket, "endpoint", r2.endpoint)
+    client = location()._objects._client
+    assert client._endpoint.http_session._verify == "/missing/bundle.pem"
 
 
 def test_key_comes_from_two_variables() -> None:
