@@ -140,7 +140,7 @@ profile asks no provider, so it needs no such flag.
   `preemptible` and `max_queue_time`. The profile's `registry_secret` names the Modal Secret
   for pulling a private image. A step can override only `image` from those settings.
   ([profile.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L21),
-  [records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L162))
+  [records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L167))
 - A step with no `compute` runs on the Forge machine, with or without a profile.
 - A step with `compute` and no profile also runs on the Forge machine. If that machine cannot meet
   the request, `forge plan` says so and nothing runs. Forge never picks a paid provider on its
@@ -213,7 +213,7 @@ over a network.
 ## Resource request
 
 Planned by Q3 for the identity column, and by the issue #10 scope for nodes, GPUs and storage.
-Modal step and profile settings are Done in [`Compute`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L146)
+Modal step and profile settings are Done in [`Compute`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py#L151)
 and [`ModalProfile`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L21). SkyPilot
 settings are Planned. Durations are written like `30m` or `4h`.
 
@@ -259,7 +259,7 @@ names.
   the model, such as `["H100:8", "A100-80GB:8"]`, yields two result keys, so Forge plans it as two
   separate requests.
 - Done. The worker reads the device it received before it runs step code
-  ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L585-L594)). A mismatch is an
+  ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L601-L610)). A mismatch is an
   infrastructure failure. The receipt records the device that ran.
 
 ## Capability checks
@@ -287,7 +287,7 @@ on a step. The adapter's Volume check is Done
 | Placement | Accept one documented container region through `region=`. It adds a price multiplier of 1.15 for broad regions and 1.75 for narrow ones ([Modal region selection](https://modal.com/docs/guide/region-selection)). Reject a pinned instance type or provider other than Modal, because Modal takes no instance type. | Map provider and region to `infra`, and instance type to `instance_type` ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
 | Container image | Require a digest-pinned registry image from the step or profile ([images.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15), [modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L109)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
 | File location | Done. Resolve the named Volume in the profile environment and require version 2 ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L173)). Version 2 holds at most 262,144 files in one directory, and each file must be under 1 TiB ([Modal Volumes](https://modal.com/docs/guide/volumes)). Planned: the wrapper fails a step whose output exceeds either limit. Forge does not check them yet. | Reject a step whose placement has no file location. OQ-C3 defines them. |
-| Worker access | Done in the job builder. Check that the job request holds no hub token and no workspace path ([remote_job.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L226-L256), G13). | Same. Also require the credential settings under "Worker access". |
+| Worker access | Done in the job builder. Check that the job request holds no hub token and no workspace path ([remote_job.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L227-L257), G13). | Same. Also require the credential settings under "Worker access". |
 | Controller survives a closed laptop | Not applicable. | Reject a local API server with consolidation mode forced on, because the controller would then stop with the laptop. A remote API server, or a local API server with the default separate controller, qualifies. Consolidation mode is on by default only for remote API servers ([SkyPilot config](https://docs.skypilot.ai/en/latest/reference/config.html)). |
 
 ## Time limits
@@ -497,15 +497,17 @@ addresses, the cluster ID and the container IDs of the start.
   writes the receipt only after a success report from each of them. Forge keeps what node 0 returns
   and ignores the return value of the others.
 - **One failure ends the attempt.** While the step runs, node 0 looks for reports every 5 seconds,
-  and the others look for `outcome.json`. Every node looks once more right before it starts the step
-  code, so a node that comes late runs nothing. After the first failure, node 0 kills its step and
-  waits until every other node has reported, for at most 30 seconds. An interrupted node counts as
-  an `infrastructure-failure`, and node 0 then waits the whole 30 seconds.
+  and the others look for `outcome.json` and for the next request of node 0. Every node looks once
+  more right before it starts the step code, so a node that comes late runs nothing. After the first
+  failure, node 0 kills its step and asks the others to end theirs. It then waits until every other
+  node has reported, for at most 30 seconds. A healthy node that ends its step for this reports that
+  it stopped, which is no failure. An interrupted node counts as an `infrastructure-failure`, and
+  node 0 then waits the whole 30 seconds.
 - **The earliest failure gives the class.** The clocks of the nodes decide which one that is. There
   is one exception. If the provider interrupted a node, no `code-failure` counts, because a trainer
   that lost its connection to that node ends like one. A lost connection causes no other class, so
   an earlier `input-corrupt` or `timed-out` stays. The message names the nodes without a report,
-  which alone changes no class, because a healthy node can be waiting for one that has ended.
+  which alone changes no class, because the report of a healthy node can come late.
 
 Each wait also ends at the stop time (G11), with one exception. If the step has succeeded on node 0
 before the stop time, node 0 waits up to 10 seconds longer for the reports of the others, and at
@@ -515,9 +517,9 @@ A step that still runs at the stop time on any node is `timed-out`.
 
 A record that another node waits for is sent until the storage confirms it or the stop time comes.
 If the provider interrupts a node during that upload, the node makes up to three more tries. A
-report of a `code-failure` that is not saved yet then becomes one of an interruption. Forge saves no
-checkpoint of a step on several nodes yet, and the log says so. Such a step can resume from a
-checkpoint that one node saved.
+report of a `code-failure` that is not saved yet then becomes one of an interruption.
+
+[Checkpoints of several nodes](#checkpoints-of-several-nodes) says how the nodes save a checkpoint.
 
 Modal says that it "will terminate all remaining containers and mark the entire call as failed"
 ([Modal multi-node clusters](https://modal.com/docs/guide/multi-node-clusters)). One live probe with
@@ -562,7 +564,7 @@ verifies record and checkpoint digests and reads receipts directly from the stor
 process verifies its input digests. The same worker tests run against a simulated mount and a
 fake that copies requested files to local disk.
 ([worker file contract](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote.py#L221-L243),
-[listing retries](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L115-L150),
+[listing retries](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L127-L162),
 [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py))
 
 The container imports the Forge package sent with the job. The step process inherits the image
@@ -573,7 +575,7 @@ attempt, and a last line that says whether the step has a saved result. Tests co
 provider, and on Modal itself it is `unverified`. See the
 [worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L375-L402),
 [log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L283), and
-[receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L730-L746).
+[receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L746-L762).
 
 A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
 version 2 Volume. A [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md) exercised the full adapter
@@ -623,7 +625,7 @@ receipts and outputs of three steps in a [run on Modal](https://github.com/Miver
 
 [remote.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote.py) has the interfaces between Forge and a
 provider. The provider calls the wrapper on every start
-([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L172-L207)).
+([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L184-L219)).
 The wrapper follows the steps of
 [G9](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#g9-provider-initiated-restarts-follow-the-replay-rule) and then does this.
 
@@ -661,7 +663,7 @@ The step process sees these variables and no others.
 
 Forge refuses to build a job that holds a path in the workspace, or the value of `HF_TOKEN` or
 `HUGGING_FACE_HUB_TOKEN` on the Forge machine
-([remote_job.py, lines 226 to 253](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L226-L253)).
+([remote_job.py, lines 227 to 254](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L227-L254)).
 
 ## Checkpoints of a step
 
@@ -714,8 +716,87 @@ A remote start fetches checkpoint records first. It then fetches the payload fil
 candidate at a time, newest first, and stops when a checkpoint passes verification.
 `FORGE_RESUME_DIR` points at that checkpoint below the worker file store's local root. On Modal,
 this is a read-only folder of the Volume. Local copies are read-only files in the workspace.
-([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L396-L434),
+([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L851-L889),
 [checkpoint fetch test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py#L328))
+
+### Checkpoints of several nodes
+
+This section is Done on a fake backend
+([test_cluster_checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_cluster_checkpoints.py),
+[test_cluster_savers.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_cluster_savers.py)).
+
+Each node has only its own files of a checkpoint. Forge joins them into one checkpoint, so that every
+node can resume from all files. Trainers need that. The `Trainer` of Transformers and
+`torch.distributed.checkpoint` stop if a node has only its own files.
+
+The trainer calls `complete_checkpoint` once on every node after a barrier, with the same folder name.
+A node without files of the checkpoint calls it too, and its folder can be empty or missing.
+
+1. Node 0 takes its newest complete checkpoint and uploads `saves/<number>.json` with its ID.
+2. The other nodes list `saves/` every 5 seconds and answer each request that is new.
+3. Every node uploads its files into the same `files/` folder and reads its own copies once more.
+4. Every node except node 0 then uploads `parts/<rank>.json`. It lists the files of that node, or it
+   says why the node cannot save them.
+5. Node 0 joins its list and all parts, and uploads `checkpoint.json` last.
+
+The rules above hold for each node, with these additions.
+
+- Only node 0 of the same start joins the parts. If it ends before that, the checkpoint does not
+  count, even if all files are there. The next start uses an older one.
+- If a node is gone after its part, the checkpoint still counts. If it is gone before, it does not.
+- Two nodes can have a file with one path. If the content is equal, the record has one entry. If it
+  differs, there is no record, and the log names the path. The usual causes are
+  `save_on_each_node=True` of the `Trainer` and `use_node_local_storage` of DeepSpeed. A node that
+  finds the path in the storage with another size says so and ends the save, because no try can
+  replace that file.
+- Node 0 asks for one checkpoint at a time. A slow upload on one node therefore holds the next save
+  back on all nodes, and node 0 then asks for its newest one.
+- Node 0 waits for the files of the others only after the storage has confirmed the request. A
+  request that the storage does not confirm holds no later one back, because the others answer every
+  request that they find, whatever its number is.
+- A node that has not completed the requested checkpoint waits for its trainer. If it completes
+  another one instead, or its step has ended, it answers with a reason and there is no record.
+- A trainer that calls `complete_checkpoint` only on global rank 0 gets no checkpoint. When node 0
+  completes its next one, the log says once which nodes are missing and that every node has to call
+  it.
+- Every node except node 0 holds hard links to its two newest complete checkpoints and to the one
+  that it saves, because the trainer can delete one before. The links of an older one end when a
+  newer one completes. The files of a deleted checkpoint take disk space until its links end. That
+  is at most three checkpoints on such a node, and one on node 0. If the checkpoint
+  folder is on a file system without hard links or on another one than the folder of the wrapper,
+  the log says so. The save then reads the files of the trainer, and a checkpoint that the trainer
+  has deleted before that gets no record.
+- A folder name that a node uses twice is refused, because two nodes could send different saves. A
+  node looks for a second use before the upload and once more before its list or the record. One
+  case stays open. The trainer replaces a checkpoint during the save, another node sees only the new
+  one, and node 0 has not completed the new one before it writes the record.
+- The log of a node has each message once.
+
+After a failure, node 0 sends a last request with its newest checkpoint while it waits for the
+reports. A healthy node ends its step at this request. A failed node goes on answering after its
+report until it sees `outcome.json`. The outcome therefore comes after the checkpoint.
+
+| Case | How long node 0 waits for the files of another node |
+| --- | --- |
+| The node failed or stopped, and its upload runs | At most 10 minutes, and no longer than half of the finish margin after the stop time. |
+| The node has no report after the 30 seconds, or it has ended | 5 seconds, because its list can show up after its report. Node 0 then also ends an upload of its own. |
+| The stop time | Half of the finish margin, which is 15 seconds on Modal. A large checkpoint is often lost. |
+| Success | Not at all. A node whose part of the step succeeded has ended, so a later failure on node 0 loses a checkpoint without its files. |
+| The provider stops a node | At most 10 seconds after the outcome, and only for a save that has begun. |
+
+At a start, node 0 reads every byte of the checkpoint, and the other nodes compare names and sizes.
+Forge compares the result key, which has the number of processes and not the number of nodes. Two
+nodes with 4 GPUs can therefore resume from a checkpoint of one node with 8, and the other way round.
+
+These points are `unverified` on Modal.
+
+- Whether an interruption reaches all nodes at the same time. If it does not, the other nodes can end
+  a save only until they see the outcome.
+- Whether a list can show up after the report of the same node. The Modal pages do not promise an
+  order. In the [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md), every second file came with the first one, from one container.
+- What a Volume does with two uploads of one path at the same moment. The content is equal in every
+  checkpoint that gets a record, and a resume checks each digest.
+- How long node 0 needs to read a checkpoint of hundreds of gigabytes at a start.
 
 ## Remote steps in a run
 

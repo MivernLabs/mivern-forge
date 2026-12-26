@@ -106,7 +106,7 @@ This section is Done. It records the behavior that the guarantees change or keep
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L493-L503).
 - A provider restart uses the first start marker to enforce the original time
   limit. The worker refuses to repeat a step that was not marked replay-safe.
-  [Worker claim](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L434-L461).
+  [Worker claim](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L449-L476).
 - A later `forge run --resume` can follow a job using the local workspace. The
   worker writes its terminal evidence to the Volume. Forge checks that evidence
   before accepting a result. [Modal run guide](https://docs.mivern.ai/forge/guides/run-on-modal#follow-interrupt-and-resume-a-run).
@@ -128,7 +128,7 @@ The terms are Proposed unless the row cites a decision.
 | Receipt | The last file the wrapper writes. See "The receipt". | Done for local steps ([records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py)), and for workers on a fake backend ([remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py)). |
 | Accepted result | The state row that completes a step. It holds the receipt's content and the file location. A reused result points at an accepted result of another run. | Done for local steps, and for remote ones on a fake backend ([state.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py)). |
 | Completion manifest | A small manifest that a trainer writes after every rank finishes a checkpoint. It lists the checkpoint files. | Done ([checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py)). `mivern_forge.complete_checkpoint` writes it. |
-| Checkpoint record | The last file that the wrapper saves for a checkpoint. It has the file list of the completion manifest and the identity of the attempt. | Done ([checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py)). |
+| Checkpoint record | The last file that the wrapper saves for a checkpoint. It has the file list of the completion manifest, or of those of all nodes, and the identity of the attempt. | Done ([checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py)). |
 | Unresolved | Forge cannot tell whether a provider job exists for an attempt. | Done on a fake backend ([remote_follow.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_follow.py)). |
 
 ## State and files
@@ -177,7 +177,7 @@ Forge never downloads a remote result to accept it.
 3. A remote worker fetches the declared input files below its local root. The consumer hashes each
    input before the step opens it, where the consumer runs. On a remote worker, GPU time is billed
    while it does. The wrapper hashes the inputs again after the step, as the local runner does today
-   ([worker input fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L531-L551),
+   ([worker input fetch](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L550-L570),
    [runner.py, lines 1955 to 1957](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1955-L1957)).
 
 Accepting a result proves that the worker finished and that its files exist. It does not prove
@@ -561,6 +561,11 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   first. It then compares the trainer's files with the manifest once more, because the trainer can
   have changed them during the upload. The checkpoint record comes last, and it adds the identity of
   the attempt. A local step writes to the workspace in the same order.
+- On several nodes, every wrapper uploads the files of its node and then a list of them. Node 0
+  writes the record after it has the lists of all nodes. Without the files of one node there is no
+  record. Two nodes that disagree on the content of a path get none either. Done on a fake backend
+  ([test_cluster_checkpoints.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_cluster_checkpoints.py)). The compute contract has
+  [the rules](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#checkpoints-of-several-nodes).
 - A step that starts again uses the newest checkpoint that verifies, from any attempt of that step
   in the run with the same result key. Forge sends the list of those attempts with the job. The
   wrapper reads every byte of a checkpoint before the step starts, and `FORGE_RESUME_DIR` then

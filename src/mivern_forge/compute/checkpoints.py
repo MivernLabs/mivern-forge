@@ -5,23 +5,35 @@ from __future__ import annotations
 import os
 import shutil
 import stat
-from collections.abc import Callable, Iterator, Mapping, Sequence
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event, RLock, Thread
 from typing import NamedTuple, Protocol
 
 from pydantic import TypeAdapter, ValidationError
 
 from mivern_forge.compute.acceptance import local_file_size
+from mivern_forge.compute.cluster import (
+    SAVES_FOLDER,
+    ClusterRecords,
+    name_nodes,
+    part_name,
+    save_name,
+)
 from mivern_forge.compute.records import (
     AttemptIdentity,
     CheckpointFile,
     CheckpointManifest,
+    CheckpointPart,
     CheckpointRef,
+    CheckpointSave,
     CheckpointSource,
+    NodeManifest,
     PathPart,
     RecordRead,
     SavedCheckpoint,
@@ -29,7 +41,7 @@ from mivern_forge.compute.records import (
     read_record,
     write_atomic,
 )
-from mivern_forge.compute.remote import Content, ProviderUnavailable, WorkerReads
+from mivern_forge.compute.remote import Content, ProviderRefused, ProviderUnavailable, WorkerReads
 from mivern_forge.pipeline.artifacts import file_digest
 
 CHECKPOINT_DIR_ENV = "FORGE_CHECKPOINT_DIR"
@@ -45,7 +57,19 @@ _SAVE_WAITS = (0, 1, 5)
 _RETRY_SECONDS = 30.0
 # How long the wrapper waits for the thread after it told it to stop.
 _STOP_SECONDS = 2.0
+# How many complete checkpoints a node other than 0 keeps for the next request. Node 0 asks for its
+# newest one, and all nodes complete a checkpoint at about the same time.
+_KEPT_CHECKPOINTS = 2
+# How long node 0 still looks for the list of a node that sends nothing more. Modal does not say
+# that files show up in the order of their uploads, so a report can show up before a list.
+_LATE_PART_SECONDS = 5.0
 _COPY_BYTES = 1024 * 1024
+_SAME_NAME = "An earlier save has the same name. Use a new folder for each save"
+_ONE_CONTENT = (
+    "a checkpoint has each path once. The usual cause is save_on_each_node=True of the Trainer or "
+    "use_node_local_storage of DeepSpeed. Turn it off"
+)
+_CALL_ON_EVERY_NODE = "Every node has to call complete_checkpoint once for each checkpoint"
 _CHECKPOINT_ID: TypeAdapter[str] = TypeAdapter(PathPart)
 
 Note = Callable[[str], None]
@@ -78,7 +102,13 @@ def complete_checkpoint(folder: str | Path) -> None:
     ``checkpoint.json`` last. Raise FileNotFoundError if the folder does not exist, ValueError if
     it has no files or contains a link or another special file, and FileExistsError if the
     checkpoint is complete already.
+
+    A step on several nodes calls this once on every node, with the same folder name. A node that
+    has no files of the checkpoint calls it too, with an empty folder or one that does not exist.
     """
+    several_nodes = int(os.environ.get("FORGE_NUM_NODES", "1")) > 1
+    if several_nodes:
+        Path(folder).mkdir(exist_ok=True)
     root = Path(folder).resolve(strict=True)
     if (root / MANIFEST).exists():
         raise FileExistsError(f"The checkpoint {folder} is complete already")
@@ -92,9 +122,9 @@ def complete_checkpoint(folder: str | Path) -> None:
         sha256, size = file_digest(path)
         name = path.relative_to(root).as_posix()
         files.append(CheckpointFile(path=name, size_bytes=size, sha256=sha256))
-    if not files:
+    if not files and not several_nodes:
         raise ValueError(f"The checkpoint {folder} has no files")
-    manifest = CheckpointManifest(api_version="mivern.checkpoint/v1", files=tuple(files))
+    manifest = NodeManifest(api_version="mivern.checkpoint/v1", files=tuple(files))
     write_atomic(root / MANIFEST, manifest.model_dump_json().encode(), claim=True)
 
 
@@ -149,6 +179,10 @@ class CheckpointSaver:
     one. ``discard`` removes the files of one that gets no record, if the location can do that. No
     problem with a checkpoint leaves this class.
     """
+
+    _manifest_model: type[CheckpointManifest] = CheckpointManifest
+    # Whether a newer checkpoint is worth more than another try to save this one.
+    _prefers_newer = True
 
     def __init__(
         self,
@@ -258,8 +292,13 @@ class CheckpointSaver:
         else:
             self._note(f"Saved checkpoint {path}")
             self._saved.add(found.checkpoint_id)
-            self._waiting.clear()  # The others are older.
+            self._forget(found)
         return True
+
+    def _forget(self, found: _Completed) -> None:
+        """Drop a checkpoint and the older ones, because a start resumes from the newest."""
+        if found in self._waiting:
+            del self._waiting[: self._waiting.index(found) + 1]
 
     def _drop(self, found: _Completed) -> None:
         """Remove what a save without a record left in the location."""
@@ -277,43 +316,55 @@ class CheckpointSaver:
 
     def _save_files(self, found: _Completed) -> str:
         checkpoint_id = found.checkpoint_id
+        self._check_name(found)
+        if checkpoint_id not in self._records:
+            saved = SavedCheckpoint(
+                **self._attempt.model_dump(),
+                checkpoint_id=checkpoint_id,
+                files=self._send(found),
+                saved_at=self._clock(),
+            )
+            # A later try sends the same bytes, because an upload without an answer can be there.
+            self._records[checkpoint_id] = encode_record(saved)
+        path = self._path(checkpoint_id)
+        self._upload(path, {MANIFEST: self._records[checkpoint_id]})
+        return path
+
+    def _check_name(self, found: _Completed) -> None:
+        checkpoint_id = found.checkpoint_id
         try:
             _CHECKPOINT_ID.validate_python(checkpoint_id)
         except ValidationError:
             raise ValueError(
                 "Name its folder with letters, digits, dots, dashes and underscores"
             ) from None
-        path = self._path(checkpoint_id)
         if self._sent.get(checkpoint_id, found) != found:
-            raise ValueError("An earlier save has the same name. Use a new folder for each save")
-        if checkpoint_id not in self._records:
-            manifest = _read_manifest(self._folder / checkpoint_id)
-            self._sent[checkpoint_id] = found
-            with self._held(checkpoint_id, manifest.files) as held:
-                self._upload(path, {f"files/{f.path}": held / f.path for f in manifest.files})
-                for file in manifest.files:
-                    if file_digest(held / file.path, self._check) != (file.sha256, file.size_bytes):
-                        raise ValueError(
-                            f"{file.path} is not the file that its {MANIFEST} describes"
-                        )
-            saved = SavedCheckpoint(
-                **self._attempt.model_dump(),
-                checkpoint_id=checkpoint_id,
-                saved_at=self._clock(),
-                files=manifest.files,
-            )
-            # A later try sends the same bytes, because an upload without an answer can be there.
-            self._records[checkpoint_id] = encode_record(saved)
-        self._upload(path, {MANIFEST: self._records[checkpoint_id]})
-        return path
+            raise ValueError(_SAME_NAME)
+
+    def _send(self, found: _Completed) -> tuple[CheckpointFile, ...]:
+        """Upload the files of a checkpoint, and return the files for its record."""
+        checkpoint_id = found.checkpoint_id
+        folder = self._source(found)
+        manifest = _read_manifest(folder, self._manifest_model)
+        self._sent[checkpoint_id] = found
+        with self._held(folder, manifest.files) as held:
+            files = {f"files/{file.path}": held / file.path for file in manifest.files}
+            self._upload(self._path(checkpoint_id), files)
+            for file in manifest.files:
+                if file_digest(held / file.path, self._check) != (file.sha256, file.size_bytes):
+                    raise ValueError(f"{file.path} is not the file that its {MANIFEST} describes")
+        return manifest.files
+
+    def _source(self, found: _Completed) -> Path:
+        """Return the folder that has the files of a checkpoint."""
+        return self._folder / found.checkpoint_id
 
     @contextmanager
-    def _held(self, checkpoint_id: str, files: Sequence[CheckpointFile]) -> Iterator[Path]:
+    def _held(self, folder: Path, files: Sequence[CheckpointFile]) -> Iterator[Path]:
         """Return a folder that keeps the files if the trainer deletes them during the save.
 
         A trainer that keeps only its newest checkpoints can delete one before a slow upload ends.
         """
-        folder = self._folder / checkpoint_id
         try:
             holding = TemporaryDirectory(
                 dir=self._folder.parent, prefix=_HOLDING_PREFIX, ignore_cleanup_errors=True
@@ -326,10 +377,7 @@ class CheckpointSaver:
         with holding as name:
             held = Path(name)
             try:
-                for file in files:
-                    target = held / file.path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    os.link(folder / file.path, target)
+                _link(folder, held, [file.path for file in files])
             except FileNotFoundError:
                 raise
             except OSError:  # Not every file system has hard links.
@@ -338,6 +386,8 @@ class CheckpointSaver:
 
     def _upload(self, base: str, files: Mapping[str, Content]) -> None:
         """Upload files below ``base``. An upload without an answer can have saved some of them."""
+        if not files:
+            return
         sizes = {
             f"{base}/{name}": len(content) if isinstance(content, bytes) else content.stat().st_size
             for name, content in files.items()
@@ -352,19 +402,424 @@ class CheckpointSaver:
                 return
             except (ProviderUnavailable, FileExistsError):
                 with suppress(ProviderUnavailable):
-                    # Only this thread writes below ``base``, and a resume checks every digest.
                     there = self._target.list(base)
-                    missing = {p: c for p, c in missing.items() if there.get(p) != sizes[p]}
+                    missing = {
+                        path: content
+                        for path, content in missing.items()
+                        if not self._is_there(
+                            path.removeprefix(f"{base}/"), there.get(path), sizes[path]
+                        )
+                    }
             if not missing:
                 return
             self._look()
-            if len(self._seen) > seen:
-                break  # A newer checkpoint is worth more than another try.
+            if self._prefers_newer and len(self._seen) > seen:
+                break
         raise ProviderUnavailable("The storage did not confirm the upload")
+
+    def _is_there(self, name: str, found: int | None, size: int) -> bool:
+        """Say whether a listed size means that a file needs no other upload."""
+        # Only this machine writes below the folder, and a resume checks every digest.
+        return found == size
 
     def _check(self) -> None:
         if self._stopped.is_set() or self._paused:
             raise _SaverStopped
+
+
+def _link(folder: Path, target: Path, names: Iterable[str]) -> None:
+    for name in names:
+        link = target / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        os.link(folder / name, link)
+
+
+class _ClusterSaver(CheckpointSaver):
+    """What the savers of all nodes of a cluster have in common.
+
+    Node 0 names a checkpoint in ``saves/<number>.json``. Every node uploads its files into the
+    folder of that checkpoint. The other nodes add a list of theirs, and node 0 joins the lists into
+    the record that makes the checkpoint count. The log gets each message only once.
+    """
+
+    _manifest_model = NodeManifest
+
+    def __init__(
+        self,
+        folder: Path,
+        target: SaveTarget,
+        attempt: AttemptIdentity,
+        *,
+        clock: Callable[[], datetime],
+        note: Note,
+    ) -> None:
+        # On node 0, the wrapper looks for the last checkpoint while the thread looks too.
+        self._lock = RLock()
+        said: set[str] = set()
+
+        def note_once(message: str) -> None:
+            with self._lock:
+                if message in said:
+                    return
+                said.add(message)
+            note(message)
+
+        super().__init__(folder, target, attempt, clock=clock, note=note_once)
+
+    def _look(self) -> None:
+        with self._lock:
+            super()._look()
+
+    def _check_name(self, found: _Completed) -> None:
+        """Refuse a name that the trainer has used twice until now.
+
+        The nodes could otherwise send files of different saves under one name. A save therefore
+        calls this again after it has the files.
+        """
+        super()._check_name(found)
+        with self._lock:
+            self._look()
+            if sum(other.checkpoint_id == found.checkpoint_id for other in self._seen) > 1:
+                raise ValueError(_SAME_NAME)
+
+    def _is_there(self, name: str, found: int | None, size: int) -> bool:
+        if found is not None and found != size and name.startswith("files/"):
+            raise ValueError(
+                f"The storage has {name.removeprefix('files/')} with {found} bytes, and this node "
+                f"has it with {size}. An upload was cut, or another node has different content for "
+                f"it, and {_ONE_CONTENT}"
+            )
+        # Another node can have the same path with other content. Node 0 compares the digests.
+        return super()._is_there(name, found, size)
+
+
+class MainSaver(_ClusterSaver):
+    """The saver of node 0. It chooses each checkpoint, and writes the record."""
+
+    def __init__(
+        self,
+        folder: Path,
+        target: SaveTarget,
+        attempt: AttemptIdentity,
+        *,
+        clock: Callable[[], datetime],
+        note: Note,
+        records: ClusterRecords,
+        look_seconds: float,
+    ) -> None:
+        super().__init__(folder, target, attempt, clock=clock, note=note)
+        self._cluster = records
+        self._look_seconds = look_seconds
+        # All requests, and those that the storage has confirmed.
+        self._requests: dict[str | None, CheckpointSave] = {}
+        self._asked: set[str] = set()
+        # The nodes that send nothing more, and from when on a part of them counts as lost.
+        self._gone: frozenset[int] = frozenset()
+        self._lost_after = 0.0
+        # The checkpoint that needs parts, those that are there, and when to look for others.
+        self._open: str | None = None
+        self._found: dict[int, CheckpointPart] = {}
+        self._next_look = 0.0
+
+    def ask_last(self) -> CheckpointSave:
+        """Go on with only the newest checkpoint, and return the request for it.
+
+        The step has ended on this node. The caller sends the request too, because the thread can
+        be in a long upload.
+        """
+        with self._lock:
+            self._look()
+            newest = self._newest_with_a_name()
+            if newest in self._requests:
+                newest = None
+            request = self._request(newest, last=True)
+            self._paused, self._finishing = False, True
+        self._wake.set()
+        return request
+
+    def give_up(self, nodes: Iterable[int]) -> None:
+        """Wait no longer for these nodes. What they have sent already still counts."""
+        self._lost_after = time.monotonic() + _LATE_PART_SECONDS
+        self._gone = frozenset(nodes)
+
+    def _newest_with_a_name(self) -> str | None:
+        for found in reversed(tuple(self._waiting)):
+            with suppress(ValueError):  # The thread says what is wrong with a name.
+                self._check_name(found)
+                return found.checkpoint_id
+        return None
+
+    def _request(self, checkpoint_id: str | None, *, last: bool = False) -> CheckpointSave:
+        with self._lock:
+            if checkpoint_id not in self._requests:
+                if self._finishing:  # Only a save that has begun can still end.
+                    raise ValueError("The other nodes save no more checkpoints of this attempt")
+                self._requests[checkpoint_id] = CheckpointSave(
+                    **self._attempt.model_dump(),
+                    number=len(self._requests) + 1,
+                    checkpoint_id=checkpoint_id,
+                    last=last,
+                )
+            return self._requests[checkpoint_id]
+
+    def _send(self, found: _Completed) -> tuple[CheckpointFile, ...]:
+        """Upload the files of this node, wait for the other nodes, and return all files."""
+        checkpoint_id = found.checkpoint_id
+        _read_manifest(self._source(found), self._manifest_model)  # Ask only for a good one.
+        self._ask(checkpoint_id)
+        self._open, self._found, self._next_look = checkpoint_id, {}, 0.0
+        try:
+            own = super()._send(found)
+            files = _join(own, self._wait_for_parts(checkpoint_id))
+        finally:
+            self._open = None
+        self._check_name(found)
+        return files
+
+    def _ask(self, checkpoint_id: str) -> None:
+        if checkpoint_id not in self._asked:
+            request = self._request(checkpoint_id)
+            self._upload(
+                f"{self._attempt.directory}/{SAVES_FOLDER}",
+                {save_name(request.number): encode_record(request)},
+            )
+            self._asked.add(checkpoint_id)
+
+    def _wait_for_parts(self, checkpoint_id: str) -> dict[int, CheckpointPart]:
+        seen = len(self._seen)
+        while True:
+            self._check()
+            parts = self._parts(checkpoint_id)
+            missing = set(self._cluster.others) - parts.keys()
+            if not missing:
+                return parts
+            self._look()
+            if len(self._seen) > seen:
+                self._note(
+                    f"Checkpoint {checkpoint_id} still needs the files of {name_nodes(missing)}, "
+                    "and Forge saves no newer one until then. A slow upload ends by itself. "
+                    "Otherwise call complete_checkpoint once on every node, and not only on global "
+                    "rank 0"
+                )
+            self._stopped.wait(min(_POLL_SECONDS, self._look_seconds))
+
+    def _parts(self, checkpoint_id: str) -> dict[int, CheckpointPart]:
+        """Return the parts that are there, and look for others every few seconds.
+
+        Raise ValueError if the checkpoint cannot get all of them.
+        """
+        if time.monotonic() < self._next_look:
+            return self._found
+        # Read this first, because a node saves its part before it ends.
+        gone = self._gone if time.monotonic() >= self._lost_after else frozenset()
+        try:
+            self._found = self._cluster.parts(checkpoint_id)
+        except (ProviderUnavailable, ProviderRefused):
+            gone = frozenset()  # Nobody knows whether a part is lost.
+        self._next_look = time.monotonic() + self._look_seconds
+        for rank, part in sorted(self._found.items()):
+            if part.problem is not None:
+                raise ValueError(f"Node {rank}: {part.problem}")
+        if lost := gone - self._found.keys():
+            raise ValueError(
+                f"The files of {name_nodes(lost)} did not arrive before the node ended"
+            )
+        return self._found
+
+    def _check(self) -> None:
+        super()._check()
+        if self._gone and self._open is not None:
+            # An upload of this node is of no use without the files of the others.
+            self._parts(self._open)
+
+
+def _join(
+    own: Sequence[CheckpointFile], parts: Mapping[int, CheckpointPart]
+) -> tuple[CheckpointFile, ...]:
+    """Return the files of all nodes. Raise ValueError if two nodes disagree on one of them."""
+    joined: dict[str, tuple[int, CheckpointFile]] = {}
+    for rank, files in ((0, own), *((rank, parts[rank].files) for rank in sorted(parts))):
+        for file in files:
+            first, known = joined.setdefault(file.path, (rank, file))
+            if known != file:
+                raise ValueError(
+                    f"{name_nodes((first, rank)).capitalize()} have different content for "
+                    f"{file.path}, and {_ONE_CONTENT}"
+                )
+    if not joined:
+        raise ValueError("It has no files on any node")
+    return tuple(joined[path][1] for path in sorted(joined))
+
+
+class NodeSaver(_ClusterSaver):
+    """The saver of a node other than 0. It saves what node 0 asks for."""
+
+    _prefers_newer = False  # Node 0 waits for this one.
+
+    def __init__(
+        self,
+        folder: Path,
+        target: SaveTarget,
+        attempt: AttemptIdentity,
+        *,
+        clock: Callable[[], datetime],
+        note: Note,
+        rank: int,
+    ) -> None:
+        super().__init__(folder, target, attempt, clock=clock, note=note)
+        self._rank = rank
+        self._requests: deque[CheckpointSave] = deque()
+        self._step_ended = False
+        # The request that this node answers now, and how many checkpoints it had completed then.
+        self._current, self._before = 0, 0
+        # Hard links to the newest checkpoints, or None where the file system has none.
+        self._kept: dict[_Completed, TemporaryDirectory[str] | None] = {}
+
+    def answer(self, request: CheckpointSave) -> None:
+        """Save the files of a checkpoint, after those of the earlier requests."""
+        self._requests.append(request)
+        self._wake.set()
+
+    def end_step(self) -> None:
+        """Tell the thread that this node completes no other checkpoint, and let it go on."""
+        self._step_ended = True
+        self._wake.set()
+        if self._thread is None:
+            self.start()  # The step has not run, and node 0 still waits for an answer.
+
+    def _run(self) -> None:
+        super()._run()
+        self._waiting.clear()
+        self._free()
+
+    def _save_all(self) -> None:
+        while not self._stopped.is_set():
+            finishing = self._finishing
+            ended = finishing or self._step_ended  # Read this before the look too.
+            self._look()
+            wait = _POLL_SECONDS
+            if self._requests:
+                request = self._requests[0]
+                try:
+                    if self._answer(request, ended):
+                        self._requests.popleft()
+                        continue
+                except _SaverStopped:
+                    return
+                except Exception as error:  # noqa: BLE001 - a checkpoint must not stop the step
+                    self._note(
+                        f"Forge could not save checkpoint {request.checkpoint_id} yet. {error}"
+                    )
+                    wait = _RETRY_SECONDS
+            if finishing:
+                return
+            self._wake.wait(wait)
+            self._wake.clear()  # The next round reads everything that a wake can stand for.
+
+    def _answer(self, request: CheckpointSave, ended: bool) -> bool:
+        """Send the files and the part of this node. Return False if it has to wait for the step."""
+        checkpoint_id = request.checkpoint_id
+        if checkpoint_id is None:
+            return True
+        found = [other for other in self._seen if other.checkpoint_id == checkpoint_id]
+        if checkpoint_id not in self._records:
+            if self._current != request.number:
+                self._current, self._before = request.number, len(self._seen)
+            files: tuple[CheckpointFile, ...] = ()
+            problem = None
+            if found:
+                try:
+                    self._check_name(found[0])
+                    files = self._send(found[0])
+                    self._check_name(found[0])
+                except (OSError, ValueError) as error:
+                    files, problem = (), str(error)
+            elif ended:
+                problem = (
+                    f"Its step ended before it completed this checkpoint. {_CALL_ON_EVERY_NODE}"
+                )
+            elif len(self._seen) > self._before:
+                problem = (
+                    "It completed another checkpoint, but not this one. "
+                    f"{_CALL_ON_EVERY_NODE}, with the same folder name"
+                )
+            else:
+                return False
+            if problem is not None:
+                self._note(f"Forge did not save checkpoint {checkpoint_id}. {problem}")
+            part = CheckpointPart(
+                **self._attempt.model_dump(),
+                checkpoint_id=checkpoint_id,
+                rank=self._rank,
+                files=files,
+                problem=problem,
+            )
+            self._records[checkpoint_id] = encode_record(part)
+        self._upload(
+            self._path(checkpoint_id), {part_name(self._rank): self._records[checkpoint_id]}
+        )
+        for older in found:
+            self._forget(older)
+        return True
+
+    def _look(self) -> None:
+        """Look for new checkpoints too, and keep the files of the newest ones.
+
+        A trainer can delete a checkpoint before the request for it arrives.
+        """
+        super()._look()
+        self._free()
+        for found in self._worth_keeping() - self._kept.keys():
+            self._kept[found] = self._keep(found)
+
+    def _worth_keeping(self) -> set[_Completed]:
+        """Return the newest checkpoints and the one that this node answers now."""
+        asked = self._requests[0].checkpoint_id if self._requests else None
+        return {
+            *self._waiting[-_KEPT_CHECKPOINTS:],
+            *(found for found in self._waiting if found.checkpoint_id == asked),
+        }
+
+    def _free(self) -> None:
+        for found in self._kept.keys() - self._worth_keeping():
+            if (kept := self._kept.pop(found)) is not None:
+                kept.cleanup()
+
+    def _keep(self, found: _Completed) -> TemporaryDirectory[str] | None:
+        folder = self._folder / found.checkpoint_id
+        try:
+            manifest = _read_manifest(folder, self._manifest_model)
+        except (OSError, ValueError):
+            return None  # The answer to a request says what is wrong.
+        try:
+            kept = TemporaryDirectory(
+                dir=self._folder.parent, prefix=_HOLDING_PREFIX, ignore_cleanup_errors=True
+            )
+        except OSError:
+            return None
+        try:
+            _link(folder, Path(kept.name), [MANIFEST, *(file.path for file in manifest.files)])
+        except OSError as error:
+            kept.cleanup()
+            if not isinstance(error, FileNotFoundError):
+                self._note(
+                    "Forge cannot make hard links to the checkpoints. One that the trainer deletes "
+                    f"before Forge has saved it is lost. {error.strerror}"
+                )
+            return None
+        return kept
+
+    def _source(self, found: _Completed) -> Path:
+        if (kept := self._kept.get(found)) is not None:
+            return Path(kept.name)
+        folder = super()._source(found)
+        if not folder.exists():
+            raise ValueError("The trainer deleted it before Forge could save it")
+        return folder
+
+    @contextmanager
+    def _held(self, folder: Path, files: Sequence[CheckpointFile]) -> Iterator[Path]:
+        yield folder  # It has the links already, if the file system has any.
 
 
 def remove_held_files(checkpoint_dir: Path) -> None:
@@ -373,13 +828,13 @@ def remove_held_files(checkpoint_dir: Path) -> None:
         shutil.rmtree(held, ignore_errors=True)
 
 
-def _read_manifest(folder: Path) -> CheckpointManifest:
+def _read_manifest(folder: Path, model: type[CheckpointManifest]) -> CheckpointManifest:
     """Read the manifest of a trainer, and check that its files are there."""
     size = local_file_size(folder)
     if size(MANIFEST) is None:
         raise ValueError(f"Its {MANIFEST} is not a regular file")
     try:
-        manifest = CheckpointManifest.model_validate_json((folder / MANIFEST).read_bytes())
+        manifest = model.model_validate_json((folder / MANIFEST).read_bytes())
     except ValidationError as error:
         problem = error.errors()[0]
         place = ".".join(map(str, problem["loc"]))

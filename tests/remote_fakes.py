@@ -117,7 +117,7 @@ class Control(ComputeRecord):
     surviving_nodes: tuple[int, ...] = ()
     # What the wrapper uses for its 5 seconds between two looks and its 30 seconds after a failure.
     look_seconds: float = 0.1
-    # The only node of a cluster that ``hold_fetch`` stops. None stops all of them.
+    # The only node of a cluster that ``hold_fetch`` and ``hold_upload`` stop. None stops them all.
     held_node: int | None = None
     failure_wait: float = 1
     # The time limit for each container. The limits of the job apply without it.
@@ -434,6 +434,14 @@ class FakeProvider:
             raise AssertionError(violation.read_text())
 
 
+def _holds(control: Control, text: str | None, paths: Iterable[str]) -> bool:
+    """Say whether a call of this container has to wait."""
+    node = control.held_node
+    if text is None or (node is not None and os.environ.get("FAKE_NODE") != str(node)):
+        return False
+    return any(text in path for path in paths)
+
+
 class _WorkerFiles:
     """The file location, seen from a container. ``mount`` is a copy without write permission."""
 
@@ -468,10 +476,7 @@ class _WorkerFiles:
     def _wait_to_fetch(self, paths: Sequence[str], check: Callable[[], None] | None) -> None:
         self._record("fetch", paths)
         control = _control(self._root)
-        node = None if control.held_node is None else str(control.held_node)
-        if node is not None and os.environ.get("FAKE_NODE") != node:
-            return
-        while control.hold_fetch is not None and any(control.hold_fetch in path for path in paths):
+        while _holds(control, control.hold_fetch, paths):
             (self._root / "fetch-held").touch()
             if check is not None:
                 check()
@@ -506,7 +511,7 @@ class _WorkerFiles:
         if check is None:
             self._loaded = False
         control = _answer(self._root, "worker-upload")
-        while control.hold_upload is not None and any(control.hold_upload in p for p in files):
+        while _holds(control, control.hold_upload, files):
             (self._root / "held").touch()
             if check is not None:
                 try:

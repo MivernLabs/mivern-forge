@@ -327,7 +327,7 @@ Three checks make some of these cases visible.
 ### Files sent to a worker
 
 This section is Done
-([remote_job.py, lines 31 to 86](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L31-L86),
+([remote_job.py, lines 32 to 87](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L32-L87),
 [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py)).
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest

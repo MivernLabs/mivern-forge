@@ -109,9 +109,8 @@ def _unique_paths(files: tuple[CheckpointFile, ...]) -> tuple[CheckpointFile, ..
     return files
 
 
-CheckpointFiles = Annotated[
-    tuple[CheckpointFile, ...], Field(min_length=1), AfterValidator(_unique_paths)
-]
+NodeFiles = Annotated[tuple[CheckpointFile, ...], AfterValidator(_unique_paths)]
+CheckpointFiles = Annotated[NodeFiles, Field(min_length=1)]
 
 
 class CheckpointManifest(ComputeRecord):
@@ -119,6 +118,12 @@ class CheckpointManifest(ComputeRecord):
 
     api_version: Literal["mivern.checkpoint/v1"]
     files: CheckpointFiles
+
+
+class NodeManifest(CheckpointManifest):
+    """The same file on a node of a cluster, where all files can be on the other nodes."""
+
+    files: NodeFiles
 
 
 class ComputeRequest(ComputeRecord):
@@ -278,6 +283,28 @@ class ClusterStart(AttemptIdentity):
     checkpoint: CheckpointRef | None = None
 
 
+class CheckpointSave(AttemptIdentity):
+    """What node 0 asks every node to save. A number is missing if its upload failed."""
+
+    api_version: Literal["mivern.checkpoint-save/v1"] = "mivern.checkpoint-save/v1"
+    number: int = Field(ge=1)
+    # None if node 0 has no new checkpoint, which only the last request can say.
+    checkpoint_id: PathPart | None
+    # The attempt has failed. A node that still runs its step ends it.
+    last: bool = False
+
+
+class CheckpointPart(AttemptIdentity):
+    """The files of one node in a checkpoint. A node other than 0 writes it after the last one."""
+
+    api_version: Literal["mivern.checkpoint-part/v1"] = "mivern.checkpoint-part/v1"
+    checkpoint_id: PathPart
+    rank: int = Field(ge=1)
+    files: NodeFiles = ()
+    # Why this node cannot save its files.
+    problem: str | None = None
+
+
 class NodeReport(AttemptRecord):
     """How the step ended on a node other than 0. Only node 0 writes a receipt or an outcome."""
 
@@ -286,6 +313,8 @@ class NodeReport(AttemptRecord):
     failure: Outcome | None = None
     # The provider told this node to stop, so it probably ends or restarts the others too.
     interrupted: bool = False
+    # Node 0 asked for the last checkpoint, so this node ended a step that had not failed.
+    stopped: bool = False
     untraced_files: tuple[str, ...] = ()
 
     @model_validator(mode="after")
@@ -335,7 +364,15 @@ class StartMarker(ComputeRecord):
 
 
 Recorded = (
-    ComputeRequest | Receipt | Outcome | StartMarker | SavedCheckpoint | ClusterStart | NodeReport
+    ComputeRequest
+    | Receipt
+    | Outcome
+    | StartMarker
+    | SavedCheckpoint
+    | ClusterStart
+    | CheckpointSave
+    | CheckpointPart
+    | NodeReport
 )
 RecordModel = TypeVar(
     "RecordModel",
@@ -345,6 +382,8 @@ RecordModel = TypeVar(
     StartMarker,
     SavedCheckpoint,
     ClusterStart,
+    CheckpointSave,
+    CheckpointPart,
     NodeReport,
 )
 

@@ -23,13 +23,23 @@ from mivern_forge.compute.checkpoints import (
     RESUME_DIR_ENV,
     CheckpointSaver,
     CheckpointUnusable,
+    MainSaver,
+    NodeSaver,
     SearchStopped,
     fetch_checkpoint,
     find_checkpoint,
     log_note,
     resume_folder,
 )
-from mivern_forge.compute.cluster import START_FILE, ClusterRecords, node_folder, report_file
+from mivern_forge.compute.cluster import (
+    SAVES_FOLDER,
+    START_FILE,
+    ClusterRecords,
+    name_nodes,
+    node_folder,
+    report_file,
+    save_name,
+)
 from mivern_forge.compute.inventory import GPU, probe_machine, visible_gpus
 from mivern_forge.compute.local import (
     LAST_SAVE_TIMEOUT,
@@ -106,6 +116,8 @@ _T = TypeVar("_T")
 # The ending of a node that stopped its step because of another one, which says why.
 _ENDED_ELSEWHERE = StepEnding("infrastructure-failure", "Another node ended the attempt")
 _INTERRUPTED = StepEnding("infrastructure-failure", "The provider stopped the worker")
+# The ending of a healthy step that this node stopped because node 0 asked for the last checkpoint.
+_STOPPED = StepEnding("infrastructure-failure", "Node 0 asked for the last checkpoint")
 
 
 class AttemptFailed(RuntimeError):
@@ -330,13 +342,16 @@ class _Start:
             report=scratch / "report.json",
         )
         self.note = log_note(self.store / self.folder)
-        self.saver = CheckpointSaver(
-            self.launch.checkpoint_dir, files, self.attempt, clock=clock, note=self.note
-        )
+        self.saver = self._new_saver()
         self.gpus: tuple[GPU, ...] = ()
         self.resumed_from: CheckpointRef | None = None
         # The last line of the log. This text stays if the upload of a receipt has no answer.
         self.ending = f"This worker cannot confirm that step {task.attempt.step} saved a result"
+
+    def _new_saver(self) -> CheckpointSaver:
+        return CheckpointSaver(
+            self.launch.checkpoint_dir, self.files, self.attempt, clock=self.clock, note=self.note
+        )
 
     def run(self) -> None:
         attempt = self.attempt
@@ -368,17 +383,17 @@ class _Start:
                     ending, receipt = self._save_outputs(ending)
             except Exception as error:  # noqa: BLE001 - this start ends here and reports the reason
                 ending = _worker_failure(error)
+            time_left = self._last_save_time()
             outcome = None if receipt is not None else self._settle(ending)
         except BaseException:
             # The provider takes the worker away, and the step process has ended already.
             with suppress(Exception):
                 self._save_outcome(self._interruption())
-            end = time.monotonic() + _INTERRUPTED_SAVE_TIMEOUT
-            self.saver.finish(lambda: end - time.monotonic())
+            self._finish_interrupted_save()
             raise
         if receipt is None:
             try:
-                self.saver.finish(self._last_save_time())
+                self.saver.finish(time_left)
             finally:  # The provider can stop the worker during the wait.
                 self._save_outcome(
                     outcome or failed_outcome(self.launch, self._fields(), ending),
@@ -400,9 +415,9 @@ class _Start:
         """Return the outcome of a start that the provider stopped."""
         return failed_outcome(self.launch, self._fields(), _INTERRUPTED)
 
-    def _ended_elsewhere(self) -> bool:
-        """Say whether another node has ended the attempt. There are none here."""
-        return False
+    def _look(self) -> StepEnding | None:
+        """Return the ending that another node gives to this step. There are none here."""
+        return None
 
     def _has_receipt(self) -> bool:
         """Say whether another start left a receipt that Forge would accept."""
@@ -475,6 +490,10 @@ class _Start:
             return min(end - time.monotonic(), self._seconds_left() + margin * _LAST_SAVE_SHARE)
 
         return left
+
+    def _finish_interrupted_save(self) -> None:
+        end = time.monotonic() + _INTERRUPTED_SAVE_TIMEOUT
+        self.saver.finish(lambda: end - time.monotonic())
 
     def _run_step(self) -> StepEnding:
         if (problem := self._check_worker() or self._choose_checkpoint()) is not None:
@@ -562,19 +581,16 @@ class _Start:
 
     def _follow(self, group: ProcessGroup) -> StepEnding:
         # The files of this node can arrive long after another node has failed.
-        if self._ended_elsewhere():
-            return _ENDED_ELSEWHERE
+        if (ending := self._look()) is not None:
+            return ending
         left = self._seconds_left()
         if left > 0:
             group.start()
-            self._start_saver()
+            self.saver.start()
             if (ending := self._wait_for_step(group, left)) is not None:
                 return ending
         message = "The step reached its time limit. Raise max_duration if it needs more time"
         return StepEnding("timed-out", message)
-
-    def _start_saver(self) -> None:
-        self.saver.start()
 
     def _wait_for_step(self, group: ProcessGroup, left: float) -> StepEnding | None:
         """Wait until the step ends. None means that its time is over."""
@@ -760,16 +776,12 @@ class _ClusterNode(_Start):
         assert self.topology is not None
         return ClusterRecords(self.files, self.attempt, self.topology)
 
-    def _start_saver(self) -> None:
-        # Each node has a part of a checkpoint, and Forge cannot join them yet.
-        self.note("Forge saves no checkpoint of a step on several nodes yet")
-
     def _wait_for_step(self, group: ProcessGroup, left: float) -> StepEnding | None:
         while left > 0:
             if select.select((group.report,), (), (), min(left, _LOOK_SECONDS))[0]:
                 return group.ending() if self._seconds_left() > 0 else None
-            if self._ended_elsewhere():
-                return _ENDED_ELSEWHERE
+            if (ending := self._look()) is not None:
+                return ending
             left = self._seconds_left()
         return None
 
@@ -777,9 +789,21 @@ class _ClusterNode(_Start):
 class _MainNode(_ClusterNode):
     """Node 0. It decides for all nodes, and it alone writes the receipt or the outcome."""
 
+    saver: MainSaver
     announced = False
     # What failed on this node itself.
     failure: Outcome | None = None
+
+    def _new_saver(self) -> CheckpointSaver:
+        return MainSaver(
+            self.launch.checkpoint_dir,
+            self.files,
+            self.attempt,
+            clock=self.clock,
+            note=self.note,
+            records=self.records,
+            look_seconds=_LOOK_SECONDS,
+        )
 
     def _announce(self, *, run: bool) -> None:
         assert self.launch.main_port is not None
@@ -793,8 +817,9 @@ class _MainNode(_ClusterNode):
         self.announced = True
         self._save_record(START_FILE, encode_record(start), keep_trying=True)
 
-    def _ended_elsewhere(self) -> bool:
-        return any(report.failure is not None for report in self.records.reports())
+    def _look(self) -> StepEnding | None:
+        failed = any(report.failure is not None for report in self.records.reports())
+        return _ENDED_ELSEWHERE if failed else None
 
     def _run_step(self) -> StepEnding:
         ending = super()._run_step()
@@ -807,7 +832,7 @@ class _MainNode(_ClusterNode):
         they have too.
         """
         grace = min(_REPORT_GRACE_SECONDS, self.task.limits.finish_margin * _REPORT_GRACE_SHARE)
-        while not self._ended_elsewhere():
+        while self._look() is None:
             if not self.records.missing():
                 return ending
             if (left := self._seconds_left() + grace) <= 0:
@@ -821,13 +846,14 @@ class _MainNode(_ClusterNode):
     def _settle(self, ending: StepEnding) -> Outcome | None:
         """Give the other nodes and the provider time to show what failed first.
 
-        The step has ended on this node.
+        The step has ended on this node. The nodes save the last checkpoint at the same time.
         """
         if ending is not _ENDED_ELSEWHERE:
             self.failure = failed_outcome(self.launch, self._fields(), ending)
         if not self.announced:
             return self.failure  # No other node has started the step.
         end = time.monotonic() + _SETTLE_SECONDS
+        self._ask_for_last_checkpoint()
         while True:
             reports = self.records.reports()
             missing = self.records.missing()
@@ -836,13 +862,24 @@ class _MainNode(_ClusterNode):
             if left <= 0 or not waiting:
                 break
             time.sleep(min(_LOOK_SECONDS, left))
+        gone = {report.rank for report in reports if not _saves_after_its_report(report)}
+        if time.monotonic() >= end:
+            gone.update(missing)  # A node that runs its step has had the time to stop it.
+        self.saver.give_up(gone)
         first = self._first_failure()
         message = first.message
         if missing:
-            # Such a node can be healthy, for example while it waits for a node that has ended.
-            nodes = f"{'node' if len(missing) == 1 else 'nodes'} {', '.join(map(str, missing))}"
-            message = f"{message.rstrip('.')}. No report came from {nodes}"
+            message = f"{message.rstrip('.')}. No report came from {name_nodes(missing)}"
         return first.model_copy(update={**dict(self._fields()), "message": message})
+
+    def _ask_for_last_checkpoint(self) -> None:
+        """Ask the other nodes to stop their step and to save the newest checkpoint of this node."""
+        try:
+            request = self.saver.ask_last()
+            name = f"{SAVES_FOLDER}/{save_name(request.number)}"
+            self._save_record(name, encode_record(request))
+        except Exception as error:  # noqa: BLE001 - the attempt ends without the last checkpoint
+            self.note(f"Forge could not ask the other nodes for the last checkpoint. {error}")
 
     def _interruption(self) -> Outcome:
         first = self._first_failure(super()._interruption())
@@ -893,18 +930,35 @@ class _MainNode(_ClusterNode):
 class _OtherNode(_ClusterNode):
     """A node other than 0. It runs the step when node 0 says so, and reports how it ended."""
 
+    saver: NodeSaver
+    asked_for_last = False
+
+    def _new_saver(self) -> CheckpointSaver:
+        return NodeSaver(
+            self.launch.checkpoint_dir,
+            self.files,
+            self.attempt,
+            clock=self.clock,
+            note=self.note,
+            rank=self.rank,
+        )
+
     def _run(self) -> str:
-        report = None
+        report, reported = None, False
         try:
             try:
                 ending = self._run_step()
             except Exception as error:  # noqa: BLE001 - this node ends here and reports the reason
                 ending = _worker_failure(error)
+            stopped = f"Node {self.rank} stopped, because node 0 ended the attempt"
             if ending is _ENDED_ELSEWHERE:
                 self._save_log()
-                return f"Node {self.rank} stopped, because node 0 ended the attempt"
+                return stopped
             report = self._report(ending)
             self._save_report(report, keep_trying=True)
+            reported = True
+            if _saves_after_its_report(report):
+                self._save_last_checkpoint()
         except AttemptFailed:
             raise
         except BaseException:
@@ -913,18 +967,29 @@ class _OtherNode(_ClusterNode):
             failure = None if report is None else report.failure
             if report is None or (failure and failure.outcome_class == "code-failure"):
                 report = self._report(_INTERRUPTED)
-            with suppress(Exception):
-                self._save_report(report)
+            if not reported:
+                with suppress(Exception):
+                    self._save_report(report)
+            self._finish_interrupted_save()
             raise
         if report.failure is not None:
             raise AttemptFailed(self.ending)
+        if report.stopped:
+            return stopped
         return f"Node {self.rank} finished its part of step {self.attempt.step}"
+
+    def _save_last_checkpoint(self) -> None:
+        """Save what node 0 still asks for, until it ends the attempt."""
+        time_left = self._last_save_time()
+        self.saver.end_step()
+        while self._look() is not _ENDED_ELSEWHERE and (left := time_left()) > 0:
+            time.sleep(min(_LOOK_SECONDS, left))
 
     def _choose_checkpoint(self) -> StepEnding | None:
         """Wait for the decision of node 0, and get the checkpoint that it has verified."""
         while True:
             # A node that comes late can find both records.
-            if self._ended_elsewhere():
+            if self.records.outcome() is not None:
                 return _ENDED_ELSEWHERE
             if (start := self.records.start()) is not None:
                 break
@@ -949,13 +1014,19 @@ class _OtherNode(_ClusterNode):
         self.note(f"The step resumes from {start.checkpoint.path}")
         return None
 
-    def _ended_elsewhere(self) -> bool:
-        return self.records.outcome() is not None
+    def _look(self) -> StepEnding | None:
+        """Hand the new requests of node 0 to the saver, and say whether the step has to end."""
+        if self.records.outcome() is not None:
+            return _ENDED_ELSEWHERE
+        for request in self.records.new_saves():
+            self.saver.answer(request)
+            self.asked_for_last |= request.last
+        return _STOPPED if self.asked_for_last else None
 
     def _report(self, ending: StepEnding) -> NodeReport:
         fields = self._fields()
         failure = None
-        if ending.outcome is not None:
+        if ending.outcome is not None and ending is not _STOPPED:
             failure = failed_outcome(self.launch, fields, ending)
             self.ending = (
                 f"Step {failure.step} failed on node {self.rank}. {failure.outcome_class}. "
@@ -966,6 +1037,7 @@ class _OtherNode(_ClusterNode):
             rank=self.rank,
             failure=failure,
             interrupted=ending is _INTERRUPTED,
+            stopped=ending is _STOPPED,
             untraced_files=read_report(self.launch).untraced_files,
         )
 
@@ -977,6 +1049,11 @@ class _OtherNode(_ClusterNode):
             )
         except Exception as error:
             raise AttemptFailed(self.ending) from error
+
+
+def _saves_after_its_report(report: NodeReport) -> bool:
+    """Say whether a node still saves its files of a checkpoint. A finished node has ended."""
+    return report.stopped or (report.failure is not None and not report.interrupted)
 
 
 def _forge_folder() -> Path:
