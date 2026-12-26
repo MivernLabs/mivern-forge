@@ -11,9 +11,11 @@ from pydantic import JsonValue
 
 from mivern_forge.compute.copies import answered, check_files, check_manifest, fetch_copy
 from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.provider_rules import require_location_rules
 from mivern_forge.compute.records import Receipt, ReceiptOutput
+from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.compute.remote_follow import same_storage
-from mivern_forge.compute.targets import RemoteTarget, Targets
+from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.state import Location
 from mivern_forge.pipeline.storage import FileArtifactStore
@@ -40,8 +42,8 @@ def _no_check() -> None:
     pass
 
 
-class SavedVolumeMissing(ValueError):
-    """The saved Volume no longer exists with its original identity."""
+class SavedStorageMissing(ValueError):
+    """The saved storage no longer exists with its original identity."""
 
 
 def copy_saved_output(
@@ -57,19 +59,19 @@ def copy_saved_output(
 ) -> ArtifactRef:
     """Copy a remote accepted output and verify it against its saved receipt."""
     assert result.location is not None
-    location = saved_modal_location(
+    location = saved_location(
         result.location, label=label, profile=profile, profile_advice=profile_advice
     )
     saved = saved_receipt_output(result, receipt, output, label=label)
     ref = saved.ref
-    assert profile is not None  # A saved Modal location requires a matching profile.
-    target = open_saved_volume(targets.open(profile), location, label=label)
+    assert profile is not None  # A remote read requires a matching profile.
+    target = open_saved_storage(targets.open(profile), location, label=label)
     check_files(target.files, ref, saved.manifest, _no_check)
     check_manifest(target.files, ref, saved.manifest, _no_check)
     return fetch_copy(target.files, store.root, ref, saved.manifest, _no_check)
 
 
-def saved_modal_location(
+def saved_location(
     saved: Mapping[str, JsonValue],
     *,
     label: str,
@@ -77,33 +79,28 @@ def saved_modal_location(
     profile_advice: str = "",
 ) -> Location:
     """Check the profile against saved storage before making a provider request."""
+    kind = saved.get("kind")
+    rules = require_location_rules(kind)
+    assert isinstance(kind, str)
+    provider = rules.provider
     if profile is None:
         raise ValueError(
-            f"The {label} is on Modal. Reading it needs a profile and allow_modal. "
-            "On the command line, add --profile FILE --allow-modal"
+            f"The {label} is on {provider.label}. "
+            f"Reading it needs a profile and {provider.approval_parameter}. "
+            f"On the command line, add --profile FILE {provider.approval_flag}"
         )
-    kind = saved.get("kind")
+    rules.check_provider(profile)
     fields = {name: value for name, value in saved.items() if name != "kind"}
-    if not isinstance(kind, str) or (fields.get("volume"), fields.get("environment")) != (
-        profile.volume,
-        profile.environment,
-    ):
+    if not rules.matches_profile(fields, profile):
         raise ValueError(
-            f"The {label} is on the Volume {fields.get('volume')!r} in "
-            f"{_environment(fields.get('environment'))}, and the profile names the Volume "
-            f"{profile.volume!r} in {_environment(profile.environment)}{profile_advice}"
+            f"The {label} is on {rules.profile_mismatch(fields, profile)}{profile_advice}"
         )
     return Location(kind, json.dumps(fields, sort_keys=True))
 
 
-def open_saved_volume(target: RemoteTarget, location: Location, *, label: str) -> RemoteTarget:
-    """Check that the named Volume still has its saved identity."""
+def open_saved_storage(target: RemoteTarget, location: Location, *, label: str) -> RemoteTarget:
+    """Check that the named storage still has its saved identity."""
     if not answered(lambda: same_storage(target, location), _no_check):
-        raise SavedVolumeMissing(
-            f"The Volume {location.fields.get('volume')!r} with the {label} was deleted or created again"
-        )
+        rules = require_location_rules(location.kind)
+        raise SavedStorageMissing(rules.missing_storage(location.fields, label))
     return target
-
-
-def _environment(name: object) -> str:
-    return "the default environment" if name is None else f"the environment {name!r}"

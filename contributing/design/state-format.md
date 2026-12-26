@@ -51,7 +51,7 @@ This section is Done.
   ([state.py, lines 129 to 134](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L129-L134)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 361](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L361)), so state cannot
+  ([planning.py, line 364](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L364)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -97,7 +97,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 782 to 808](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L782-L808)). Forge marks
+([runner.py, lines 803 to 829](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L803-L829)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -110,7 +110,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1885](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1885)).
+([runner.py, line 1911](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1911)).
 
 | Column | Meaning |
 | --- | --- |
@@ -179,7 +179,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 719 to 729](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L719-L729)). Each local store
+([runner.py, lines 740 to 750](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L740-L750)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 

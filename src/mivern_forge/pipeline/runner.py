@@ -31,8 +31,8 @@ from mivern_forge.compute.copies import (
 )
 from mivern_forge.compute.inventory import GPU
 from mivern_forge.compute.local import LiveProcessesError
-from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
 from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.provider_rules import UnknownLocationKind, require_location_rules
 from mivern_forge.compute.records import (
     AttemptIdentity,
     CheckpointLocation,
@@ -41,7 +41,7 @@ from mivern_forge.compute.records import (
     Receipt,
 )
 from mivern_forge.compute.recovery import Recovery
-from mivern_forge.compute.remote import AttemptLimits, ProviderRefused
+from mivern_forge.compute.remote import AttemptLimits, ProviderRefused, RemoteTarget
 from mivern_forge.compute.remote_follow import (
     SLICE_SECONDS,
     JobFollower,
@@ -64,7 +64,7 @@ from mivern_forge.compute.steps import (
     recovered_end,
     unreadable_path,
 )
-from mivern_forge.compute.targets import RemoteTarget, Targets
+from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
 from mivern_forge.pipeline.carry import (
     CarryRequest,
@@ -332,8 +332,8 @@ class LocalRunner:
         self._copies = Lock()
         # The jobs of cancelled runs that no process drives, by their execution key.
         self._cancelling: dict[str, JobFollower] = {}
-        # Why Forge cannot cancel the jobs of a run, by run ID.
-        self._cancel_problems: dict[str, str] = {}
+        # Why Forge could not cancel a job at its last try, by run and attempt ID.
+        self._cancel_problems: dict[str, dict[str, str]] = {}
         self._checkpoint_limits = checkpoint_limits
         self._concurrency = concurrency
         self._describe = describe
@@ -380,14 +380,22 @@ class LocalRunner:
         """
         if not self.state.path.is_file():
             raise ValueError("No local pipeline state exists in this workspace")
+        self._cancel_problems.pop(run_id, None)
         # A free workspace may need the conversion, or a rollback after a killed process.
         self._try_settle_cancels(log)
         self.state.cancel(run_id)
         while run_id in self.state.pending_cancels():
             if self._try_settle_cancels(log):
                 self._refuse_live(run_id, "local")
-                if run_id in self._cancel_problems:
-                    raise ValueError(self._cancel_problems[run_id])
+                problems = self._cancel_problems.get(run_id, {})
+                if problems:
+                    live = [
+                        a.attempt_id
+                        for a in self.state.open_attempts("remote")
+                        if a.run_id == run_id and not a.ended
+                    ]
+                    if live and all(key in problems for key in live):
+                        raise ValueError("\n".join(problems[key] for key in live))
             if run_id in self.state.pending_cancels():
                 time.sleep(0.2)
         return str(self.state.status(run_id)["status"])
@@ -453,20 +461,28 @@ class LocalRunner:
 
     def _refuse_live(self, run_id: str, kind: Literal["local"] | None = None) -> None:
         """Refuse to go on while a process or a job of an earlier attempt can still be alive."""
-        for attempt in self.state.open_attempts(kind):
-            if attempt.run_id == run_id and not attempt.ended:
-                if attempt.location.remote:
-                    raise UnsettledStep(
-                        run_id,
-                        attempt.step,
-                        f"Forge cannot tell whether the job of step {attempt.step} still runs, so "
-                        f"run {run_id} cannot end. {attempt.error}",
-                    )
-                raise ValueError(
-                    f"Forge cannot tell whether an earlier process of step {attempt.step} still "
-                    f"runs, so run {run_id} cannot go on. {attempt.error}. Stop the process, then "
-                    "try again"
-                )
+        live = [a for a in self.state.open_attempts(kind) if a.run_id == run_id and not a.ended]
+        for attempt in live:
+            if attempt.location.remote:
+                require_location_rules(attempt.location.kind)
+        if not live:
+            return
+        attempt = live[0]
+        detail = f" {attempt.error}" if attempt.error else ""
+        if attempt.location.remote:
+            raise UnsettledStep(
+                run_id,
+                attempt.step,
+                f"Forge cannot tell whether the job of step {attempt.step} still runs, so "
+                f"run {run_id} cannot end.{detail}",
+            )
+        if detail:
+            detail = f"{detail.rstrip('.')}."
+        raise ValueError(
+            f"Forge cannot tell whether an earlier process of step {attempt.step} still "
+            f"runs, so run {run_id} cannot go on.{detail} "
+            "Stop the process, then try again"
+        )
 
     def _refuse_unknown(self, run_id: str) -> None:
         """Refuse to start steps while Forge cannot tell how an earlier local attempt ended."""
@@ -672,7 +688,6 @@ class LocalRunner:
 
     def _advance_cancels(self, run_ids: set[str], log: Callable[[str], None] | None) -> None:
         """Cancel the jobs of these runs at the provider, or look whether they have ended."""
-        self._cancel_problems.clear()
         for attempt in self.state.open_attempts("remote"):
             if attempt.run_id not in run_ids or attempt.ended:
                 continue
@@ -685,11 +700,17 @@ class LocalRunner:
                 end = self._cancelling[key].advance()
             except LostJob as lost:
                 end = lost
+            except UnknownLocationKind as error:
+                self._cancel_problems.setdefault(attempt.run_id, {})[key] = (
+                    f"Forge did not stop the job of step {attempt.step}, which can still cost "
+                    f"money. {error}"
+                )
+                continue
             except Exception as error:  # noqa: BLE001 - it must not stop a run that is not cancelled
                 problem = f"Forge could not cancel the job of step {attempt.step}. {error}"
                 if key in self._cancelling:
                     problem += f" ({self._cancelling[key].names})"
-                self._cancel_problems[attempt.run_id] = problem
+                self._cancel_problems.setdefault(attempt.run_id, {})[key] = problem
                 continue
             if end is None:
                 continue
@@ -697,7 +718,7 @@ class LocalRunner:
             if isinstance(end, AttemptEnd):
                 del self._cancelling[key]
                 continue
-            self._cancel_problems[attempt.run_id] = str(result)
+            self._cancel_problems.setdefault(attempt.run_id, {})[key] = str(result)
             if attempt.error != str(end) and log is not None:
                 log(str(result))
 
@@ -1332,6 +1353,11 @@ class LocalRunner:
             for result in self.state.reusable_results(task_key):
                 try:
                     refs = self._verify_result(step, task_key, inputs, result, check)
+                except UnknownLocationKind as error:
+                    raise RuntimeError(
+                        f"Step {step.name}: {error} to reuse this result, or set cache: never "
+                        "for this step to run it again"
+                    ) from error
                 except ValueError as error:
                     if not self._reject(
                         run_id,
@@ -1735,7 +1761,7 @@ class LocalRunner:
             resume_checkpoint=resume_checkpoint,
         )
         limits = AttemptLimits.at_submit(
-            datetime.now(UTC), launch.request, finish_margin=FINISH_MARGIN_SECONDS
+            datetime.now(UTC), launch.request, finish_margin=target.finish_margin
         )
         job = build_remote_job(launch, limits, workspace=self.workspace)
         check()  # A request can arrive during the uploads.
@@ -2157,6 +2183,9 @@ class LocalRunner:
                 raise problem
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
                 raise ValueError("Run needs an explicit pipeline resume")
+            for result in self.state.held_results(run_id):
+                if result.location.remote:
+                    require_location_rules(result.location.kind)
             self._carried_keys = carried_keys(plan, self.state)
             self.state.begin_run(run_id, resume=resume)
             outputs: dict[str, dict[str, ArtifactRef]] = {}

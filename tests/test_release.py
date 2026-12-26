@@ -16,6 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import yaml
+from remote_fakes import install_fake_location
 from test_remote_steps import Project
 
 from mivern_forge import ReleaseBundle, Workspace
@@ -314,6 +315,7 @@ def test_finding_id_binds_version_position_and_each_file_digest() -> None:
 def test_release_copies_a_remote_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = Project(tmp_path)
     try:
+        install_fake_location(monkeypatch)
         monkeypatch.setattr(targets, "open_profile", project.open_profile)
         (project.root / "steps.py").write_text(_SOURCE)
         project.pipeline(train={"operation": "model", "compute": {"max_duration": 60}})
@@ -775,6 +777,7 @@ def test_deleted_evaluation_volume_names_recovery(
 ) -> None:
     project = Project(tmp_path)
     try:
+        install_fake_location(monkeypatch)
         monkeypatch.setattr(targets, "open_profile", project.open_profile)
         (project.root / "steps.py").write_text(_SOURCE)
         project.pipeline(

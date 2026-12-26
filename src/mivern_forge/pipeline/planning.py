@@ -11,8 +11,8 @@ import yaml
 from pydantic import Field, JsonValue, PrivateAttr, field_validator
 
 from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
-from mivern_forge.compute.modal_limits import check_modal_request
 from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.provider_rules import ProviderRules, require_provider_rules
 from mivern_forge.compute.records import ComputeRequest, Device, StepSource
 from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
 from mivern_forge.pipeline.identity_environment import SourceInventory
@@ -210,6 +210,8 @@ def _plan_compute(
     base_dir: Path,
     store: FileArtifactStore | None,
     profile: ModalProfile | None,
+    *,
+    rules: ProviderRules | None,
 ) -> dict[str, PlannedCompute]:
     """Check every request against the selected target and collect every rejection."""
     if not sources:
@@ -224,11 +226,11 @@ def _plan_compute(
     planned: dict[str, PlannedCompute] = {}
     problems: list[str] = []
     for name, source in sources.items():
-        check = (
-            check_request(source.request, folder, probe=lambda _: machine)
-            if profile is None
-            else check_modal_request(source.request, profile)
-        )
+        if profile is None:
+            check = check_request(source.request, folder, probe=lambda _: machine)
+        else:
+            assert rules is not None
+            check = rules.check_request(source.request, profile)
         if check.request is None:
             for setting, reason in check.reasons:
                 # A setting of the profile is one problem, however many steps it stops.
@@ -238,7 +240,7 @@ def _plan_compute(
         else:
             planned[name] = PlannedCompute(check.request, check, source.step, base_dir, target)
     if problems:
-        label = "This machine" if profile is None else "Modal"
+        label = "This machine" if rules is None else rules.label
         raise ValueError(
             f"{label} cannot meet the compute request of each step:\n"
             + "\n".join(dict.fromkeys(problems))
@@ -308,7 +310,8 @@ def compile_pipeline_spec(
         ordered.extend(ready)
         remaining = {name: needs for name, needs in remaining.items() if name not in ready}
 
-    planned_compute = _plan_compute(sources, base_dir, store, profile)
+    rules = None if profile is None else require_provider_rules(profile.provider)
+    planned_compute = _plan_compute(sources, base_dir, store, profile, rules=rules)
     inventory = SourceInventory(base_dir) if planned_compute and profile is not None else None
     steps: list[PlannedStep] = []
     snapshots: dict[str, dict[str, Any]] = {}
@@ -329,8 +332,8 @@ def compile_pipeline_spec(
                     else None,
                 ),
             )
-            if compute.request.preemptible and not operation.replay_safe:
-                notes = ("A Modal preemption may end this step with replay-refused.",)
+            assert rules is not None
+            notes = rules.plan_notes(compute.request, operation.replay_safe)
             if bound.placement:
                 notes = (
                     *notes,

@@ -22,10 +22,12 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from mivern_forge.compute.copies import answered, wrong_file
 from mivern_forge.compute.profile import ModalProfile
+from mivern_forge.compute.provider_rules import UnknownLocationKind, require_location_rules
 from mivern_forge.compute.records import PathPart
+from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.compute.remote_follow import same_storage
 from mivern_forge.compute.remote_results import RemoteResults
-from mivern_forge.compute.targets import RemoteTarget, Targets
+from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import ArtifactRef, ContractRegistry, Record, digest
 from mivern_forge.pipeline.state import (
     FINAL_STATUSES,
@@ -283,6 +285,7 @@ class _RunPlan:
         refs = [ArtifactRef.model_validate(value) for value in result.outputs.values()]
         try:
             if result.location.remote:
+                require_location_rules(result.location.kind)
                 for ref in refs:
                     self._check_remote_output(result, ref)
                 return
@@ -351,15 +354,22 @@ class _Storage:
 
     def ask(self, location: Location, call: Callable[[RemoteTarget], _T]) -> _T:
         """Call the storage of a saved location. Raise _Stays if it is another one or is gone."""
+        try:
+            rules = require_location_rules(location.kind)
+        except UnknownLocationKind as error:
+            raise _Stays(str(error)) from error
         fields = location.fields
-        environment = fields.get("environment")
-        place = f"the Volume {fields.get('volume')}"
-        place += f" in the environment {environment}" if environment else ""
+        place = rules.storage_label(fields)
         if self._profile is None:
             raise _NeedsProfile(f"The files are on {place}")
-        wanted = (self._profile.volume, self._profile.environment)
-        if (fields.get("volume"), environment) != wanted:
-            raise _Stays(f"The files are on {place}, and the profile names another Volume")
+        try:
+            rules.check_provider(self._profile)
+        except ValueError as error:
+            raise _Stays(str(error)) from error
+        if not rules.matches_profile(fields, self._profile):
+            raise _Stays(
+                f"The files are on {place}, and the profile names another {rules.storage_name}"
+            )
         if self._problem is not None:
             raise _Stays(self._problem)
         try:

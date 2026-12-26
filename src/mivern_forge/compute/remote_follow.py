@@ -26,10 +26,10 @@ from mivern_forge.compute.remote import (
     ProviderRefused,
     ProviderUnavailable,
     RemoteJob,
+    RemoteTarget,
     generations,
 )
 from mivern_forge.compute.steps import AttemptEnd
-from mivern_forge.compute.targets import RemoteTarget
 from mivern_forge.pipeline.artifacts import Producer
 from mivern_forge.pipeline.operations import Port
 from mivern_forge.pipeline.state import CancelReason, Location, OpenAttempt

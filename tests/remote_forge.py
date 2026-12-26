@@ -11,13 +11,14 @@ import signal
 import sys
 from pathlib import Path
 
-from remote_fakes import FakeProvider
+from pytest import MonkeyPatch
+from remote_fakes import FakeProvider, install_fake_location
 
 from mivern_forge.cli import main
 from mivern_forge.compute import remote_follow, targets
+from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
 from mivern_forge.compute.profile import ModalProfile
-from mivern_forge.compute.remote import RemoteJob, SaveId
-from mivern_forge.compute.targets import RemoteTarget
+from mivern_forge.compute.remote import RemoteJob, RemoteTarget, SaveId
 
 
 class _MortalProvider(FakeProvider):
@@ -37,10 +38,12 @@ def _die(point: str) -> None:
 
 def _open(profile: ModalProfile) -> RemoteTarget:
     provider = _MortalProvider(Path(os.environ["FORGE_PROVIDERS"], profile.volume))
-    return RemoteTarget(provider, provider.files)
+    return RemoteTarget(provider, provider.files, FINISH_MARGIN_SECONDS)
 
 
 if __name__ == "__main__":
-    targets.open_profile = _open
-    remote_follow.LOOKUP_SECONDS = 1
-    raise SystemExit(main(sys.argv[1:]))
+    with MonkeyPatch.context() as patch:
+        install_fake_location(patch)
+        patch.setattr(targets, "open_profile", _open)
+        patch.setattr(remote_follow, "LOOKUP_SECONDS", 1)
+        raise SystemExit(main(sys.argv[1:]))

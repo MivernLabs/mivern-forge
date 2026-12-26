@@ -13,12 +13,15 @@ from collections.abc import Sequence
 from contextlib import ExitStack, suppress
 from pathlib import Path
 
-from mivern_forge.compute.modal import APP_KIND, CALL_KIND, read_call_log
+from mivern_forge.compute.modal_logs import MISSING_LOG
 from mivern_forge.compute.profile import load_profile
-from mivern_forge.compute.records import AttemptIdentity
-from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable
-from mivern_forge.compute.saved_artifacts import open_saved_volume, saved_modal_location
-from mivern_forge.compute.targets import RemoteTarget, Targets
+from mivern_forge.compute.provider_rules import (
+    MODAL_RULES,
+    find_location_rules,
+    require_location_rules,
+)
+from mivern_forge.compute.saved_artifacts import open_saved_storage, saved_location
+from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.parts import (
     equal_part_note,
     is_part,
@@ -36,11 +39,16 @@ _ACTIVE_RUN = {"running", "cancelling"}
 _OPEN_ATTEMPT = {"running", "unknown", "unresolved"}
 _BLOCK_SIZE = 64 * 1024
 _NO_CONTROLLER = "forge: No Forge process follows this run."
-_MISSING_LOG = "The saved log.txt is gone or was never saved for this attempt"
 
 
 def log_command(
-    run: str, step: str, workspace: str, *, follow: bool = False, profile: str | None = None
+    run: str,
+    step: str,
+    workspace: str,
+    *,
+    follow: bool = False,
+    profile: str | None = None,
+    approval_flag: str | None = None,
 ) -> str:
     """Write the command for the output of a step, or of a part by its hidden name."""
     words = ["forge", "logs", run, "--step", owning_step(step)]
@@ -52,7 +60,7 @@ def log_command(
     if workspace != ".forge":
         words.extend(["--workspace", workspace])
     if profile is not None:
-        words.extend(["--profile", profile, "--allow-modal"])
+        words.extend(["--profile", profile, approval_flag or MODAL_RULES.approval_flag])
     return shlex.join(words)
 
 
@@ -68,22 +76,39 @@ def write_log_commands(terminal: Terminal, run: RunRecord, workspace: str) -> No
     ]
     for step in shown:
         attempt = step.attempts[-1] if step.attempts else None
-        if step.result and (step.result.origin_id is not None or attempt is None):
-            remote = step.result.location is not None
+        result = step.result
+        from_result = result is not None and (result.origin_id is not None or attempt is None)
+        if from_result and result is not None:
+            location = result.location
         elif attempt and attempt.adapter not in (None, IN_PROCESS):
-            remote = attempt.location is not None
-            if remote and not any(
-                entry["kind"] == CALL_KIND for entry in attempt.provider_ids or ()
-            ):
-                continue
+            location = attempt.location
         else:
+            continue
+        rules = find_location_rules(location.get("kind")) if location is not None else None
+        if location is not None and rules is None:
+            continue
+        if (
+            rules is not None
+            and attempt is not None
+            and not from_result
+            and not any(
+                entry["kind"] == rules.provider.job_kind for entry in attempt.provider_ids or ()
+            )
+        ):
             continue
         is_open = attempt is not None and _attempt_open(attempt)
         if not is_open and step.status not in {"failed", "cancelled"}:
             continue
         follow = is_open and run.status in _ACTIVE_RUN
-        profile = (run.source or {}).get("profile", "FILE") if remote else None
-        command = log_command(run.run_id, step.name, workspace, follow=follow, profile=profile)
+        profile = (run.source or {}).get("profile", "FILE") if rules is not None else None
+        command = log_command(
+            run.run_id,
+            step.name,
+            workspace,
+            follow=follow,
+            profile=profile,
+            approval_flag=rules.provider.approval_flag if rules else None,
+        )
         hint = terminal.mark(clean_text(command), CYAN)
         terminal.write(terminal.paint(hint.text, CYAN))
 
@@ -247,12 +272,18 @@ def _step_output(
         if attempt.location is None:
             notes = _local_output(view, writer, follow=args.follow)
         else:
+            rules = require_location_rules(attempt.location.get("kind"))
             profile = load_profile(args.profile) if args.profile is not None else None
             label = f"output of step {attempt.step!r} in run {attempt.run_id!r}"
-            location = saved_modal_location(attempt.location, label=label, profile=profile)
-            assert profile is not None  # A saved Modal location requires a matching profile.
-            target = open_saved_volume(Targets().open(profile), location, label=label)
-            notes = _remote_output(view, target, writer, errors, follow=args.follow)
+            location = saved_location(attempt.location, label=label, profile=profile)
+            assert profile is not None  # A remote read requires a matching profile.
+            target = open_saved_storage(Targets().open(profile), location, label=label)
+
+            def write_note(message: str) -> None:
+                writer.finish()
+                errors.write(f"forge: {message}.")
+
+            notes = rules.read_log(view, target, writer.write, write_note, follow=args.follow)
         writer.finish()
         if args.follow:
             if view.open:
@@ -298,80 +329,6 @@ def _local_output(view: _View, writer: _StepWriter, *, follow: bool) -> list[str
             view.refresh()
     if log is None:
         if not follow:
-            raise ValueError(_MISSING_LOG)
-        return [_MISSING_LOG]
+            raise ValueError(MISSING_LOG)
+        return [MISSING_LOG]
     return []
-
-
-def _remote_output(
-    view: _View, target: RemoteTarget, writer: _StepWriter, errors: Terminal, *, follow: bool
-) -> list[str]:
-    """Write the output of a job. Return what the user must know about the saved log."""
-    while (call := view.provider_id(CALL_KIND)) is None and view.open:
-        if not follow:
-            raise ValueError("Forge has not saved a Modal call for this attempt")
-        if not view.live:
-            return []
-        time.sleep(_POLL_SECONDS)
-        view.refresh()
-
-    if view.open and call is not None:
-
-        def watching() -> bool:
-            if follow:
-                view.refresh()
-            return follow and view.live
-
-        def note(message: str) -> None:
-            writer.finish()
-            errors.write(f"forge: {message}.")
-
-        read_call_log(call, writer.write, watching=watching, note=note)
-        if view.open:
-            return []
-        try:
-            paths = _volume_logs(target, view)
-        except (ProviderUnavailable, ProviderRefused) as error:
-            return [f"Forge could not look for the complete log. {error}"]
-        if paths:
-            return [f"The complete log is in the Modal Volume at {' or '.join(paths)}"]
-        return [_missing_remote_log(view)]
-
-    paths = _volume_logs(target, view)
-    if len(paths) > 1:
-        problem = f"Forge did not record which of these logs is the right one: {', '.join(paths)}"
-    else:
-        data = target.files.read(paths[0]) if paths else None
-        if data is not None:
-            writer.write(data)
-            return []
-        problem = _missing_remote_log(view)
-    if follow:
-        return [problem]
-    raise ValueError(problem)
-
-
-def _missing_remote_log(view: _View) -> str:
-    """Name Modal's own log, which can hold the output of a worker that was killed."""
-    app, call = view.provider_id(APP_KIND), view.provider_id(CALL_KIND)
-    if app is None or call is None:
-        return _MISSING_LOG
-    command = shlex.join(["modal", "app", "logs", app, "--function-call", call])
-    return f"{_MISSING_LOG}. Modal can still have the output: {command}"
-
-
-def _volume_logs(target: RemoteTarget, view: _View) -> list[str]:
-    """Find the saved logs. A receipt or an outcome says which generation Forge accepted."""
-    attempt = view.attempt
-    root = f"attempts/{attempt.attempt_id}"
-    paths = sorted(
-        path
-        for path in target.files.list(root)
-        if path.startswith(f"{root}/gen-") and path.count("/") == 3 and path.endswith("/log.txt")
-    )
-    for record in (view.receipt, attempt.outcome):
-        if record is not None and record.get("execution_key") == attempt.attempt_id:
-            fields = {key: record[key] for key in AttemptIdentity.model_fields}
-            accepted = f"{AttemptIdentity.model_validate(fields).directory}/log.txt"
-            return [accepted] if accepted in paths else []
-    return paths

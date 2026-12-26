@@ -30,7 +30,7 @@ from test_remote_steps import (  # noqa: F401 - pytest finds a fixture by its na
 from mivern_forge import Workspace
 from mivern_forge.compute import targets
 from mivern_forge.compute.profile import ModalProfile, load_profile
-from mivern_forge.compute.targets import RemoteTarget
+from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryRequest, preview_carry

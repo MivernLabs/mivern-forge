@@ -11,6 +11,7 @@ from pathlib import Path
 
 from mivern_forge.cli_output import store_label
 from mivern_forge.compute.profile import ModalProfile, load_profile
+from mivern_forge.compute.provider_rules import MODAL_RULES
 from mivern_forge.pipeline.parts import owning_step
 from mivern_forge.pruning import AttemptFiles, KeptFiles, PruneItem, PrunePreview
 from mivern_forge.pruning_delete import (
@@ -32,7 +33,7 @@ _WHAT = {"work": "working copies", "checkpoints": "checkpoints"}
 def run_prune(arguments: argparse.Namespace, output: Terminal) -> int:
     """Print the preview, or delete it. Return 1 if a file of the list stayed."""
     if (arguments.profile is not None) != arguments.allow_modal:
-        raise ValueError("Use --profile FILE and --allow-modal together")
+        raise ValueError(f"Use --profile FILE and {MODAL_RULES.approval_flag} together")
     profile: ModalProfile | None = None
     if arguments.profile is not None:
         profile = load_profile(arguments.profile)
@@ -193,7 +194,7 @@ def _command(arguments: argparse.Namespace, *, profile: str | None = None) -> st
     """Return the command that shows the preview with the same selection."""
     profile = profile or arguments.profile
     options = [] if arguments.workspace == ".forge" else ["--workspace", arguments.workspace]
-    options += [] if profile is None else ["--profile", profile, "--allow-modal"]
+    options += [] if profile is None else ["--profile", profile, MODAL_RULES.approval_flag]
     return shlex.join(["forge", "prune", *arguments.runs, *options])
 
 

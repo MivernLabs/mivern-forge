@@ -1691,7 +1691,7 @@ def volume_logs(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
         list=lambda root: {path: len(data) for path, data in files.items()}, read=files.get
     )
     monkeypatch.setattr(
-        "mivern_forge.cli_logs.open_saved_volume",
+        "mivern_forge.cli_logs.open_saved_storage",
         lambda target, location, label: SimpleNamespace(files=listed),
     )
     return files
