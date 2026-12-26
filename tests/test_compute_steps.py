@@ -141,9 +141,9 @@ class Project:
             text=True,
         )
 
-    def python(self, *args: str, code: int = 0) -> tuple[str, str]:
+    def python(self, *args: str, code: int = 0, timeout: float = _TIMEOUT) -> tuple[str, str]:
         with self.start(*args) as process:
-            out, err = process.communicate(timeout=_TIMEOUT)
+            out, err = process.communicate(timeout=timeout)
         assert process.returncode == code, (out, err)
         return out, err
 
@@ -743,7 +743,8 @@ def test_step_gives_the_same_value_with_and_without_compute(project: Project) ->
     project.write("package/__init__.py", "")
     project.write("package/scale.py", "FACTOR = 5\n")
     project.write("package/cases.py", _CASES)
-    out, _ = project.python("-m", "package.cases")
+    # Nine sequential compute steps each start fresh Python processes and import Pandas.
+    out, _ = project.python("-m", "package.cases", timeout=180)
     pairs = [line.split(" | ") for line in out.splitlines()]
     assert [plain for plain, _ in pairs] == [compute for _, compute in pairs]
     assert [plain for plain, _ in pairs] == [

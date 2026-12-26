@@ -18,6 +18,8 @@ from hub_standin import HubStandIn, serve_hub
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/how-to/post-train-and-publish"
 FORGE = Path(sys.executable).with_name("forge")
+# Two sequential compute steps each import PyTorch and Transformers in fresh processes.
+_TIMEOUT = 180
 MODEL = "test/tiny-causal-lm"
 DATASET = "test/math-words"
 DESTINATION = "test/math-model"
@@ -47,7 +49,7 @@ if "FORGE_CHECKPOINT_DIR" in os.environ and "PAUSE_TRAINING" in os.environ:
 
     def complete_and_pause(folder):
         complete(folder)
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
             time.sleep(0.1)
         raise RuntimeError("Test did not interrupt the training")
@@ -165,7 +167,13 @@ def _forge(root: Path, env: dict[str, str], *args: str, code: int = 0) -> str:
     command = ["forge", *args, "--workspace", "runs"]
     started = time.monotonic()
     result = subprocess.run(
-        command, executable=FORGE, cwd=root, env=env, text=True, capture_output=True, timeout=60
+        command,
+        executable=FORGE,
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=_TIMEOUT,
     )
     _report(command, result.returncode, result.stdout, result.stderr, started)
     assert result.returncode == code, (result.stdout, result.stderr)
@@ -186,7 +194,7 @@ def _interrupt_training(root: Path, env: dict[str, str]) -> Path:
         stderr=subprocess.PIPE,
     ) as process:
         try:
-            while process.poll() is None and time.monotonic() - started < 60:
+            while process.poll() is None and time.monotonic() - started < _TIMEOUT:
                 checkpoints = list(
                     (root / "runs/artifacts/attempts").glob("*/gen-*/checkpoints/*/checkpoint.json")
                 )
@@ -198,7 +206,7 @@ def _interrupt_training(root: Path, env: dict[str, str]) -> Path:
             if process.poll() is None:
                 process.send_signal(signal.SIGINT)
             try:
-                out, err = process.communicate(timeout=15)
+                out, err = process.communicate(timeout=30)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()
