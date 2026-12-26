@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import IO
 
@@ -254,8 +254,8 @@ def test_processes_with_their_own_session_end_with_the_step(tmp_path: Path, endi
         with local_job(tmp_path, launch) as job:
             job.start()
             conn, _ = listener.accept()
-            with conn:
-                assert os.getpgid(_pid_from(conn)) != job.group
+            with conn, _killed_at_the_end(_pid_from(conn)) as detached:
+                assert os.getpgid(detached) != job.group
                 if ending == "stop":
                     job.stop()
                 elif ending != "time limit":
@@ -264,6 +264,46 @@ def test_processes_with_their_own_session_end_with_the_step(tmp_path: Path, endi
                 assert conn.recv(1) == b""
     name = "receipt.json" if ending == "success" else "outcome.json"
     assert (tmp_path / launch.attempt.directory / name).exists()
+
+
+@contextmanager
+def _killed_at_the_end(pid: int) -> Iterator[int]:
+    try:
+        yield pid
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("problem", [PermissionError("No"), AttributeError("No such call")])
+def test_step_does_not_end_while_a_detached_process_lives(
+    monkeypatch: pytest.MonkeyPatch, problem: Exception
+) -> None:
+    def fail(*_: object) -> None:
+        raise problem
+
+    with _listener() as (listener, port):
+        process = subprocess.Popen(
+            _command(_WAIT, port),
+            env={**os.environ, EXECUTION_KEY_ENV: _KEY},
+            start_new_session=True,
+        )
+        try:
+            conn, _ = listener.accept()
+            with conn:
+                pid = _pid_from(conn)
+                if sys.platform == "linux":
+                    monkeypatch.setattr(signal, "pidfd_send_signal", fail)
+                else:
+                    monkeypatch.setattr(recovery._DarwinProcesses, "_send", fail)
+                found = stop_detached(_KEY)
+                assert (found.state, found.pids) == ("unknown", (pid,))
+                with pytest.raises(LiveProcessesError, match=f"Process IDs: {pid}$"):
+                    with compute_local._no_detached_processes(_KEY):
+                        pass
+        finally:
+            process.kill()
+            process.wait(_TIMEOUT)
 
 
 def test_wrapper_outlives_the_search_for_processes_of_its_step(tmp_path: Path) -> None:

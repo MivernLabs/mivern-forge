@@ -95,11 +95,11 @@ def _linux_member(
         return None
     if sys.platform != "linux":
         raise OSError(errno.ENOSYS, "Linux process descriptors are unavailable")
-    send = signal.pidfd_send_signal
-    send(directory, 0)
+    if group is not None:
+        signal.pidfd_send_signal(directory, 0)  # Find out before the first kill of the group.
 
     def kill() -> None:
-        send(directory, signal.SIGKILL)
+        signal.pidfd_send_signal(directory, signal.SIGKILL)
 
     return kill
 
@@ -108,7 +108,6 @@ class _DarwinProcesses:
     def __init__(self) -> None:
         self._lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
         self._system = ctypes.CDLL(None, use_errno=True)
-        self._signal = self._lib.proc_signal_with_audittoken
 
     def _pid_version(self, pid: int) -> int:
         # PROC_PIDUNIQIDENTIFIERINFO from XNU's proc_info.h.
@@ -161,7 +160,7 @@ class _DarwinProcesses:
         return kill
 
     def _send(self, token: ctypes.Array[ctypes.c_uint32], signum: int) -> None:
-        error = self._signal(token, signum)
+        error = self._lib.proc_signal_with_audittoken(token, signum)
         if error:
             raise OSError(error, "Cannot signal the macOS process identity")
 
@@ -171,14 +170,17 @@ def stop_detached(execution_key: str, *, timeout: float = 5) -> Recovery:
 
     Call this after the group has ended. A training process of torchrun has a session of its own,
     but it still carries the execution key. Forge cannot find a process that cleared its
-    environment or whose environment it cannot read.
+    environment or whose environment it cannot read. A failed signal to a process of the attempt
+    gives ``unknown``.
     """
     expected = _expected(execution_key)
     deadline = time.monotonic() + timeout
-    darwin = None if sys.platform == "linux" else _DarwinProcesses()
+    darwin = None
     while True:
         try:
             pids = _own_processes()
+            if sys.platform != "linux":
+                darwin = darwin or _DarwinProcesses()
         except (OSError, ValueError, subprocess.SubprocessError):
             return Recovery("unknown", reason="Cannot list the processes of this user")
         found, failed = [], []
@@ -198,7 +200,7 @@ def stop_detached(execution_key: str, *, timeout: float = 5) -> Recovery:
                     kill()
                 except ProcessLookupError:
                     continue
-                except OSError:
+                except (AttributeError, OSError):  # An old system can lack the call.
                     failed.append(pid)
         if failed:
             return Recovery("unknown", tuple(failed), "Could not kill the matching processes")
@@ -276,7 +278,7 @@ def recover_group(group: int, execution_key: str, *, timeout: float = 5) -> Reco
                     kill()
                 except ProcessLookupError:
                     continue
-                except OSError:
+                except (AttributeError, OSError):
                     failed.append(pid)
             if failed:
                 return Recovery("unknown", tuple(failed), "Could not kill the matching processes")

@@ -209,9 +209,14 @@ A step whose receipt names a missing file stays `unknown` with free GPUs. A canc
 run, because no process is alive.
 
 Forge does not reuse the GPUs, start another attempt or give the run a final status until the old
-processes are gone. A process outside the group escapes the search if it clears its environment or
-runs as another user, or if Forge cannot read its environment. macOS hides the environment of the
-programs that come with the system, such as `/bin/sleep`.
+processes are gone. A process outside the group escapes the search in these cases.
+
+- It was started without the execution key, or runs as another user.
+- Forge cannot read its environment. macOS hides the environment of the programs that come with the
+  system, such as `/bin/sleep`.
+- Its parent started it and ended while Forge listed the processes.
+- It belongs to a Forge run inside the step. That run ends its own steps as soon as it has lost its
+  Forge process, which can be a moment after the outer step has its receipt.
 
 Forge does not search on Modal and Vast.ai. There, such a process ends with its container or its
 machine.
