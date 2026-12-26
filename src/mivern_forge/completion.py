@@ -48,6 +48,13 @@ def _catalog(workspace: str, *, run: str | None = None, retry: bool = False) -> 
                     query += (
                         " AND outputs_json IS NULL" if version == 1 else " AND result_id IS NULL"
                     )
+                    if version == 2:  # Forge refuses to retry a step that the user carried.
+                        query += (
+                            " AND NOT EXISTS (SELECT 1 FROM runs, "
+                            "json_each(runs.plan_json, '$.steps') AS step "
+                            "WHERE runs.run_id = tasks.run_id AND step.key = tasks.name "
+                            "AND json_extract(step.value, '$.carried') IS NOT NULL)"
+                        )
                 return _saved(
                     (name, str(status))
                     for name, status in db.execute(query + " ORDER BY name", (run,))

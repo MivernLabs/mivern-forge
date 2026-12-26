@@ -132,6 +132,8 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
     steps = run.steps_in_plan_order() if interactive else tuple(run.steps.values())
     for step in steps:
         write(f"  {step.name}  {step.status}")
+        if (carried := run.carried(step.name)) is not None:
+            write(f"    carried from run {carried.run_id}")
         if step.result:
             for port, ref in step.result.outputs.items():
                 path = str(Path(step.result.store or "", ref.path))
@@ -178,24 +180,40 @@ def _changed_values(before: JsonValue, after: JsonValue, name: str = "") -> Iter
 def _show_explanation(record: StepExplanation) -> None:
     print(f"{record.run_id}  {record.step}  {record.status}")
     print(record.reason)
+    if record.carried is not None:
+        print(f"  Reason: {clean_text(record.carried.reason)}")
     for note in (*record.problems, *record.warnings):
         print(f"  {note}")
     if record.against is None:
         print("There is no earlier run to compare with.")
         return
     same_key = record.task_key is not None and record.task_key == record.previous_task_key
-    if same_key:
+    if record.carried is not None and record.decision == "carried":
+        print(f"It keeps the result key that it got in run {record.carried.run_id}.")
+    if record.previous_carried is not None:
+        print(
+            f"The result in run {record.against} was carried from run "
+            f"{record.previous_carried.run_id} and keeps the result key that it got there."
+        )
+    # The key of a carried result does not follow from the plan of the run that carried it. So
+    # nothing here compares the two keys.
+    has_carry = record.carried is not None or record.previous_carried is not None
+    if same_key and not has_carry:
         print(f"The result key is the same as in run {record.against}.")
-    elif not record.changed_parts:
+    if not record.changed_parts and has_carry:
+        print(f"No compared part of the step changed since run {record.against}.")
+    elif not record.changed_parts and not same_key:
         print(f"The saved parts of the result key are the same as in run {record.against}.")
     if not record.changed_parts:
         return
     if record.previous_identity_version != record.identity_version:
-        print(
+        versions = (
             f"Run {record.against} has step keys of version {record.previous_identity_version}, and "
-            f"this run has step keys of version {record.identity_version}. Every Python function or "
-            "adapter step runs once more after that change."
+            f"this run has step keys of version {record.identity_version}."
         )
+        if record.carried is None:  # Forge does not run a carried step.
+            versions += " Every Python function or adapter step runs once more after that change."
+        print(versions)
     print(f"Changed since run {record.against}:")
     previous = record.previous_parts or {}
     details = {"code_sha256": record.source_files, "environment_sha256": record.packages}
@@ -263,6 +281,8 @@ def _show_code_notes(plan: CompiledPlan) -> None:
 
 def _show_comparison(comparison: RunComparison) -> None:
     print(f"A = {comparison.run_a}, B = {comparison.run_b}")
+    for item in comparison.carried:
+        print(f"{item.run.upper()} took {item.step} from run {item.run_id}")
     for step in comparison.steps:
         print(step.step)
         if step.code_changed:
@@ -293,6 +313,9 @@ def _show_release(bundle: ReleaseBundle, card: Path) -> None:
     show(
         f"Release {bundle.id[:12]}  {body.type}  from run {body.source.run_id}, step {body.source.step}"
     )
+    for carried in body.carried:
+        reason = clean_text(carried.reason)
+        show(f"Carried     {carried.step} from run {carried.run_id}. Reason: {reason}")
     show(
         f"Files       {len(body.payload)} payload files, {sum(file.size_bytes for file in body.payload):,} bytes"
     )
