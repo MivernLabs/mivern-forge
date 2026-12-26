@@ -271,8 +271,8 @@ def test_prune_deletes_the_temporary_files_of_every_attempt_of_a_finished_step(l
     gone = {*temporary(lab, first), *temporary(lab, second), *lab.checkpoints("one")}
     gone |= {key for key in lab.r2.objects if first in key and "/checkpoints/" in key}
     # Names that only begin like those of the attempt.
-    names = ("live2/1.txt", "live", "error.json.old", "error.json/x", "job.zip/x")
-    for path in (f"attempts/{first}/{name}" for name in names):
+    others = ("live2/1.txt", "live", "error.json.old", "error.json/x", "job.zip/x")
+    for path in (f"attempts/{first}/{name}" for name in others):
         lab.put(path, b"not temporary")
     before = dict(lab.r2.objects)
 
