@@ -8,6 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
+from decimal import Decimal
 
 from pydantic import JsonValue
 
@@ -77,7 +78,16 @@ _QUIET = (
 
 def encode_syntax(value: object) -> JsonValue:
     if isinstance(value, ast.Constant):
-        return ["Constant", type(value.value).__name__, repr(value.value)]
+        constant: object = value.value
+        try:
+            spelling = repr(constant)
+        except ValueError:
+            if type(constant) is not int:
+                raise
+            # Decimal converts an integer exactly without Python's int-to-string digit limit.
+            # Keep the same spelling used by plans made with a higher limit.
+            spelling = str(Decimal(constant))
+        return ["Constant", type(constant).__name__, spelling]
     if isinstance(value, ast.AST):
         fields = {
             name: encode_syntax(child)
