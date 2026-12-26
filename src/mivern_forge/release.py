@@ -372,7 +372,7 @@ def build_release(
             if evaluation is None
             else _evaluation(state, run, evaluation, output, profile=profile, targets=targets)
         )
-        sources, git = release_lineage(workspace, state, run, output, manifest)
+        sources, git = release_lineage(state, run, output, manifest)
         front, bases = card_metadata(user_card, sources, release_type=release_type)
         origin = ReleaseOrigin(
             run_id=run_id,

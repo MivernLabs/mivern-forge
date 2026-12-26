@@ -20,7 +20,7 @@ from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.release_card import LocalSource, ReleaseSource, ReleaseType, read_hub_source
 from mivern_forge.suggestions import UnknownStep
-from mivern_forge.workspace import ResultRecord, RunRecord, Workspace, _result
+from mivern_forge.workspace import ResultRecord, RunRecord, _result
 
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 
@@ -268,13 +268,12 @@ def _lineage(
 
 
 def release_lineage(
-    workspace: Workspace,
     state: StateStore,
     run: RunRecord,
     output: AcceptedOutput,
     manifest: ArtifactManifest,
 ) -> tuple[tuple[ReleaseSource, ...], GitDetails | None]:
-    hub, local, git = workspace._read(lambda db: _lineage(db, state, output, manifest))
+    hub, local, git = state.read_snapshot(lambda db: _lineage(db, state, output, manifest))
     sources: list[ReleaseSource] = [
         read_hub_source(repo_type, repo, revision) for repo_type, repo, revision in sorted(hub)
     ]

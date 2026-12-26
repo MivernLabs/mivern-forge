@@ -11,7 +11,6 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any
 
 import pytest
 from forge_carry_fixture import REASON, Training, step
@@ -28,8 +27,7 @@ from mivern_forge.completion import candidates
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline import identity_code
 from mivern_forge.pipeline.artifacts import canonical_bytes
-from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryRequest
-from mivern_forge.pipeline.runner import LocalRunner
+from mivern_forge.pipeline.carry import CarryRequest
 from mivern_forge.pipeline.state import RunEvent
 from mivern_forge.release import read_bundle
 from mivern_forge.terminal import Terminal
@@ -84,24 +82,30 @@ steps:
 
 def _run(root: Path, run_id: str, *options: str, code: int = 0, **carry: str) -> str:
     """Start a run with these carried steps, and return its progress lines."""
-    real = LocalRunner.run_spec
-
-    def run_spec(runner: LocalRunner, spec: Any, **settings: Any) -> dict[str, Any]:
-        # The command line has no option for a carry yet, so the test adds it here.
-        with pytest.raises(CarryNotConfirmed) as raised:
-            real(runner, spec, **settings, carry=CarryRequest(carry))
-        request = CarryRequest(carry, raised.value.preview.code, REASON)
-        return real(runner, spec, **settings, carry=request)
-
     errors = io.StringIO()
     with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stderr(errors):
         # Each command stands for a new process, which starts after the last edit.
         patch.setattr(identity_code, "process_started_ns", time.time_ns)
-        if carry:
-            patch.setattr(LocalRunner, "run_spec", run_spec)
         with contextlib.redirect_stdout(io.StringIO()):
-            command = ["run", str(root / "pipeline.yaml"), "--run-id", run_id, *options]
-            assert main([*command, "--workspace", str(root / "runs")]) == code, errors.getvalue()
+            command = [
+                "run",
+                str(root / "pipeline.yaml"),
+                "--run-id",
+                run_id,
+                *options,
+                "--workspace",
+                str(root / "runs"),
+            ]
+            if carry:
+                for name, source in carry.items():
+                    command += ["--carry", f"{name}={source}"]
+                assert main(command) == 1, errors.getvalue()
+                preview = re.search(r"--confirm ([a-f0-9]{12})", errors.getvalue())
+                assert preview is not None
+                errors.seek(0)
+                errors.truncate()
+                command += ["--confirm", preview[1], "--reason", REASON]
+            assert main(command) == code, errors.getvalue()
     return errors.getvalue()
 
 

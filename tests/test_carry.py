@@ -123,8 +123,11 @@ def test_preview_names_files_that_the_old_key_does_not_cover(tmp_path: Path) -> 
     receipt = json.dumps({"untraced_files": ["extra.py"]})
     with closing(sqlite3.connect(tmp_path / "control.sqlite")) as db, db:
         db.execute("UPDATE results SET receipt_json=? WHERE step='train'", (receipt,))
-    steps = Training(tmp_path, code="b").preview({"train": "first"}).steps
-    assert [item.untraced_files for item in steps] == [(), ("extra.py",)]
+    preview = Training(tmp_path).preview({"train": "first"})
+    assert [item.untraced_files for item in preview.steps] == [(), ("extra.py",)]
+    _, _, train = str(preview).partition("Carry train from")
+    assert "Forge found no change in the code it can follow." in train
+    assert "Untraced file: extra.py" in train and "unchanged" not in train
 
 
 def test_preview_leaves_out_what_has_no_effect_on_the_result(tmp_path: Path) -> None:
@@ -336,8 +339,11 @@ def test_carry_from_a_run_that_carried_names_the_first_attempt(tmp_path: Path) -
     assert {item.run_id for item in from_second.steps} == {"first"}
 
     # The choice is in the plan, so the same choice gives the same default run.
-    first, second = (edited.carry(None, train=run_id) for run_id in ("first", "second"))
-    assert first["run_id"] == second["run_id"] != edited.plan.default_run_id
+    first = edited.carry(None, train="first")
+    assert first["run_id"] != edited.plan.default_run_id
+    with pytest.raises(PlanChanged, match="saved carry"):
+        edited.carry(None, train="second")
+    assert edited.run(first["run_id"], resume=True)["plan_key"] == first["plan_key"]
     _damage(tmp_path, "second", "train")
     with pytest.raises(ValueError):
         edited.run("second", resume=True)
@@ -482,7 +488,7 @@ def test_plan_without_a_carry_keeps_its_key(tmp_path: Path) -> None:
     assert steps == first.plan.snapshot["steps"]
 
 
-def _carry(project: Project, *, remote: bool = True) -> dict[str, Any]:  # noqa: F811 - the class of the tests above
+def _carry(project: Project, *, remote: bool = True, run_id: str = "two") -> dict[str, Any]:  # noqa: F811 - fixtures
     """Carry ``fit`` from run ``one`` into run ``two`` of the pipeline in the project."""
     pipeline = load_pipeline(project.root / "x.yaml")
     profile = load_profile(project.root / "profile.yaml") if remote else None
@@ -492,7 +498,7 @@ def _carry(project: Project, *, remote: bool = True) -> dict[str, Any]:  # noqa:
     def run(code: str | None) -> dict[str, Any]:
         request = CarryRequest({"fit": "one"}, code, REASON)
         return runner.run_spec(
-            spec, base_dir=pipeline.base_dir, run_id="two", profile=profile, carry=request
+            spec, base_dir=pipeline.base_dir, run_id=run_id, profile=profile, carry=request
         )
 
     with pytest.raises(CarryNotConfirmed) as raised:
@@ -523,7 +529,7 @@ def test_remote_model_reaches_a_local_evaluation(project: Project, forge: Forge)
     assert status["status"] == "succeeded" and project.jobs() == 1
     assert project.value("evaluate", "two") == 3
     assert project.result("fit", "two").origin_id == project.result("fit", "one").result_id
-    # The command line has no option for a carry here, so the choice comes from the saved plan.
+    # A resume takes the choice from the saved plan.
     forge.resume("two")
     assert project.jobs() == 1 and not project.attempts("fit", "two")
 
@@ -543,8 +549,10 @@ def test_remote_result_needs_a_compute_profile(
         raise AssertionError("Forge opened the provider without a profile")
 
     monkeypatch.setattr(targets, "open_profile", refuse)
-    with pytest.raises(ValueError, match="Step fit cannot .* Give the compute profile"):
+    with pytest.raises(PlanChanged, match="different semantic plan"):
         _carry(project, remote=False)
+    with pytest.raises(ValueError, match="Step fit cannot .* Give the compute profile"):
+        _carry(project, remote=False, run_id="three")
     assert _dump(project.workspace) == before
     # A resume without the profile has another plan, so it stops before it reads a result.
     assert "different semantic plan" in forge.run("two", "--resume", code=1, remote=False)

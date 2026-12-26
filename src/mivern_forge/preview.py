@@ -1,8 +1,10 @@
 """Preview saved result reuse for a new local run."""
 
+from collections.abc import Mapping
 from typing import Literal
 
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record, digest
+from mivern_forge.pipeline.carry import CarriedStep
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
 from mivern_forge.pipeline.runner import LocalRunner
 from mivern_forge.pipeline.verification import verify_task_outputs
@@ -24,7 +26,7 @@ class StepPreview(Record):
     step runs. ``warnings`` name what Forge does not follow. They do not stop reuse.
     """
 
-    status: Literal["reuses", "runs", "depends"]
+    status: Literal["reuses", "runs", "depends", "carries"]
     reason: Literal[
         "verified_saved_result",
         "unchecked_remote_result",
@@ -35,6 +37,7 @@ class StepPreview(Record):
         "upstream_runs",
         "no_saved_result",
         "invalid_result",
+        "verified_carried_result",
     ]
     task_key: str | None = None
     upstream: tuple[str, ...] = ()
@@ -66,9 +69,11 @@ def _saved_outputs(
     return StepPreview(status="runs", reason=reason, task_key=task_key), {}
 
 
-def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
+def preview_reuse(
+    plan: CompiledPlan, runner: LocalRunner, *, carries: tuple[CarriedStep, ...] = ()
+) -> dict[str, StepPreview]:
     """Verify existing results in dependency order without executing steps or invalidating entries."""
-    previews = _preview_steps(plan, runner)
+    previews = _preview_steps(plan, runner, {step.step: step for step in carries})
     return {
         step.name: previews[step.name].model_copy(
             update={"problems": step.problems, "warnings": step.warnings}
@@ -77,8 +82,10 @@ def preview_reuse(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPrev
     }
 
 
-def _preview_steps(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPreview]:
-    if runner.state.path.exists():
+def _preview_steps(
+    plan: CompiledPlan, runner: LocalRunner, carries: Mapping[str, CarriedStep]
+) -> dict[str, StepPreview]:
+    if not carries and runner.state.path.exists():
         # A read through the catalog rolls back what a killed process left.
         Workspace(runner.workspace).runs(limit=1)
 
@@ -88,6 +95,20 @@ def _preview_steps(plan: CompiledPlan, runner: LocalRunner) -> dict[str, StepPre
     first_with: dict[str, str] = {}
     result_of: dict[str, str] = {}
     for step in plan.steps:
+        if (carry := carries.get(step.name)) is not None:
+            made = runner.state.made_result(carry.attempt_id)
+            outputs[step.name] = {
+                name: ArtifactRef.model_validate(ref) for name, ref in made.result.outputs.items()
+            }
+            results[step.name] = StepPreview(
+                status="carries",
+                reason="verified_carried_result"
+                if carry.files == "verified"
+                else "unchecked_remote_result",
+                task_key=carry.task_key,
+            )
+            result_of[step.name] = step.name
+            continue
         inputs: dict[str, ArtifactRef] = {}
         unknown: dict[str, str] = {}
         upstream: set[str] = set()
