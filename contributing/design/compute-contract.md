@@ -488,8 +488,9 @@ The rules below are Done for the wrapper on a fake backend
 The Modal adapter is Done and tested with SDK payloads. With `nodes > 1` it wraps the entry point in
 `modal.clustered(size=nodes)` and sets `max_containers=nodes`, because the SDK refuses a value that
 is not a multiple of the cluster size. A step on one node sends the same request as before
-([test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py)). A run of
-Forge on several Modal nodes is `unverified`.
+([test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py)). A
+[live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
+trained on two Modal nodes with 4 A10 GPUs each.
 
 Forge refuses several nodes for a step on this machine, for a registered operation and for a training
 adapter ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py)).
@@ -541,13 +542,17 @@ with two nodes and `retries=0` saw that only in part.
 - After an exception on node 1, node 0 went on to its end and the call succeeded. Forge therefore
   decides only from the receipt or the outcome, and never from the success of the call.
 
+The live run of Forge had the same two faults. After the error on node 1, both nodes ended and the
+outcome named node 1. After the kill, Modal started both nodes again within the same call, and the
+step went on from the checkpoint of both nodes.
+
 These points are `unverified`.
 
 - What a real preemption does. The probe killed a process. Whether Modal interrupts every node or
   only the one that it takes away, and whether node 0 is stopped within the 30 seconds, is not known.
 - Whether Modal still restarts the cluster if node 0 has ended the call before that.
 - What an exception on node 0 does to the other nodes. Forge counts on `outcome.json` to end them.
-- Nodes with other GPUs than the A10 of the probe, and more than two nodes.
+- Nodes with other GPUs than A10, and more than two nodes.
 - SkyPilot, which documents multi-node recovery only for exit codes.
 
 ## Worker access
@@ -727,8 +732,8 @@ A remote start fetches checkpoint records first. It then fetches the payload fil
 candidate at a time, newest first, and stops when a checkpoint passes verification.
 `FORGE_RESUME_DIR` points at that checkpoint below the worker file store's local root. On Modal,
 this is a read-only folder of the Volume. Local copies are read-only files in the workspace.
-([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L876-L914),
-[checkpoint fetch test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py#L328))
+([checkpoint selection](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/checkpoints.py#L879-L917),
+[checkpoint fetch test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_checkpoints.py#L330))
 
 ### Checkpoints of several nodes
 

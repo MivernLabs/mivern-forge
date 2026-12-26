@@ -170,7 +170,7 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
 
 A step can run on 2 to 32 Modal machines at once. Forge calls them nodes. Set `nodes` in `compute`, and start your own launcher in the step, such as `torchrun`.
 
-> A run of Forge on several Modal nodes is `unverified`. The tests use a stubbed Modal server and local processes in place of the nodes. A [separate probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-cluster-probe.md) on two real nodes covered what Modal itself does.
+A [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md) trained this example on two Modal nodes with 4 A10 GPUs each. It also covered a node that fails, a node that dies, a killed Forge process and `forge cancel`. More than two nodes, other GPU models and a real preemption are `unverified`.
 
 Copy `examples/how-to/train-on-several-machines` to a working folder. It has a step that starts `torchrun`, and the training loop that `torchrun` runs.
 
@@ -341,7 +341,7 @@ Forge keeps only what the function returns on node 0. It ignores the return valu
 
 Call `complete_checkpoint` once on every node, with the same folder name, after a barrier over all processes. The barrier makes sure that every process has written its files. A node without files of its own calls it too. Forge joins the files of all nodes into one checkpoint, and each node finds all of them in `FORGE_RESUME_DIR`.
 
-If only node 0 calls `complete_checkpoint`, Forge saves no checkpoint. The log then names the missing nodes.
+If only node 0 calls `complete_checkpoint`, Forge saves no checkpoint. The log names the missing nodes about 30 seconds later, once the step has completed another checkpoint.
 
 ### Logs of several nodes
 
