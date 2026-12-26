@@ -31,7 +31,8 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: pyproject.toml
-      # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores.
+      # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores and the
+      # packages of the datatrove example, whose test skips without them.
       # The CPU backend keeps the CUDA builds of torch off the runner, since no test
       # uses a GPU.
       - name: Install Forge and check tools
@@ -40,8 +41,9 @@ jobs:
         run: |
           uv venv --python "$PYTHON_VERSION" .venv
           uv pip install --exclude-newer '7 days' --torch-backend cpu --python .venv/bin/python \
-            -e '.[modal,sentence-transformers]' pytest pytest-xdist ruff mypy \
-            types-PyYAML pandas-stubs types-protobuf
+            -e '.[hub,modal,sentence-transformers]' pytest pytest-xdist ruff mypy \
+            types-PyYAML pandas-stubs types-protobuf markdown-it-py \
+            'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3'
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       # The completion tests press Tab in each shell. Ubuntu's image has only Bash.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh fish
@@ -49,24 +51,3 @@ jobs:
       - run: ruff format --check src tests examples
       - run: mypy --strict tests
       - run: python -m pytest -q -n 2 --dist worksteal --durations 15 tests
-
-  docs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: website
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-      # The site reads docs/, examples/ and the root Markdown files, and broken links
-      # fail the build, so this job also checks every link in the user docs.
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build

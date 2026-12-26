@@ -229,6 +229,7 @@ def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractReg
     )
     step.inputs = {**task.inputs, **source.arguments}
     step._dataset_checks = source.dataset_checks
+    step._input_lists = source.input_lists
     if source.training:
         adapter = getattr(step.operation, "__self__", None)
         assert not isinstance(step.operation, Operation) and isinstance(adapter, TrainingAdapter)

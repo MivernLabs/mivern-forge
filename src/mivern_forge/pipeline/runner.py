@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from threading import Event, Lock
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 from pydantic import JsonValue
 
@@ -66,6 +66,13 @@ from mivern_forge.compute.steps import (
 )
 from mivern_forge.compute.targets import RemoteTarget, Targets
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef
+from mivern_forge.pipeline.carry import (
+    CarryRequest,
+    carried_keys,
+    confirm_carry,
+    refuse_equal_step,
+    with_saved_choice,
+)
 from mivern_forge.pipeline.checkpoint_publication import (
     AttemptCheckpointPublisher,
     CheckpointLimits,
@@ -78,6 +85,7 @@ from mivern_forge.pipeline.diagnostics import (
 )
 from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
 from mivern_forge.pipeline.planning import (
+    CarriedResult,
     CompiledPlan,
     PipelineSpec,
     PlannedStep,
@@ -102,6 +110,7 @@ from mivern_forge.pipeline.storage import FileArtifactStore, failure_reason
 from mivern_forge.pipeline.verification import (
     StepCompletion,
     publish_task_outputs,
+    verify_outputs,
     verify_task_outputs,
 )
 from mivern_forge.suggestions import UnknownStep
@@ -133,7 +142,7 @@ class ReplayRefused(ApprovalNeeded):
 
 
 class UnsettledStep(ApprovalNeeded):
-    """The last attempt of a step ended, and Forge cannot tell whether the step finished."""
+    """The last attempt of a step has no usable files, or Forge cannot tell whether it finished."""
 
 
 class ConfirmationNeeded(UnsettledStep):
@@ -209,6 +218,11 @@ def _no_check() -> None:
     """Take the place of a cancel check where no run is active."""
 
 
+def _producer(reference: object) -> str | None:
+    """Return the step that an input of a plan refers to. An external artifact has none."""
+    return step_reference(reference)[0] if isinstance(reference, str) else None
+
+
 def _failure_message(directory: Path, message: str) -> str:
     return f"{message.rstrip('.')}. The step printed to {directory / 'log.txt'}"
 
@@ -253,6 +267,8 @@ class LocalRunner:
         self._targets = Targets()
         # Where the steps with a compute request run, if the plan has a profile.
         self._target: RemoteTarget | None = None
+        # The step that owns each result key of a carried result, in the run of the plan.
+        self._carried_keys: dict[str, str] = {}
         self._remote = RemoteResults(self._targets, self.state.receipt)
         self._copies = Lock()
         # The jobs of cancelled runs that no process drives, by their execution key.
@@ -415,6 +431,12 @@ class LocalRunner:
             raise UnknownStep(f"Run {run_id} has no step {retry.step}", retry.step, tasks)
         self.state.check_plan(run_id, plan.key)
         step = next(step for step in plan.steps if step.name == retry.step)
+        if step.carried is not None:
+            raise ValueError(
+                f"Run {run_id} carries the result of step {retry.step} from run "
+                f"{step.carried.run_id}, so the step cannot run in it. Start a new run without "
+                "the carry"
+            )
         if retry.checkpoint is not None and step.compute is None:
             raise ValueError(
                 f"Step {retry.step} has no compute request, so it cannot resume from a checkpoint"
@@ -643,8 +665,11 @@ class LocalRunner:
     ) -> bool:
         """Mark a result whose files failed their check. Return False if that proved nothing.
 
-        A file that cannot be read, or whose store is away, can be intact.
+        A file that cannot be read, or whose store is away, can be intact. A cancel that arrived
+        during the check goes on.
         """
+        if isinstance(error, PipelineCancelled):
+            raise error
         reason = failure_reason(error)
         if reason == "unreadable" or (reason == "missing" and self._store_is_away(location)):
             return False
@@ -685,8 +710,7 @@ class LocalRunner:
         """Find the store of each input, and the accepted result if a step made it."""
         sources = {}
         for name, ref in inputs.items():
-            value = step.spec.inputs[name]
-            producer = step_reference(value)[0] if isinstance(value, str) else None
+            producer = _producer(step.spec.inputs[name])
             sources[name] = _InputSource(
                 ref, producer, self.state.task(run_id, producer) if producer else {}
             )
@@ -700,8 +724,7 @@ class LocalRunner:
         try:
             return store.read(source.ref)
         except ValueError as error:
-            self._reject_source(run_id, source, error)
-            raise
+            self._raise_bad_input(run_id, source, error)
 
     def _verify_result(
         self,
@@ -748,11 +771,19 @@ class LocalRunner:
         """Give a local step a copy of an input that is at a provider."""
         if not source.location.remote:
             return source
+        check()  # A step can have many inputs to copy.
         try:
             return replace(source, copy=self._fetch_copy(source, check))
         except ValueError as error:
-            self._reject_source(run_id, source, error)
-            raise
+            self._raise_bad_input(run_id, source, error)
+
+    def _raise_bad_input(self, run_id: str, source: _InputSource, error: ValueError) -> NoReturn:
+        """Mark the result that a bad input came from, and name its step in the error."""
+        self._reject_source(run_id, source, error)
+        if source.producer is None:
+            raise error
+        message = f"The result of step {source.producer} failed its check. {error}"
+        raise ValueError(message) from error
 
     def _reject_source(self, run_id: str, source: _InputSource, error: ValueError) -> None:
         if source.result_id is not None:
@@ -795,25 +826,26 @@ class LocalRunner:
         again: bool = False,
     ) -> ArtifactRef:
         """Make sure that a remote step finds an input, and return its place at the provider."""
+        check()
         if source.location == target.location:
             assert source.result_id is not None
             try:
                 self._remote.check_files(source.location, source.result_id, source.ref, check)
             except ValueError as error:
-                self._reject_source(run_id, source, error)
-                raise
+                self._raise_bad_input(run_id, source, error)
             return source.ref
         payload, manifest = self._read_input(run_id, self._fetch_input(run_id, source, check))
         with self._copies:
             return upload_copy(target.files, payload, source.ref, manifest, check, again=again)
 
-    def _settle_corrupt_input(self, attempt: OpenAttempt, name: str) -> None:
-        """Act on an input whose content was wrong on the worker.
+    def _settle_corrupt_input(self, attempt: OpenAttempt, name: str) -> str | None:
+        """Act on an input whose content was wrong on the worker, and return the step that made it.
 
         A result that the worker read in place is corrupt. A copy says nothing about its result, so
         Forge checks the result and writes the copy again.
         """
         saved = attempt.inputs[name]
+        producer = _producer(attempt.references[name])
         assert saved.location_id is not None
         location = self.state.location(saved.location_id)
         ref = ArtifactRef.model_validate(saved.artifact)
@@ -823,17 +855,17 @@ class LocalRunner:
                 saved.result_id,
                 "corrupt",
                 run_id=attempt.run_id,
-                step=None,
+                step=producer,
                 detail=f"The worker of step {attempt.step} found wrong content in {ref.path}",
             )
-            return
+            return producer
         task = {
             "result_id": saved.result_id,
             "location_id": saved.location_id,
             "kind": location.kind,
             "identity_json": location.identity,
         }
-        source = _InputSource(ref, None, task)
+        source = _InputSource(ref, producer, task)
         target = self._targets.saved(attempt.location)
         try:
             self._upload_input(attempt.run_id, source, target, _no_check, again=True)
@@ -841,6 +873,7 @@ class LocalRunner:
             # The step has failed already. A bad copy fails the next attempt in the same way.
             message = f"Forge could not write the copy of input {name} again. {error}"
             self.state.event(attempt.run_id, attempt.step, "warning", message)
+        return producer
 
     def _follower(
         self,
@@ -900,8 +933,10 @@ class LocalRunner:
             return PipelineCancelled(end.message)
         message = end.message
         if end.outcome is not None:
-            if end.outcome.input is not None:
-                self._settle_corrupt_input(attempt, end.outcome.input)
+            if (name := end.outcome.input) is not None:
+                producer = self._settle_corrupt_input(attempt, name)
+                if producer is not None:
+                    message = f"Input {name} comes from step {producer}. {message}"
             directory = AttemptIdentity.model_validate(end.outcome.model_dump()).directory
             message = (
                 f"{message.rstrip('.')}. The step printed to {directory}/log.txt in "
@@ -1180,6 +1215,65 @@ class LocalRunner:
                 return refs, {}
         return None, replaced
 
+    def _carried_outputs(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        carried: CarriedResult,
+        inputs: Mapping[str, ArtifactRef],
+        unchecked: set[int],
+        check: Callable[[], None],
+    ) -> dict[str, ArtifactRef]:
+        """Complete the step with the result that the user chose, or fail.
+
+        The user asked for no new work, so the step never runs in its place.
+        """
+        no_run = (
+            f"Forge does not run step {step.name} in its place. To run it, start a new run without "
+            "the carry"
+        )
+        failed_before = (
+            f"Step {step.name}: The result carried from run {carried.run_id} failed an earlier "
+            f"check. {no_run}"
+        )
+        made = self.state.made_result(carried.attempt_id)
+        if not made.valid:
+            raise ValueError(failed_before)
+        result = made.result
+
+        def read_remote(ref: ArtifactRef) -> ArtifactManifest:
+            self._remote.check_files(result.location, result.result_id, ref, check)
+            return self._remote.manifest(result.result_id, ref)
+
+        try:
+            if result.location.remote:
+                refs = verify_outputs(
+                    step.operation, made.producer, inputs, result.outputs, read_remote
+                )
+            else:
+                refs = verify_task_outputs(
+                    self.open_store(result.location.identity),
+                    step.operation,
+                    made.task_key,
+                    inputs,
+                    result.outputs,
+                    producer=made.producer,
+                )
+        except ValueError as error:
+            self._reject(
+                run_id, step.name, error, result_id=result.result_id, location=result.location
+            )
+            raise ValueError(
+                f"Step {step.name}: Forge cannot use the result carried from run "
+                f"{carried.run_id}. {str(error).rstrip('.')}. {no_run}"
+            ) from error
+        detail = f"verified result of run {carried.run_id}"
+        held = self.state.accept_carried(run_id, step.name, result.result_id, detail)
+        if held is None:  # Another step or process marked it since the check above.
+            raise ValueError(failed_before)
+        unchecked.discard(held)
+        return refs
+
     def _accept(
         self,
         run_id: str,
@@ -1267,10 +1361,14 @@ class LocalRunner:
         def check() -> None:
             self._check_cancelled(run_id, check_cancelled)
 
+        if step.carried is None:
+            refuse_equal_step(step.name, step.task_key(inputs), self._carried_keys)
         sources = self._sources(run_id, step, inputs)
         for source in sources.values():
             if not source.location.remote:
                 self._read_input(run_id, source)
+        if step.carried is not None:
+            return self._carried_outputs(run_id, step, step.carried, inputs, unchecked, check)
         saved, replaced = self._saved_outputs(
             run_id, step, inputs, step.task_key(inputs), unchecked, check, approved=approved
         )
@@ -1766,6 +1864,7 @@ class LocalRunner:
         on_step_completed: Callable[[StepCompletion], None] | None = None,
         retry: StepRetry | None = None,
         profile: ModalProfile | None = None,
+        carry: CarryRequest | None = None,
     ) -> dict[str, Any]:
         """Compile and run an in-memory spec with the same guards and callbacks as run.
 
@@ -1774,8 +1873,17 @@ class LocalRunner:
         Completion observers have the same ordering and failure semantics as ``run``.
         ``retry`` resumes the run and gives one of its steps one more attempt. That step and the
         steps before it run first, so another step that needs an approval cannot stop it.
+        ``carry`` takes finished results of earlier runs, and raises CarryNotConfirmed with a
+        preview if the user has not confirmed exactly those. A resume or a retry takes the choice
+        from the saved plan of the run.
         """
         plan = compile_pipeline_spec(spec, base_dir, self.registry, self.store, profile=profile)
+        if carry is not None:
+            if not self.state.path.is_file():
+                raise ValueError("No local pipeline state exists in this workspace")
+            with contextlib.suppress(ControllerBusy), controller_lock(self.workspace):
+                self.state.recover_journal()
+            plan = confirm_carry(plan, self.state, carry, open_store=self.open_store)
         return self._run_plan(
             plan,
             source=spec._source,
@@ -1801,14 +1909,19 @@ class LocalRunner:
         on_step_completed: Callable[[StepCompletion], None] | None,
         retry: StepRetry | None = None,
     ) -> dict[str, Any]:
-        if expected_plan_key is not None and plan.key != expected_plan_key:
-            raise ValueError("Pipeline plan does not match the expected plan key")
+        def check_expected_key() -> None:
+            if expected_plan_key is not None and plan.key != expected_plan_key:
+                raise ValueError("Pipeline plan does not match the expected plan key")
+
+        if not resume:
+            check_expected_key()
         run_id = run_id or plan.default_run_id
         if not re.fullmatch(RUN_ID, run_id):
             raise ValueError("Invalid pipeline run ID")
         if resume and not self.state.path.exists():
             raise ValueError("Cannot resume a run without existing local state")
-        assert plan.pipeline is not None  # Local compilation always names the pipeline.
+        pipeline = plan.pipeline
+        assert pipeline is not None  # Local compilation always names the pipeline.
         self._target = None if plan.profile is None else self._targets.open(plan.profile)
         if self._diagnostics is not None:
             dependencies = {name for step in plan.steps for name in step.dependencies}
@@ -1823,6 +1936,8 @@ class LocalRunner:
             self.state.initialize()
             if resume:
                 self.state.status(run_id)
+                plan = with_saved_choice(plan, self.state.saved_plan(run_id))
+                check_expected_key()
             # A resume goes on after an old cancel request, and not after one that arrives now.
             requested = resume and self.state.cancelled(run_id)
             if retry is not None:
@@ -1855,7 +1970,7 @@ class LocalRunner:
                 plan.key,
                 plan.snapshot,
                 [step.name for step in plan.steps],
-                pipeline=plan.pipeline,
+                pipeline=pipeline,
                 source=source,
                 details=details,
             )
@@ -1875,6 +1990,7 @@ class LocalRunner:
                 raise problem
             if status["status"] in {"failed", "cancelled", "cancelling"} and not resume:
                 raise ValueError("Run needs an explicit pipeline resume")
+            self._carried_keys = carried_keys(plan, self.state)
             self.state.begin_run(run_id)
             outputs: dict[str, dict[str, ArtifactRef]] = {}
             unchecked: set[int] = set()
@@ -1923,7 +2039,7 @@ class LocalRunner:
                         on_step_completed(
                             StepCompletion(
                                 step=step.name,
-                                task_key=step.task_key(inputs),
+                                task_key=step.result_key(inputs),
                                 outputs=dict(outputs[step.name]),
                             )
                         )
@@ -2117,7 +2233,7 @@ class LocalRunner:
                     if not all(name in outputs for name in step.dependencies):
                         continue
                     inputs = inputs_for(step)
-                    task_key = step.task_key(inputs)
+                    task_key = step.result_key(inputs)
                     if task_key in owned_keys.values():
                         continue  # An equal step is running. This one takes its result.
                     self._check_cancelled(run_id, check_external_cancelled)

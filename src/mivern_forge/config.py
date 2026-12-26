@@ -428,6 +428,18 @@ def _step_input(value: JsonValue, steps: Mapping[str, Step]) -> object:
         raise ValueError(f"Unknown step output: {value}") from error
 
 
+def _step_list(value: list[JsonValue], steps: Mapping[str, Step]) -> list[object]:
+    """Resolve the references in a list. Other text that starts with ``step:`` stays a value."""
+    return [
+        _step_list(item, steps)
+        if isinstance(item, list)
+        else _step_input(item, steps)
+        if isinstance(item, str) and item.startswith("step://")
+        else item
+        for item in value
+    ]
+
+
 class _InputReferences:
     """Interpret explicit input declarations, leaving ordinary JSON objects alone."""
 
@@ -460,6 +472,8 @@ class _InputReferences:
                 and {"artifact_id", "manifest_sha256", "kind", "contract", "path"} <= value.keys()
             ):
                 return ArtifactRef.model_validate(value)
+        if isinstance(value, list):
+            return _step_list(value, self.steps)
         return _step_input(value, self.steps)
 
     def _callable(self, spec: str | _PythonSpec) -> Callable[..., object]:

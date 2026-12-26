@@ -24,7 +24,7 @@ COPY_CHUNK_BYTES = 1024**2
 
 
 class SourceShard(BaseModel):
-    """A complete immutable byte pin, with executor-local path kept as placement."""
+    """A pinned Parquet shard with its path, lowercase SHA-256 digest and byte size."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     path: str = Field(min_length=1)

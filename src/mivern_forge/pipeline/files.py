@@ -40,14 +40,20 @@ class ArtifactLimits(Record):
 
 @dataclass(frozen=True)
 class FileExport:
-    """One closed file beneath the current task's private work directory."""
+    """One closed file.
+
+    A step returns one under its work directory, and receives one that is a verified store file.
+    """
 
     path: Path
 
 
 @dataclass(frozen=True)
 class DirectoryExport:
-    """One closed directory beneath the current task's private work directory."""
+    """One closed directory.
+
+    A step returns one under its work directory, and receives one with verified store files.
+    """
 
     path: Path
 

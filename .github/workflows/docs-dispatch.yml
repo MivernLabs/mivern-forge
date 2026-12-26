@@ -1,0 +1,26 @@
+name: Publish docs
+
+# The website copies docs/ from main, builds the site and pushes the result.
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask mivern-ai to sync the Forge docs
+        env:
+          GH_TOKEN: ${{ secrets.DOCS_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo 'DOCS_DISPATCH_TOKEN is unset. Skipping the Forge docs dispatch.'
+            exit 0
+          fi
+          gh api repos/MivernLabs/mivern-ai/dispatches \
+            -f event_type=docs-updated -f 'client_payload[slug]=forge'

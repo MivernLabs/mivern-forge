@@ -21,6 +21,8 @@ from test_remote_steps import IMAGE, until
 from mivern_forge import Workspace
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/how-to/train-an-embedding-model"
+# Compute steps here import PyTorch, Transformers and Sentence Transformers in fresh processes.
+_TIMEOUT = 180
 MODEL = "test/tiny-embeddings"
 # Hold the trainer after one checkpoint. Forge still saves it, and the test then ends the process.
 _PAUSE = """
@@ -32,7 +34,7 @@ if "FORGE_CHECKPOINT_DIR" in os.environ and "PAUSE_AFTER" in os.environ:
     def complete_and_pause(folder):
         complete(folder)
         if Path(folder).name == os.environ["PAUSE_AFTER"]:
-            time.sleep(60)
+            time.sleep(180)
             raise RuntimeError("Test did not end the training")
 
     checkpoints.complete_checkpoint = complete_and_pause
@@ -101,10 +103,11 @@ def _run_until_checkpoint(
     ) as process:
         try:
             until(
-                lambda: process.poll() is not None or bool(_saved(root, f"checkpoint-{step}")), 60
+                lambda: process.poll() is not None or bool(_saved(root, f"checkpoint-{step}")),
+                _TIMEOUT,
             )
             act(process)
-            out, _ = process.communicate(timeout=60)
+            out, _ = process.communicate(timeout=_TIMEOUT)
         finally:
             process.kill()
     return process.returncode, out

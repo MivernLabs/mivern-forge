@@ -29,7 +29,10 @@ class CallBinding:
 
 @dataclass(frozen=True)
 class ModelExport:
-    """Closed inference files beneath the current task's private work directory."""
+    """A directory with a closed set of inference files.
+
+    A step returns one under its work directory, and receives one with verified store files.
+    """
 
     path: Path
 
@@ -101,7 +104,10 @@ _BINDING: ContextVar[CallBinding | None] = ContextVar("forge_call_binding", defa
 
 
 def current_task_context() -> TaskContext:
-    """Access runner-owned scratch, logging and cancellation from an adapter method."""
+    """Return the context of the running step callable or adapter method.
+
+    Raise ValueError outside a task.
+    """
     context = _CONTEXT.get()
     if context is None:
         raise ValueError("This adapter operation must run inside a Forge task")

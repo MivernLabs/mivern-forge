@@ -1,37 +1,52 @@
-# Limits
+---
+title: Limits
+description: Hard bounds on platforms, artifacts, datasets, releases, Hub publishing, compute requests, Modal and checkpoints.
+---
 
-This page lists the current size bounds, platform constraints, and execution limits in Mivern Forge.
+Use this page to look up hard numeric bounds, units and failure behavior across Forge. For feature concepts and workflows, follow the links in each section.
 
 ## Platforms and local control
 
-- Documented local host platforms are macOS and Linux.
-- Native Windows is not supported because local control imports `fcntl` and uses nonblocking exclusive `flock` locks alongside SQLite.
-- One local controller holds `controller.lock` per workspace at a time. It holds an exclusive lock on `active-run` while it drives the named run.
-- Local SQLite state has version 2. The run catalog also reads version 1, and the next run [converts it](../concepts/pipelines-steps-runs.md#upgrade-a-workspace). An older Forge refuses version 2. Forge records remote step attempts in the local workspace.
-- Python and YAML `concurrency` must be an exact integer from `1` through `64`.
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Supported local OS | macOS, Linux | OS | Native Windows fails at import because local control uses POSIX `fcntl` and `flock`. |
+| Python version | `>= 3.11` | version | Older Python versions are unsupported. |
+| Active controllers per workspace | `1` | process | A second controller fails with `Another local controller owns this workspace`. |
+| `concurrency` | `1` to `64` | steps | Construction or YAML loading fails with `ValueError`. |
+| Provenance source snapshot file | `10` | MiB | Larger tracked files are omitted from the snapshot archive and listed as skipped. |
+| Git provenance probe timeout | `30` | seconds | Git metadata is omitted from provenance without failing the run. |
 
-## Artifact and codec size limits
+## Artifact and dataset limits
 
-| Component | Limit |
-| --- | --- |
-| Callable JSON artifact | Canonical serialized JSON is capped at 1 MiB. Arbitrary Python objects are not pickled. |
-| Evaluation artifact | One `evaluation.json` file of at most 1 MiB, including the benchmark identity. |
-| Table as a benchmark | A Parquet file holds the versions of pandas and PyArrow that wrote it. After an upgrade, equal rows can give another content digest, and `forge compare` does not rank the runs. Use a file or a directory for a benchmark that has to last. |
-| Set inputs and default values | Python gives the items of a set of strings another order in each process, and the order is part of the result key. A step with such an input or default value therefore reuses no result of an earlier process. Pass a sorted list instead. With a compute request, a set that is a default value also stops the step before its code runs. Pass it through `inputs`. |
-| Pipeline result (`PipelineResult.as_dict()`) | Canonical serialized JSON of the whole result (also used by `forge run`) is capped at 1 MiB. |
-| DataFrame artifact | Stored as one `data.parquet` file. Does not apply the sharded table limits. |
-| `FileExport` file | Exactly 1 ordinary file of at most 512 MiB by default. It may be empty. No symlinks. Must be inside the task work directory. |
-| `DirectoryExport` and `ModelExport` directory | At least 1 file. By default at most 4,096 ordinary files, 8,192 filesystem entries and 512 MiB total. No symlinks. Must be a private directory strictly inside the task work directory. |
-| Sharded Parquet table | 1 through 4,095 Parquet shards, at most 4,096 files total, at most 8,192 filesystem entries, and at most 8 GiB total including `table.json`. All files must be ordinary and all shards must share a compatible schema. |
-| Sharded table descriptor and Parquet footers | `table.json` and each Parquet file footer are capped at 1 MiB each. |
-| `DatasetInput.scan` / `scan_physical` | `batch_size` must be `1` through `65,536`. |
-| `DatasetInput.to_pandas` | Defaults to `max_rows=100,000` and `max_bytes=64 MiB`. Checks both accumulated Arrow buffers and resulting DataFrame size, and both representations can coexist in memory during conversion. |
-| Disjoint-group validation | Exact `disjoint_groups` check caps its index at 1,000,000 groups. |
-| Nested `DatasetBinding` | Cyclic bindings and nesting deeper than 32 levels are rejected. |
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| JSON input or output of a Python step | `1` | MiB | The step fails with `ValueError` and saves no artifact. |
+| Evaluation artifact (`evaluation.json`) | `1` | MiB | Publication or read fails with `ValueError`. |
+| `PipelineResult.as_dict()` JSON | `1` | MiB | `as_dict()` and `forge run` JSON serialization fail with `ValueError`. |
+| `FileExport` files | `1` | file | Publication fails with `ValueError` for directories, symlinks or paths outside `workdir`. |
+| `FileExport` default size | `512` | MiB | Publication fails with `ValueError` unless raised via `ArtifactLimits`. |
+| `DirectoryExport` and `ModelExport` file count | `1` to `4,096` | files | Empty directories and counts above `max_files` fail with `ValueError`. |
+| `DirectoryExport` and `ModelExport` entries | `2 * max_files` (`8,192` default) | entries | Excess directories and files fail with `ValueError`. |
+| `DirectoryExport` and `ModelExport` default size | `512` | MiB | Publication fails with `ValueError` unless raised via `ArtifactLimits`. |
+| Sharded Parquet table shards | `1` to `4,095` | shards | Publication fails with `ValueError`. |
+| Sharded Parquet table files and entries | `4,096` files, `8,192` entries | count | Publication fails with `ValueError` (includes `table.json`). |
+| Sharded Parquet table size | `8` | GiB | Publication fails with `ValueError` (includes `table.json`). |
+| `table.json` and each Parquet footer | `1` | MiB | Read or publication fails with `ValueError`. |
+| `DatasetInput.scan` / `scan_physical` batch | `1` to `65,536` | rows | Raises `ValueError`. |
+| `DatasetInput.to_pandas` defaults | `100,000` rows, `64` MiB | rows, bytes | Raises `ValueError` unless higher explicit arguments are passed. |
+| `disjoint_groups` validation index | `1,000,000` | groups | Validation fails with `ValueError`. |
+| Nested `DatasetBinding` depth | `32` | levels | Compilation fails with `ValueError`. |
+
+Set-valued string inputs can hash in a different order across Python processes, making cross-process reuse uncertain; pass sorted lists instead. On compute steps, a set used as a Python default argument is rejected before step code runs; pass it through `inputs`. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Datasets](https://docs.mivern.ai/forge/concepts/datasets).
 
 ### Raise a limit
 
-Set `limits` on a callable step that returns a `FileExport`, `DirectoryExport` or `ModelExport`. A callable step has one output, so the step's limits are that output's limits.
+Set `limits` on any callable step returning `FileExport`, `DirectoryExport` or `ModelExport`.
+
+| Field | Default | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| `max_bytes` | `536870912` (`512` MiB) | bytes | Any positive integer is accepted; nonpositive values raise `ValidationError`. |
+| `max_files` | `4096` | files | Any positive integer is accepted; directories allow `2 * max_files` entries. |
 
 ```python
 from mivern_forge import ArtifactLimits, Step
@@ -39,161 +54,96 @@ from mivern_forge import ArtifactLimits, Step
 Step("train", train, limits=ArtifactLimits(max_bytes=8 * 1024**3, max_files=10_000))
 ```
 
-```yaml
-steps:
-  train:
-    operation: {python: ./train.py:train}
-    limits: {max_bytes: 8589934592, max_files: 10000}
-```
-
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `max_bytes` | `536870912` (512 MiB) | Largest total size of the output's files. |
-| `max_files` | `4096` | Largest number of files. A directory or model may hold twice this many filesystem entries, counting subdirectories. |
-
-Both fields accept any positive integer, and Forge has no upper cap. A lower value makes the limit stricter. Forge rejects `limits` during planning on steps with other output types and on registered operations.
-
-Forge checks limits after the step returns and before it writes to the store. `HubAdapter` also checks the selected file sizes and count before it downloads. A process that the step left running can still grow a file after that check. Limits are not part of [plan keys or task keys](../concepts/identity.md#plan-keys), which has two effects:
-
-- You can raise a limit and continue the failed run under the same run ID with `--resume` when the step permits replay, or with `forge retry` or `Pipeline.retry`.
-- Lowering a limit does not reject an artifact that an earlier run already published. Forge verifies and reuses it.
-
-Publication needs free disk space for a second copy of the output. Forge also reads the whole output again each time it verifies it.
+Limits do not enter plan keys or task keys, so raising a limit lets you resume or retry the same run ID, and reducing a limit still reuses previously verified artifacts. Planning rejects `limits` on other return types and registered operations.
 
 ## Adapter limits
 
-| Adapter | Limit |
-| --- | --- |
-| `HubAdapter` | A nonempty selection within the step's artifact limits. Forge reads the files and their sizes from the Hub before it downloads them. Publication checks the actual output. |
-| `PandasAdapter` | `max_source_bytes` defaults to 1 MiB per ordinary source file and allows `1` through `67,108,864` bytes (64 MiB). |
-| `ParquetAdapter` | Defaults and upper caps are 8 GiB of declared source bytes and 4,095 shards. The published table adds `table.json` and must still stay within sharded table publication caps. |
-| `SentenceTransformersAdapter` local model directory | Nonempty ordinary local directory. `max_model_files` defaults to 64 files and `max_model_bytes` to 256 MiB, and both accept any positive integer. The directory can have twice as many entries as files. Symlinks, remote model IDs, and any non-`None` `revision` are rejected. |
-| `SentenceTransformersAdapter` model from an earlier step | The [`limits`](#raise-a-limit) of the step that made the model. `max_model_files` and `max_model_bytes` do not apply. |
-| `SentenceTransformersAdapter` model metadata | Applies to both kinds of model. Loader metadata and selected configuration files are capped at 1 MiB each. A model's `modules.json` may list only the native `Transformer`, `Pooling`, and `Normalize` modules. Configurations that require external weights, such as PEFT adapters, are rejected. |
-| `SentenceTransformersAdapter` Hub export | Does not upload to Hugging Face Hub (`push_to_hub=False`). |
+| Adapter and limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| `HubAdapter` commit hash | `40` | hex chars | Planning fails with `ValueError`. |
+| `HubAdapter` selection | Step `limits` | bytes, files | Preflight fails with `ValueError` before downloading. |
+| `PandasAdapter.max_source_bytes` | `1` byte to `64` MiB (`1` MiB default) | bytes | Constructor or read fails with `ValueError`. |
+| `ParquetAdapter.max_source_bytes` | `1` byte to `8` GiB (`8` GiB default) | bytes | Constructor or bind fails with `ValueError`. |
+| `ParquetAdapter.max_shards` | `1` to `4,095` (`4,095` default) | shards | Constructor or bind fails with `ValueError`. |
+| `SentenceTransformersAdapter.max_model_bytes` | `256` default (any positive int) | MiB | Local model directory fails planning with `ValueError`. |
+| `SentenceTransformersAdapter.max_model_files` | `64` default (any positive int) | files | Local model directory fails planning with `ValueError` (`2 * max_model_files` entries). |
+| `SentenceTransformersAdapter` model metadata files | `1` | MiB | Model check fails with `ValueError`. |
+| `SentenceTransformersAdapter` `modules.json` | `Transformer`, `Pooling`, `Normalize` | modules | Other module types or external-weight configs (such as PEFT) fail with `ValueError`. |
+| `SentenceTransformersAdapter` Hub push | Disabled (`push_to_hub=False`) | boolean | Training never uploads to Hugging Face Hub. |
+
+When `SentenceTransformersAdapter.train` consumes an upstream model artifact via `TrainingRequest(model=...)`, the producer step's `limits` govern model size instead of `max_model_bytes` and `max_model_files`.
 
 ## Release bundle limits
 
-A release allows up to 10,000 entries per folder. Forge counts files and
-direct subfolders, including the generated `README.md` at the root. Use
-`--include` to select fewer files or `--card-only` to release the card alone.
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Entries per release folder | `10,000` | entries | `forge release` and `Workspace.release` fail with `ValueError` (counts files, direct subfolders and generated `README.md`). |
+| Secret match window | `4,096` | bytes | Long token matches are bounded by rule patterns. |
 
-Forge checks licence identifiers from user cards and pinned Hub cards.
-Repositories that a step downloads outside `HubAdapter` are outside this
-check's view. A licence finding records a missing declaration, an unknown
-licence of the card or a source, a base model mismatch or a restricted source
-licence.
-Forge compares identifiers, names and links.
-
-The scan finds secrets with known prefixes for Hugging Face, AWS, GitHub,
-GitLab, OpenAI, Anthropic, Google, Slack and Stripe. It also finds private key
-blocks. It cannot find passwords, keys for other services, AWS secret access
-keys or personal data. It misses secrets that are encoded, such as Base64 or
-UTF-16, split across values, inside images or inside unrecognized compressed
-content such as compressed HDF5 datasets. Forge does not support Arrow streams
-from before version 0.15 or pickle protocol 0.
-
-Scanning most files needs less than 100 MB of memory. Parquet and Arrow can
-need more, depending on how the files were written. A measured scan of a
-300 MB Parquet file of images used about 700 MB.
+License checks inspect user cards and Hub cards fetched through `HubAdapter`; downloads outside `HubAdapter` are not checked. Secret scanning checks known prefixes for Hugging Face, AWS, GitHub, GitLab, OpenAI, Anthropic, Google, Slack, Stripe and private key blocks. It does not detect arbitrary passwords, AWS secret access keys, personal data, Base64 or UTF-16 encoded tokens, split tokens, images, unrecognized compressed content, pre-0.15 Arrow streams or pickle protocol 0. See [`forge release`](https://docs.mivern.ai/forge/reference/cli/release).
 
 ## Publish limits
 
-One publish adds, replaces and deletes at most 100 files together. Forge refuses
-more before it sends anything. The Hub
-[recommends 50 to 100 files for one commit](https://huggingface.co/docs/hub/repositories-recommendations).
-Use `--include` for several smaller releases.
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Changed files per publish | `100` | files | Adds, replacements and deletions combined above 100 fail with `ValueError` before upload. |
+| Entries per repository folder | `10,000` | entries | Fails before upload (includes unchanged files already in the repository). |
+| Hub HTTP connect, read and write timeout, unless the Hub client sets one | `300` | seconds | Stops the request with an error. |
+| Post-loss commit reconciliation wait | `120` | seconds | Stops and instructs you to run `forge publish` again. |
+| New repository visibility | `private` only | visibility | Forge never creates public repositories; pass `--public` / `public=True` only for existing public repositories. |
+| Concurrent workspace operations | `1` | controller | Publishing holds the workspace lock until it finishes. |
 
-- The limit of 10,000 entries per folder counts the files that stay in the
-  repository too.
-- Forge refuses a release that has a file where the repository has a folder, or
-  the other way round. Delete the old one on the Hub first.
-- A `.gitignore` in the repository can keep files out of an upload. Forge then
-  stops before `main` changes.
-- Forge creates only private repositories. Create a public one, or change the
-  visibility, on the Hub.
-- The scan has the gaps that [Release bundle limits](#release-bundle-limits)
-  lists. A preview without findings does not prove that a release has no secret.
-- A publish holds the workspace lock until it ends, so no run starts in that
-  workspace during an upload.
-- Forge waits at most 300 seconds for each reply of the Hub. A connection that
-  still moves data has no limit in total.
-- If the history of `main` was rewritten during a publish, Forge cannot tell
-  whether that publish reached `main`. It writes no receipt for it.
-- If a file name of the release looks like a secret, Forge hides the progress
-  bars of the Hub client. It refuses to upload while
-  `HF_HUB_DISABLE_PROGRESS_BARS=0` is set, because the client then shows them.
-- An older Forge or another program can change the repository between two
-  publishes. The next preview shows the result.
-
-The automatic tests use the real Hub client with a local stand-in for the Hub.
-One [publish to the real Hub](../validation/forge-qwen-publish-run.md) created a
-private repository and uploaded 1.0 GB through Xet storage. The tests turn Xet off
-and use the older upload path.
-
-These points about the real Hub are `unverified`:
-
-| Point | What Forge does |
-| --- | --- |
-| The status code when `main` moved before the last commit | Forge reads the history and does not use the code. |
-| Whether the Hub compares uploaded bytes with their SHA-256 | Forge compares the size and the digest that the Hub lists. It does not download the files again. |
-| How long the Hub works on one commit | Forge waits up to 120 seconds after the reply is lost, then asks you to run the command again. |
-| The errors for full storage, and for a token that can write but not create | Forge names the status code and both causes. |
-| Whether a branch, commit or repository is always visible at once after it was created | It was in the one publish. Forge stops with an error if it is not. Run the same command again. |
+Publishing also refuses path/folder type collisions, `.gitignore`-blocked files and `HF_HUB_DISABLE_PROGRESS_BARS=0` when a file name matches a secret pattern. Automated publish tests run against a local Hub stand-in (with one live 1.0 GB private upload exercised), so live Hub edge cases such as rewritten `main` history or eventual consistency after creation have not been tested live. See [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish).
 
 ## Compute requests
 
-- Compute requests run on the local machine unless you pass a Modal profile. The local limits below apply without a profile.
-- `gpus` discovers NVIDIA GPUs through `nvidia-smi` and accepts up to `8` GPUs per step. Apple GPUs and AMD GPUs are not supported.
-- Forge starts one process per step, not one per GPU. A multi-GPU step starts its own launcher.
-- `cpu`, `memory`, and `local_disk` are lower limits checked at planning time. Forge does not limit a step to them or reserve them.
-- Inside one workspace, two steps never hold the same GPU at the same time. Two workspaces on one machine do not coordinate GPU assignments. Give each workspace a different `CUDA_VISIBLE_DEVICES` when you start Forge.
-- A step waiting for GPUs uses one of the `concurrency` slots.
-- A process that leaves its process group, for example with `setsid`, escapes Forge's automatic cleanup.
-- If a prior Forge process was killed and Forge cannot tell whether a leftover process belongs to the step, the attempt becomes `unknown`, its GPUs stay reserved, Forge prints the process IDs, and that run stops.
+### Local compute
 
-## Modal execution limits
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Nodes per step | `1` | node | Planning fails with `ValueError`. |
+| NVIDIA GPUs per step | `0` to `8` | GPUs | Planning fails with `ValueError`. Apple and AMD GPUs are unsupported. |
+| `cpu`, `memory`, `local_disk` | Host capacity | cores, MiB, GiB | Planning fails if the host reports less; Forge does not enforce cgroups or reserve them. |
+| GPU reservation scope | `1` | workspace | Two workspaces on the same host do not coordinate GPUs; partition with `CUDA_VISIBLE_DEVICES`. |
+| Step processes launched | `1` | process | Multi-GPU steps must launch their own worker processes inside the step. |
 
-- A Modal profile places each step with a compute request in its own job. Each
-  job runs on one node. The GPU count limits depend on the device.
-- The profile requires an existing version 2 Modal Volume. Forge uploads local
-  input files and stores remote step outputs on that Volume.
-- The maximum step duration plus a 30-second finish margin must fit within the
-  24-hour function timeout. The sum of `max_queue_time`, `max_duration` and the
-  finish margin must stay below seven days.
+See [Run a step on a local GPU](https://docs.mivern.ai/forge/guides/local-compute).
 
-See the [Modal step guide](../how-to/run-a-step-on-modal.md) for supported
-requests, time limits and how to read outputs.
+### Modal compute
+
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Nodes per step | `1` | node | Planning fails with `ValueError`. |
+| Modal `a10` GPUs per step | `4` | GPUs | Planning fails with `ValueError`. |
+| Other allowed Modal GPUs per step | `8` | GPUs | Planning fails with `ValueError`. Allowed models are `t4`, `l4`, `a10`, `l40s`, `a100-40gb`, `a100-80gb`, `h100`, `h200`, `b200`, `b300`, `rtx-pro-6000`. |
+| CPU cores (all Modal steps / CPU-only max) | `0.125` min, `64` max (CPU-only) | cores | Planning fails with `ValueError`. |
+| Memory (all Modal steps / CPU-only max) | `128` min, `344,064` max (CPU-only) | MiB | Planning fails with `ValueError`. |
+| Ephemeral `local_disk` | `3,072` | GiB | Planning fails with `ValueError`. |
+| `max_duration` | `> 30` seconds, `<= 24h - 30s` | time | Planning fails with `ValueError` (`30 s` finish margin reserved inside Modal's `24 h` function timeout). |
+| `max_queue_time + max_duration + 30s` | `< 7` | days | Planning fails with `ValueError` (`max_queue_time` defaults to `1 h`). |
+| Modal Volume version | `2` | version | Execution requires an existing version 2 Volume. |
+| `preemptible` on GPU steps | `true` | boolean | `preemptible: false` fails planning on Modal GPU steps. |
+
+Modal automatic retries, cancellation and preemption recovery are verified against a stubbed Modal server rather than live preemptions. See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
 
 ## Checkpoints
 
-- The `FORGE_CHECKPOINT_DIR` protocol applies to steps with a compute request, locally or with a profile.
-- Your trainer loads its own checkpoint from `FORGE_RESUME_DIR`. Forge checks the bytes of the files and knows nothing about their content.
-- Checkpoints use disk or Volume storage until you delete them with [`forge prune`](cli.md#forge-prune). It deletes them only for a step with a whole result in the same run.
-- `forge prune` leaves the partial outputs of failed attempts, and the inputs that Forge uploaded to `copies/` on a Volume.
-- `forge prune` deletes working copies in `work/`. If a step returned the text of a path in its work directory, that path then leads nowhere. Return a [`FileExport` or `DirectoryExport`](../concepts/artifacts.md#files-and-directories) to keep the files.
-- Two workspaces that share an artifact store and have the same run ID share the checkpoints of that run only through `forge retry --checkpoint`. A `forge prune` in the workspace that saved them takes them from the other one too.
-- A job that Forge lost, and that you replaced with `forge retry`, can still write files. They show up in the next `forge prune` preview.
-- A local checkpoint takes its size twice while your trainer keeps its own copy.
-- At the start of a save, Forge makes hard links to the files of the checkpoint. If your trainer deletes the checkpoint after that, the save still works, and the files take disk space until it ends. A checkpoint that is deleted earlier, or on a file system without hard links, can be lost.
-- If your trainer completes several checkpoints during one upload, Forge saves only the newest of them.
-- After a failure, Forge saves the newest checkpoint for at most 10 minutes. At a provider, it also stops 15 seconds after the time limit of the step. After a preemption, it stops after 10 seconds. If that is too short for your files, the next start uses an older checkpoint.
-- At Modal, an upload of a checkpoint that takes more than an hour fails. Forge then starts it again.
-- A step that succeeds ends the upload of its last checkpoint.
-- Forge does not copy checkpoints between file locations. A step that moves to another Volume starts from the beginning.
-- The check of a checkpoint reads every byte before your code runs. At a provider, that time counts toward `max_duration`.
-- `SentenceTransformersAdapter.train` saves checkpoints only with `save_steps` in its recipe, and keeps two of them in the folder of the trainer. `SentenceTransformersAdapter.fine_tune` saves none.
-- An [internal registered operation](../forge-learning.md) can also publish checkpoint artifacts through [`TaskContext.checkpoints`](../forge-learning.md#publish-native-checkpoints-from-a-registered-operation) when its local runner enables it.
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Final checkpoint save after failure | `600` (`10` min) | seconds | Save stops and the next attempt resumes from the previous saved checkpoint. |
+| Final checkpoint save after provider timeout | `15` after `max_duration` | seconds | Save stops inside the `30 s` finish margin. |
+| Final checkpoint save after preemption | `10` | seconds | Save stops before container termination. |
+| Modal checkpoint upload timeout | `3,600` (`1` h) | seconds | Upload fails and retries; never fails the running step. |
+| `SentenceTransformersAdapter.train` trainer copies | `2` | checkpoints | Older trainer copies in `FORGE_CHECKPOINT_DIR` are rotated; `fine_tune` saves none. |
 
-## Cancellation, Ctrl-C, and replay limits
+Checkpoints apply to steps with a `Compute` request, are not copied across different Volumes or stores, and consume storage until deleted by [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune). See [Save and resume checkpoints](https://docs.mivern.ai/forge/guides/checkpoints).
 
-- `forge cancel` accepts runs in the local workspace, including runs with Modal steps. Forge has no public `Pipeline.cancel()` method.
-- Forge looks for requests of other runs between steps, so a long step delays them.
-- For a step without a compute request, step code stops on cancellation only when it calls `current_task_context().check_cancelled()`. A step with a compute request and the processes it started end at once without help from step code.
-- A cancelled local `forge run` or `forge retry` exits `3`. In a pipe or with `--json` it reports `"status": "cancelled"` on stdout.
-- Ctrl-C interrupts a local `forge run` or `forge retry`. Forge exits `130` without a traceback and prints the run ID and resume command on stderr once it has started the run. The run and its unfinished steps then show as `interrupted` in the run catalog. Python callers of `Pipeline.run()` and `Pipeline.retry()` receive `KeyboardInterrupt`.
-- In parallel local runs, Forge stops scheduling steps and ends active steps with a compute request along with their child processes. For active steps without a compute request, Forge signals them through `current_task_context().check_cancelled()` and waits for their worker threads to exit. An in-process step that blocks or ignores the interruption can delay exit, because Forge cannot forcibly stop in-process Python threads, and those steps must stop and reap any subprocesses they start.
-- A run also shows as `interrupted` when its controller was killed. In a workspace that is not converted yet, runs from Forge versions without `active-run` show the saved status.
-- Forge reads and hashes every result that a run already has when you resume it or attach to it again. The time grows with the size of the saved files.
-- Forge automatically starts a new attempt only for a step with a compute request and `replay_safe=True` after an infrastructure failure (the machine or a Forge helper process failed, not the step code). Each step gets at most 2 automatic attempts in one run, and this limit has no setting. Failures of the step code (including a step killed by a signal, such as out-of-memory), timeouts, and cancellations get no automatic attempt.
-- On resume, Forge reuses verified outputs and refuses to replay an incomplete step unless it was already replay-safe. Use `forge retry` or `Pipeline.retry` to approve one more attempt of one step in a local run without changing the plan. Both accept runs with Modal steps. Marking a callable step `replay_safe=True` afterward changes the compiled plan and requires a new run ID.
+## Cancellation and automatic retries
+
+| Limit | Value | Unit | Beyond the limit |
+| --- | --- | --- | --- |
+| Automatic infrastructure retries | `2` | retries per step | Run stops and requires `forge retry` or `Pipeline.retry`. Applies only to compute steps with `replay_safe=True` after infrastructure failures, not code errors, OOM kills, timeouts or cancellations. |
+| Cancelled CLI exit code | `3` | exit code | Returned by `forge run` and `forge retry` on cancellation. |
+| Ctrl-C CLI exit code | `130` | exit code | Returned on `SIGINT`; Python callers receive `KeyboardInterrupt`. |
+
+Forge exposes cancellation through `forge cancel`, with no public `Pipeline.cancel()` method. In-process steps stop on cancellation only when they call `current_task_context().check_cancelled()`. See [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery).

@@ -561,7 +561,10 @@ class Workspace:
         *,
         on_damage: Callable[[ValueError], None] | None = None,
     ) -> tuple[ReleaseBundle, ...]:
-        """List verified releases. Raise on damage unless a handler is supplied."""
+        """List the saved releases, newest first, after a check of their records and cards.
+
+        Raise ValueError for a damaged release, or call ``on_damage`` with the error if it is given.
+        """
         from mivern_forge.release import list_bundles
 
         return list_bundles(self._state.workspace, on_damage=on_damage)
@@ -624,7 +627,7 @@ class Workspace:
         return preview_prune(self._state, runs, loaded)
 
     def prune(self, preview: PrunePreview) -> PruneReport:
-        """Delete exactly what the preview lists. Raise PreviewChanged if the list is another one."""
+        """Delete exactly what the preview lists. Raise ValueError if the list changed."""
         from mivern_forge.pruning_delete import prune
 
         profile = None
