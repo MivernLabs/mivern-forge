@@ -16,6 +16,7 @@ from mivern_forge.datasets.table import DatasetInput
 from mivern_forge.pipeline.artifacts import ArtifactRef
 from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Resolve
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
+from mivern_forge.pipeline.diagnostics import RunDiagnostics, StepFailure
 from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import Operation, entry_port
@@ -127,7 +128,8 @@ def _check_each(step: Step) -> None:
     ):
         raise ValueError(
             f"{label} is not possible with {type(owner).__name__}. This adapter needs every "
-            "argument when Forge plans the step. Call it from a Python function instead"
+            "argument when Forge plans the step. Write one step for each value, or do the "
+            "work in a Python function of your own"
         )
     if isinstance(value, StepOutput):
         if value.step.each:
@@ -212,7 +214,11 @@ def _split_lists(step: Step) -> None:
     step.inputs = inputs
 
 
-def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[Step, ...]:
+def lower_steps(
+    originals: Sequence[Step],
+    inventory: SourceInventory,
+    diagnostics: RunDiagnostics | None = None,
+) -> tuple[Step, ...]:
     """Preserve the graph; runtime resolvers return inputs, never new graph nodes."""
     from mivern_forge.pipeline.authoring import Step, StepOutput, _json_argument
 
@@ -395,11 +401,18 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             requirements: dict[str, DatasetRequirement] = {}
             if isinstance(owner, Adapter) and not isinstance(original.operation, Operation):
                 hints = needed_hints(original.operation, original.name, original.inputs.keys())
-                literals = {
-                    name: _json_argument(value, hints.get(name, object), name)
-                    for name, value in original.inputs.items()
-                    if not isinstance(value, ArtifactRef) and not holds_reference(value)
-                }
+                literals: dict[str, JsonValue] = {}
+                for name, value in original.inputs.items():
+                    if isinstance(value, ArtifactRef) or holds_reference(value):
+                        continue
+                    annotation = hints.get(name, object)
+                    try:
+                        literals[name] = _json_argument(value, annotation, name)
+                    except Exception as error:
+                        if diagnostics is not None:
+                            failure = StepFailure(original.name, input=name, annotation=annotation)
+                            diagnostics.fail(error, failure)
+                        raise
                 requirements = owner.requirements(original.operation.__name__, literals)
             for name, value in original.inputs.items():
                 if isinstance(value, DatasetBinding):

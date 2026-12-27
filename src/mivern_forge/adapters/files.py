@@ -149,7 +149,7 @@ class FilesAdapter(Adapter):
                 f"{label} contains the workspace, where Forge writes during the run. Pass a "
                 "subfolder, or set --workspace (workspace in Python) to a folder outside it"
             )
-        changed = f"{label} changed after planning. Start the run again"
+        changed = f"{label} changed after planning. Undo the change, or start a new run"
         try:
             files = _inventory(source, context.limits, folder=folder)
         except (OSError, ValueError) as error:

@@ -869,7 +869,10 @@ def test_identity_stops_a_step_whose_code_changed_after_planning(
     project.pipeline({"edit": edit, "count": {**count, "needs": ["edit"], "cache": "reuse"}})
     error = project.run("run", code=1)
     if edited == "file":
-        assert "The code of step count changed after planning. Start the run again" in error
+        assert (
+            "The code of step count changed after planning. Undo the change, or start a new run"
+            in error
+        )
     else:
         assert "Loaded Python code has changed source; reload it" in error
     run = Workspace(project.workspace).run("run")

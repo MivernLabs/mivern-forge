@@ -544,7 +544,8 @@ def _call_operation(
     def execute(context: TaskContext, raw: BaseModel) -> dict[str, ArtifactDraft]:
         if trace().code_sha256 != planned.code_sha256:
             raise ValueError(
-                f"The code of step {step.name} changed after planning. Start the run again"
+                f"The code of step {step.name} changed after planning. Undo the change, or start a "
+                "new run"
             )
         binding = resolve_call(raw, declaring_base[0], context.semantic_parameters)
         if semantic(binding) != context.semantic_parameters:
@@ -778,7 +779,7 @@ class Pipeline:
         from mivern_forge.pipeline.declarations import step_source
         from mivern_forge.pipeline.lowering import lower_steps
 
-        steps = lower_steps(self.steps, inventory)
+        steps = lower_steps(self.steps, inventory, diagnostics)
         spec, registry = self._compile_steps(
             steps, inventory, profile=profile, diagnostics=diagnostics
         )

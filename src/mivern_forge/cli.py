@@ -809,8 +809,8 @@ def _retry(
         )
     except PlanChanged as error:
         raise ValueError(
-            f"The pipeline changed since run {arguments.run} started, so this run cannot go on "
-            "with it. Undo the change, or start a new run"
+            f"The pipeline changed since run {arguments.run} started, or another Forge version "
+            "started it, so this run cannot go on. Undo the change, or start a new run"
         ) from error
     except ConfirmationNeeded as error:
         if (
