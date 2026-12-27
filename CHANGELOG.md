@@ -4,14 +4,25 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+Forge's version is part of what decides reuse. After the upgrade from 0.1.2, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
 ### Added
 
-- Rank verified evaluation scores with `forge compare` across three or more saved runs or the parts of one run. Use `Workspace.rank` for the same ranking in Python.
-- Replace literal step inputs of a YAML pipeline from the command line with repeatable `--set STEP.inputs.NAME=VALUE` on `forge plan` and `forge run`, for example `forge run train.yaml --set train.inputs.lr=0.01`. Forge saves those options with the run so `forge show` prints them, `forge retry` applies them automatically, and `forge run --resume` reports them when they differ.
-- Read verified saved results with `forge get` or `Workspace.result` without loading the pipeline. Use `forge get --to` to copy the payload to a new path.
-- `FilesAdapter` reads local files and folders as verified artifacts. Forge hashes names and bytes during planning, so editing the input runs the steps that depend on it again.
-- A Modal profile can name Modal Secrets in `secrets`, such as `secrets: [wandb, huggingface]`. Modal puts their variables into the container of every step that runs with the profile, so a step can log to a tracker or read a gated model. Forge never reads a value. `forge plan` and `forge show` name the Secrets. Forge checks each Secret once, before it uploads the inputs of a new attempt. It then refuses a Secret that does not exist, has no variables or sets a variable that the worker needs, such as `PATH`. It does not stop a later edit of the Secret. The names do not affect reuse. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token).
-- Guide and example for building a locked Linux amd64 GPU image, checking its CUDA dependencies locally, and pinning its digest in a Modal or Vast.ai profile.
+- Read a verified saved result without loading the pipeline using `forge get` or `Workspace.result`, or copy its payload to a new path with `forge get --to`. See [Open a saved output](https://docs.mivern.ai/forge/guides/inspect-a-run#open-a-saved-output).
+- Replace literal step inputs of a YAML pipeline from the command line with repeatable `--set STEP.inputs.NAME=VALUE` on `forge plan` and `forge run`, as shown in [Quickstart with YAML](https://docs.mivern.ai/forge/getting-started/quickstart-yaml#try-several-values-with---set). Forge saves those options with the run so `forge show` prints them, `forge retry` applies them automatically, and `forge run --resume` reports mismatches.
+- Track a local file or folder as a verified artifact with `FilesAdapter` (`files.read` and `files.read_folder`), as shown in [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs). Forge hashes names and bytes during planning, so editing a tracked file runs dependent steps again.
+- Rank verified evaluation scores across three or more saved runs or across the parts of one run with `forge compare` or `Workspace.rank`. See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs#rank-a-sweep).
+- Pass API keys or tokens into Modal step containers by listing Modal Secrets in `secrets` of a Modal profile, as described in [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token). Forge never reads a value, checks each Modal Secret once before uploading inputs for a new attempt, and leaves reuse unchanged.
+- Build a locked Linux `amd64` GPU image, check its CUDA dependencies without a GPU, and pin its digest in a Modal or Vast.ai profile by following [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image).
+
+### Fixed
+
+- A wrong type for an input of an adapter step, such as a number for a path, now names the step and the input.
+- Forge refuses `each` on an adapter step with advice that works. Use one step for each value, or do the work in a Python function.
+- When a file, the code or a package changes during a run, the error now says to undo the change or start a new run. Before, it said to start the run again, which Forge refuses for the same run ID.
+- `forge retry` says that another Forge version can be the reason why a run cannot go on.
 
 ## [0.1.2] - 2026-12-27
 
@@ -76,7 +87,8 @@ Mivern Forge runs machine-learning pipelines in Python or YAML on your machine o
 - Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
 
-[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.2...main
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.2.0...main
+[0.2.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MivernLabs/mivern-forge/releases/tag/v0.1.0
