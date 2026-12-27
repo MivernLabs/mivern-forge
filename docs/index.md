@@ -50,7 +50,7 @@ The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-
 - [Fine-tune with LoRA and TRL](https://docs.mivern.ai/forge/guides/fine-tune-with-lora) on a laptop and score the saved adapter.
 - [Sweep learning rates](https://docs.mivern.ai/forge/guides/compare-runs#sweep-learning-rates) and rank held-out scores with `forge compare`.
 - [Log to Trackio or Weights & Biases](https://docs.mivern.ai/forge/guides/track-metrics) from inside a step.
-- [Run from a Jupyter notebook](https://docs.mivern.ai/forge/guides/run-from-a-notebook) and read results in a cell.
+- [Run from a Jupyter notebook](https://docs.mivern.ai/forge/guides/run-from-a-notebook) and read saved results in a cell.
 - [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) to the Hugging Face Hub with its sources, licenses and scores on the card.
 
 ## Where to go next
@@ -59,4 +59,4 @@ Start with the [installation](https://docs.mivern.ai/forge/getting-started/insta
 
 To learn how Forge decides what to run, read [Pipelines, steps and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs) and [Identity](https://docs.mivern.ai/forge/concepts/identity). For details, there is a reference for the [command line](https://docs.mivern.ai/forge/reference/cli), the [Python API](https://docs.mivern.ai/forge/reference/python) and the [YAML format](https://docs.mivern.ai/forge/reference/yaml-schema).
 
-Forge is at version 0.2.0. It runs on macOS and Linux and installs from PyPI. The [roadmap](https://docs.mivern.ai/forge/roadmap) says what comes next.
+Forge is at version 0.3.0. It runs on macOS and Linux and installs from PyPI. The [roadmap](https://docs.mivern.ai/forge/roadmap) says what comes next.

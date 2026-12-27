@@ -3,7 +3,7 @@ title: Fine-tune a language model with LoRA and TRL
 description: Train a PEFT adapter with TRL on a laptop, resume from a checkpoint, and evaluate it against the base model.
 ---
 
-Fine-tune SmolLM2-135M on eight bundled instruction and answer pairs using TRL's `SFTTrainer` and PEFT's LoRA adapter. Four separate rows measure answer loss with and without the adapter.
+Fine-tune SmolLM2-135M on eight bundled instruction and answer pairs using TRL's `SFTTrainer` and PEFT's LoRA adapter. The `evaluate` step measures answer loss on four separate rows with and without the adapter.
 
 ## Run on CPU
 
@@ -53,7 +53,7 @@ The trainer writes to `FORGE_CHECKPOINT_DIR`. Its save callback calls `complete_
             complete_checkpoint(checkpoint_dir / f"checkpoint-{state.global_step}")
 ```
 
-If training stops, keep the code and inputs as they were and retry from the latest verified checkpoint:
+If training stops, keep the code and step inputs unchanged and retry from the latest verified checkpoint:
 
 ```bash
 HF_HUB_OFFLINE=1 forge retry tiny train
@@ -89,14 +89,14 @@ lora: 2.2457 (4/4 answers)
 
 ## Plan a Modal GPU run
 
-`train-gpu.yaml` puts training on one A10 using BF16. Forge prepares the inputs and evaluates the models locally.
+`train-gpu.yaml` puts training on one A10 using BF16. Forge prepares the step inputs and evaluates the models locally.
 
 [`train-gpu.yaml` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/fine-tune-with-lora/train-gpu.yaml)
 ```yaml
     compute: {gpus: 1, device_type: a10, memory: 16384, precision: bf16, max_duration: 10m}
 ```
 
-Use a Linux GPU image with the packages in `requirements.txt`. Replace the example image and volume with yours, as described in [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
+Use a Linux GPU image with the packages in `requirements.txt`. Replace the example image and Volume with yours, as described in [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal).
 
 [`modal.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/fine-tune-with-lora/modal.yaml)
 ```yaml

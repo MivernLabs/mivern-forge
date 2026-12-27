@@ -4,12 +4,16 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+Forge's version is part of what decides reuse. After the upgrade from 0.2.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
 ### Added
 
-- Pass `--prune-work` to `forge run` or `forge retry`, or `prune_work=True` in Python, to delete the working copy of each step as soon as its saved result is checked. A run of many large parts then needs space for one copy of each result, plus a second copy of the steps that Forge is saving. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run).
-- `forge plan` and `forge run` now find local paths in the inputs of Modal and Vast.ai steps before any step starts. Forge refuses a path inside the workspace, and warns about another file or folder of your machine. Before, the step failed at the provider or after the steps before it had run. See [Troubleshooting](https://docs.mivern.ai/forge/troubleshooting#is-a-path-on-this-machine).
-- Run a step with `each` over the results of another step with `each`, for example to tokenize each cleaned file or to evaluate each trained model. Each part reads the result of the same part, so a changed file repeats only its own parts. See [Run a second step for each result](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#run-a-second-step-for-each-result).
-- Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
+- Run a step with `each` over the saved results of another step with `each`, for example to tokenize each cleaned file. Each part reads the saved result of the matching part, so a changed file reruns only its own parts. See [Run a second step for each result](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#run-a-second-step-for-each-result).
+- Pass `--prune-work` to `forge run` or `forge retry`, or `prune_work=True` to `Pipeline.run` or `Pipeline.retry`, to delete each step's working copy once Forge checks its saved result. A run of many large parts then needs space for one saved result per part, plus a second copy of the parts that Forge is saving. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run).
+- Use `forge plan` or `forge run` to find local paths in the inputs of Modal and Vast.ai steps before any step starts. Forge refuses an absolute path inside the workspace and warns about another file or folder on your machine. See [Troubleshooting](https://docs.mivern.ai/forge/troubleshooting#is-a-path-on-this-machine).
+- Follow new guides and examples to [fine-tune with LoRA and TRL](https://docs.mivern.ai/forge/guides/fine-tune-with-lora), [sweep learning rates](https://docs.mivern.ai/forge/guides/compare-runs#sweep-learning-rates), [log metrics to Trackio or Weights & Biases](https://docs.mivern.ai/forge/guides/track-metrics), and [run Forge from a Jupyter notebook](https://docs.mivern.ai/forge/guides/run-from-a-notebook).
 
 ### Fixed
 
@@ -99,7 +103,8 @@ Mivern Forge runs machine-learning pipelines in Python or YAML on your machine o
 - Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
 
-[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.2.0...main
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.3.0...main
+[0.3.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.0...v0.1.1

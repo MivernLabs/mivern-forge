@@ -55,7 +55,7 @@ Inside `yaml-runs/`, these are the paths you may open or clean up:
 | Path | What it holds |
 | --- | --- |
 | `artifacts/` | Verified outputs from finished steps. |
-| `work/` | Scratch folders per attempt. Delete finished ones with [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune), or during a run with [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
+| `work/` | Working copies per attempt. Delete finished ones with [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune), or delete each one during a run with [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
 | `code-snapshots/` | Tracked Git archives from past runs. Safe to delete anytime. |
 | `control.sqlite` | Local run history read by `forge show`, `forge status`, and `Workspace`. |
 

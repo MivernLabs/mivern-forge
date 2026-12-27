@@ -27,9 +27,9 @@ Every artifact folder has two parts:
 
 A step writes scratch files in `work/`. When it returns, Forge copies them into a fresh folder under `artifacts/`, checks sizes and SHA-256 digests, flushes them, and writes `artifact.json` last.
 
-Because `artifact.json` comes last, a half-written folder never counts as finished. Forge copies exported files in 1 MiB chunks instead of hard-linking or renaming them, so a stray thread or later write in `work/` cannot change saved bytes. Both copies stay on disk until [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) deletes finished `work/` folders.
+Because `artifact.json` comes last, a half-written folder never counts as finished. Forge copies exported files in 1 MiB chunks instead of hard-linking or renaming them, so a stray thread or later write in `work/` cannot change saved bytes. Both copies stay on disk until [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune) deletes finished working copies.
 
-If a run would fill the disk with both copies, pass [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run) to `forge run`, or `prune_work=True` in Python. Forge then deletes the `work/` folder of each step once its saved result is checked. The largest step still needs space for two copies while Forge saves it.
+If a run would fill the disk with both copies, pass [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run) to `forge run` or `prune_work=True` in Python. Forge deletes each step's working copy as soon as it checks the saved result. Your largest step still needs space for two copies while Forge saves it.
 
 For file, directory, and model exports, Forge removes write permission from stored payload files to block ordinary writes. It also rechecks input artifacts after each step finishes so any detected change fails verification.
 
@@ -55,6 +55,6 @@ Forge never pickles Python objects. It picks a codec from your step's return typ
 | `DirectoryExport` | Folder tree (default 4,096 files, 512 MiB) | Verified `Path` or `DirectoryExport` |
 | `ModelExport` | Model folder (default 4,096 files, 512 MiB) | Verified `Path` or `ModelExport` |
 
-Write exported files under `current_task_context().workdir` and return `FileExport`, `DirectoryExport`, or `ModelExport`. Returning a plain `Path` stores only the path string as JSON, and that path breaks once Forge deletes the `work/` folder. Raise size bounds per step with `ArtifactLimits` (see [Limits](https://docs.mivern.ai/forge/reference/limits)), and see the [Python API reference](https://docs.mivern.ai/forge/reference/python) for `ArtifactRef` fields.
+Write exported files under `current_task_context().workdir` and return `FileExport`, `DirectoryExport`, or `ModelExport`. Returning a plain `Path` stores only the path string as JSON, and that path breaks once Forge deletes the working copy. Raise size bounds per step with `ArtifactLimits` (see [Limits](https://docs.mivern.ai/forge/reference/limits)), and see the [Python API reference](https://docs.mivern.ai/forge/reference/python) for `ArtifactRef` fields.
 
 Next, read [Identity](https://docs.mivern.ai/forge/concepts/identity) to see when Forge reuses an artifact and when it reruns a step.

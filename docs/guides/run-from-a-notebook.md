@@ -25,7 +25,7 @@ double = Step("double", steps.double, inputs={"value": 4}, cache="reuse")
 Pipeline("notebook-demo", [double]).run("runs", run_id="first")
 ```
 
-Read the verified value from the workspace in another cell:
+Read the verified saved result from the workspace in another cell:
 
 ```python
 print(Workspace("runs").result("first", "double").value)
