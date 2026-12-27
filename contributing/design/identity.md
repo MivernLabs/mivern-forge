@@ -170,12 +170,17 @@ loaded, its file counts. Otherwise Forge looks in these places, in order, and ta
 2. The folders of `sys.path`.
 3. The finder that setuptools installs for some editable packages.
 
-For a YAML file reference, Forge puts the file's folder first on the import path during loading
-and step execution, matching the tracer's search order. The Forge process removes a folder after
-its final active step returns. A local compute worker keeps the folder until it exits. Helpers
-use standard Python module names and caching. The loader still gives declared Python dependencies
-their existing fresh-source behavior at module scope. Planning refuses same-name imports that
-would select different files in the Forge process and names both files in the error.
+A YAML file reference loads a file with its folder first on the import path. While the step runs,
+Python looks in that folder after every other place. Forge does this with an import finder of its
+own and leaves `sys.path` as it is, because the installed packages in the key come from `sys.path`
+([sibling_imports.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/sibling_imports.py)).
+Two parallel steps do not see each other's folders.
+
+Python keeps one module per name in a process. Forge refuses the pipeline if a step would get a
+file of another folder in place of the file of that name beside it. It checks the imports at the
+top of a file when it loads the file, and the imports in functions when it plans. After the step
+function returns, it checks once more that Python used the files that the plan counted. A name that
+the standard library or an installed package already has does not count as a conflict.
 
 A step can also run a listed file as a script. Python then searches the folder of the script first
 and has nothing loaded. Forge cannot tell, so it also looks up every import in that way, and both

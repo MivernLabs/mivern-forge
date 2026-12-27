@@ -204,9 +204,9 @@ def _path_literals(value: object, *, beside_digest: bool = False) -> Iterator[st
     if isinstance(value, (str, Path)):
         if not beside_digest:
             yield value
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for item in value:
-            yield from _path_literals(item)
+            yield from _path_literals(item, beside_digest=beside_digest)
     elif isinstance(value, dict):
         has_digest = _has_digest(value.values())
         for item in value.values():
@@ -219,7 +219,9 @@ def untracked_file_warnings(
     warnings: dict[str, None] = {}
     has_digest = _has_digest(arguments.values())
     for name, value in arguments.items():
-        for literal in _path_literals(value, beside_digest=has_digest):
+        for literal in dict.fromkeys(_path_literals(value, beside_digest=has_digest)):
+            if not str(literal).strip() or "\n" in str(literal):
+                continue
             try:
                 path = cwd / literal
                 if not path.is_file() or path.resolve() in dependencies:

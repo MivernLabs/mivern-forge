@@ -7,7 +7,8 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 ### Fixed
 
 - Planning warns when a reusable step receives a literal file path without a digest or a tracked binding.
-- YAML steps can import sibling helpers inside functions in the Forge process and in a local compute worker. Planning reports conflicting module names before execution.
+- A YAML step can import a Python file from its own folder inside a function. Before, the run failed with `ModuleNotFoundError`.
+- Forge refuses a YAML pipeline when two steps import different files with the same module name in one process. Before, the second step used the first step's file without a message.
 - YAML pipeline errors identify empty documents and show where to quote a date or timestamp.
 
 ## [0.1.1] - 2026-12-27

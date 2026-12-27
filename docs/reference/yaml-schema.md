@@ -159,7 +159,7 @@ Python references appear in `operation: {python: ...}`, `adapters.<name>.python`
 
 Relative `.py` paths resolve against the YAML file's directory. Dotted public attribute paths are allowed after `:`, while private attributes (leading `_`), missing `:` and non-`.py` file paths fail. Loading imports named trusted code and constructs adapters without running step bodies. Local `.py` files and declared `code_dependencies` imported at module scope load from source.
 
-For a step declared by file path, Forge puts that file's folder first on Python's import path while the step runs. A local compute worker keeps the folder on its import path for the life of the worker. Sibling helpers imported with `import` or `importlib.import_module` use normal Python module names. If two steps need different files under the same name in the Forge process, rename a helper. For imports at the top of the file, you can also list each helper in the `code_dependencies` of its own step. For imports inside a function, you can give the step a `compute` block.
+A step declared by file path can import the Python files in its own folder, at the top of the file or inside a function. Python keeps one module per name in a process. If two steps import different files with the same name, Forge stops with an error that names both files. Rename one of them. For an import at the top of the file, you can instead list each file in the `code_dependencies` of its own step. Processes that a step starts do not get the step's folder on their import path.
 
 ## Referencing step outputs
 

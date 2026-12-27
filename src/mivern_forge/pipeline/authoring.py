@@ -36,9 +36,8 @@ from mivern_forge.pipeline.diagnostics import RunDiagnostics, StepFailure
 from mivern_forge.pipeline.evaluation import INPUT_CHECKS, dump_evaluation
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.identity_callable import callable_state
-from mivern_forge.pipeline.identity_code import CodeTrace, python_function, trace_code, yaml_source
+from mivern_forge.pipeline.identity_code import CodeTrace, python_function, trace_code
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.identity_imports import StepImports, step_import_path
 from mivern_forge.pipeline.operations import (
     BoundParameters,
     Operation,
@@ -59,6 +58,7 @@ from mivern_forge.pipeline.planning import (
 from mivern_forge.pipeline.provenance import collect_provenance, read_provenance
 from mivern_forge.pipeline.provenance_comparison import compare_provenance, provenance_lines
 from mivern_forge.pipeline.runner import LocalRunner, StepRetry, validate_concurrency
+from mivern_forge.pipeline.sibling_imports import SiblingImports, sibling_imports
 from mivern_forge.pipeline.state import IDENTITY_VERSION, Location, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.values import (
@@ -98,7 +98,6 @@ class Step:
     each: Mapping[str, object] = field(default_factory=dict)
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
-    _source_file: Path | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
     # The number of entries of each input that is a list of step outputs. ``inputs`` then has one
     # port for each entry, and none for the list.
@@ -308,7 +307,6 @@ def _call_operation(
             )
     traced = step._traced or function
     listed = tuple(step.code_dependencies)
-    source_file = step._source_file or yaml_source(traced)
 
     # The process that runs a step with a compute request loads the files again.
     execution: Literal["in-process", "new-process", "image"] = (
@@ -322,7 +320,6 @@ def _call_operation(
             code_dependencies=listed,
             execution=execution,
             inventory=inventory,
-            source_file=source_file,
         )
 
     planned = trace()
@@ -468,7 +465,7 @@ def _call_operation(
                 kwargs[name] = [load_entry(name, port, input_kinds[name]) for port in found]
         if limits is not None:
             context = replace(context, limits=limits)
-        with step_import_path(planned.step_imports), task_context(context, binding):
+        with sibling_imports(planned.siblings), task_context(context, binding):
             returned = function(**kwargs)
         if context.node_rank:
             return {}
@@ -686,7 +683,7 @@ class Pipeline:
         )
         values.register_value_contracts(registry.contracts)
         operations: dict[Step, Operation] = {}
-        imports: list[StepImports] = []
+        siblings: list[SiblingImports] = []
         pending = list(steps)
         while pending:
             progressed = False
@@ -745,11 +742,10 @@ class Pipeline:
                         in_image=in_image,
                         diagnostics=diagnostics,
                     )
-                    if operation.trace is not None and (current := operation.trace.step_imports):
-                        for other in imports:
-                            current.check_folder(other, concurrent=False)
-                            other.check_folder(current, concurrent=False)
-                        imports.append(current)
+                    if operation.trace is not None and (current := operation.trace.siblings):
+                        for other in siblings:
+                            current.check_other_step(other)
+                        siblings.append(current)
                     registry.register(operation)
                 operations[step] = operation
                 pending.remove(step)

@@ -136,6 +136,7 @@ class ImportBinding:
     # The code goes on without the module, so a missing one is not a problem.
     optional: bool = False
     line: int = 0
+    # The import runs when a function is called, not when Python loads the file.
     deferred: bool = False
 
 
@@ -202,7 +203,7 @@ class SourceSyntax:
 
         if not listed:
             skipped = {test for test, name in typing_guards.items() if bindings[name] == 1}
-            _ImportGuards(skipped, not script and not bindings["__name__"]).visit(tree)
+            ImportGuards(skipped, not script and not bindings["__name__"]).visit(tree)
 
         self.docstring = _docstring(tree)
         self.statements: list[ast.stmt] = []
@@ -217,7 +218,7 @@ class SourceSyntax:
             self.statements.append(statement)
 
 
-class _ImportGuards(ast.NodeTransformer):
+class ImportGuards(ast.NodeTransformer):
     def __init__(self, skipped: Collection[str], skip_main: bool) -> None:
         self.skipped = skipped
         self.skip_main = skip_main
@@ -299,13 +300,13 @@ def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
     dotted_bases = {node.value for node in nodes if isinstance(node, ast.Attribute)}
     direct_calls = {node.func for node in nodes if isinstance(node, ast.Call)}
     optional = _optional_imports(nodes)
-    deferred = {
-        child
-        for node in nodes
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        for item in node.body
-        for child in ast.walk(item)
-    }
+    bodies: list[ast.AST] = []
+    for node in nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bodies.extend(node.body)
+        elif isinstance(node, ast.Lambda):
+            bodies.append(node.body)
+    deferred = {child for body in bodies for child in ast.walk(body)}
     uses = StatementUses(set(), set(), [], [], [])
     for node in nodes:
         bound = _bound_name(node)

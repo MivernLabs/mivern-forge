@@ -19,7 +19,7 @@ from typing import Literal, cast
 from mivern_forge.adapters.base import Adapter
 from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
-from mivern_forge.pipeline.identity_imports import ImportSources, StepImports, import_conflict
+from mivern_forge.pipeline.identity_imports import ImportSources
 from mivern_forge.pipeline.identity_loaded import (
     matching_definition,
     process_started_ns,
@@ -29,6 +29,12 @@ from mivern_forge.pipeline.identity_syntax import (
     SourceSyntax,
     encode_syntax,
     statement_uses,
+)
+from mivern_forge.pipeline.sibling_imports import (
+    SiblingImports,
+    same_source,
+    sibling_conflict,
+    sibling_source,
 )
 
 _PLAIN = (str, bytes, int, float, bool)
@@ -54,7 +60,7 @@ class CodeTrace:
     warnings: tuple[str, ...]
     # Whether this process can run something else than the digest says.
     outdated: bool
-    step_imports: StepImports | None = field(default=None, repr=False, compare=False)
+    siblings: SiblingImports | None = field(default=None, repr=False, compare=False)
 
     @property
     def reusable(self) -> bool:
@@ -176,13 +182,16 @@ def declared_modules(function: FunctionType) -> Mapping[str, ModuleType]:
     return {}
 
 
-def yaml_source(function: Callable[..., object]) -> Path | None:
-    """Find a YAML-loaded source file behind a decorated callable or adapter method."""
-    for wrapper in function_wrappers(python_function(function)):
-        scope = wrapper.__globals__
-        path = scope.get("__file__")
-        if DECLARED_MODULES in scope and isinstance(path, str):
-            return Path(path).resolve()
+def _yaml_folder(home: Path | None, inventory: SourceInventory) -> Path | None:
+    """Return the folder of the step's code if a YAML file reference loaded a file in it."""
+    if home is None or any(
+        scope.get("__package__") for scope in inventory.loaded_files.get(home, ())
+    ):
+        return None
+    for module in inventory.modules.values():
+        source = module_file(module) if DECLARED_MODULES in vars(module) else None
+        if source is not None and source.parent == home.parent:
+            return home.parent
     return None
 
 
@@ -204,7 +213,6 @@ def trace_code(
     starting_files: Sequence[Path] = (),
     execution: Literal["in-process", "new-process", "image"] = "in-process",
     inventory: SourceInventory | None = None,
-    source_file: Path | None = None,
 ) -> CodeTrace:
     """Read callable source and imports. Compare loaded code for in-process steps.
 
@@ -226,24 +234,17 @@ def trace_code(
     in_process = execution == "in-process"
     trace = _Trace(
         base_dir,
-        ImportSources(
-            source_file or home,
-            inventory,
-            loaded=True,
-            in_image=execution == "image",
-            prefer_home=source_file is not None,
-        ),
+        ImportSources(home, inventory, loaded=True, in_image=execution == "image"),
         listed,
         declared,
         in_process=in_process,
-        source_file=source_file,
+        folder=_yaml_folder(home, inventory),
     )
     trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
         trace.enter(path)
 
     trace.settle()
-    trace.check_yaml_reference()
     trace.check_classes()
     trace.verify(defining, in_process=in_process)
     return trace.result()
@@ -258,37 +259,15 @@ class _Trace:
         declared: Mapping[str, ModuleType],
         *,
         in_process: bool,
-        source_file: Path | None,
+        folder: Path | None,
     ) -> None:
         self.base = base
+        # The folder of the YAML step. The step can import the files in it.
+        self.folder = folder
+        self.siblings: dict[str, Path] = {}
         self.in_process = in_process
         self.declared = declared
         self.imports = imports
-        self.source_file = source_file
-        self.runtime_modules: dict[str, Path] = {}
-        self.fresh_imports = (
-            None
-            if source_file is None
-            else ImportSources(
-                source_file,
-                imports.inventory,
-                loaded=False,
-                in_image=imports.in_image,
-                prefer_home=True,
-            )
-        )
-        self.eager_imports = (
-            imports
-            if source_file is None or not declared
-            else ImportSources(
-                source_file,
-                imports.inventory,
-                loaded=True,
-                in_image=imports.in_image,
-                declared=declared,
-                prefer_home=True,
-            )
-        )
         self.listed = set(listed)
         # A step can run a listed file as a script, in a new process and with the folder of the
         # script first on the import path. Forge cannot tell, so it follows both ways.
@@ -455,70 +434,46 @@ class _Trace:
         # Importing a callable from a package can execute its initializers even when
         # the callable has no imports of its own.
         if package:
-            for _, initializer in self._reached(package, self.imports):
+            for _, initializer in self._reached(package):
                 if initializer != path and initializer.name == "__init__.py":
                     self.enter(initializer)
 
     def _package(self, path: Path) -> str:
-        names = (
-            imports.inferred_package(path)
-            for imports in (self.imports, self.eager_imports, self.fresh_imports, *self.scripts)
-            if imports is not None
-        )
+        names = (imports.inferred_package(path) for imports in (self.imports, *self.scripts))
         return next((name for name in names if name is not None), self.imports.package(path))
 
-    def _reached(self, name: str, sources: ImportSources) -> tuple[tuple[str, Path], ...]:
-        hits = (hit for imports in (sources, *self.scripts) for hit in imports.reached(name))
+    def _reached(self, name: str) -> tuple[tuple[str, Path], ...]:
+        hits = (hit for imports in (self.imports, *self.scripts) for hit in imports.reached(name))
         return tuple(dict.fromkeys(hits))
 
-    def _binding_sources(self, binding: ImportBinding, path: Path) -> ImportSources:
-        fresh = self.fresh_imports
-        if fresh is None or self.source_file is None or binding.name.startswith("."):
-            return self.imports
-        deferred = binding.deferred or (path != self.source_file and not self.loaded.get(path))
-        if deferred and not self.in_process and not self.imports.in_image:
-            return fresh
-        sources = self.imports if deferred else self.eager_imports
-        for name in _prefixes(binding.name):
-            target = fresh.file(name)
-            loaded = sources.modules.get(name)
-            if (
-                target is not None
-                and target.is_relative_to(self.source_file.parent)
-                and loaded is not None
-                and (deferred or name not in self.declared)
-            ):
-                actual = vars(loaded).get("__file__", "a module without a source file")
-                if not isinstance(actual, str) or Path(actual).resolve() != target:
-                    raise import_conflict(
-                        name, target, str(actual), separate=False, at_top=not deferred
-                    )
-            if deferred and (found := sources.file(name)) is not None:
-                self.runtime_modules[name] = found
-        return sources
-
-    def check_yaml_reference(self) -> None:
-        # A file reference can re-export a function defined elsewhere. Its eager
-        # imports still have to select the right module, even if it adds no code.
-        source = self.source_file
-        if source is None or source in self.sources:
+    def _check_sibling(self, name: str, path: Path, *, deferred: bool) -> None:
+        """Find an import that gets a file beside the step, or the wrong file of that name."""
+        if self.folder is None or not path.is_relative_to(self.folder):
             return
-        syntax = SourceSyntax(
-            ast.parse(source.read_bytes(), filename=str(source)),
-            package="",
-            sources=self.eager_imports,
-            script=False,
-            listed=False,
-        )
-        for statement in syntax.statements:
-            for binding in statement_uses(statement, syntax).imports:
-                if not binding.deferred:
-                    self._binding_sources(binding, source)
+        # Python runs the top of a file that is not loaded yet when the step imports it.
+        deferred = deferred or not self.loaded.get(path)
+        if not deferred and name in self.declared:
+            return
+        sibling = sibling_source(name, self.folder)
+        if sibling is None:
+            return
+        module = self.imports.modules.get(name)
+        if module is not None:
+            loaded = module_file(module)
+            if loaded is None or not self.imports.inventory.is_user_source(loaded):
+                return
+            if not same_source(loaded, sibling):
+                raise sibling_conflict(name, loaded, sibling, declarable=not deferred)
+        elif self.imports.is_shadowed(name, sibling):
+            return
+        if deferred:
+            self.siblings[name] = sibling
 
     def _follow(self, binding: ImportBinding, path: Path) -> None:
-        sources = self._binding_sources(binding, path)
         relative = binding.name.startswith(".")
-        hits = () if relative else self._reached(binding.name, sources)
+        if not relative:
+            self._check_sibling(binding.name.partition(".")[0], path, deferred=binding.deferred)
+        hits = () if relative else self._reached(binding.name)
         member = binding.name.rpartition(".")[2]
         for name, source in hits:
             if name == binding.name and binding.binding:
@@ -530,18 +485,18 @@ class _Trace:
             self.enter(source)
         if binding.member and binding.binding != member:
             self.renamed[binding.binding].add(member)
-        if relative or not sources.exists(binding.name):
+        if relative or not self.imports.exists(binding.name):
             # A module of the standard library can be missing on this platform.
             known = binding.name.partition(".")[0] in sys.stdlib_module_names
             # The image digest covers every module that the user's own source does not hold.
-            known |= sources.in_image and not relative and not hits
+            known |= self.imports.in_image and not relative and not hits
             if not (binding.member or binding.optional or known or self.listed):
                 self.no_reuse.add(
                     f"{self.relative(path)}:{binding.line} imports {binding.name!r}, which Forge cannot "
                     "find. List its file in code_dependencies to enable reuse."
                 )
         else:
-            problem = sources.problem(binding.name)
+            problem = self.imports.problem(binding.name)
             if problem is not None:
                 self.no_reuse.add(
                     f"{self.relative(path)}:{binding.line} {problem} {binding.name!r}. "
@@ -754,9 +709,7 @@ class _Trace:
             tuple(sorted(self.no_reuse)),
             tuple(sorted(self.warnings)),
             self.outdated,
-            StepImports(self.source_file.parent, self.runtime_modules)
-            if self.source_file is not None and self.in_process
-            else None,
+            SiblingImports(self.folder, self.siblings) if self.folder and self.in_process else None,
         )
 
 

@@ -10,6 +10,7 @@ import yaml
 
 from mivern_forge import Pipeline, Step
 from mivern_forge.adapters.datasets import PandasAdapter
+from mivern_forge.adapters.hub import HubAdapter
 from mivern_forge.config import load_pipeline
 
 
@@ -64,7 +65,7 @@ def test_yaml_step_imports_sibling_at_runtime(tmp_path: Path, compute: bool) -> 
     assert json.loads((value / "payload" / "value.json").read_text()) == 37
 
 
-@pytest.mark.parametrize("placement", ["eager", "lazy", "preloaded", "reexport"])
+@pytest.mark.parametrize("placement", ["eager", "lazy", "lambda", "preloaded", "reexport"])
 def test_yaml_plan_refuses_conflicting_helpers(tmp_path: Path, placement: str) -> None:
     steps: dict[str, object] = {}
     for name, number in (("first", 5), ("second", 9)):
@@ -78,6 +79,11 @@ def test_yaml_plan_refuses_conflicting_helpers(tmp_path: Path, placement: str) -
             if placement != "lazy"
             else "def read() -> int:\n    from lane_helper import NUMBER\n    return NUMBER\n"
         )
+        if placement == "lambda":
+            body = (
+                "from importlib import import_module\nload = lambda: import_module('lane_helper')\n"
+                "def read() -> int:\n    return load().NUMBER\n"
+            )
         if placement == "reexport":
             body = "from lane_helper import read\n"
         (folder / "operations.py").write_text(body)
@@ -104,7 +110,7 @@ def test_yaml_plan_refuses_conflicting_helpers(tmp_path: Path, placement: str) -
     assert str(tmp_path / "first" / "lane_helper.py") in result.stderr
     assert str(tmp_path / "second" / "lane_helper.py") in result.stderr
     assert "Rename" in result.stderr
-    assert ("code_dependencies" in result.stderr) == (placement != "lazy")
+    assert ("code_dependencies" in result.stderr) == (placement not in {"lazy", "lambda"})
 
 
 def test_listed_helpers_of_the_same_name_stay_separate(tmp_path: Path) -> None:
@@ -148,7 +154,7 @@ def test_parallel_yaml_steps_keep_the_folder_until_the_last_call_ends(tmp_path: 
     project.mkdir()
     (project / "lane_parallel_helper.py").write_text("NUMBER = 37\n")
     (project / "operations.py").write_text(
-        "import sys\nfrom pathlib import Path\nfrom threading import Barrier\n"
+        "from threading import Barrier\n"
         "both = Barrier(2)\n"
         "def first() -> int:\n    both.wait(5)\n    return 1\n"
         "def second() -> int:\n    both.wait(5)\n"
@@ -158,9 +164,10 @@ def test_parallel_yaml_steps_keep_the_folder_until_the_last_call_ends(tmp_path: 
         "    deadline = monotonic() + 5\n"
         "    while not tuple(root.rglob('artifact.json')):\n"
         "        assert monotonic() < deadline\n        sleep(0.02)\n"
-        "    assert str(Path(__file__).parent) in sys.path\n"
-        "    from lane_parallel_helper import NUMBER\n"
-        "    return NUMBER\n"
+        "    from concurrent.futures import ThreadPoolExecutor\n"
+        "    from importlib import import_module\n"
+        "    with ThreadPoolExecutor(1) as pool:\n"
+        "        return pool.submit(import_module, 'lane_parallel_helper').result().NUMBER\n"
     )
     path = _pipeline(
         project,
@@ -218,6 +225,117 @@ def test_yaml_keeps_normal_helper_imports(tmp_path: Path, compute: bool, mode: s
     assert json.loads(result.stdout)["status"] == "succeeded"
 
 
+def _write(folder: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+@pytest.mark.parametrize("compute", [False, True])
+@pytest.mark.parametrize("at_top", [False, True])
+def test_yaml_step_can_have_a_file_named_like_a_loaded_module(
+    tmp_path: Path, compute: bool, at_top: bool
+) -> None:
+    body = "import types\ndef read() -> int:\n    return 37\n"
+    if not at_top:
+        body = "def read() -> int:\n    import types\n    return 37\n"
+    _write(tmp_path, {"types.py": "", "operations.py": body})
+    # The local worker must see the packages that the plan saw.
+    _write(
+        tmp_path, {"lane-1.dist-info/METADATA": "Metadata-Version: 2.1\nName: lane\nVersion: 1\n"}
+    )
+    step: dict[str, object] = {"operation": {"python": "./operations.py:read"}}
+    if compute:
+        step["compute"] = {}
+    result = load_pipeline(_pipeline(tmp_path, {"read": step})).run(tmp_path / "workspace")
+    assert result["read"].value == 37
+
+
+def test_parallel_yaml_steps_import_from_their_own_folder(tmp_path: Path) -> None:
+    waiting = "import lane_gate\ndef read() -> int:\n    lane_gate.both.wait(5)\n"
+    _write(
+        tmp_path,
+        {
+            "lane_gate.py": "from threading import Barrier\nboth = Barrier(2)\n",
+            "first/lane_helper.py": "NUMBER = 5\n",
+            "first/operations.py": waiting
+            + "    import lane_helper\n    return lane_helper.NUMBER\n",
+            "second/lane_helper.py": "NUMBER = 9\n",
+            "second/operations.py": waiting + "    return 2\n",
+        },
+    )
+    path = _pipeline(
+        tmp_path,
+        {
+            name: {"operation": {"python": f"./{name}/operations.py:read"}}
+            for name in ("first", "second")
+        },
+    )
+    result = _forge(tmp_path, "run", str(path))
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("run_inner", [False, True])
+def test_yaml_step_can_load_another_pipeline(tmp_path: Path, run_inner: bool) -> None:
+    lazy = "    import lane_helper\n    return lane_helper.NUMBER\n"
+    for name, number in (("inner", 9), ("outer", 5)):
+        _write(tmp_path, {f"{name}/lane_helper.py": f"NUMBER = {number}\n"})
+    _write(tmp_path, {"inner/operations.py": "def read() -> int:\n" + lazy})
+    inner = _pipeline(
+        tmp_path / "inner", {"read": {"operation": {"python": "./operations.py:read"}}}
+    )
+    use = f".run({str(tmp_path / 'inner_workspace')!r})" if run_inner else ""
+    _write(
+        tmp_path,
+        {
+            "outer/operations.py": "from mivern_forge.config import load_pipeline\n"
+            f"def read() -> int:\n    load_pipeline({str(inner)!r}){use}\n" + lazy
+        },
+    )
+    path = _pipeline(
+        tmp_path / "outer", {"read": {"operation": {"python": "./operations.py:read"}}}
+    )
+    result = _forge(tmp_path, "run", str(path))
+    if run_inner:
+        # The inner step left its own helper in memory, so the outer step got the wrong file.
+        assert result.returncode == 1
+        assert "Two files have the module name 'lane_helper'" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+
+
+def test_yaml_reference_to_a_loaded_package_keeps_its_imports(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "library/lane_util.py": "NUMBER = 37\n",
+            "library/lane_package/__init__.py": "",
+            "library/lane_package/work.py": "from lane_util import NUMBER\n"
+            "def read() -> int:\n    return NUMBER\n",
+            "project/lane_util.py": "NUMBER = 1\n",
+            "project/operations.py": "from lane_package.work import read\n",
+        },
+    )
+    path = _pipeline(
+        tmp_path / "project", {"read": {"operation": {"python": "./operations.py:read"}}}
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.append('library'); import lane_package.work; "
+            f"from mivern_forge.cli import main; sys.exit(main(['run', {str(path)!r}]))",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("digest", ["a" * 64, "a" * 63, "A" * 64])
 def test_plan_uses_digest_beside_file_path(tmp_path: Path, digest: str) -> None:
     (tmp_path / "data.txt").write_text("one")
@@ -237,12 +355,17 @@ def test_plan_uses_digest_beside_file_path(tmp_path: Path, digest: str) -> None:
                 "cache": "reuse",
                 "inputs": {"value": [{"path": "data.txt", "digest": digest}]},
             },
+            "listed": {
+                "operation": {"python": "./operations.py:read"},
+                "cache": "reuse",
+                "inputs": {"value": ["data.txt"], "sha256": digest},
+            },
         },
     )
     result = _forge(tmp_path, "plan", str(path))
     assert result.returncode == 0, result.stderr
     warnings = json.loads(result.stdout).get("warnings", {})
-    assert bool(warnings) == (digest != "a" * 64)
+    assert len(warnings) == (0 if digest == "a" * 64 else 3)
 
 
 def test_plan_warns_about_literal_file_inputs(tmp_path: Path) -> None:
@@ -296,14 +419,26 @@ def _read_file(path: Path) -> str:
     return path.read_text()
 
 
-def test_python_plan_warns_for_path_and_skips_pinned_adapter(tmp_path: Path) -> None:
+def test_python_plan_warns_for_path_and_skips_pinned_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     csv = tmp_path / "input.csv"
     csv.write_text("value\n1\n")
     plain = Step("plain", _read_file, inputs={"path": csv}, cache="reuse")
     pinned = Step("pinned", PandasAdapter().read_csv, inputs={"path": csv.name})
-    plan = Pipeline("example", [plain, pinned], base_dir=tmp_path).plan(tmp_path / "workspace")
+    parts = Step("parts", _read_file, each={"path": (str(csv),)}, replay_safe=True, cache="reuse")
+    fetched = Step(
+        "fetched",
+        HubAdapter().fetch_model,
+        inputs={"repo_id": "org/model", "revision": "a" * 40, "include": [csv.name]},
+    )
+    plan = Pipeline("example", [plain, pinned, parts, fetched], base_dir=tmp_path).plan(
+        tmp_path / "workspace"
+    )
     steps = {step.name: step for step in plan.steps}
-    assert steps["pinned"].warnings == ()
+    assert steps["pinned"].warnings == steps["fetched"].warnings == ()
+    assert len(steps["parts"].warnings) == 1
     (warning,) = steps["plain"].warnings
     assert str(csv) in warning
 

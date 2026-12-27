@@ -215,9 +215,7 @@ def _untraced_files(task: StepTask) -> tuple[str, ...]:
     return tuple(sorted(path.as_posix() for path in sent))
 
 
-def _build_step(
-    task: StepTask, *, worker: bool = False
-) -> tuple[Operation, BoundParameters, ContractRegistry]:
+def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractRegistry]:
     """Load the code of the step and compile it with the inputs that the plan has."""
     source = task.source
     with loading_step(task.attempt.step):
@@ -225,8 +223,6 @@ def _build_step(
             source.document, base_dir=task.base_dir, _code_dependencies=source.code_dependencies
         )
     (step,) = pipeline.steps
-    if worker and task.sent is None and step._source_file is not None:
-        sys.path.insert(0, str(step._source_file.parent))
     inventory = (
         SourceInventory(task.base_dir)
         if task.sent is None
@@ -246,13 +242,13 @@ def _build_step(
     return operation, operation.bind(raw, task.base_dir), registry.contracts
 
 
-def run_step(task: StepTask, *, worker: bool = False) -> StepReport:
+def run_step(task: StepTask) -> StepReport:
     _check_files(task)
     if task.sent is not None:
         _check_modules(task, task.sent)
         # Loading the step runs code of the user, and a worker checks the inputs before that.
         inputs = _verify_inputs(task)
-    operation, bound, contracts = _build_step(task, worker=worker)
+    operation, bound, contracts = _build_step(task)
     _check_plan(task, operation, bound)
     if task.sent is None:
         inputs = _verify_inputs(task)
@@ -297,7 +293,7 @@ def main(task_file: Path, report_file: Path) -> int:
         sys.path[:0] = task.import_path
         os.chdir(task.base_dir)
     try:
-        report = run_step(task, worker=True)
+        report = run_step(task)
     except BaseException as error:  # noqa: BLE001 - this process ends here and reports the reason
         traceback.print_exc()
         failure = StepReport(
