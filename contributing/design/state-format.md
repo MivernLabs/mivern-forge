@@ -100,7 +100,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 826 to 852](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L826-L852)). Forge marks
+([runner.py, lines 835 to 861](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L835-L861)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -113,7 +113,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1939](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1939)).
+([runner.py, line 1973](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1973)).
 
 | Column | Meaning |
 | --- | --- |
@@ -182,7 +182,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 763 to 773](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L763-L773)). Each local store
+([runner.py, lines 772 to 782](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L772-L782)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -225,7 +225,9 @@ attempt, a `checkpoints-prune-started` event right before it deletes the checkpo
 and a `temporary-prune-started` event right before it deletes the temporary files of a Vast.ai
 attempt. `detail` holds the names and their size. Without a saved event Forge deletes nothing. The
 deletion can still fail or stop after the event, so the event does not prove that the files are
-gone. The next `forge prune` lists what is left, and adds another event if it deletes that. In a
+gone. The next `forge prune` lists what is left, and adds another event if it deletes that.
+`forge run --prune-work` and `forge retry --prune-work` add the same `work-prune-started` event,
+right after the step or part has its verified result. They save no other trace of the option. In a
 version 1 workspace it adds a version 1 event and does not convert the state
 ([pruning_delete.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pruning_delete.py)).
 
