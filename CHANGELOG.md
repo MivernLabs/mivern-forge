@@ -11,6 +11,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 ### Fixed
 
 - In rare cases, Ctrl-C could make `forge run` hang while a step with `compute` ran on this machine.
+- After a damaged input got a new value, `forge get --part` could still print the old value of a part if Ctrl-C stopped the resume. That part now has no result until it has run again.
 
 ## [0.2.0] - 2026-12-27
 
