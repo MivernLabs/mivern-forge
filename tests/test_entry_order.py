@@ -19,6 +19,7 @@ from test_r2_worker import project as r2_project  # noqa: F401 - a fixture
 from test_remote_steps import Forge, Project, forge, project, remote  # noqa: F401 - fixtures
 
 from mivern_forge import Pipeline, Step, Workspace
+from mivern_forge.comparison import _with_parts
 from mivern_forge.pipeline.parts import PartList
 
 _STEPS = """
@@ -351,3 +352,27 @@ def test_a_run_without_an_order_can_still_be_read_compared_and_carried(
     for options in ((), ("--part", "0")):
         shown = json.loads(files.forge("explain", "two", "parts", "--json", *options))
         assert shown["changed_parts"] == [] and "reordered" not in shown
+    shown = files.forge("explain", "one", "parts", "--part", "0", "--against", "two")
+    assert "no part with this value" not in shown
+
+
+def test_parts_that_differ_only_in_order_keep_their_own_names(files: ForgeProject) -> None:
+    files.pipeline(parts={"operation": "names", "each": {"value": [BA, AB, {"c": 1}]}, **_SAFE})
+    files.run("one")
+    names = [name for name, _ in _with_parts(files.record("one"), ordered=False)]
+    assert names == ["parts", 'parts {"b":1,"a":2}', 'parts {"a":2,"b":1}', 'parts {"c":1}']
+
+
+def test_a_default_that_another_step_reorders_is_refused(tmp_path: Path) -> None:
+    def names(value: dict[str, int] = {"a": 1, "b": 2}) -> list[str]:  # noqa: B006 - the case
+        return list(value)
+
+    def reorder() -> None:
+        default = names.__defaults__
+        assert default is not None
+        default[0]["a"] = default[0].pop("a")
+
+    first = Step("first", reorder)
+    pipeline = Pipeline("x", [first, Step("names", names, needs=[first])])
+    with pytest.raises(ValueError, match="changed after planning"):
+        pipeline.run(tmp_path)

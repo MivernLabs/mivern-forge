@@ -92,8 +92,12 @@ _EXPORTS = (FileExport, DirectoryExport, ModelExport, TableExport, DatasetInput)
 def output_kind(annotation: object) -> ValueKind:
     """Select a return codec, refusing nested values that require their own artifact."""
     pending = [annotation]
+    seen: dict[int, object] = {}
     while pending:
         item = pending.pop()
+        if id(item) in seen:  # The name of a recursive type stands for a type that has this name.
+            continue
+        seen[id(item)] = item
         name = _artifact_type(item)
         if name is not None and item is not annotation:
             raise ValueError(

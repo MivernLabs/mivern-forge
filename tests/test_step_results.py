@@ -20,6 +20,7 @@ from mivern_forge import DirectoryExport, FileExport, Pipeline, Step
 from mivern_forge.adapters.base import ModelExport, current_task_context
 from mivern_forge.datasets.table import DatasetInput, TableExport
 from mivern_forge.evaluation import Evaluation
+from mivern_forge.pipeline.lowering import _recipe
 
 if TYPE_CHECKING:
     from decimal import Decimal as OnlyChecked
@@ -523,3 +524,56 @@ def test_an_iterable_annotation_still_takes_a_generator_expression(tmp_path: Pat
         return (item * item for item in (1, 2))
 
     assert _run(squares, tmp_path) == [1, 4]
+
+
+def test_a_generator_with_an_annotation_is_checked_like_a_list(tmp_path: Path) -> None:
+    def sets() -> Iterable[set[str]]:
+        yield set("hgfedcba")
+
+    def files() -> list[Any]:  # type: ignore[misc]  # Forge makes the list
+        yield FileExport(_file())
+
+    assert _run(sets, tmp_path / "sets") == [sorted("abcdefgh")]
+    with pytest.raises(ValueError, match=r"has a FileExport at \[0\]"):
+        _run(files, tmp_path / "files")
+
+
+_RECURSIVE = """
+type Document = str | list[Document]
+
+
+def read() -> Document:
+    return ["ready", ["done"]]
+"""
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="The type statement is new in Python 3.12")
+def test_a_recursive_type_is_a_return_annotation(tmp_path: Path) -> None:
+    files = ForgeProject(tmp_path, _RECURSIVE)
+    files.pipeline(read={"operation": "read"})
+    files.run("one")
+    assert files.value("one", "read") == ["ready", ["done"]]
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 14), reason="Older versions fail when they load the file"
+)
+def test_a_missing_type_without_the_future_import(tmp_path: Path) -> None:
+    files = ForgeProject(tmp_path, _LAZY.replace("from __future__ import annotations\n", ""))
+    files.pipeline(fit={"operation": "fit", "inputs": {"data": [1]}})
+    assert "Step fit has the type ndarray in the annotation" in files.refused()
+
+
+def test_a_set_with_a_number_that_json_cannot_hold_names_its_place(tmp_path: Path) -> None:
+    def rates() -> set[float]:
+        return {float("nan")}
+
+    with pytest.raises(ValueError, match=r"\[0\] is nan, and JSON has no such number"):
+        _run(rates, tmp_path)
+
+
+def test_the_sets_of_a_recipe_have_one_order() -> None:
+    class Recipe(BaseModel):
+        tags: set[str]
+
+    assert _recipe(Recipe(tags=set("hgfedcba"))) == {"tags": sorted("abcdefgh")}

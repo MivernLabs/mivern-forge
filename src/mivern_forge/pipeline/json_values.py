@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 from collections import deque
 from collections.abc import Callable, Generator, Iterator, Mapping
@@ -11,8 +12,6 @@ from typing import Any
 from pydantic import BaseModel, JsonValue, RootModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError, to_jsonable_python
 
-from mivern_forge.pipeline.artifacts import canonical_bytes
-
 JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _LISTS = (list, tuple, set, frozenset, deque)
 
@@ -20,6 +19,11 @@ _LISTS = (list, tuple, set, frozenset, deque)
 def dump_json(value: object, annotation: Any) -> JsonValue:
     """Write a value the way its annotation says."""
     adapter: TypeAdapter[object] = TypeAdapter(annotation)
+    if isinstance(value, Iterator):
+        # Pydantic checks and writes the values of an Iterable while something reads them.
+        values = list(value)
+        written = adapter.dump_python(iter(values), mode="json", warnings="error")
+        return sort_sets(values, list(written))
     encoded: JsonValue = adapter.dump_python(value, mode="json", warnings="error")
     return sort_sets(value, encoded)
 
@@ -35,7 +39,13 @@ def sort_sets(value: object, encoded: JsonValue) -> JsonValue:
         if len(value) == len(encoded):
             encoded = [sort_sets(item, entry) for item, entry in zip(value, encoded, strict=True)]
         if isinstance(value, (set, frozenset)):
-            return sorted(encoded, key=canonical_bytes)
+            # The check for numbers that JSON cannot hold comes later and names their place.
+            return sorted(
+                encoded,
+                key=lambda item: json.dumps(
+                    item, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ),
+            )
         return encoded
     if not isinstance(encoded, dict):
         return encoded

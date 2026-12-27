@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,19 +89,21 @@ def _with_parts(
     """Name each step, and each part by its value. A part can have another position in each run.
 
     Without ``ordered``, a name has the entries of each dictionary in sorted order, as in every run
-    of Forge 0.1. Only the first of two parts that then have one name gets it.
+    of Forge 0.1. Parts that would then share a name keep their own order in it.
     """
     for name, record in run.steps.items():
         if step is not None and step != name:
             continue
         yield name, record
         if record.parts is not None:
-            named: set[bytes] = set()
+            values = {
+                part.name: record.parts.value(part.name) for part in record.parts.records.values()
+            }
+            shared = Counter(map(canonical_bytes, values.values()))
             for part in record.parts.records.values():
-                value = record.parts.value(part.name)
-                text = ordered_bytes(value) if ordered else canonical_bytes(value)
-                text = ordered_bytes(value) if text in named else text
-                named.add(text)
+                value, text = values[part.name], canonical_bytes(values[part.name])
+                if ordered or shared[text] > 1:
+                    text = ordered_bytes(value)
                 yield f"{name} {text.decode()}", part
 
 

@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 300 to 562](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L300-L562)). The
+([authoring.py, lines 300 to 565](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L300-L565)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).

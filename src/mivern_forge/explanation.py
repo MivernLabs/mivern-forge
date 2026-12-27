@@ -96,10 +96,12 @@ def _part_value(run: RunRecord, part: StepRecord) -> JsonValue:
     return parts.value(part.name)
 
 
-def _part_with_value(run: RunRecord, step: str, value: JsonValue) -> StepRecord | None:
+def _part_with_value(
+    run: RunRecord, step: str, value: JsonValue, *, ordered: bool
+) -> StepRecord | None:
     """Find the part with an equal value, which can be at another position in another run."""
     parts = run.known_step(step).parts
-    encode = ordered_bytes if keeps_order(run.plan_entry(step) or {}) else canonical_bytes
+    encode = ordered_bytes if ordered else canonical_bytes
     key = encode(value)
     for part in parts.records.values() if parts is not None else ():
         if encode(_part_value(run, part)) == key:
@@ -286,7 +288,15 @@ def compare_step(
     if chosen is not None:
         current = chosen
         if previous is not None:
-            before_part = _part_with_value(previous, before_step, _part_value(run, chosen))
+            before_part = _part_with_value(
+                previous,
+                before_step,
+                _part_value(run, chosen),
+                ordered=all(
+                    keeps_order(entry or {})
+                    for entry in (run.plan_entry(step), previous.plan_entry(before_step))
+                ),
+            )
             baseline = before_part
     parts = _saved_parts(run, step, chosen)
     previous_parts = None

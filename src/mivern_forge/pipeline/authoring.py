@@ -6,7 +6,7 @@ import copy
 import inspect
 import re
 import sys
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -74,7 +74,7 @@ from mivern_forge.pipeline.provenance_comparison import compare_provenance, prov
 from mivern_forge.pipeline.runner import LocalRunner, StepRetry, validate_concurrency
 from mivern_forge.pipeline.state import IDENTITY_VERSION, Location, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
-from mivern_forge.pipeline.type_hints import function_hints, needed_hints
+from mivern_forge.pipeline.type_hints import function_hints, function_signature, needed_hints
 from mivern_forge.pipeline.values import (
     LIMITED_KINDS,
     PORTS,
@@ -313,7 +313,7 @@ def _call_operation(
         raise ValueError("Callable steps take arguments through inputs, not params")
     python_function(function)
     _refuse_async(step, step._traced or function)
-    signature = inspect.signature(function)
+    signature = function_signature(function)
     if any(
         parameter.kind
         in (parameter.POSITIONAL_ONLY, parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
@@ -421,7 +421,7 @@ def _call_operation(
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
-        if callable_state(function, inventory) != state:
+        if ordered_bytes(callable_state(function, inventory)) != ordered_bytes(state):
             raise ValueError(
                 "Callable defaults, held values or configuration changed after planning"
             )
@@ -525,6 +525,9 @@ def _call_operation(
             context = replace(context, limits=limits)
         with task_context(context, binding):
             returned = function(**kwargs)
+            if isinstance(returned, Generator) and "return" in hints:
+                # Its code runs while something reads the values, and it is still part of the step.
+                returned = list(returned)
         if inspect.iscoroutine(returned):
             returned.close()
             raise ValueError(

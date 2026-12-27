@@ -38,6 +38,15 @@ def function_hints(function: Callable[..., object]) -> FunctionHints:
     return FunctionHints(found, missing)
 
 
+def function_signature(function: Callable[..., object]) -> inspect.Signature:
+    """Read the parameters. Python 3.14 would evaluate the annotations too, and one can be missing."""
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        return inspect.signature(function, annotation_format=annotationlib.Format.FORWARDREF)
+    return inspect.signature(function)
+
+
 def _annotations(function: Callable[..., object]) -> dict[str, Any]:
     if sys.version_info >= (3, 14):
         import annotationlib

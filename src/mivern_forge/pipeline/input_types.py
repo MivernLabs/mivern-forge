@@ -88,7 +88,7 @@ def _can_take(kind: ValueKind, annotation: Any) -> bool:
         TypeAdapter(annotation)
     except PydanticSchemaGenerationError:
         # Pydantic does not know a DataFrame, so it cannot check a type such as DataFrame | None.
-        return value_kind(annotation) != "json"
+        return False
     except Exception:  # noqa: BLE001 - the step reports any other problem of the annotation
         return True
     return True

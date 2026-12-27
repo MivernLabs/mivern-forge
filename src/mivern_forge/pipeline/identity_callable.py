@@ -23,7 +23,7 @@ from mivern_forge.pipeline.identity_code import (
 )
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.json_values import dump_json, is_json, not_json
-from mivern_forge.pipeline.type_hints import function_hints
+from mivern_forge.pipeline.type_hints import function_hints, function_signature
 from mivern_forge.pipeline.values import json_value
 
 # A Pydantic model can hold an object that it cannot write.
@@ -41,7 +41,7 @@ def callable_state(
     hints = function_hints(function).found
     defaults: dict[str, JsonValue] = {
         name: describe.default(name, parameter.default, hints.get(name, Any))
-        for name, parameter in inspect.signature(function).parameters.items()
+        for name, parameter in function_signature(function).parameters.items()
         if parameter.default is not inspect.Parameter.empty
     }
     owner = getattr(function, "__self__", None)
@@ -175,12 +175,12 @@ class _Description:
             for name, value in closure_values(function).items()
         }
         return {
-            "origin": self.inventory.origin(source, str(function.__globals__.get("__name__"))),
+            "closure": closure,
+            "defaults": defaults,
             "function": function.__code__.co_qualname,
             "index": definition_index(function),
-            "defaults": defaults,
             "keyword_defaults": keyword_defaults,
-            "closure": closure,
+            "origin": self.inventory.origin(source, str(function.__globals__.get("__name__"))),
             "wrapped": self._encode("'__wrapped__'", vars(function).get("__wrapped__")),
         }
 

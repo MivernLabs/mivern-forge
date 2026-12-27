@@ -38,6 +38,7 @@ from mivern_forge.pipeline.identity_code import defining_function, plain_step, t
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.lowering import TrainingCall, holds_reference
 from mivern_forge.pipeline.operations import Operation
+from mivern_forge.pipeline.type_hints import function_signature
 
 if TYPE_CHECKING:
     from mivern_forge.config import _AdapterSpec
@@ -121,7 +122,7 @@ def _validate_defaults(function: Callable[..., object]) -> None:
     )
     actual = {
         name: parameter.default
-        for name, parameter in inspect.signature(target).parameters.items()
+        for name, parameter in function_signature(target).parameters.items()
         if parameter.default is not inspect.Parameter.empty
     }
     if actual.keys() != declared.keys():
