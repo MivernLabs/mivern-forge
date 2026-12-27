@@ -7,6 +7,12 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 ### Added
 
 - Run a step with `each` over the results of another step with `each`, for example to tokenize each cleaned file or to evaluate each trained model. Each part reads the result of the same part, so a changed file repeats only its own parts. See [Run a second step for each result](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#run-a-second-step-for-each-result).
+- Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
+
+### Fixed
+
+- In rare cases, Ctrl-C could make `forge run` hang while a step with `compute` ran on this machine.
+- After a damaged input got a new value, `forge get --part` could still print the old value of a part if Ctrl-C stopped the resume. That part now has no result until it has run again.
 
 ## [0.2.0] - 2026-12-27
 

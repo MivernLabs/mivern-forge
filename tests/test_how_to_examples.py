@@ -57,13 +57,15 @@ def example(tmp_path: Path) -> Callable[[str], Path]:
     return copy
 
 
-def run(folder: Path, *command: str, expected_exit: int = 0) -> subprocess.CompletedProcess[str]:
+def run(
+    folder: Path, *command: str, expected_exit: int = 0, timeout: float = 30
+) -> subprocess.CompletedProcess[str]:
     pythonpath = str(folder.parent)
     if existing := os.environ.get("PYTHONPATH"):
         pythonpath += os.pathsep + existing
     env = {**os.environ, "PYTHONPATH": pythonpath, "PYTHONDONTWRITEBYTECODE": "1"}
     completed = subprocess.run(
-        command, cwd=folder, env=env, capture_output=True, text=True, timeout=30
+        command, cwd=folder, env=env, capture_output=True, text=True, timeout=timeout
     )
     assert completed.returncode == expected_exit, (completed.stdout, completed.stderr)
     return completed
@@ -776,3 +778,121 @@ def test_rank_evaluations_of_one_sweep(example: Callable[[str], Path]) -> None:
     for page in ("guides/compare-runs.md", "reference/cli/compare.md"):
         guide = EXAMPLES.parent / "docs" / page
         assert f"```text\n{ranked.out.decode()}```" in guide.read_text(encoding="utf-8")
+
+
+def test_rank_learning_rates(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/sweep-learning-rates")
+    run(folder, sys.executable, "sweep.py")
+    arguments = ("compare", "rates", "--step", "trials", "--no-color")
+    ranked = forge(folder / ".forge", *arguments, tty="stdout", columns=100)
+    assert ranked.code == 0, ranked
+    guide = EXAMPLES.parent / "docs" / "guides" / "compare-runs.md"
+    assert f"```text\n{ranked.out.decode()}```" in guide.read_text(encoding="utf-8")
+
+
+def test_log_metrics_to_trackio(
+    example: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("trackio")
+    folder = example("how-to/track-metrics")
+    monkeypatch.setenv("TRACKIO_DIR", str(folder / "metrics"))
+    first = run(folder, *FORGE, "run", "track.yaml", "--run-id", "first", timeout=180)
+    assert json_output(folder, ".forge", first.stdout, "fit") == 3.5
+
+    trackio = str(Path(sys.executable).with_name("trackio"))
+    query = ("get", "metric", "--project", "forge-demo", "--run", "fit", "--metric", "loss")
+    logged = run(folder, trackio, *query, "--json", timeout=180).stdout
+    assert [row["value"] for row in json.loads(logged)["values"]] == [4.0, 1.0, 0.25]
+
+    repeated = run(folder, *FORGE, "run", "track.yaml", "--run-id", "repeat", timeout=180)
+    assert "fit reused from run first" in " ".join(repeated.stderr.split())
+    assert run(folder, trackio, *query, "--json", timeout=180).stdout == logged
+
+
+def test_train_and_resume_lora_with_trl(example: Callable[[str], Path]) -> None:
+    pytest.importorskip("trl")
+    import torch
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+    from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
+
+    folder = example("how-to/fine-tune-with-lora")
+    base = folder / "base"
+    base.mkdir()
+    vocabulary = ["[UNK]", "[PAD]", "[EOS]", "fruit", "vegetable", "Question", "Answer"]
+    tokenizer = Tokenizer(
+        WordLevel({word: i for i, word in enumerate(vocabulary)}, unk_token="[UNK]")
+    )
+    tokenizer.pre_tokenizer = Whitespace()
+    PreTrainedTokenizerFast(  # type: ignore[no-untyped-call] # Transformers leaves this constructor untyped.
+        tokenizer_object=tokenizer, unk_token="[UNK]", pad_token="[PAD]", eos_token="[EOS]"
+    ).save_pretrained(base)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(0)
+        LlamaForCausalLM(
+            LlamaConfig(
+                vocab_size=len(vocabulary),
+                hidden_size=16,
+                intermediate_size=32,
+                num_hidden_layers=1,
+                num_attention_heads=2,
+                pad_token_id=1,
+                eos_token_id=2,
+            ),
+        ).save_pretrained(base)
+
+    plan = run(folder, *FORGE, "plan", "train-gpu.yaml", "--profile", "modal.yaml")
+    assert "train runs on Modal" in plan.stderr
+    assert json.loads(plan.stdout)["steps"]["train"]["compute"] == {
+        "device_type": "a10",
+        "precision": "bf16",
+        "world_size": 1,
+    }
+
+    step_file = folder / "steps.py"
+    source = step_file.read_text(encoding="utf-8")
+    checkpoint = (
+        '            complete_checkpoint(checkpoint_dir / f"checkpoint-{state.global_step}")'
+    )
+    assert source.count(checkpoint) == 1
+    stop_after_checkpoint = """
+            if not Path(__file__).with_name("continue-training").exists():
+                raise RuntimeError("Stopped after saving a checkpoint")
+"""
+    step_file.write_text(
+        source.replace(checkpoint, checkpoint + stop_after_checkpoint), encoding="utf-8"
+    )
+    stopped = run(
+        folder,
+        *FORGE,
+        "run",
+        "train.yaml",
+        "--run-id",
+        "lora",
+        "--set",
+        "train.inputs.steps=2",
+        "--set",
+        "train.inputs.save_steps=1",
+        expected_exit=1,
+        timeout=180,
+    )
+    assert "Stopped after saving a checkpoint" in stopped.stderr
+    assert "/checkpoints/checkpoint-1\n" in stopped.stderr
+
+    (folder / "continue-training").touch()
+    resumed = run(folder, *FORGE, "retry", "lora", "train", timeout=180)
+    logs = run(folder, *FORGE, "logs", "lora", "--step", "train", "--output")
+    assert "Training starts after step 1" in logs.stdout
+    adapter = output_root(folder, ".forge", resumed.stdout, "train")
+    assert (adapter / "payload" / "adapter_model.safetensors").is_file()
+    assert (adapter / "payload" / "adapter_config.json").is_file()
+    assert not (adapter / "payload" / "model.safetensors").exists()
+
+    run(folder, *FORGE, "get", "lora", "evaluate", "--to", "scores")
+    report = json.loads((folder / "scores" / "evaluation.json").read_text(encoding="utf-8"))
+    scores = report["evaluation"]["scores"]
+    base_score, tuned_score = scores
+    assert (base_score["scope"], tuned_score["scope"]) == ("base", "lora")
+    assert all(score["evaluated"] == score["expected"] == 4 for score in scores)
+    assert base_score["value"] != tuned_score["value"]

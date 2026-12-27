@@ -17,7 +17,10 @@
     "carry-a-result",
     "inspect-a-run",
     "compare-runs",
+    "fine-tune-with-lora",
     "post-train-and-publish",
+    "track-metrics",
+    "run-from-a-notebook",
     "train-embeddings",
     "write-an-adapter"
   ]

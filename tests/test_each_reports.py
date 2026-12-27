@@ -391,7 +391,12 @@ def test_explain_shortens_a_long_list(tmp_path: Path, capsys: pytest.CaptureFixt
 @pytest.mark.parametrize(
     ("names", "line"),
     [
-        (["a", "b", "a"], "clean runs once for each of the 3 values of name"),
+        (["a", "b"], "clean runs once for each of the 2 values of name"),
+        (
+            ["a", "b", "a"],
+            "clean runs once for each of the 3 values of name. Equal values share a run, which "
+            "leaves 2",
+        ),
         (["a"], "clean runs once, for the 1 value of name"),
         (
             "step://files/result",
@@ -447,7 +452,12 @@ def _chain(folder: Path, names: object, *, end: str = "!", **settings: object) -
 @pytest.mark.parametrize(
     ("names", "line"),
     [
-        (["a", "b", "a"], "shout runs once for each of the 3 parts of clean"),
+        (["a", "b"], "shout runs once for each of the 2 parts of clean"),
+        (
+            ["a", "b", "a"],
+            "shout runs once for each of the 3 parts of clean. Equal values share a run, which "
+            "leaves 2",
+        ),
         (["a"], "shout runs once, for the 1 part of clean"),
         (
             "step://files/result",

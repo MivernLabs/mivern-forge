@@ -624,7 +624,7 @@ attempt, and a last line that says whether the step has a saved result. Tests co
 provider, and a [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
 showed it on Modal. See the
 [worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L409-L441),
-[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L303), and
+[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L316), and
 [receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L746-L762).
 
 A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) exercised the Volume primitives on a

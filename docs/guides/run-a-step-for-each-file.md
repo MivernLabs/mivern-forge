@@ -322,7 +322,7 @@ Run it after the runs above, then print the words of `b.txt`:
 
 ```bash
 forge run tokenize_files.yaml --run-id tokens
-forge get tokens tokenize --part 1
+forge get tokens tokenize --part 1 --json
 ```
 
 ```text

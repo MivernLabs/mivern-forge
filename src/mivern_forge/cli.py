@@ -73,6 +73,7 @@ from mivern_forge.pipeline.entry_order import without_order
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.parts import (
+    PartList,
     equal_part_note,
     first_list,
     linked_inputs,
@@ -336,20 +337,23 @@ def _each_note(plan: CompiledPlan, step: PlannedStep) -> str:
                 f"{step.name} runs once for each part of {made_by}. Forge knows the number when "
                 f"{step_reference(values)[0]} has a result"
             )
-        assert isinstance(values, list)
-        if len(values) == 1:
-            return f"{step.name} runs once, for the 1 part of {made_by}"
-        return f"{step.name} runs once for each of the {len(values)} parts of {made_by}"
-    if isinstance(values, str):
+        kind, source = "part", made_by
+    elif isinstance(values, str):
         producer = step_reference(values)[0]
         return (
             f"{step.name} runs once for each value of {name} in the result of {producer}. Forge "
             f"knows the number when {producer} has a result"
         )
+    else:
+        kind, source = "value", name
     assert isinstance(values, list)
     if len(values) == 1:
-        return f"{step.name} runs once, for the 1 value of {name}"
-    return f"{step.name} runs once for each of the {len(values)} values of {name}"
+        return f"{step.name} runs once, for the 1 {kind} of {source}"
+    note = f"{step.name} runs once for each of the {len(values)} {kind}s of {source}"
+    different = len(PartList.of(values).positions)
+    if different < len(values):
+        note += f". Equal values share a run, which leaves {different}"
+    return note
 
 
 def _copies(step: PlannedStep, remote: set[str], storage: str) -> Iterator[str]:

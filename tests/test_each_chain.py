@@ -417,6 +417,39 @@ def test_a_resume_repairs_a_damaged_first_result(tmp_path: Path, compute: Comput
     assert _made(tmp_path) - before == Counter(["clean:1"])
 
 
+def first_text(name: str, folder: str) -> str:
+    return Path(folder, name).read_text()
+
+
+def second_text(text: str, stop: str) -> str:
+    if Path(stop).exists():
+        raise KeyboardInterrupt
+    return text + "!"
+
+
+def test_a_part_has_no_value_from_a_first_result_that_changed(tmp_path: Path) -> None:
+    folder, stop, runs = tmp_path / "data", tmp_path / "stop", tmp_path / "runs"
+    folder.mkdir()
+    for name in "ab":
+        (folder / name).write_text(name)
+    first = _each("first", first_text, each={"name": ["a", "b"]}, inputs={"folder": str(folder)})
+    second = _each("second", second_text, each={"text": first.output}, inputs={"stop": str(stop)})
+    pipeline = Pipeline("chain", [first, second])
+    pipeline.run(runs, run_id="r")
+    _damage(runs, "r", "first:1")
+    _damage(runs, "r", "second:0")  # The resume stops in this part, before the other one.
+    (folder / "b").write_text("new")
+    stop.touch()
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.run(runs, run_id="r", resume=True)
+    workspace = Workspace(runs)
+    assert workspace.result("r", "first", part=1).value == "new"
+    with pytest.raises(ValueError, match="part 1 of step 'second'"):
+        workspace.result("r", "second", part=1)
+    stop.unlink()
+    assert pipeline.run(runs, run_id="r", resume=True)["second"].value == ["a!", "new!"]
+
+
 def harm(workspace: str) -> str:
     _damage(Path(workspace), "r", "clean:1")
     return "done"
