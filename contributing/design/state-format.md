@@ -331,7 +331,7 @@ In the workspace, the wrapper writes each record under a temporary name, flushes
 
 A step without a compute request keeps today's layout, `attempts/<attempt id>/<output>/`, and
 writes no receipt. Its manifests are the proof that Forge checks, as today
-([storage.py, lines 163 to 223](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py#L163-L223)).
+([storage.py, lines 175 to 235](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py#L175-L235)).
 
 `log.txt` is saved on a best effort. It never counts as proof, and a missing log fails nothing.
 

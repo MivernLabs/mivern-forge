@@ -103,9 +103,11 @@ Specify exactly one of `type` or `python`.
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `type` | `str \| null` | `null` | Built-in adapter name: `"hub"`, `"pandas"`, `"parquet"` or `"sentence_transformers"`. Mutually exclusive with `python`. |
+| `type` | `str \| null` | `null` | Built-in adapter name: `"files"`, `"hub"`, `"pandas"`, `"parquet"` or `"sentence_transformers"`. Mutually exclusive with `python`. |
 | `python` | `str \| null` | `null` | Nonempty Python factory reference. Mutually exclusive with `type`. |
 | `config` | `dict[str, JsonValue]` | `{}` | Keyword arguments passed to the adapter constructor or factory. Invalid keyword arguments raise `ValueError`. |
+
+Declare `adapters: {files: {type: files}}` to use `files.read` for one file or `files.read_folder` for a folder. Both methods take `inputs: {path: ...}` with a literal path relative to the YAML file or an absolute path. They use the step's `limits` to bound reads and exports. Connect the result with `step://<name>/result`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
 
 ## `steps.<name>` fields
 

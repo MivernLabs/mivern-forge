@@ -228,6 +228,13 @@ def test_plan_reference_explains_carry_preview_identity() -> None:
     assert "The JSON `plan_key` and `run_id` describe the run without the carry." in text
 
 
+def test_limits_reference_describes_files_adapter_planning() -> None:
+    text = (CLI.parent / "limits.md").read_text(encoding="utf-8")
+    (row,) = [line for line in text.splitlines() if line.startswith("| `FilesAdapter`")]
+    assert "512" in row and "4,096" in row
+    assert "planning" in row and "before checking for reuse" in row
+
+
 def test_cli_index_lists_commands_and_general_flags() -> None:
     index = CLI / "index.md"
     assert {page.stem for page in CLI.glob("*.md")} == {"index", *COMMANDS}

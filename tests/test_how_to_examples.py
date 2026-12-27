@@ -146,6 +146,25 @@ def test_pass_files_python_and_yaml(example: Callable[[str], Path]) -> None:
     assert counts == {"label-0.jsonl": 3, "label-1.jsonl": 2}
 
 
+def test_read_local_files_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/pass-files-between-steps")
+    command = (*FORGE, "run", "read_files.yaml", "--workspace", "tracked-runs", "--run-id")
+    first = run(folder, *command, "tracked")
+    unchanged = run(folder, *command, "unchanged")
+    assert json.loads(unchanged.stdout)["outputs"] == json.loads(first.stdout)["outputs"]
+    assert json_output(folder, "tracked-runs", first.stdout, "counts") == {
+        "label-0.jsonl": 2,
+        "label-1.jsonl": 1,
+    }
+    with (folder / "predictions.jsonl").open("a", encoding="utf-8") as source:
+        source.write('{"id": 3, "label": 1}\n')
+    edited = run(folder, *command, "edited")
+    assert json_output(folder, "tracked-runs", edited.stdout, "counts") == {
+        "label-0.jsonl": 2,
+        "label-1.jsonl": 2,
+    }
+
+
 def test_parallel_python_and_yaml(example: Callable[[str], Path]) -> None:
     folder = example("how-to/run-parallel-steps")
     python = run(folder, sys.executable, "branches.py")

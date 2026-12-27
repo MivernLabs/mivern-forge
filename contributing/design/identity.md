@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 329 to 617](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L329-L617)). The
+([authoring.py, lines 330 to 629](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L330-L629)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -346,7 +346,7 @@ Forge reads source text. It misses code and data that a step finds only while it
 | --- | --- |
 | A computed `import_module` or `__import__`, `exec`, `eval`, `runpy`, or a file loaded by path with `spec_from_file_location` or `SourceFileLoader` | List the files in `code_dependencies`. |
 | A script that the step starts in a new process, such as a `torchrun` script | List the script. Forge then follows its imports. |
-| A data or configuration file that the step opens by path | Pass a content digest or use an adapter that pins the bytes. List helper and configuration files in `code_dependencies`. |
+| A data or configuration file that the step opens by path | Read local data through `FilesAdapter` or pass a content digest. List helper and configuration files in `code_dependencies`. |
 | A class that a library looks up by name | List the file. |
 
 Forge makes some of these cases visible during planning and execution.
@@ -358,11 +358,22 @@ Forge makes some of these cases visible during planning and execution.
   tool such as `nvidia-smi` that has nothing to do with their own code.
 - A plan warns when an input literal names an existing file and the step requests reuse. It omits
   paths counted by `code_dependencies`, pinned by an adapter, or supplied beside a digest in the
-  same mapping. The warning is outside the plan snapshot and does not change reuse.
+  same mapping. It suggests `FilesAdapter` first. The warning is outside the plan snapshot and
+  does not change reuse.
 - After a step with a compute request on the Forge machine, the wrapper compares the user's own
   modules that were loaded with the files that counted. If one was not counted, the receipt names it
   in `untraced_files`, and Forge saves the result with `reusable` 0. The run goes on. The check does
   not see into processes that the step started.
+
+### Local file inputs
+
+`FilesAdapter` binds a SHA-256 digest of a map from export paths to file digests. The paths are the
+input file's basename or each file's folder-relative path. Source placement, modification times,
+and export limits stay outside the key. During execution the adapter checks the copied bytes
+against the accepted digest, including when a worker rebuilds the callable. A later step consumes
+the file or directory through the ordinary artifact verification path. See
+[`FilesAdapter`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/adapters/files.py)
+and [its tests](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_files_adapter.py).
 
 ### Files sent to a worker
 

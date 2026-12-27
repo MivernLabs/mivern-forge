@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
@@ -83,6 +83,10 @@ class Operation:
     bind_each: Callable[[BaseModel, object], list[tuple[JsonValue, BoundParameters]]] | None = None
     # Binds an empty list to parameters that read the parts of other steps, if there are any.
     bind_empty: Callable[[BaseModel, Collection[str]], BoundParameters] | None = None
+    # A worker can rebuild a pinned call without re-reading its source before execution.
+    _bind_for_worker: Callable[[BaseModel, Path, Mapping[str, object]], BoundParameters] | None = (
+        None
+    )
 
     def identity(self) -> dict[str, Any]:
         return {
