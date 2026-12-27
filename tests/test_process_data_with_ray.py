@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,10 @@ import yaml
 from mivern_forge import Workspace
 from mivern_forge.pipeline.artifacts import ArtifactManifest
 
-pytest.importorskip("ray")
+# Importing Ray puts its bundled packages on sys.path, which changes the identity of every step
+# that a later test plans in this process.
+if find_spec("ray") is None:
+    pytest.skip("Ray is not installed", allow_module_level=True)
 parquet = pytest.importorskip("pyarrow.parquet")
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/how-to/process-data-with-ray"
