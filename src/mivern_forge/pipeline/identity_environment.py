@@ -157,11 +157,14 @@ class SourceInventory:
         base_dir = self._base_dir
         pipeline_repo = _git_root(base_dir)
         for name, items in found.items():
-            self._installed.setdefault(items[0].root, []).append(items[0].distribution)
-            item = _counted(items, [(item.root, name) in bundled for item in items])
-            if item is None:
+            copies = [(item.root, name) in bundled for item in items]
+            # A loaded module can come from the installation that a copy now hides.
+            for item in items if any(copies) else items[:1]:
+                self._installed.setdefault(item.root, []).append(item.distribution)
+            counted = _counted(items, copies)
+            if counted is None:
                 continue
-            dist = item.distribution
+            dist = counted.distribution
             try:
                 direct: object = json.loads(dist.read_text("direct_url.json") or "{}")
                 if not isinstance(direct, dict):
@@ -180,7 +183,7 @@ class SourceInventory:
                     or (pipeline_repo is not None and _git_root(editable) == pipeline_repo)
                 )
             )
-            packages[name] = _Package(name, item.version, dist, direct, editable, own)
+            packages[name] = _Package(name, counted.version, dist, direct, editable, own)
         return packages
 
     def is_user_source(self, path: Path) -> bool:
@@ -295,7 +298,7 @@ def _bundled(roots: set[Path]) -> set[tuple[Path, str]]:
                 continue  # The copies of a package with a damaged record count.
             for line in record.splitlines():
                 if "-info/" in line and (copy := _NESTED_METADATA.match(line)):
-                    copies.add((site / copy[1], _package_name(copy[2])))
+                    copies.add(((site / copy[1]).resolve(), _package_name(copy[2])))
     return copies
 
 
@@ -310,9 +313,18 @@ def _counted(items: Sequence[_Found], bundled: Sequence[bool]) -> _Found | None:
     installed = [item for item, copy in zip(items, bundled, strict=True) if not copy]
     if not installed:
         return None
-    same = installed[0].version == items[0].version
-    from_index = installed[0].distribution.read_text("direct_url.json") is None
-    return installed[0] if same and from_index else items[0]
+    first, hidden = items[0], installed[0]
+    if first.version == hidden.version and _from_index(first) and _from_index(hidden):
+        return hidden
+    return first
+
+
+def _from_index(item: _Found) -> bool:
+    """Whether the version is enough to tell what is installed."""
+    try:
+        return item.distribution.read_text("direct_url.json") is None
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _editable_folder(direct: dict[str, object]) -> Path | None:

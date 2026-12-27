@@ -370,14 +370,18 @@ another installed package.
 
 | Copy | What counts |
 | --- | --- |
-| The package is not installed on its own | Nothing. The version of the outer package fixes the version of the copy. A name in `packages` must be installed on its own. |
+| The package is not installed on its own | Nothing. The version of the outer package fixes the version of the copy. A name in a step's `packages` must be installed on its own. |
 | It comes after the installed package on `sys.path` | The installed package, which is the one that Python uses. |
-| It comes first, and the installed package has the same version from a package index | The installed package. |
-| It comes first, and the installed package differs | The copy, because Python uses it. |
+| It comes first, and both have the same version from a package index | The installed package. |
+| It comes first, and the version or the origin differs | The copy, because a new import uses it. |
 
 In the first case, a step can import the copy only after something in the process imported the
 outer package. A step that behaves differently when an optional package is missing should name it
-in `packages`.
+in its `packages`.
+
+The last case has two limits. Python keeps a version that it loaded before the copy came first, but
+the key names the copy. And a local compute step that was planned before the import stops, because
+its own process sees the copy.
 
 The origin matters for a package that can change without a new version.
 
@@ -409,7 +413,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 `image`, the `sha256:…` digest from the selected image reference, and `forge`, the Forge entry
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
-the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L271),
+the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
 [planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L349))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
@@ -452,8 +456,9 @@ in a new process.
 | `test_identity_tells_wrapped_functions_apart` | Two decorators, two orders, two settings, two wrapped functions and two classes each give their own key. Loading the file again gives the same one. | 2 |
 | `test_identity_of_a_trainer_in_a_yaml_pipeline` | A trainer from a YAML pipeline keeps its result after an edit to an unused function and in a moved project. | 2 |
 | `test_identity_environment` | A package change, a changed editable library, a changed Git commit and `-O` each change the key. A changed lockfile alone does not. An edit to an unused function in the user's own editable package does not. | 2 |
-| `test_identity_environment_leaves_out_bundled_packages` and `test_identity_reuses_after_a_step_imported_a_package_that_bundles_others` | Done. A folder of copies on `sys.path` does not change the key, wherever it stands on the path. | 2 |
+| `test_identity_environment_leaves_out_bundled_packages` and `test_identity_reuses_after_a_step_imported_a_package_that_bundles_others` | Done. A folder of copies on `sys.path` does not change the key if none of them replaces another version or origin. | 2 |
 | `test_identity_environment_counts_a_bundled_package_that_hides_an_installed_one` and `test_identity_environment_counts_a_nested_package_that_no_other_lists` | Done. A copy counts when Python uses it instead of an installed package with another version or origin. A package that nobody bundles counts, also next to a copy. | 2 |
+| `test_identity_keeps_an_installation_that_a_copy_hides_out_of_the_user_source` | Done. A file of an installed package is never the user's own source, also if a copy hides that package. | 2 |
 | `test_identity_replay_safe` | Changing `replay_safe` on a callable step keeps the result key and changes the plan key. | 2 |
 | `test_identity_untraced_files` | A local compute step that loads a file Forge did not see completes, and another run does not reuse its result. | 3a |
 | `test_identity_image` | Two image digests give two keys, for a callable step and for a registered operation. A package change on the Forge machine does not change the key of a callable step in an image. Both parts are Done, in `test_g4_placement_does_not_change_result_key` and `test_g4_controller_packages_do_not_change_a_step_in_an_image`. An installed module that hides a sent one stops the attempt. | 3a |

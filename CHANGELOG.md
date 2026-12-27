@@ -10,7 +10,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ### Fixed
 
-- Importing a library that carries copies of other packages, such as Ray or Setuptools, no longer makes the next run in the same Python process repeat its steps. Forge still counts a copy that replaces a different version you installed yourself. A result that was saved after such an import can be computed once more.
+- Importing a library that carries copies of other packages, such as Ray or Setuptools, no longer makes the next run in the same Python process repeat its steps. Forge still counts a copy that replaces an installed package with another version or from another source. Steps whose results you saved with 0.1.0 after such an import run once more.
 
 ## [0.1.0] - 2026-12-26
 

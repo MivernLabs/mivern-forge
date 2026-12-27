@@ -1094,19 +1094,39 @@ def test_identity_environment_counts_a_bundled_package_that_hides_an_installed_o
     project: Path,
 ) -> None:
     site = project / "site"
-    bundled = bundle(site, "outer/vendored", "older", "from_git")
+    bundled = bundle(site, "outer/vendored", "older", "from_git", "copy_from_git")
+    git: dict[str, object] = {"vcs_info": {"vcs": "git", "commit_id": "a"}}
     distribution(site, "older", "1")
-    distribution(site, "from_git", "9", origin={"vcs_info": {"vcs": "git", "commit_id": "a"}})
+    # Nothing reads the origin of a hidden installation with another version.
+    (site / "older-1.dist-info/direct_url.json").write_bytes(b"\xff")
+    distribution(site, "from_git", "9", origin=git)
+    distribution(site, "copy_from_git", "9")
+    write(bundled / "copy_from_git-1.dist-info", {"direct_url.json": json.dumps(git)})
 
     def rows(*search: Path) -> dict[str, tuple[str, str | None]]:
         packages = environment_of(project, *search).environment.packages
         return {package.name: (package.version, package.origin) for package in packages}
 
-    assert rows(site, bundled) == rows(site)
-    assert rows(site)["older"] == ("1", None) and rows(site)["from-git"] == ("9", "a")
     # Python now runs the copies.
     hidden = rows(bundled, site)
     assert hidden["older"] == ("9", None) and hidden["from-git"] == ("9", None)
+    assert hidden["copy-from-git"] == ("9", "a")
+    (site / "older-1.dist-info/direct_url.json").unlink()
+    installed = rows(site, bundled)
+    assert installed == rows(site)
+    assert installed["older"] == ("1", None) and installed["from-git"] == ("9", "a")
+    assert installed["copy-from-git"] == ("9", None)
+
+
+def test_identity_keeps_an_installation_that_a_copy_hides_out_of_the_user_source(
+    project: Path,
+) -> None:
+    site, second = project / "site", project / "second"
+    bundled = bundle(site, "outer/vendored", "same")
+    distribution(second, "same", "9", record="same.py,,\n")
+    inventory = environment_of(project, bundled, site, second)
+    assert inventory.environment == environment_of(project, site, second).environment
+    assert not inventory.is_user_source(second / "same.py")
 
 
 def test_identity_environment_counts_a_nested_package_that_no_other_lists(project: Path) -> None:
