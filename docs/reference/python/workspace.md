@@ -56,6 +56,37 @@ Workspace.logs(
 
 `runs`, `run` and `logs` raise `ValueError` for unknown run IDs, unknown step names, nonpositive limits or negative cursors. Catalog queries read saved metadata without verifying payload files; verification runs when opening artifacts, comparing scores or previewing local CLI reuse.
 
+### Read a saved result
+
+```python
+Workspace.result(
+    run_id: str,
+    step: str,
+    *,
+    output: str | None = None,
+    part: int | None = None,
+    profile: str | Path | None = None,
+    allow_modal: bool = False,
+    allow_vast: bool = False,
+) -> ArtifactValue
+```
+
+`result` verifies the saved artifact without loading the pipeline. Use `output` to choose a named output if the step has several. Use `part` to choose a position in the list of a step with `each`, starting at 0. Omit it to receive the existing `PartsValue`, with the parts in list order.
+
+```python
+from mivern_forge import Workspace
+
+print(Workspace("cli-runs").result("first", "summary").value)
+```
+
+```text
+{'rows': 3}
+```
+
+The [`ArtifactValue`](https://docs.mivern.ai/forge/reference/python/pipelines#stepresult-and-artifactvalue) exposes the artifact reference through `.ref`, the verified payload folder through `.path` and a supported decoded value through `.value`. For an application-owned contract, use `.path` to read the payload. Forge raises `ValueError` if you ask for `.value` without a built-in decoder.
+
+Pass `profile` and the matching `allow_modal=True` or `allow_vast=True` only when reading a result that has to be downloaded from its Modal Volume or R2 bucket. Forge keeps a verified local copy in the workspace for future reads. A result marked invalid raises `ValueError` with its saved reason.
+
 ### Catalog record types
 
 Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord`, `PartsRecord` and `LogRecord` from `mivern_forge.workspace`. All seven models are frozen. Fields unrecorded by state version 1 or older Forge releases are `None`.

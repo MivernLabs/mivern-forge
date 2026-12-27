@@ -164,7 +164,11 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
 
 - Add a local downstream step (like `summary`) so Forge downloads and verifies the files automatically.
 - Run from Python with `load_profile("modal.yaml")` and read `result["model"].value` or `.path`.
-- Run `forge show first --workspace modal-runs --all` to find the Volume path, then fetch files with `modal volume get`.
+- Copy the verified output into a new local folder with [`forge get`](https://docs.mivern.ai/forge/reference/cli/get).
+
+  ```bash
+  forge get first model --workspace modal-runs --profile modal.yaml --allow-modal --to model
+  ```
 
 ## Train on several machines
 

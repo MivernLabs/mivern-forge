@@ -121,21 +121,15 @@ forge run summarize.yaml --run-id second
 
 The plan places `summarize` in its own local process. The first run creates a directory artifact containing `by-site.parquet`. Forge records a hash for that file. The second run verifies and reuses the artifact. Changing either of the two shards changes the step's identity.
 
-Print the result from the first run:
+Copy the verified result from the first run into a new folder, then read the Parquet file.
 
 ```bash
-python -c '
-from pathlib import Path
-import pyarrow.parquet as pq
-from mivern_forge import Workspace
-
-step = Workspace(".forge").run("first").steps["summarize"]
-path = Path(".forge/artifacts", step.result.outputs["result"].path, "payload/by-site.parquet")
-print(pq.read_table(path).to_pylist())
-'
+forge get first summarize --to totals
+python -c 'import pyarrow.parquet as pq; print(pq.read_table("totals/by-site.parquet").to_pylist())'
 ```
 
 ```text
+totals
 [{'site': 'east', 'sum(calibrated)': 21}, {'site': 'north', 'sum(calibrated)': 18}, {'site': 'west', 'sum(calibrated)': 28}]
 ```
 

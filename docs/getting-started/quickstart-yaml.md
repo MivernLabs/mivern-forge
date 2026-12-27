@@ -100,13 +100,17 @@ In a script, add `--json`. Forge then prints one JSON line with the status and t
 
 ## Read the saved value
 
-The value is in the file `payload/value.json` of the folder that `forge run` printed:
+Forge verifies the saved value before printing it.
 
 ```bash
-cat yaml-runs/artifacts/attempts/<attempt-id>/result/payload/value.json
+forge get first doubled --workspace yaml-runs
 ```
 
-The file contains `10`. [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) shows how to read results from Python, where Forge checks the files first.
+```text
+10
+```
+
+[Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) shows how to open saved results from Python too.
 
 ## Try several values with `--set`
 

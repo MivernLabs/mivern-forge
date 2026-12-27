@@ -11,8 +11,11 @@ from pydantic import JsonValue, TypeAdapter
 from mivern_forge.adapters.hub import _pinned_revision
 from mivern_forge.compute.copies import copy_ref, holds_copy
 from mivern_forge.compute.profile import ComputeProfile
-from mivern_forge.compute.records import Receipt
-from mivern_forge.compute.saved_artifacts import copy_saved_output, saved_receipt_output
+from mivern_forge.compute.saved_artifacts import (
+    copy_saved_output,
+    saved_receipt,
+    saved_receipt_output,
+)
 from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import ArtifactManifest, ArtifactRef, ContractRegistry, Record
 from mivern_forge.pipeline.provenance import GitDetails
@@ -105,12 +108,6 @@ def _origin(db: sqlite3.Connection, result_id: int) -> _Origin:
     return _Origin(result, inputs, step, _git(details))
 
 
-def _receipt(state: StateStore, output: AcceptedOutput) -> Receipt:
-    if output.result.result_id is None:
-        raise ValueError(f"Missing remote result ID for {output.label}")
-    return Receipt.model_validate_json(state.receipt(output.result.result_id))
-
-
 def _check_producer(output: AcceptedOutput, manifest: ArtifactManifest) -> None:
     if manifest.producer.task_key != output.result.task_key:
         raise ValueError(f"The {output.label} has another producer")
@@ -140,7 +137,7 @@ def verify_output(
             ref = copy_saved_output(
                 store,
                 output.result,
-                _receipt(state, output),
+                saved_receipt(state, output.result, label=output.label),
                 output.name,
                 label=output.label,
                 profile=profile,
@@ -156,7 +153,10 @@ def _manifest(state: StateStore, output: AcceptedOutput) -> ArtifactManifest:
         manifest = _store(state, output).read_manifest(output.ref)
     else:
         saved = saved_receipt_output(
-            output.result, _receipt(state, output), output.name, label=output.label
+            output.result,
+            saved_receipt(state, output.result, label=output.label),
+            output.name,
+            label=output.label,
         )
         manifest = saved.manifest
     _check_producer(output, manifest)
