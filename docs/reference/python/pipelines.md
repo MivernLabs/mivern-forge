@@ -97,6 +97,7 @@ Pipeline.run(
     carry: Mapping[str, str] | None = None,
     confirm: str | None = None,
     reason: str | None = None,
+    prune_work: bool = False,
 ) -> PipelineResult
 ```
 
@@ -110,6 +111,7 @@ Pipeline.run(
 | `carry` | `Mapping[str, str] \| None` | `None` | Maps steps to source run IDs in this workspace. Only pass it for a new run. |
 | `confirm` | `str \| None` | `None` | Accepts the carry shown by `Pipeline.preview_carry`. Raises `CarryNotConfirmed` if the code is absent or stale. |
 | `reason` | `str \| None` | `None` | Required with a matching code. Explains why the carried results still apply. |
+| `prune_work` | `bool` | `False` | Deletes `work/<attempt-id>/` of each step once its saved result is checked. A step that did not succeed keeps its folder. If Forge cannot delete a folder, it prints one message on stderr and the run goes on. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
 Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or invalid inputs. Raises `ReplayRefused` or `UnsettledStep` (subclasses of `ValueError`) when an incomplete step requires explicit approval. Raises `RuntimeError` when `profile` is passed without the matching `modal` or `vast` extra or required provider keys. Raises `KeyboardInterrupt` on Ctrl-C and leaves remote provider jobs running. In-process step failures propagate their original exception, while compute step failures raise `ValueError` with the recorded failure message.
@@ -148,6 +150,7 @@ Pipeline.retry(
     profile: ModalProfile | VastProfile | None = None,
     checkpoint: str | None = None,
     part: int | None = None,
+    prune_work: bool = False,
 ) -> PipelineResult
 ```
 
@@ -161,6 +164,7 @@ Pipeline.retry(
 | `profile` | `ModalProfile \| VastProfile \| None` | `None` | [Profile](https://docs.mivern.ai/forge/reference/python/pipelines#compute-profiles) for steps with a compute request. Required if the run started with one. |
 | `checkpoint` | `str \| None` | `None` | Folder of a [checkpoint](https://docs.mivern.ai/forge/reference/python/pipelines#checkpoints-of-a-step) relative to the step's file location. `None` picks the newest verified checkpoint. A step with `each` takes one only together with `part`. |
 | `part` | `int \| None` | `None` | Position in the list of a step with `each`, starting at `0`. Approves only that part, which runs first. `None` approves every part without a result. |
+| `prune_work` | `bool` | `False` | Works as in `Pipeline.run`. |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
 Forge verifies held results before reusing them, rejects unusable ones and runs `step` and its prerequisites first. Raises `UnsettledStep` when an earlier attempt of `step` ended without usable files or a missing provider job and `confirmed` is `False`. Raises `ReplayRefused` when another step needs its own approval. Raises `ValueError` for a missing workspace or run, a changed plan, an unknown step or part, a step or part that already holds a verified result, a still-running earlier process, an unavailable artifact store or an invalid `checkpoint`. Raises `RuntimeError` when `profile` is passed without the matching `modal` or `vast` extra or required provider keys. In-process step failures propagate their original exception, while compute step failures raise `ValueError`.

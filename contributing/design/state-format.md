@@ -225,7 +225,9 @@ attempt, a `checkpoints-prune-started` event right before it deletes the checkpo
 and a `temporary-prune-started` event right before it deletes the temporary files of a Vast.ai
 attempt. `detail` holds the names and their size. Without a saved event Forge deletes nothing. The
 deletion can still fail or stop after the event, so the event does not prove that the files are
-gone. The next `forge prune` lists what is left, and adds another event if it deletes that. In a
+gone. The next `forge prune` lists what is left, and adds another event if it deletes that.
+`forge run --prune-work` and `forge retry --prune-work` add the same `work-prune-started` event,
+right after the step or part has its verified result. They save no other trace of the option. In a
 version 1 workspace it adds a version 1 event and does not convert the state
 ([pruning_delete.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pruning_delete.py)).
 

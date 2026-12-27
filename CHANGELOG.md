@@ -4,6 +4,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Pass `--prune-work` to `forge run` or `forge retry`, or `prune_work=True` in Python, to delete the working copy of each step as soon as its saved result is checked. A run of many large parts then needs space for one copy of each result, plus a second copy of the steps that Forge is saving. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run).
+
 ## [0.2.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.2, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).

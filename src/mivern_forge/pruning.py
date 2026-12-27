@@ -1,6 +1,7 @@
 """Decide which files of saved runs nothing needs any more.
 
-This module only reads. `pruning_delete` removes what a preview from here names.
+This module only reads. `pruning_delete` removes what a preview from here names. A run with
+`--prune-work` uses the same two modules for the working copy of each step that it finished.
 
 A working copy is `work/<attempt>/` in the workspace. Forge writes there while an attempt runs and
 copies what it keeps to the artifact store, so nothing reads the folder after the attempt has ended.
@@ -169,6 +170,7 @@ def plan_prune(
     unseen: dict[Location, list[str]] = {}
     for run_id in selected or _all_runs(state):
         plan = _RunPlan(state, run_id, storage)
+        plan.add_all()
         items += plan.items
         kept += plan.kept
         if plan.unseen:
@@ -188,6 +190,19 @@ def plan_prune(
             for location, found in unseen.items()
         ),
     )
+
+
+def plan_finished_work(state: StateStore, run_id: str, step: str) -> PrunePreview:
+    """List the working copy of the attempt that made the result of a step in this run.
+
+    The caller holds the workspace lock. A step with the result of another run has no such attempt.
+    """
+    plan = _RunPlan(state, run_id, _Storage(None, Targets()))
+    attempt_id = state.task(run_id, step)["attempt_id"]
+    for attempt in _attempts(state, run_id, attempt_id) if attempt_id is not None else ():
+        if attempt.status == "succeeded":
+            plan.add_work(attempt)
+    return PrunePreview(runs=(run_id,), items=tuple(plan.items), kept=tuple(plan.kept))
 
 
 def pruned_checkpoints(state: StateStore, run_id: str) -> set[str]:
@@ -232,23 +247,26 @@ class _RunPlan:
         self.unseen: list[Location] = []
         # The files of the attempts at a provider at which Forge looked.
         self._listed: dict[str, Mapping[str, int]] = {}
-        status = state.status(run_id)
+
+    def add_all(self) -> None:
+        """Look at every attempt of the run."""
+        status = self._state.status(self._run_id)
         # A part of a step has its own attempts and its own result, like a step.
         tasks = chain(status["tasks"], *status.get("parts", {}).values())
         steps = {task["name"]: _result(task) for task in tasks}
         attempts: dict[str, list[_Attempt]] = {}
-        for attempt in _attempts(state, run_id):
+        for attempt in _attempts(self._state, self._run_id):
             attempts.setdefault(attempt.step, []).append(attempt)
         for step, result in steps.items():
             own = attempts.get(step, [])
             for attempt in own:
-                self._plan_work(attempt)
+                self.add_work(attempt)
             started = [attempt for attempt in own if not attempt.in_process]
             self._plan_checkpoints(started, result)
             for attempt in started:
                 self._plan_temporary(attempt, result)
 
-    def _plan_work(self, attempt: _Attempt) -> None:
+    def add_work(self, attempt: _Attempt) -> None:
         if attempt.location.remote:  # It worked on another machine.
             return
         path = f"work/{_name(attempt.attempt_id)}"
@@ -464,17 +482,19 @@ def _all_runs(state: StateStore) -> list[str]:
         return [row[0] for row in db.execute("SELECT run_id FROM runs ORDER BY rowid")]
 
 
-def _attempts(state: StateStore, run_id: str) -> list[_Attempt]:
+def _attempts(state: StateStore, run_id: str, attempt_id: str | None = None) -> list[_Attempt]:
+    """Read the attempts of a run, or only the one with this ID."""
+    one = "" if attempt_id is None else " AND attempt_id=:attempt"
     with state.connection() as db:
         if state_version(db) == 1:  # Every step ran in the Forge process.
             query = (
                 f"SELECT attempt_id, step, status, '{IN_PROCESS}' AS adapter, 'local' AS kind, "
-                "NULL AS identity_json FROM attempts WHERE run_id=? ORDER BY rowid"
+                f"NULL AS identity_json FROM attempts WHERE run_id=:run{one} ORDER BY rowid"
             )
         else:
             query = (
                 "SELECT attempt_id, step, status, adapter, kind, identity_json "
-                "FROM attempts JOIN locations USING (location_id) WHERE run_id=? "
+                f"FROM attempts JOIN locations USING (location_id) WHERE run_id=:run{one} "
                 "ORDER BY attempts.rowid"
             )
         return [
@@ -485,7 +505,7 @@ def _attempts(state: StateStore, run_id: str) -> list[_Attempt]:
                 in_process=row["adapter"] == IN_PROCESS,
                 location=Location(row["kind"], row["identity_json"]),
             )
-            for row in db.execute(query, (run_id,))
+            for row in db.execute(query, {"run": run_id, "attempt": attempt_id})
         ]
 
 

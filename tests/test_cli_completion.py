@@ -78,6 +78,8 @@ def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPa
     assert candidates(["sh"]) == [("show", COMMANDS["show"].description, "value")]
     for command in ("run", "prune", "compare", "release"):
         assert _values(command, "--allow") == ["--allow-modal", "--allow-vast"]
+    for command in ("run", "retry"):
+        assert _values(command, "--pru") == ["--prune-work"]
     assert _values("compare", "--m") == ["--metric"]
     assert _values("compare", "--sc") == ["--scope"]
     assert _values("show", "--allow") == []
@@ -286,6 +288,8 @@ def test_parser_suggests_without_running(
         ["ru"],
         ["run", "never.yaml", "--allow"],
         ["run", "never.yaml", "--allow-modl"],
+        ["run", "never.yaml", "--prune-wrk"],
+        ["retry", "id", "step", "--prune"],
         ["prune", "--all"],
         ["prune", "--confrm=x"],
         ["publish", "id", "--to", "acme/help", "--p"],

@@ -734,7 +734,7 @@ class PipelineResult:
 
 
 def _say(message: str) -> None:
-    """Tell what happens to a job that costs money and that this process only watches."""
+    """Tell a Python program what its result does not show, such as the state of a paid job."""
     print(f"forge: {message}", file=sys.stderr, flush=True)
 
 
@@ -1039,6 +1039,7 @@ class Pipeline:
         carry: Mapping[str, str] | None = None,
         confirm: str | None = None,
         reason: str | None = None,
+        prune_work: bool = False,
     ) -> PipelineResult:
         """Run the pipeline.
 
@@ -1047,6 +1048,9 @@ class Pipeline:
         To carry finished steps into a new run, pass their source run IDs, the code from
         ``preview_carry`` and a reason. A missing or stale code raises ``CarryNotConfirmed``.
         Resume an existing run with its run ID and the choice saved in its plan.
+
+        With ``prune_work``, Forge deletes the working copy of each step of the run once it has
+        checked the saved result. A step that did not succeed keeps its working copy.
         """
         if carry is None and (confirm is not None or reason is not None):
             raise ValueError("Confirmation and reason require a carry")
@@ -1057,6 +1061,7 @@ class Pipeline:
             resume=resume,
             profile=profile,
             carry=None if carry is None else CarryRequest(carry, confirm, reason),
+            prune_work=prune_work,
         )
 
     def retry(
@@ -1070,6 +1075,7 @@ class Pipeline:
         profile: ComputeProfile | None = None,
         checkpoint: str | None = None,
         part: int | None = None,
+        prune_work: bool = False,
     ) -> PipelineResult:
         """Approve one more attempt of a step in an existing run, and resume the run.
 
@@ -1083,7 +1089,7 @@ class Pipeline:
         or the retry request is invalid.
 
         ``part`` approves only the part at that position in the list of a step with ``each``.
-        That part runs first, and the run then goes on.
+        That part runs first, and the run then goes on. ``prune_work`` works as in ``run``.
         """
         name = step.name if isinstance(step, Step) else step
         return self._run_local(
@@ -1093,6 +1099,7 @@ class Pipeline:
             resume=True,
             retry=StepRetry(name, confirmed, checkpoint, part),
             profile=profile,
+            prune_work=prune_work,
         )
 
     def _run_local(
@@ -1105,6 +1112,7 @@ class Pipeline:
         retry: StepRetry | None = None,
         profile: ComputeProfile | None = None,
         carry: CarryRequest | None = None,
+        prune_work: bool = False,
     ) -> PipelineResult:
         step = _LOADING_STEP.get()
         if step is not None:
@@ -1128,8 +1136,14 @@ class Pipeline:
                 pipeline_file=None if source is None else Path(source),
             )
 
+        say = _say if diagnostics is None else diagnostics.log or _say
         runner = LocalRunner(
-            workspace, registry, concurrency=concurrency, describe=describe, diagnostics=diagnostics
+            workspace,
+            registry,
+            concurrency=concurrency,
+            describe=describe,
+            diagnostics=diagnostics,
+            prune_work=say if prune_work else None,
         )
         completed: list[StepCompletion] = []
 
@@ -1142,9 +1156,7 @@ class Pipeline:
                 on_step_completed=completed.append,
                 retry=retry,
                 profile=profile,
-                log=None
-                if profile is None
-                else (_say if diagnostics is None else diagnostics.log or _say),
+                log=None if profile is None else say,
                 carry=carry,
             )
         except CarryNotConfirmed as error:

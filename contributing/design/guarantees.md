@@ -591,6 +591,12 @@ user pays for it. `forge retry` lets the user go on from the newest good checkpo
   and a [live check](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-vast-live-run.md)
   did it in a real bucket. One
   [run on Modal](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md) deleted a finished checkpoint.
+- With `--prune-work`, a run deletes `work/<attempt>/` of an attempt after the attempt has succeeded
+  and Forge has committed its result and verified the files. Any other attempt keeps its folder. The
+  deletion takes the same path as `forge prune`, so it saves the event first and follows no symlink.
+  A deletion that fails or stops leaves a folder that no reader takes for a result, and `forge prune`
+  lists it. Done on this machine
+  ([test_prune_work.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_prune_work.py)).
 - `forge prune` also deletes what a Vast.ai attempt needs only until its end. That is its uploaded
   job, the pieces of its live log and the error report of its machine. The error report stays until
   the step has a result in the same run, and so do the pieces if a start of the machine saved no

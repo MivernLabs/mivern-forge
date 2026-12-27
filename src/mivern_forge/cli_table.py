@@ -20,7 +20,15 @@ RUN_STATUSES = (
 SHELLS = ("bash", "zsh", "fish")
 # These options allow costs, deletions or public files. Forge never guesses them.
 APPROVALS = frozenset(
-    {"--allow-modal", "--allow-vast", "--confirm", "--override", "--public", "--yes"}
+    {
+        "--allow-modal",
+        "--allow-vast",
+        "--confirm",
+        "--override",
+        "--prune-work",
+        "--public",
+        "--yes",
+    }
 )
 
 
@@ -103,6 +111,11 @@ CARRY = Argument(
     "STEP=RUN",
     action="append",
     value="carry",
+)
+PRUNE_WORK = Argument(
+    "--prune-work",
+    "Delete the working copy of each step once Forge has checked its saved result",
+    action="store_true",
 )
 RUN = Argument("run", "Saved run ID", value="run")
 WORKSPACE = Argument(
@@ -214,6 +227,7 @@ COMMANDS = {
                 "--confirm", "Start with exactly the carried results shown by this code", "CODE"
             ),
             Argument("--reason", "Say why the changes do not affect the carried results", "TEXT"),
+            PRUNE_WORK,
         ),
         MODAL,
         can_cancel=True,
@@ -246,6 +260,7 @@ COMMANDS = {
             PART._replace(
                 description="Approve only the part at this position in the list of a step with each"
             ),
+            PRUNE_WORK,
         ),
         (RETRY_PROFILE, *MODAL[1:]),
         can_cancel=True,

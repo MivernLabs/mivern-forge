@@ -33,7 +33,7 @@ When a step fails, stderr prints the step name, error message (including the exc
 
 Set `FORGE_DEBUG=1` to append full Forge tracebacks and chained causes to stderr. Unexpected internal errors also print the Forge version, Python version, OS, and issue tracker URL. Tracebacks can include local paths and runtime values from your code.
 
-When Forge recognizes a close match for a misspelled command, option, run ID, step name, status, or YAML pipeline key, it prints `Did you mean ...?` on stderr while still failing with the original exit code. Forge never suggests approval flags (`--allow-modal`, `--allow-vast`, `--confirm`, `--override`, `--public`, or `--yes`).
+When Forge recognizes a close match for a misspelled command, option, run ID, step name, status, or YAML pipeline key, it prints `Did you mean ...?` on stderr while still failing with the original exit code. Forge never suggests flags that approve a cost, a deletion or a public file (`--allow-modal`, `--allow-vast`, `--confirm`, `--override`, `--prune-work`, `--public`, or `--yes`).
 
 ## Terminal output
 

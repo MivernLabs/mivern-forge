@@ -30,6 +30,7 @@ from mivern_forge.pruning import (
     PruneItem,
     PrunePreview,
     folder_below,
+    plan_finished_work,
     plan_prune,
 )
 
@@ -94,6 +95,25 @@ def prune(
                 "nothing"
             )
         return _Deletion(state, targets).run(preview.items)
+
+
+def prune_finished_work(state: StateStore, run_id: str, step: str) -> str | None:
+    """Delete the working copy of a finished step, and return why if a part of it can be left.
+
+    The caller holds the workspace lock, and has checked the result of the step.
+    """
+    try:
+        preview = plan_finished_work(state, run_id, step)
+        here = (
+            Path.cwd().resolve()
+        )  # Step code can have moved this process, or the user started it here.
+        if any(here.is_relative_to(state.workspace / item.path) for item in preview.items):
+            return "The Forge process works in that folder"
+        report = _Deletion(state, Targets()).run(preview.items)
+    except _ERRORS as error:
+        return str(error)
+    left = [kept.reason for kept in preview.kept] + [failure.reason for failure in report.failed]
+    return left[0] if left else None
 
 
 class _Deletion:
