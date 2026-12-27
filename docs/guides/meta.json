@@ -9,6 +9,7 @@
     "checkpoints",
     "run-on-modal",
     "run-on-vast",
+    "build-a-gpu-image",
     "bind-a-dataset",
     "clean-text-with-datatrove",
     "process-data-with-ray",

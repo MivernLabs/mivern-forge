@@ -1,0 +1,155 @@
+---
+title: Build a GPU image from a lock file
+description: Build a Linux amd64 image with uv, check its CUDA packages without a GPU, and pin it in a Forge compute profile.
+---
+
+A Modal or Vast.ai GPU step uses the packages in its container. Build the image from your `pyproject.toml` and `uv.lock`, check it on your laptop, then give Forge the registry digest.
+
+## Prepare the lock file
+
+Start in [`examples/how-to/build-a-gpu-image`](https://github.com/MivernLabs/mivern-forge/tree/main/examples/how-to/build-a-gpu-image) in a copy of the repository. The example locks Python 3.11 dependencies for Linux `amd64`. It selects PyTorch from the CUDA 11.8 wheel index and includes `pip`, `pydantic`, `pyyaml` and `boto3`. Add the packages your step imports before updating the lock.
+
+[`pyproject.toml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/build-a-gpu-image/pyproject.toml)
+```toml
+[project]
+name = "forge-gpu-image"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "boto3>=1.36,<2",
+    "pip",
+    "pydantic>=2.13.4",
+    "pyyaml>=6.0.3",
+    "torch==2.7.1+cu118",
+]
+
+[tool.uv]
+exclude-newer = "7 days"
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu118" }
+
+[[tool.uv.index]]
+name = "pytorch-cu118"
+url = "https://download.pytorch.org/whl/cu118"
+explicit = true
+```
+
+With uv and Python 3.11 installed, check that your project and lock agree before building.
+
+```bash
+uv lock --check --python 3.11
+```
+
+## Build the image
+
+The Dockerfile pins the Python base by digest and uv by version. `uv sync --frozen --no-install-project` installs dependencies from the lock. Forge ships its own code and your step files with each job. The virtual environment comes first on `PATH`, so Modal finds `python` and `pip`, and Vast.ai starts the supervisor with `python3` from the same environment. The image leaves `ENTRYPOINT` unset so the provider can start its own command.
+
+[`Dockerfile`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/build-a-gpu-image/Dockerfile)
+```dockerfile
+FROM python:3.11.15-slim-bookworm@sha256:77923445c077d8eb971b14b2b114a1d9cd4a87edb4c75654820ca4832ee8cb15
+COPY --from=ghcr.io/astral-sh/uv:0.11.25 /uv /usr/local/bin/uv
+
+ENV UV_PROJECT_ENVIRONMENT=/opt/forge-venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1
+ENV PATH="/opt/forge-venv/bin:${PATH}"
+
+WORKDIR /opt/forge-image
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project
+```
+
+The `.dockerignore` limits the build context to the Dockerfile and the two dependency files. Keep `--platform linux/amd64` on an Arm laptop so Docker selects the same platform as the remote worker. The command builds and loads the image into your local Docker image store.
+
+```bash
+docker buildx build --platform linux/amd64 --provenance=false --load -t forge-gpu:cu118 .
+```
+
+The example build installed these versions.
+
+```text
+ + boto3==1.45.5
+ + pip==26.3.1
+ + pydantic==2.14.4
+ + pyyaml==6.0.5
+ + torch==2.7.1+cu118
+```
+
+## Check the image without a GPU
+
+Run the check from the example folder. It prints the Python and pip versions, imports the worker dependencies and verifies that PyTorch was built with CUDA.
+
+```bash
+docker run --rm --platform linux/amd64 --network none -i forge-gpu:cu118 sh -s < check.sh
+```
+
+[`check.sh`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/build-a-gpu-image/check.sh)
+```sh
+set -eu
+
+python --version
+pip --version
+python3 - <<'PY'
+import sys
+
+import boto3
+import pydantic
+import torch
+import yaml
+
+assert sys.version_info >= (3, 11), "Forge needs Python 3.11 or later"
+assert torch.version.cuda, "Install a PyTorch wheel built with CUDA"
+print(f"Worker dependencies import successfully. PyTorch {torch.__version__}, CUDA {torch.version.cuda}")
+PY
+```
+
+On an Arm Mac the example build took 5 minutes 43 seconds and Docker reported 3.01 GB, while the container checks, registry push, GPU execution, Modal and Vast.ai remain unverified for this image.
+
+## Push and pin the digest
+
+Choose a registry the provider can reach. Sign in if the registry requires it, and replace `registry.example.com/your-team/forge-gpu` with your repository name before tagging and pushing the image.
+
+```bash
+image=registry.example.com/your-team/forge-gpu
+docker tag forge-gpu:cu118 "$image:cu118"
+docker push "$image:cu118"
+```
+
+Copy the `sha256:...` value after `digest:` on the last line of the push output. This is the manifest digest of the image you pushed. [Docker image push](https://docs.docker.com/reference/cli/docker/image/push/)
+
+```text
+cu118: digest: sha256:... size: ...
+```
+
+- For Modal, set `registry_secret` in the profile to the name of a Modal Secret in the selected environment. For a registry that accepts username and password authentication, use `REGISTRY_USERNAME` and `REGISTRY_PASSWORD` in that Secret. [Modal registry authentication](https://modal.com/docs/reference/modal.Image#from_registry)
+- Use a registry with anonymous pull access for Vast.ai. Forge sends the image reference, and Vast.ai requires the separate `image_login` field to pull a private image. [Vast.ai private images](https://docs.vast.ai/api-reference/creating-instances-with-api#using-private-docker-images)
+
+In your Modal or Vast.ai profile, set `image` to the repository name followed by `@` and the digest. Replace the example repository and digest with the ones from your push.
+
+```yaml
+image: registry.example.com/your-team/forge-gpu@sha256:2bfe9dc6814b69668f44c1d5942e76f67bd5ee15c0b86d9c9351f2ee5cc90d43
+```
+
+Set the image in `modal.yaml` in the Modal example folder and plan from that folder.
+
+```bash
+forge plan train.yaml --profile modal.yaml
+```
+
+```text
+forge: model runs on Modal, with its files in Volume my-forge-files (1 h100 GPU)
+```
+
+Use `forge plan train.yaml --profile vast.yaml` in the Vast.ai example folder. Planning checks the pipeline and profile locally. The provider pulls the image when it needs to start a remote worker.
+
+```text
+forge: model runs on Vast.ai, with its files in R2 bucket my-forge-files/training (1 rtx-3090 GPU)
+```
+
+See the provider guides for the rest of each profile and how to start a run. [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast)
+
+## Update a package
+
+Change its constraint in `pyproject.toml` if needed, then run `uv lock --upgrade-package <package>`. Rebuild, check and push the image, and put the new digest in the profile. Each new digest changes the result key of every step that uses the image, so those steps run again. If you already saved a run with the old plan, use a new run ID.

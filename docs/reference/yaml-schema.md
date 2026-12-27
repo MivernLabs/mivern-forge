@@ -285,6 +285,8 @@ max_queue_time: 1h
 
 See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) to configure and run a profile.
 
+For both profiles, follow [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image) to build and pin the image.
+
 ## Vast.ai compute profile
 
 Load a Vast.ai compute profile with `load_profile("vast.yaml")` or pass `--profile vast.yaml` to the CLI. All prices are in USD.

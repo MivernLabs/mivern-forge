@@ -44,12 +44,16 @@ The owner of a rented machine can technically read the files on it ([Vast.ai on 
 
 ### Prepare a container image
 
-Every Vast.ai step runs inside a Linux `amd64` container image that you supply. Forge ships itself and your step files in each job bundle, so the image needs:
+Build and check the Linux `amd64` image for your Vast.ai steps using the GPU image guide. Forge ships itself and your step files in each job bundle. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image)
+
+The image must meet these requirements.
 
 - A digest pin (`@sha256:` plus 64 lowercase hex digits).
 - `python3` on `PATH` running Python 3.11 or later. The container supervisor rejects older Python versions and destroys the machine.
 - `pydantic`, `pyyaml`, `boto3`, and your step's third-party packages installed in that Python environment.
-- No `ENTRYPOINT` that drops command arguments. If the image sets an `ENTRYPOINT`, end it with `exec "$@"` so Forge's supervisor command runs.
+- A writable temporary directory for the supervisor's job bundle and worker files. It uses `TMPDIR` or defaults to `/tmp`.
+- An unset `ENTRYPOINT` or one that passes control to Forge's supervisor with `exec "$@"`.
+- A registry with anonymous pull access. Forge sends Vast.ai the image reference, and Vast.ai requires separate credentials to pull a private image.
 
 ## Write the pipeline and profile
 
