@@ -95,4 +95,6 @@ Class methods and decorators using `functools.wraps` work when their settings ar
 
 In a notebook or long Python session, editing a file on disk can leave older code in memory. Forge stops with a reload error if a function changed, or skips shared reuse if a constant or listed file changed after Python started. Restart Python after editing code, upgrading packages, or changing symlinks to restore reuse.
 
+Some libraries, such as Ray and Setuptools, carry copies of other packages and make them importable when Python loads the library. Forge leaves these copies out, since the version of the library already determines them. Importing such a library therefore keeps your saved results usable in the same session. If a copy replaces a package you installed with another version or from another source, Forge counts the copy instead, and your steps run again.
+
 For the exact hashing specification, see [the maintainer identity design](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md). Next, read [Reuse and recovery](https://docs.mivern.ai/forge/concepts/reuse-and-recovery) to see how Forge handles failures and interruptions.
