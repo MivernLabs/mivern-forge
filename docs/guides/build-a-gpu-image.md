@@ -107,7 +107,13 @@ print(f"Worker dependencies import successfully. PyTorch {torch.__version__}, CU
 PY
 ```
 
-On an Arm Mac the example build took 5 minutes 43 seconds and Docker reported 3.01 GB, while the container checks, registry push, GPU execution, Modal and Vast.ai remain unverified for this image.
+```text
+Python 3.11.15
+pip 26.3.1 from /opt/forge-venv/lib/python3.11/site-packages/pip (python 3.11)
+Worker dependencies import successfully. PyTorch 2.7.1+cu118, CUDA 11.8
+```
+
+The example image is 3 GB to push or pull and takes 9 GB on disk. The build, this check, a local Forge step inside the image, and the push below ran on a Linux `amd64` machine without a GPU. The image has not run on a GPU, on Modal or on Vast.ai.
 
 ## Push and pin the digest
 
@@ -122,7 +128,7 @@ docker push "$image:cu118"
 Copy the `sha256:...` value after `digest:` on the last line of the push output. This is the manifest digest of the image you pushed. [Docker image push](https://docs.docker.com/reference/cli/docker/image/push/)
 
 ```text
-cu118: digest: sha256:... size: ...
+cu118: digest: sha256:003dcf0b9c315232a4504d399977214e81edca8634ffb547be4e01cb8ab58a8e size: 1884
 ```
 
 - For Modal, set `registry_secret` in the profile to the name of a Modal Secret in the selected environment. For a registry that accepts username and password authentication, use `REGISTRY_USERNAME` and `REGISTRY_PASSWORD` in that Secret. [Modal registry authentication](https://modal.com/docs/reference/modal.Image#from_registry)
@@ -131,7 +137,7 @@ cu118: digest: sha256:... size: ...
 In your Modal or Vast.ai profile, set `image` to the repository name followed by `@` and the digest. Replace the example repository and digest with the ones from your push.
 
 ```yaml
-image: registry.example.com/your-team/forge-gpu@sha256:2bfe9dc6814b69668f44c1d5942e76f67bd5ee15c0b86d9c9351f2ee5cc90d43
+image: registry.example.com/your-team/forge-gpu@sha256:003dcf0b9c315232a4504d399977214e81edca8634ffb547be4e01cb8ab58a8e
 ```
 
 Set the image in `modal.yaml` in the Modal example folder and plan from that folder.
