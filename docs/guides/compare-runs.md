@@ -110,13 +110,13 @@ RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
 
 Parts use zero-based positions in the original list. Part 0 is the reference because it is the first part with a measured accuracy score and full coverage. Part 1 scored best. Parts 0 and 2 tied at rank 2, so the next rank is 4.
 
-Give `forge compare` three or more run IDs to rank saved runs in one table. The first run is the baseline. Forge shows literal step inputs from the saved plans that differ across runs, including changes in earlier steps. In the sweep, Forge shows the varying step input of `each`. A tracked file or folder shows as a digest, because the plan does not hold its path. If you set the path with `--set`, `forge show <run> --all` prints it. Use `--json` to read the full values when a terminal shortens them.
+Give `forge compare` three or more run IDs to rank saved runs in one table. The first run is the baseline. Forge shows literal step inputs from the saved plans that differ across runs, including changes in earlier steps. In the sweep, Forge shows the varying step input of `each`. If one step with `each` trains a model for each learning rate and a second one evaluates each model, the column has the learning rates and a name such as `train.lr`. A tracked file or folder shows as a digest, because the plan does not hold its path. If you set the path with `--set`, `forge show <run> --all` prints it. Use `--json` to read the full values when a terminal shortens them.
 
 Forge picks the metric and scope when only one of each is available. If several are available, the table keeps its input order and lists the names to use with `--metric` or `--scope`. Rows with missing or incompatible scores follow the ranked rows and show the reason. Forge prints the table and exits with code 1 when a saved evaluation file is missing or damaged. A failed or unfinished part gets a row and leaves the exit code at 0.
 
 ### Sweep learning rates
 
-To train a small model at each rate, copy `examples/how-to/sweep-learning-rates` to a working folder. The model fits one coefficient by taking eight gradient steps on three training rows. Each part starts with the same weight and scores its model on the same held-out file. A step with `each` cannot consume the outputs of another `each` step, so each part trains and evaluates in one function.
+To train a small model at each rate, copy `examples/how-to/sweep-learning-rates` to a working folder. The model fits one coefficient by taking eight gradient steps on three training rows. Each part starts with the same weight and scores its model on the same held-out file. Each part trains and evaluates in one function. To score each model in a step of its own, [run a second step for each result](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#run-a-second-step-for-each-result).
 
 [`sweep.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/sweep-learning-rates/sweep.py)
 ```python

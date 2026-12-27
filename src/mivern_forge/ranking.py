@@ -24,7 +24,7 @@ from mivern_forge.compute.targets import Targets
 from mivern_forge.evaluation import Score
 from mivern_forge.pipeline.artifacts import Record, ordered_bytes
 from mivern_forge.pipeline.evaluation import EVALUATION_PORT
-from mivern_forge.pipeline.parts import part_position
+from mivern_forge.pipeline.parts import first_list, part_position
 from mivern_forge.suggestions import UnknownStep
 
 if TYPE_CHECKING:
@@ -179,9 +179,9 @@ def _entries(runs: tuple[RunRecord, ...], step: str | None) -> list[_Entry]:
         ]
     (run,) = runs
     assert step is not None
-    each = (run.plan_entry(step) or {}).get("each")
-    assert isinstance(each, dict) and len(each) == 1
-    (parameter,) = each
+    steps = run.plan["steps"]
+    assert isinstance(steps, dict)
+    listed_by, parameter, _ = first_list(steps, step)
     parts = run.steps[step].parts
     if parts is None:
         raise ValueError(f"The list of step {step!r} is not known yet. Run the step first")
@@ -192,7 +192,7 @@ def _entries(runs: tuple[RunRecord, ...], step: str | None) -> list[_Entry]:
             run.run_id,
             part_position(part.name),
             part,
-            {f"{step}.{parameter}": parts.value(part.name)},
+            {f"{listed_by}.{parameter}": parts.value(part.name)},
         )
         for part in sorted(parts.records.values(), key=lambda part: part_position(part.name))
     ]

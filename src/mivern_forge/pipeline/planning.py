@@ -316,6 +316,17 @@ def _plan_compute(
     return planned
 
 
+def _linked_inputs(spec: PipelineSpec, step: StepSpec) -> dict[str, str]:
+    """Return the parameter of ``each`` whose values are the results of other parts."""
+    return {
+        name: value
+        for name, value in (step.each or {}).items()
+        if isinstance(value, str)
+        and (producer := spec.steps.get(step_reference(value)[0])) is not None
+        and producer.each is not None
+    }
+
+
 def compile_pipeline_spec(
     spec: PipelineSpec,
     base_dir: str | Path,
@@ -336,10 +347,11 @@ def compile_pipeline_spec(
             raise ValueError(
                 "Funded operations require I3/I4; the local runner admits only $0 work"
             )
-        if set(step.inputs) != set(operation.inputs):
+        inputs = {**step.inputs, **_linked_inputs(spec, step)}
+        if set(inputs) != set(operation.inputs):
             raise ValueError(f"Input ports do not match the operation: {name}")
         dependencies[name] = set(step.needs)
-        for port_name, value in step.inputs.items():
+        for port_name, value in inputs.items():
             expected = operation.inputs[port_name]
             if isinstance(value, str):
                 producer, output = step_reference(value)

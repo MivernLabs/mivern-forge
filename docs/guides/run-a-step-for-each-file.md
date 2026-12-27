@@ -274,6 +274,103 @@ Forge approves part `1`, runs it first, and then continues like `forge run --res
 
 If the list has equal values, they share the part at the first position. Passing a later position shows that shared part and prints a note on stderr.
 
+## Run a second step for each result
+
+A second step with `each` can run once for each result of the first. Point its `each` at the output of the first step. Part `1` of `tokenize` then reads the file that part `1` of `clean` made.
+
+The example folder has a second pipeline that splits each cleaned file into words and counts them all:
+
+[`examples/how-to/run-a-step-for-each-file/tokenize_files.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-for-each-file/tokenize_files.yaml)
+```yaml
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: tokenize-files
+executor: {type: local, concurrency: 2}
+steps:
+  files:
+    operation: {python: ./clean_files.py:list_files}
+  clean:
+    operation: {python: ./clean_files.py:clean}
+    each: {file: step://files/result}
+    replay_safe: true
+    cache: reuse
+  tokenize:
+    operation: {python: ./tokenize_files.py:tokenize}
+    each: {shard: step://clean/result}
+    replay_safe: true
+    cache: reuse
+  count:
+    operation: {python: ./tokenize_files.py:count}
+    inputs: {tokens: step://tokenize/result}
+```
+
+`tokenize` takes one cleaned file, and `count` takes the list of all the results:
+
+[`examples/how-to/run-a-step-for-each-file/tokenize_files.py` (excerpt)](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/run-a-step-for-each-file/tokenize_files.py)
+```python
+def tokenize(shard: Path) -> list[str]:
+    return re.findall(r"[a-z0-9]+", shard.read_text(encoding="utf-8").lower())
+
+
+def count(tokens: list[list[str]]) -> dict[str, int]:
+    return {"files": len(tokens), "tokens": sum(len(part) for part in tokens)}
+```
+
+In Python, pass the output of the first step to `each` of the second, as `each={"shard": cleaned.output}`. The parameter needs the type of one result, such as `Path` for a file or `ModelExport` for a model. A wrong type fails when Forge plans the pipeline.
+
+Run it after the runs above, then print the words of `b.txt`:
+
+```bash
+forge run tokenize_files.yaml --run-id tokens
+forge get tokens tokenize --part 1 --json
+```
+
+```text
+["the", "file", "is", "good", "now"]
+```
+
+`clean` is the same step as before, so run `tokens` reuses its three results from run `two`. Now change one file and run again:
+
+```bash
+printf 'Another good file\n' > raw/c.txt
+forge run tokenize_files.yaml --run-id tokens-two
+forge explain tokens-two tokenize
+```
+
+```text
+tokens-two  tokenize  succeeded
+The step has 3 parts. 1 ran in this run and 2 reused a saved result.
+Changed since run tokens:
+  upstream
+    clean  c5d0d5eb0257 to 0448153980dc
+  upstream_artifacts
+    shard  ab37fc98f557 to 3965339c3601
+```
+
+A changed file repeats only its own part in each step. A change of `tokenize` repeats no part of `clean`. A change of `clean` repeats both steps.
+
+Forge shows a part of the second step with the value from the first list, so you can tell which file it belongs to:
+
+```bash
+forge explain tokens-two tokenize --part 0
+```
+
+```text
+tokens-two  tokenize:0  succeeded
+Value: {"name":"a.txt","digest":"151880773c39a125"}
+Forge reused a verified saved result.
+The result comes from run tokens.
+The result key is the same as in run tokens.
+```
+
+These rules hold for such a chain:
+
+- The second step starts when all parts of the first step are done.
+- If a part of the first step fails, its other parts still finish, but the second step does not start. After you fix the file, a new run reuses the finished parts of `clean` and then runs `tokenize`.
+- If a part of the second step fails, the results of the first step stay. `forge retry <run> tokenize --part N` runs only that part again. If a result of the first step is missing or damaged, Forge makes that part again first.
+- If each part of the first step returns a list, the second step gets that whole list in one part. Forge does not split it into more parts. To run once for each entry, join the lists in a step between the two that returns one list.
+- A chain can have more than two steps, and several steps can read the parts of the same step.
+
 ## Rules and limits
 
 - The step must be a Python function.
@@ -295,5 +392,4 @@ Skip `each` in these cases:
 - The parts need each other's results, such as whole-corpus deduplication. Use a data engine inside one step instead, as in [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove) or [Process data with Ray Data](https://docs.mivern.ai/forge/guides/process-data-with-ray).
 - A costly model has to stay loaded between parts. Each part runs the step function on its own.
 - You want to train on all parts as one table. Bind a sharded dataset instead, as in [Bind a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset).
-- You want to run `each` over the output of another step with `each`.
 - You want to [carry the step's result](https://docs.mivern.ai/forge/guides/carry-a-result) into a new run with `--carry`.

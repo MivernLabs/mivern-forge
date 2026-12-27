@@ -212,6 +212,34 @@ def test_a_step_for_each_file_python_and_yaml(example: Callable[[str], Path]) ->
     assert "The result comes from run one." in part.stdout
 
 
+def test_a_second_step_for_each_file_python_and_yaml(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/run-a-step-for-each-file")
+    python = run(folder, sys.executable, "tokenize_files.py")
+    assert python.stdout == "{'files': 3, 'tokens': 19}\n"
+
+    declared = (*FORGE, "run", "tokenize_files.yaml", "--workspace", "yaml-runs", "--run-id")
+    first = run(folder, *declared, "one")
+    assert json_output(folder, "yaml-runs", first.stdout, "count") == {"files": 3, "tokens": 19}
+    (folder / "raw/c.txt").write_text("Another good file\n")
+    run(folder, *declared, "two")
+    for step in ("clean", "tokenize"):
+        explained = run(folder, *FORGE, "explain", "two", step, "--workspace", "yaml-runs")
+        counts = "The step has 3 parts. 1 ran in this run and 2 reused a saved result."
+        assert counts in explained.stdout
+    part = ("tokenize", "--part", "2", "--workspace", "yaml-runs")
+    assert json.loads(run(folder, *FORGE, "get", "two", *part).stdout) == [
+        "another",
+        "good",
+        "file",
+    ]
+
+    # A failed first part keeps the second step from starting. Its next run repeats one file.
+    (folder / "raw/b.txt").write_text("")
+    failed = run(folder, *declared, "three", expected_exit=1)
+    assert "1 of 3 parts of step clean failed" in failed.stderr
+    assert "2 steps did not start: tokenize, count" in failed.stderr
+
+
 def test_request_compute_python_and_yaml(example: Callable[[str], Path]) -> None:
     folder = example("how-to/request-compute")
     python = run(folder, sys.executable, "fit.py")

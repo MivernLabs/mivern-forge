@@ -22,7 +22,13 @@ from mivern_forge.pipeline.artifacts import (
     digest,
 )
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext, entry_port
-from mivern_forge.pipeline.parts import PartList, part_name, part_position, shown_value
+from mivern_forge.pipeline.parts import (
+    PartList,
+    part_name,
+    part_position,
+    part_reference,
+    shown_value,
+)
 from mivern_forge.pipeline.planning import PlannedStep, StepSpec, step_reference
 from mivern_forge.pipeline.values import PARTS_PORT
 
@@ -71,6 +77,23 @@ def plan_parts(step: PlannedStep, values: object) -> tuple[PartList, dict[str, P
     return parts, steps
 
 
+def link_parts(step: PlannedStep, parts: PartList) -> dict[str, PlannedStep]:
+    """Return the step of each part that reads the result of the same part of another step.
+
+    ``parts`` is the list of that other step. This step then has the same values in the same order.
+    """
+    assert step.spec.each is not None
+    ((name, reference),) = step.spec.each.items()
+    assert isinstance(reference, str)
+    steps = {}
+    for position in parts.positions:
+        inputs = {**step.spec.inputs, name: part_reference(reference, position)}
+        spec = step.spec.model_copy(update={"each": None, "inputs": inputs})
+        part = replace(step, name=part_name(step.name, position), spec=spec, dependencies=())
+        steps[part.name] = part
+    return steps
+
+
 def _with_source(
     step: PlannedStep, arguments: Mapping[str, JsonValue], input_lists: Mapping[str, int]
 ) -> PlannedStep:
@@ -94,7 +117,10 @@ def with_part_inputs(step: PlannedStep, lists: Mapping[str, PartList]) -> Planne
     each result under its own part, as for a list of step outputs in the plan.
     """
     inputs: dict[str, str | ArtifactRef] = {}
-    ports = {}
+    # A part that is linked to another part gets that input later, so only its port is there now.
+    ports = {
+        name: port for name, port in step.operation.inputs.items() if name not in step.spec.inputs
+    }
     lengths: dict[str, int] = {}
     for name, value in step.spec.inputs.items():
         producer, output = step_reference(value) if isinstance(value, str) else ("", "")

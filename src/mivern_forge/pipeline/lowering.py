@@ -131,16 +131,12 @@ def _check_each(step: Step) -> None:
             "argument when Forge plans the step. Write one step for each value, or do the "
             "work in a Python function of your own"
         )
-    if isinstance(value, StepOutput):
-        if value.step.each:
-            raise ValueError(
-                f"{label} takes the output of step {value.step.name}, which has each too. Return "
-                "one list from a step between them"
-            )
-    elif not isinstance(value, (list, tuple)) or holds_reference(value):
+    if not isinstance(value, StepOutput) and (
+        not isinstance(value, (list, tuple)) or holds_reference(value)
+    ):
         raise ValueError(
             f"{label} needs a list of plain values for {name}, or the output of one step that "
-            "returns such a list"
+            "returns such a list or has each itself"
         )
 
 

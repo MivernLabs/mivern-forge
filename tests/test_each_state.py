@@ -246,6 +246,30 @@ def test_an_observer_hears_of_the_list_and_of_each_part(tmp_path: Path) -> None:
     assert heard[-1].steps == ("clean", "files", "report")
 
 
+def test_an_open_attempt_of_a_chain_refers_to_one_part(tmp_path: Path) -> None:
+    clean = {"operation": {}, "inputs": {}, "each": {"file": ["a", "b"]}}
+    count = {
+        "operation": {},
+        "inputs": {"all": "step://clean/result"},
+        "each": {"path": "step://clean/result"},
+    }
+    plan = {"steps": {"clean": clean, "count": count}}
+    state = StateStore(tmp_path)
+    state.initialize()
+    state.register("r", "k", plan, list(plan["steps"]), pipeline="p")
+    state.begin_run("r")
+    for step in plan["steps"]:
+        parts = PartList.of(["a", "b"])
+        keys = {name: _key(name) for name in parts.names(step)}
+        state.open_parts("r", step, parts, keys, source=None)
+    request: dict[str, Any] = {"reusable": True, "replaced": {}}
+    assert state.open_attempt(_start(state, "clean:1", request=request)).references == {}
+    assert state.open_attempt(_start(state, "count:1", request=request)).references == {
+        "all": "step://clean/result",
+        "path": "step://clean:1/result",
+    }
+
+
 def test_the_maker_of_a_part_has_the_plan_entry_of_its_step(state: StateStore) -> None:
     (name,) = _open(state, ["a"])
     assert state.made_result(_finish(state, name)).entry == PLAN["steps"]["clean"]

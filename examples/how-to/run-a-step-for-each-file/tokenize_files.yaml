@@ -1,0 +1,20 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: tokenize-files
+executor: {type: local, concurrency: 2}
+steps:
+  files:
+    operation: {python: ./clean_files.py:list_files}
+  clean:
+    operation: {python: ./clean_files.py:clean}
+    each: {file: step://files/result}
+    replay_safe: true
+    cache: reuse
+  tokenize:
+    operation: {python: ./tokenize_files.py:tokenize}
+    each: {shard: step://clean/result}
+    replay_safe: true
+    cache: reuse
+  count:
+    operation: {python: ./tokenize_files.py:count}
+    inputs: {tokens: step://tokenize/result}
