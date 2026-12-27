@@ -51,7 +51,7 @@ This section is Done.
   ([state.py, lines 130 to 135](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L130-L135)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 387](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L387)), so state cannot
+  ([planning.py, line 390](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L390)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -346,7 +346,7 @@ attempt directory while it runs, so the next Forge can wait until it has ended
 The receipt, the outcome, the checkpoint record and the records of a step on several nodes share one
 shape. `sha256` is the digest of the
 canonical JSON of `body`, which Forge computes today for other records
-([artifacts.py, lines 16 to 23](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L23)).
+([artifacts.py, lines 16 to 29](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L29)).
 
 ```json
 {
@@ -375,7 +375,7 @@ version of itself. The start marker has no digest, because the provider either a
 | `forge_version` | The version of the wrapper. |
 
 The manifest already lists each file with its size and SHA-256
-([artifacts.py, lines 85 to 117](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L85-L117)). With it
+([artifacts.py, lines 91 to 123](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L91-L123)). With it
 inside the receipt, `forge show` can describe a remote result without a download.
 
 Forge accepts a receipt only when all of these hold.

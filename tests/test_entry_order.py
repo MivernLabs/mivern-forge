@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from forge_project import ForgeProject
+from pydantic import JsonValue
 from test_compute_steps import Project as ComputeProject
 from test_r2_worker import R2Project, r2  # noqa: F401 - a fixture
 from test_r2_worker import project as r2_project  # noqa: F401 - a fixture
@@ -65,7 +66,8 @@ def shuffled() -> set[str]:
 def count(value: object) -> int:
     return len(value)
 """
-BA, AB = {"b": 1, "a": 2}, {"a": 2, "b": 1}
+BA: dict[str, JsonValue] = {"b": 1, "a": 2}
+AB: dict[str, JsonValue] = {"a": 2, "b": 1}
 LETTERS = list("hgfedcba")
 _SAFE = {"cache": "reuse", "replay_safe": True}
 
@@ -111,7 +113,7 @@ def test_a_reordered_input_is_another_input(
 
 
 def test_items_of_each_that_differ_only_in_order_are_two_parts(files: ForgeProject) -> None:
-    steps = {
+    steps: dict[str, dict[str, Any]] = {
         "read": {"operation": "names", "each": {"value": [BA, AB, BA]}, **_SAFE},
         "joined": {"operation": "joined", "inputs": {"parts": "step://read/result"}},
     }
@@ -175,7 +177,7 @@ def _captured(value: dict[str, int]) -> Callable[..., object]:
 
 @pytest.mark.parametrize("build", [_default, _captured])
 def test_the_order_of_a_default_and_of_a_captured_value_counts(
-    build: Callable[[dict[str, int]], Callable[..., object]],
+    build: Callable[[dict[str, JsonValue]], Callable[..., object]],
 ) -> None:
     assert _key(build(BA)) != _key(build(AB))
     assert _key(build(BA)) == _key(build(dict(BA)))
