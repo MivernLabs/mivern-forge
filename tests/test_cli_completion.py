@@ -78,6 +78,8 @@ def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPa
     assert candidates(["sh"]) == [("show", COMMANDS["show"].description, "value")]
     for command in ("run", "prune", "compare", "release"):
         assert _values(command, "--allow") == ["--allow-modal", "--allow-vast"]
+    assert _values("compare", "--m") == ["--metric"]
+    assert _values("compare", "--sc") == ["--scope"]
     assert _values("show", "--allow") == []
     assert _values("runs", "--status=succ") == ["--status=succeeded"]
     assert _values("completion", "f") == ["fish"]
@@ -88,11 +90,17 @@ def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPa
     assert candidates(["plan", "--profile=x"]) == [("--profile=", "", "file")]
     assert candidates(["runs", "--workspace", "x"]) == [("", "", "directory")]
     workspace = f"--workspace={catalog}"
+    for command in ("plan", "run"):
+        assert _values(command, "--se") == ["--set"]
+    for command in ("retry", "show"):
+        assert _values(command, "--se") == []
+    assert _values("run", "p.yaml", "--set", "") == []
     assert _values("run", "p.yaml", "--ca") == ["--carry"]
     assert _values("run", "p.yaml", "--rea") == ["--reason"]
     assert _values("run", "p.yaml", "--reason", "") == []
     assert _values("plan", workspace, "p.yaml", "--carry", "train=p01") == [f"train={RUN}"]
     assert _values("run", workspace, "p.yaml", "--carry=train=p01") == [f"--carry=train={RUN}"]
+    assert _values("compare", workspace, "first", "second", "p01") == [RUN]
     assert _values("prune", workspace, "other", "p01") == [RUN]
     assert _values("show", workspace, "--", "p01") == [RUN]
     assert _values("logs", workspace, "--step=tr", RUN, "") == []

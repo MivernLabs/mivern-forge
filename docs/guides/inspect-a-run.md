@@ -111,11 +111,21 @@ workspace = Workspace("cli-runs")
 run = workspace.run("first")
 summary = run.steps["summary"]
 print(run.status, summary.status)
-if summary.result is not None:
-    print(summary.result.outputs["result"].path)
 ```
 
-Join that printed relative path with `cli-runs/artifacts/` to locate the saved files on disk. For a step that ran on Modal or Vast.ai, the path is relative to the Modal Volume or Cloudflare R2 bucket shown by `forge show RUN --all`.
+## Open a saved output
+
+Use `forge get` on the workspace from the CLI example.
+
+```bash
+forge get first summary --workspace cli-runs --json
+```
+
+```json
+{"rows": 3}
+```
+
+Use [`forge get --to PATH`](https://docs.mivern.ai/forge/reference/cli/get) to copy an output to a new path. From Python, call `Workspace("cli-runs").result("first", "summary")` and read its `.value` or `.path`. Both ways check the saved files before you use them.
 
 ## Explain why a step ran
 

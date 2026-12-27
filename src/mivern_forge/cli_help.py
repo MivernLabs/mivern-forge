@@ -10,6 +10,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, NoReturn, TextIO
 
+from mivern_forge.cli_set import parse_set_args
 from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument, Command
 from mivern_forge.suggestions import suggest
 from mivern_forge.terminal import BOLD, Terminal
@@ -277,7 +278,7 @@ def _add(
     if item.type:
         spec["type"] = item.type
     if item.repeated:
-        spec["nargs"] = "*"
+        spec.update(nargs="*", default=[])
     if item.required and not in_group:
         spec["required"] = True
     parser.add_argument(*item.flags, **spec)
@@ -309,12 +310,21 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
                 _add(child, item)
     arguments, extras = parser.parse_known_args(words)
     selected = arguments.command
+    if selected == "compare" and extras:
+        # argparse leaves trailing run IDs in extras when options separate the operands.
+        end_options = extras.index("--") if "--" in extras else len(extras)
+        if all(not word.startswith("-") for word in extras[:end_options]):
+            arguments.runs.extend(extras[:end_options] + extras[end_options + 1 :])
+            extras.clear()
     if extras:
         flags = ROOT_FLAGS if selected is None else COMMANDS[selected].flags
         message = f"unrecognized arguments: {' '.join(extras)}"
         failed = commands.get(selected, parser)
         failed.guess = _option_suggestion(extras, flags)
         failed.error(message)
+    if selected == "compare" and len(arguments.runs) == 1:
+        if arguments.metric is not None or arguments.scope is not None:
+            commands[selected].error("--metric and --scope need one run ID or at least three")
     if selected == "logs":
         if arguments.part is not None and arguments.step is None:
             commands[selected].error("--part requires --step STEP")
@@ -334,6 +344,11 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
             commands[selected].error(f"--profile and {approvals[0]} need --output")
         if arguments.follow and arguments.limit is not None:
             commands[selected].error("--follow cannot be used with --limit")
+    if selected in {"plan", "run"}:
+        try:
+            arguments.set = parse_set_args(arguments.set or ())
+        except ValueError as error:
+            commands[selected].error(str(error))
     if selected in {"plan", "run"} and arguments.carry is not None:
         carries: dict[str, str] = {}
         for choice in arguments.carry:

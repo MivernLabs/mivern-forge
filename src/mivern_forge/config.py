@@ -15,7 +15,7 @@ import json
 import re
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Any, Literal
@@ -628,6 +628,17 @@ class _DocumentPipeline(Pipeline):
         return spec, registry
 
 
+def _read_pipeline_yaml(path: Path) -> object:
+    try:
+        with path.open(encoding="utf-8") as stream:
+            raw: object = yaml.load(stream, Loader=_UniqueKeyLoader)
+    except yaml.YAMLError as error:
+        raise ValueError(f"Invalid Forge pipeline YAML: {error}") from error
+    if raw is None:
+        raise ValueError(f"{path} has an empty pipeline document. Add a pipeline mapping")
+    return raw
+
+
 def load_pipeline(path: str | Path) -> Pipeline:
     """Load ``mivern.forge/v1`` YAML, resolving explicit Python code beside it.
 
@@ -638,13 +649,7 @@ def load_pipeline(path: str | Path) -> Pipeline:
     fresh source bytes; undeclared imports retain normal Python caching.
     """
     path = Path(path).resolve()
-    try:
-        with path.open(encoding="utf-8") as stream:
-            raw: object = yaml.load(stream, Loader=_UniqueKeyLoader)
-    except yaml.YAMLError as error:
-        raise ValueError(f"Invalid Forge pipeline YAML: {error}") from error
-    if raw is None:
-        raise ValueError(f"{path} has an empty pipeline document. Add a pipeline mapping")
+    raw = _read_pipeline_yaml(path)
     return load_pipeline_document(raw, base_dir=path.parent, _source={"pipeline": str(path)})
 
 
@@ -655,6 +660,7 @@ def load_pipeline_document(
     base_dir: str | Path,
     _source: Mapping[str, str] | None = None,
     _code_dependencies: Sequence[Path] = (),
+    _overridden: Collection[tuple[str, str]] = (),
 ) -> Pipeline:
     """Construct the same pipeline as YAML from an already parsed document.
 
@@ -732,6 +738,11 @@ def load_pipeline_document(
         is_training = (
             isinstance(owner, TrainingAdapter) and getattr(operation, "__name__", None) == "train"
         )
+        if is_training and (name, "request") in _overridden:
+            raise ValueError(
+                f"Input request of step {name} is a training request, not a literal value. "
+                "--set replaces only literal inputs"
+            )
         steps[name].inputs = {
             port: inputs.training(value)
             if is_training and port == "request"

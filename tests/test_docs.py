@@ -297,3 +297,20 @@ def test_shown_commands_use_real_flags(page: Path) -> None:
             assert command is not None or words[1].startswith("-"), (page, line)
             flags = {word.split("=", 1)[0] for word in words if word.startswith("-")}
             assert flags <= {flag for item in known for flag in item.flags}, (page, line)
+
+
+def test_compare_guide_links_use_its_title() -> None:
+    guide = DOCS / "guides" / "compare-runs.md"
+    frontmatter = FRONTMATTER.match(guide.read_text(encoding="utf-8"))
+    assert frontmatter is not None
+    title = yaml.safe_load(frontmatter[1])["title"]
+    for path in (
+        ROOT / "README.md",
+        DOCS / "index.md",
+        DOCS / "getting-started" / "first-ml-pipeline.md",
+        DOCS / "guides" / "post-train-and-publish.md",
+    ):
+        assert f"[{title}]({SITE}/guides/compare-runs)" in path.read_text(encoding="utf-8")
+    comparison = COMMANDS["compare"]
+    step = next(option for option in comparison.options if option.name == "--step")
+    assert "rank" in step.description

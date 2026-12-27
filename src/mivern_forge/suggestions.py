@@ -61,3 +61,13 @@ class UnknownStep(ValueError):
 
     def __reduce__(self) -> tuple[type[UnknownStep], tuple[str, str, tuple[str, ...]]]:
         return type(self), (str(self), self.step, self.choices)
+
+
+class UnknownInput(ValueError):
+    def __init__(self, message: str, name: str, choices: Iterable[str]) -> None:
+        super().__init__(message)
+        self.name = name
+        self.choices = tuple(choices)
+
+    def __reduce__(self) -> tuple[type[UnknownInput], tuple[str, str, tuple[str, ...]]]:
+        return type(self), (str(self), self.name, self.choices)

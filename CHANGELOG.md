@@ -6,6 +6,9 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ### Added
 
+- Rank verified evaluation scores with `forge compare` across three or more saved runs or the parts of one run. Use `Workspace.rank` for the same ranking in Python.
+- Replace literal step inputs of a YAML pipeline from the command line with repeatable `--set STEP.inputs.NAME=VALUE` on `forge plan` and `forge run`, for example `forge run train.yaml --set train.inputs.lr=0.01`. Forge saves those options with the run so `forge show` prints them, `forge retry` applies them automatically, and `forge run --resume` reports them when they differ.
+- Read verified saved results with `forge get` or `Workspace.result` without loading the pipeline. Use `forge get --to` to copy the payload to a new path.
 - `FilesAdapter` reads local files and folders as verified artifacts. Forge hashes names and bytes during planning, so editing the input runs the steps that depend on it again.
 
 ## [0.1.2] - 2026-12-27

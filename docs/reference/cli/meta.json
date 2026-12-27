@@ -8,6 +8,7 @@
     "cancel",
     "runs",
     "show",
+    "get",
     "status",
     "logs",
     "explain",

@@ -164,10 +164,16 @@ forge logs first --step model --output --follow --workspace vast-runs --profile 
 
 While the step runs, the worker uploads live output pieces to R2 every 10 seconds, and `forge logs` polls them every 5 seconds. Omit `--follow` after the step ends to read `log.txt` from R2. If a worker fails before saving `log.txt`, `forge logs` prints the last lines saved by the supervisor in `error.json`.
 
-Remote outputs stay in your R2 bucket until you download them. You can read or use them in four ways:
+Remote outputs stay in your R2 bucket until you download them. You can read or use them in five ways:
 
 - Add a local downstream step (like `summary`) so Forge downloads and verifies the files automatically.
 - Run from Python with `load_profile("vast.yaml")` and read `result["model"].value` or `.path`.
+- Copy the verified result into a new folder with [`forge get`](https://docs.mivern.ai/forge/reference/cli/get).
+
+  ```bash
+  forge get first model --workspace vast-runs --profile vast.yaml --allow-vast --to model
+  ```
+
 - Run `forge show first --workspace vast-runs --all` to inspect R2 paths, `vast-label`, and `vast-instance` IDs.
 - Use `forge compare`, `forge release`, and `forge prune` with `--profile vast.yaml --allow-vast` to compare scores, build release bundles, or clean up finished checkpoints and temporary files in R2.
 

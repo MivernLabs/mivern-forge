@@ -45,7 +45,7 @@ Started   today 19:47, last change today 19:47
   Also shows result paths, keys and saved code.
 ```
 
-Add `--all` to print the plan key, pipeline path, Python version, output paths, and every attempt (pipeline path shortened here):
+Add `--all` to print the plan key, pipeline path, recorded `--set` options when used, Python version, output paths, and every attempt (pipeline path shortened here):
 
 ```bash
 forge show first --all
