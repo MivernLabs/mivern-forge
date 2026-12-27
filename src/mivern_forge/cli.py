@@ -331,7 +331,7 @@ def _copies(step: PlannedStep, remote: set[str], storage: str) -> Iterator[str]:
 
 
 def _show_code_notes(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
-    """Name the steps of a local plan whose code Forge cannot fully follow."""
+    """Show the problems and warnings for each step of a plan."""
     carried = set() if carry is None else {item.step for item in carry.steps}
     for step in plan.steps:
         if step.name in carried:
@@ -938,6 +938,8 @@ def _dispatch(
                     result["reuse_preview"] = {
                         name: step.model_dump(mode="json") for name, step in preview.items()
                     }
+                elif warnings := {step.name: step.warnings for step in plan.steps if step.warnings}:
+                    result["warnings"] = warnings
             else:
                 if arguments.command == "retry":
                     run_result = _retry(

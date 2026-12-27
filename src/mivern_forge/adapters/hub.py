@@ -75,7 +75,8 @@ class HubAdapter(Adapter):
                 ):
                     raise ValueError(f"Hub {name} must contain nonempty repository-relative globs")
                 values[name] = patterns
-        return CallBinding(values, values)
+        # The revision pins the content, and none of these inputs names a local file.
+        return CallBinding(values, values, _tracked_file_inputs=frozenset(values))
 
     def fetch_model(
         self,

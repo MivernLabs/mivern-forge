@@ -10,7 +10,7 @@ import os
 import sys
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from types import CodeType, FunctionType, MethodType, ModuleType
@@ -29,6 +29,15 @@ from mivern_forge.pipeline.identity_syntax import (
     SourceSyntax,
     encode_syntax,
     statement_uses,
+)
+from mivern_forge.pipeline.sibling_imports import (
+    OWN_PROCESS,
+    SiblingImports,
+    find_module_file,
+    hidden_file,
+    hidden_modules,
+    loaded_module_file,
+    sibling_conflict,
 )
 
 _PLAIN = (str, bytes, int, float, bool)
@@ -54,6 +63,7 @@ class CodeTrace:
     warnings: tuple[str, ...]
     # Whether this process can run something else than the digest says.
     outdated: bool
+    siblings: SiblingImports | None = field(default=None, repr=False, compare=False)
 
     @property
     def reusable(self) -> bool:
@@ -193,10 +203,12 @@ def trace_code(
     starting_files: Sequence[Path] = (),
     execution: Literal["in-process", "new-process", "image"] = "in-process",
     inventory: SourceInventory | None = None,
+    source_folder: Path | None = None,
 ) -> CodeTrace:
     """Read callable source and imports. Compare loaded code for in-process steps.
 
-    An in-process step whose loaded function is no longer in its file is refused.
+    An in-process step whose loaded function is no longer in its file is refused. The step can
+    import the files of ``source_folder``, where a YAML reference leads, if it has its code there.
     """
     if inventory is not None and inventory.planned_trace is not None:
         return inventory.planned_trace
@@ -212,12 +224,25 @@ def trace_code(
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
     in_process = execution == "in-process"
+    folder = source_folder
+    if folder is not None and (home is None or not home.is_relative_to(folder)):
+        folder = None
+    # A new process does not have the modules that other step files loaded here.
+    absent = set() if folder is None or in_process else hidden_modules(folder, inventory.modules)
     trace = _Trace(
         base_dir,
-        ImportSources(home, inventory, loaded=True, in_image=execution == "image"),
+        ImportSources(
+            home,
+            inventory,
+            loaded=True,
+            in_image=execution == "image",
+            folder=folder,
+            absent=absent,
+        ),
         listed,
         declared,
         in_process=in_process,
+        folder=folder,
     )
     trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
@@ -238,8 +263,12 @@ class _Trace:
         declared: Mapping[str, ModuleType],
         *,
         in_process: bool,
+        folder: Path | None,
     ) -> None:
         self.base = base
+        # The folder of the YAML step. The step can import the files in it.
+        self.folder = folder
+        self.siblings: dict[str, Path] = {}
         self.in_process = in_process
         self.declared = declared
         self.imports = imports
@@ -421,8 +450,25 @@ class _Trace:
         hits = (hit for imports in (self.imports, *self.scripts) for hit in imports.reached(name))
         return tuple(dict.fromkeys(hits))
 
+    def _check_sibling(self, name: str, path: Path) -> None:
+        """Find an import that gets a file beside the step, or the file of another step instead."""
+        if not self.in_process or self.folder is None or not path.is_relative_to(self.folder):
+            return
+        sibling = find_module_file(name, [self.folder])
+        if sibling is None or sibling.name in self.declared:
+            return
+        if self.imports.is_shadowed(name, sibling):
+            return
+        modules = self.imports.inventory.modules
+        if (found := hidden_file(name, self.folder, modules)) is not None:
+            raise sibling_conflict(sibling.name, found[1], sibling.path, OWN_PROCESS)
+        if loaded_module_file(name, modules) in (None, sibling):
+            self.siblings[sibling.name] = sibling.path
+
     def _follow(self, binding: ImportBinding, path: Path) -> None:
         relative = binding.name.startswith(".")
+        if not relative:
+            self._check_sibling(binding.name, path)
         hits = () if relative else self._reached(binding.name)
         member = binding.name.rpartition(".")[2]
         for name, source in hits:
@@ -659,6 +705,7 @@ class _Trace:
             tuple(sorted(self.no_reuse)),
             tuple(sorted(self.warnings)),
             self.outdated,
+            SiblingImports(self.folder, self.siblings) if self.folder and self.in_process else None,
         )
 
 

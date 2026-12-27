@@ -217,6 +217,8 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
     if len({step.name for step in originals}) != len(originals):
         raise ValueError("A pipeline requires uniquely named steps")
     clones = {step: replace(step, inputs={}) for step in originals}
+    for original, clone in clones.items():
+        clone._source_folder = original._source_folder
     generated: list[Step] = []
     used_names = {step.name for step in originals}
     tools = DatasetChecks()
@@ -310,6 +312,7 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             stage.packages = preparation.packages
             stage.cache = preparation.cache
             stage.replay_safe = preparation.replay_safe
+            stage._source_folder = preparation._source_folder
             source = stage.output
         fields = value.fields
         if isinstance(fields, Resolve):
@@ -323,6 +326,7 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             stage.packages = fields.packages
             stage.cache = fields.cache
             stage.replay_safe = fields.replay_safe
+            stage._source_folder = fields._source_folder
             resolved: object = stage.output
         elif isinstance(fields, Mapping):
             if any(

@@ -155,6 +155,7 @@ class ParquetAdapter(DatasetAdapter):
             arguments={"files": encoded},
             semantic=self._semantics(sources),
             placement={"paths": [source.path for source in sources]},
+            _tracked_file_inputs=frozenset({"files"}),
         )
 
     def read_shards(self, files: list[SourceShard]) -> TableExport:
