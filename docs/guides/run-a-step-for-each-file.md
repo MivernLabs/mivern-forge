@@ -282,7 +282,7 @@ If the list has equal values, they share the part at the first position. Passing
 - `concurrency` sets how many parts run at the same time, from `1` through `64`.
 - The list holds at most `10,000` values and at most `1` MiB of JSON.
 - A run stops after `10` different failed parts. Equal values count as one part.
-- Positions start at `0`, and equal values share the part at the first position. Two dictionaries with the same entries in another order are different values.
+- Positions start at `0`, and equal values share the part at the first position. Dictionaries with the same entries in a different order count as different values.
 - The list never changes inside a run. After a changed file, start a new run ID.
 
 See [Limits](https://docs.mivern.ai/forge/reference/limits) and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for full field rules. For command options, see [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs), [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain), and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).

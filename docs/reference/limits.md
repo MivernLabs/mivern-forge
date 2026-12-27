@@ -39,7 +39,7 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 | `disjoint_groups` validation index | `1,000,000` | groups | Validation fails with `ValueError`. |
 | Nested `DatasetBinding` depth | `32` | levels | Compilation fails with `ValueError`. |
 
-Forge sorts the values of a `set` or `frozenset` in inputs, default arguments and results, so they are the same in every Python process. Planning fails for a function that captures a set from an enclosing function; pass the set through `inputs`. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Datasets](https://docs.mivern.ai/forge/concepts/datasets).
+Forge sorts `set` and `frozenset` values in inputs, default arguments and results so they match across Python processes. Forge rejects a function during planning if it captures a set from an enclosing function; pass that set through `inputs` instead. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Datasets](https://docs.mivern.ai/forge/concepts/datasets).
 
 ### Raise a limit
 
