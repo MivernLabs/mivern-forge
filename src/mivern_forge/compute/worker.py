@@ -105,7 +105,7 @@ def _check_files(task: StepTask) -> None:
     for name, expected in task.files.items():
         path = task.base_dir / name
         if not path.is_file() or file_digest(path)[0] != expected:
-            raise ValueError(f"{name} changed after planning. Start the run again")
+            raise ValueError(f"{name} changed after planning. Undo the change, or start a new run")
 
 
 def _check_modules(task: StepTask, sent: SentCode) -> None:
@@ -144,7 +144,9 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
     elif operation.trace is not None:
         _check_code(task, operation.trace)
     if found["environment_sha256"] != planned["environment_sha256"]:
-        raise ValueError("The installed packages changed after planning. Start the run again")
+        raise ValueError(
+            "The installed packages changed after planning. Undo the change, or start a new run"
+        )
     if found != planned:
         raise ValueError(f"Operation {operation.name} differs from the plan in a new process")
     if digest(bound.semantic) != digest(task.semantic_parameters):

@@ -58,7 +58,7 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
     digests = {name: hashlib.sha256(content).hexdigest() for name, content in contents.items()}
     for name, expected in counted.items():
         if digests[f"{CODE_FOLDER}/{_place((base / name).resolve(), root)}"] != expected:
-            raise ValueError(f"{name} changed after planning. Start the run again")
+            raise ValueError(f"{name} changed after planning. Undo the change, or start a new run")
 
     task = RemoteTask(
         attempt=launch.attempt,

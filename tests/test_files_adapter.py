@@ -147,6 +147,12 @@ def test_source_changed_after_planning_fails_before_publication(
     assert not list(workspace.rglob("artifact.json"))
 
 
+def test_each_with_tracked_files_names_what_works(tmp_path: Path) -> None:
+    raw = Step("raw", FilesAdapter().read, each={"path": ["a.txt", "b.txt"]})
+    with pytest.raises(ValueError, match="Write one step for each value, or do the work"):
+        Pipeline("file", [raw], base_dir=tmp_path).plan()
+
+
 def test_cancellation_during_copy_leaves_a_cancelled_attempt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

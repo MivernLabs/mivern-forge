@@ -402,6 +402,23 @@ def test_literal_dataset_path_and_file_warning(
     assert _read_json(ws, "r1", "check") == {"sum": 30, "note": "other.txt"}
 
 
+def test_adapter_input_of_a_wrong_type_names_the_step_and_the_quoted_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "2024").mkdir()
+    (tmp_path / "2024" / "a.txt").write_text("one")
+    pipeline = tmp_path / "files.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: files\n"
+        "adapters: {files: {type: files}}\n"
+        "steps: {raw: {operation: files.read_folder, inputs: {path: data}}}\n"
+    )
+    code, _, err = _cli(capsys, "plan", str(pipeline), "--set", "raw.inputs.path=2024")
+    assert code == 1 and "Step raw cannot use input path. ValidationError: " in err
+    assert "--set 'raw.inputs.path=\"2024\"'" in err
+    assert _cli(capsys, "plan", str(pipeline), "--set", 'raw.inputs.path="2024"')[0] == 0
+
+
 def test_resume_retry_approval_carry_and_01x_workspace(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
