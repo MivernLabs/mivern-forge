@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -25,8 +25,6 @@ class CallBinding:
     arguments: dict[str, JsonValue]
     semantic: dict[str, JsonValue]
     placement: dict[str, JsonValue] = field(default_factory=dict)
-    # Some bindings can check their local files only after Forge picks the target.
-    _check_local: Callable[[], None] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

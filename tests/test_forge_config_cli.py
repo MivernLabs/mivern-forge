@@ -411,8 +411,7 @@ def test_plan_checks_approval_against_the_profile(tmp_path: Path, flags: tuple[s
         assert result.returncode == 1
         assert result.stdout == ""
         assert result.stderr == (
-            f"forge: With the profile {profile}, steps run on Modal and cost money. "
-            "Add --allow-modal to allow that\n"
+            f"forge: --allow-vast does not match the profile {profile}. Remove --allow-vast\n"
         )
     elif len(flags) == 2:
         assert result.returncode == 1

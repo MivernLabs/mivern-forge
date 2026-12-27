@@ -151,16 +151,10 @@ class ParquetAdapter(DatasetAdapter):
             {"path": source.path, "sha256": source.sha256, "size_bytes": source.size_bytes}
             for source in sources
         ]
-
-        def check_local() -> None:
-            for source in sources:
-                _check_source_directory(Path(source.path))
-
         return CallBinding(
             arguments={"files": encoded},
             semantic=self._semantics(sources),
             placement={"paths": [source.path for source in sources]},
-            _check_local=check_local,
         )
 
     def read_shards(self, files: list[SourceShard]) -> TableExport:

@@ -14,6 +14,7 @@ import sys
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from textwrap import indent
 from typing import Literal
 
 import pytest
@@ -483,6 +484,53 @@ def test_closed_output_pipe_keeps_plan_and_run_success(
     assert _without_reader(workspace, command, str(pipeline), *options, merge=merge) == 0
     if command == "run":
         assert Workspace(workspace).run("test").status == "succeeded"
+
+
+def _run_with_step(folder: Path, body: str, *, merge: bool) -> int:
+    pipeline = folder / "pipeline.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: pipe\n"
+        "steps:\n  wait:\n    operation: {python: ./steps.py:wait}\n"
+        "  source:\n    operation: {python: ./steps.py:source}\n    needs: [wait]\n"
+    )
+    (folder / "steps.py").write_text(
+        "import copy, subprocess, sys, time\n\n"
+        "def wait() -> int:\n    time.sleep(0.5)\n    return 1\n\n"
+        f"def source() -> int:\n{indent(body, '    ')}\n"
+        "    return 1\n"
+    )
+    return _without_reader(folder / "runs", "run", str(pipeline), "--run-id", "one", merge=merge)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "sys.stdout.buffer.write(b'x' * 100_000)\nsys.stdout.buffer.flush()",
+        "print('x', file=sys.__stderr__, flush=True)",
+        "subprocess.run(['/bin/sh', '-c', 'echo x >&2'], check=True)",
+        "subprocess.run(['/bin/echo', 'x'], check=True)",
+    ],
+)
+def test_step_can_write_below_the_console_stream_after_the_reader_left(
+    tmp_path: Path, body: str
+) -> None:
+    # The line about the first step already meets the closed pipe.
+    assert _run_with_step(tmp_path, body, merge=True) == 0
+
+
+def test_step_can_copy_the_console(tmp_path: Path) -> None:
+    assert _run_with_step(tmp_path, "assert copy.copy(sys.stderr) is sys.stderr", merge=False) == 0
+
+
+@pytest.mark.parametrize("library", ["cloudpickle", "dill"])
+def test_step_can_send_the_console_to_another_process(tmp_path: Path, library: str) -> None:
+    pytest.importorskip(library)
+    body = (
+        f"import {library} as library\n"
+        "stream = sys.stderr\n"
+        "assert library.loads(library.dumps(lambda: stream))() is sys.stderr"
+    )
+    assert _run_with_step(tmp_path, body, merge=False) == 0
 
 
 def test_step_owned_pipe_still_fails_with_closed_console(tmp_path: Path) -> None:

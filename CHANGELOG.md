@@ -8,7 +8,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 - Keep the command's exit status when the output reader closes early during a plan, run, retry, cancellation or publish. In-process steps can keep printing to the console after the reader leaves.
 - Raise the unknown-step error from `Workspace.logs` when a step name is missing from the run.
-- Name the symlinked Parquet source folder and show how to resolve it. Local plans report it before starting a run.
+- Name the symlinked Parquet source folder and show how to resolve it.
 - Reject an approval flag that names a different provider from the profile passed to `forge plan`.
 
 ## [0.1.1] - 2026-12-27

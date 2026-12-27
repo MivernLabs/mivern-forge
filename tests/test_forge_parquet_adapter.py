@@ -12,10 +12,9 @@ import pyarrow.parquet as pq
 import pytest
 from pydantic import JsonValue, ValidationError
 
-from mivern_forge import Compute, DatasetBinding, Pipeline, Step
+from mivern_forge import DatasetBinding, Pipeline, Step
 from mivern_forge.adapters.base import CallBinding, task_context
 from mivern_forge.adapters.datasets.parquet import ParquetAdapter, SourceShard
-from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.datasets import DatasetInput, DatasetRequirement, RoleRequirement
 from mivern_forge.datasets.table import TABLE_CONTRACT, dump_table, open_table
 from mivern_forge.pipeline.operations import TaskContext
@@ -86,37 +85,20 @@ def test_binding_is_declaration_only_even_for_remote_only_source(
     assert adapter.cache == "reuse" and adapter.replay_safe
 
 
-def test_symlinked_shard_directory_is_reported_for_local_use(tmp_path: Path) -> None:
+def test_symlinked_shard_directory_is_named(tmp_path: Path) -> None:
     root = tmp_path.resolve()
-    data = root / "data"
-    data.mkdir()
-    nested = data / "nested"
-    nested.mkdir()
+    nested = root / "data" / "nested"
+    nested.mkdir(parents=True)
     original = _source(nested, "input.parquet", [1])
     link = root / "link"
-    link.symlink_to(data, target_is_directory=True)
-    source = original.model_copy(update={"path": str(link / "nested" / "input.parquet")})
+    link.symlink_to(root / "data", target_is_directory=True)
+    files = [original.model_copy(update={"path": str(link / "nested" / "input.parquet")})]
     adapter = ParquetAdapter()
-    files = [source]
-    step = Step("table", adapter.read_shards, inputs={"files": files})
-    with pytest.raises(ValueError, match=r"Path\(path\)\.resolve\(\)") as local:
-        Pipeline("table", [step], base_dir=root).plan()
-    assert repr(str(link)) in str(local.value)
-
-    remote = Step(
-        "table", adapter.read_shards, inputs={"files": files}, compute=Compute(max_duration="1m")
-    )
-    profile = ModalProfile(provider="modal", volume="files", image=f"python@sha256:{'1' * 64}")
-    assert Pipeline("table", [remote], base_dir=root).plan(profile=profile).key
-
     binding = adapter.bind("read_shards", _arguments(files), root)
     with task_context(_context(root / "worker", binding), binding):
-        with pytest.raises(ValueError, match=r"Path\(path\)\.resolve\(\)") as worker:
+        with pytest.raises(ValueError, match=r"Path\(path\)\.resolve\(\)") as error:
             adapter.read_shards(files)
-    assert repr(str(link)) in str(worker.value)
-
-    fixed = Step("table", adapter.read_shards, inputs={"files": [original]})
-    assert Pipeline("table", [fixed], base_dir=root).plan().key
+    assert repr(str(link)) in str(error.value)
 
 
 def test_source_location_does_not_change_semantics_but_order_does(tmp_path: Path) -> None:

@@ -27,9 +27,21 @@ def output_may_close() -> Iterator[None]:
 
 
 def discard_closed_pipe(stream: TextIO) -> None:
-    # Python flushes the original stream again at exit.
+    """Send later output of a console stream nowhere. Python flushes it again at exit."""
+    descriptor = stream.fileno()
+    closed = os.fstat(descriptor)
+    # With 2>&1 both streams end in the same pipe, and a child process can write to either.
+    same = [other for other in (1, 2) if _is_same_file(other, closed)]
     with open(os.devnull, "wb") as null:
-        os.dup2(null.fileno(), stream.fileno())
+        for target in {descriptor, *same}:
+            os.dup2(null.fileno(), target)
+
+
+def _is_same_file(descriptor: int, status: os.stat_result) -> bool:
+    try:
+        return os.path.samestat(os.fstat(descriptor), status)
+    except OSError:
+        return False
 
 
 def _usage(name: str | None) -> str:
