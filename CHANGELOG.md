@@ -4,13 +4,13 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
-## [0.1.2] - 2026-12-27
-
-Forge's version is part of what decides reuse. After the upgrade from 0.1.1, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
-
 ### Added
 
 - Read verified saved results with `forge get` or `Workspace.result` without loading the pipeline. Use `forge get --to` to copy the payload to a new path.
+
+## [0.1.2] - 2026-12-27
+
+Forge's version is part of what decides reuse. After the upgrade from 0.1.1, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
 
 ### Fixed
 
