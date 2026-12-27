@@ -95,7 +95,7 @@ from mivern_forge.pipeline.runner import (
     LocalRunner,
 )
 from mivern_forge.pipeline.state import PlanChanged
-from mivern_forge.preview import preview_reuse
+from mivern_forge.preview import preview_remote_paths
 from mivern_forge.pruning import pruned_checkpoints
 from mivern_forge.publishing import (
     PublishPreview,
@@ -1004,13 +1004,15 @@ def _dispatch(
                     plan, runner, carry_preview = pipeline._plan_carry(
                         workspace, arguments.carry, profile=profile
                     )
-                    preview = preview_reuse(plan, runner, carries=carry_preview.steps)
+                    plan, preview = preview_remote_paths(
+                        plan, runner, carries=carry_preview.steps, verify_local=True
+                    )
                     _show_carry(
                         carry_preview, arguments, pipeline_path, profile_path, errors, overrides
                     )
                 elif arguments.workspace is not None:
                     plan, runner = pipeline._compile_local_plan(workspace, profile=profile)
-                    preview = preview_reuse(plan, runner)
+                    plan, preview = preview_remote_paths(plan, runner, verify_local=True)
                 else:
                     plan = pipeline.plan(workspace=workspace, profile=profile)
                     preview = None

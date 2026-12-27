@@ -53,7 +53,7 @@ CALL_KIND = "modal-call"
 _APP_PREFIX = "forge-"
 _MARKER_DICT = "forge-start-markers"
 _JOB_FOLDER = "/forge-job"
-_VOLUME_MOUNT = "/forge-volume"
+VOLUME_MOUNT = "/forge-volume"
 _CONTAINER_LIST_TIMEOUT = 10
 _LOG_POLL_SECONDS = 2.0
 _LOG_RETRY_SECONDS = 30.0
@@ -308,7 +308,7 @@ def upload_files(
 
 
 class _ModalWorkerFiles:
-    mount = Path(_VOLUME_MOUNT)
+    mount = Path(VOLUME_MOUNT)
 
     def __init__(self, volume_id: str) -> None:
         import modal
@@ -571,7 +571,7 @@ class ModalProvider:
                         retries=0,
                         single_use_containers=True,
                         max_containers=request.nodes,
-                        volumes={_VOLUME_MOUNT: volume.with_mount_options(read_only=True)},
+                        volumes={VOLUME_MOUNT: volume.with_mount_options(read_only=True)},
                         allow_pickle=False,
                     )(worker)
                 finally:

@@ -2165,6 +2165,14 @@ class LocalRunner:
                 check_expected_key()
             else:
                 self._check_carry_run_id(plan, run_id, choosing=False)
+                if plan.profile is not None and not self.state.has_run(run_id):
+                    from mivern_forge.preview import preview_remote_paths
+
+                    checked, _ = preview_remote_paths(plan, self)
+                    if log is not None:
+                        for step in checked.steps:
+                            for warning in step.remote_warnings:
+                                log(f"Warning for step {step.name}. {warning}")
             # A resume goes on after an old cancel request, and not after one that arrives now.
             requested = resume and self.state.cancelled(run_id)
             approved: str | None = None

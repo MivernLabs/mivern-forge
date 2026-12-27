@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from mivern_forge.compute.steps import StepLaunch
 from mivern_forge.compute.vast_client import saved_keys
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_imports import ImportSources
+from mivern_forge.pipeline.planning import PlannedCompute, PlannedStep, existing_path_literals
 
 _HUB_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
 _TOKEN_VARIABLES = (*_HUB_VARIABLES, SECRET_ACCESS_KEY_ENV)
@@ -39,18 +41,10 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
     ValueError if a source file changed after planning, or if the job would hold a path of the
     workspace, a token for the Hugging Face Hub, or the R2 or Vast.ai key of the user.
     """
-    base = launch.compute.base_dir.resolve()
     operation = launch.step.operation
-    trace = operation.trace
-    counted = {} if trace is None else {file.path: file.source_sha256 for file in trace.files}
-    source = launch.compute.source
-    imports = ImportSources(_step_folder(source, base), SourceInventory(base), loaded=True)
-    code = {(base / name).resolve() for name in counted}
-    code.update((base / path).resolve() for path in source.code_dependencies)
-    code.update(_referenced_files(source.document, base, imports))
-    found = _module_folders(code, imports)
-    folders = list(dict.fromkeys(folder for folder, _, _ in found))
-    root = Path(os.path.commonpath([base, *folders, *(path.parent for path in code)]))
+    bundle = _source_bundle(launch.step, launch.compute)
+    base, root, code = bundle.base, bundle.root, bundle.code
+    counted = bundle.counted
 
     files: dict[str, Content] = {f"{CODE_FOLDER}/{_place(path, root)}": path for path in code}
     files.update(_forge_files())
@@ -69,17 +63,18 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
         outputs=operation.outputs,
         operation=operation.identity(),
         semantic_parameters=launch.step.parameters.semantic,
-        source=_portable_source(source, base, root),
+        source=bundle.source,
         inputs=dict(launch.inputs),
         files=digests,
         base_dir=_place(base, root),
         counted=counted,
-        import_path=tuple(_place(folder, root) for folder in folders),
-        modules={name: _place(path, root) for _, name, path in found},
+        import_path=tuple(_place(folder, root) for folder in bundle.folders),
+        modules={name: _place(path, root) for _, name, path in bundle.modules},
         checkpoints=launch.checkpoints,
         forge_version=version("mivern-forge"),
     )
-    _refuse_workspace(task, code, base, workspace.resolve())
+    refuse_path = _workspace_path_check(bundle, workspace.resolve())
+    refuse_path(task.model_dump(mode="json"), task.attempt.step)
     _refuse_tokens(task, contents)
     return RemoteJob(
         execution_key=launch.attempt.execution_key,
@@ -87,6 +82,136 @@ def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Pa
         request=task.request,
         limits=limits,
         files=contents,  # Not the paths, because a file can change after the checks above.
+    )
+
+
+@dataclass(frozen=True)
+class _SourceBundle:
+    base: Path
+    root: Path
+    code: set[Path]
+    source: StepSource
+    counted: dict[str, str]
+    folders: list[Path]
+    modules: list[tuple[Path, str, Path]]
+
+
+def _source_bundle(step: PlannedStep, compute: PlannedCompute) -> _SourceBundle:
+    """Locate and arrange the source files without reading their contents."""
+    base = compute.base_dir.resolve()
+    trace = step.operation.trace
+    counted = {} if trace is None else {file.path: file.source_sha256 for file in trace.files}
+    source = compute.source
+    imports = ImportSources(_step_folder(source, base), SourceInventory(base), loaded=True)
+    code = {(base / name).resolve() for name in counted}
+    code.update((base / path).resolve() for path in source.code_dependencies)
+    code.update(_referenced_files(source.document, base, imports))
+    modules = _module_folders(code, imports)
+    folders = list(dict.fromkeys(folder for folder, _, _ in modules))
+    root = Path(os.path.commonpath([base, *folders, *(path.parent for path in code)]))
+    return _SourceBundle(
+        base, root, code, _portable_source(source, base, root), counted, folders, modules
+    )
+
+
+def check_planned_workspace(
+    step: PlannedStep, workspace: Path, *, parts: Mapping[str, JsonValue] | None = None
+) -> None:
+    """Check the known worker task fields, with one source bundle for a step's parts."""
+    compute = step.compute
+    assert compute is not None and compute.target != "local"
+    bundle = _source_bundle(step, compute)
+    root = bundle.root
+    values: dict[str, JsonValue] = {
+        "request": compute.request.model_dump(mode="json"),
+        "outputs": {
+            name: port.model_dump(mode="json") for name, port in step.operation.outputs.items()
+        },
+        "operation": step.operation.identity(),
+        "semantic_parameters": step.parameters.semantic,
+        "source": bundle.source.model_dump(mode="json"),
+        "inputs": dict.fromkeys(step.spec.inputs),
+        "files": {f"{CODE_FOLDER}/{_place(path, root)}": None for path in bundle.code},
+        "base_dir": _place(bundle.base, root),
+        "counted": dict(bundle.counted),
+        "import_path": [_place(folder, root) for folder in bundle.folders],
+        "modules": {name: _place(path, root) for _, name, path in bundle.modules},
+    }
+    refuse_path = _workspace_path_check(bundle, workspace.resolve())
+    if parts is None:
+        refuse_path(values, step.name)
+        return
+
+    refuse_path(values, next(iter(parts)))
+    assert step.spec.each is not None
+    (name,) = step.spec.each
+    # A part adds the same typed value to the semantic binding and the source arguments.
+    for part, value in parts.items():
+        refuse_path(value, f"{part}.semantic_parameters.binding.{name}")
+
+
+# These absolute paths conventionally name directories in the worker's Linux image.
+_IMAGE_DIRS = tuple(
+    Path(name)
+    for name in ("/bin", "/dev", "/etc", "/lib", "/lib64", "/proc", "/sbin", "/sys", "/usr")
+)
+# The image has these too, but a path below them can be data of this machine.
+_COMMON_DIRS = tuple(
+    Path(name) for name in ("/", "/home", "/mnt", "/opt", "/root", "/srv", "/tmp", "/var")
+)
+
+
+def remote_path_warnings(
+    step: PlannedStep, *, parts: Mapping[str, JsonValue] | None = None
+) -> dict[str, str]:
+    """Warn once per input whose literal value could name a host file or directory."""
+    compute = step.compute
+    assert compute is not None and compute.target != "local"
+    if step.parameters.placement:
+        return {}  # The plan has a note that Forge does not send these files.
+    image_paths = _IMAGE_DIRS
+    if compute.target == "modal":
+        from mivern_forge.compute.modal import VOLUME_MOUNT
+
+        image_paths = (*image_paths, Path(VOLUME_MOUNT))
+    base = compute.base_dir
+    sent = {(base / path).resolve() for path in compute.source.code_dependencies}
+    arguments = compute.source.arguments if step.operation.trace is not None else step.spec.params
+
+    def host_path(value: object) -> str | None:
+        for text, path in existing_path_literals(value, cwd=base, track_digest=False):
+            if text in (".", "..") or path in _COMMON_DIRS:
+                continue
+            if any(path.is_relative_to(root) for root in image_paths):
+                continue
+            try:
+                if text.startswith("~"):
+                    path = Path(text).expanduser()
+                if path.exists() and path.resolve() not in sent:
+                    return text
+            except (OSError, RuntimeError, ValueError):
+                continue
+        return None
+
+    warnings = {
+        name: _remote_path_warning(name, text)
+        for name, value in arguments.items()
+        if (text := host_path(value)) is not None
+    }
+    if parts is not None:
+        assert step.spec.each is not None
+        (name,) = step.spec.each
+        found = (text for value in parts.values() if (text := host_path(value)) is not None)
+        if name not in warnings and (text := next(found, None)) is not None:
+            warnings[name] = _remote_path_warning(name, text)
+    return warnings
+
+
+def _remote_path_warning(name: str, text: str) -> str:
+    return (
+        f"Input {name} has {text!r}, which is a path on this machine. The remote worker cannot "
+        "reach that path. If the step reads it, read it in a FilesAdapter step without compute "
+        "instead and pass that step's result."
     )
 
 
@@ -227,22 +352,28 @@ def _texts(value: JsonValue, place: str) -> Iterator[tuple[str, str]]:
             yield from _texts(item, place)
 
 
-def _refuse_workspace(task: RemoteTask, code: set[Path], base: Path, workspace: Path) -> None:
+def _workspace_path_check(
+    bundle: _SourceBundle, workspace: Path
+) -> Callable[[JsonValue, str], None]:
     # A project can be its own workspace. Its source files then lie in the workspace.
-    if not base.is_relative_to(workspace):
-        for path in sorted(code):
+    if not bundle.base.is_relative_to(workspace):
+        for path in sorted(bundle.code):
             if path.is_relative_to(workspace):
                 raise ValueError(
                     f"Forge does not send {path}, because it is in the workspace. Move it to the "
                     "folder of the project"
                 )
     end = re.compile(re.escape(str(workspace)) + r"(?![\w.-])")
-    for place, text in _texts(task.model_dump(mode="json"), task.attempt.step):
-        if end.search(text):
-            raise ValueError(
-                f"{place} holds a path in the workspace {workspace}, which a remote worker cannot "
-                "reach. Pass the file as an input"
-            )
+
+    def refuse_path(values: JsonValue, step: str) -> None:
+        for place, text in _texts(values, step):
+            if end.search(text):
+                raise ValueError(
+                    f"{place} holds a path in the workspace {workspace}, which a remote worker "
+                    "cannot reach. Pass the file as an input"
+                )
+
+    return refuse_path
 
 
 def _vast_keys() -> list[tuple[str, str]]:
