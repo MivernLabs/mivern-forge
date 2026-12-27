@@ -859,6 +859,8 @@ class Workspace:
         def query(db: sqlite3.Connection) -> tuple[LogRecord, ...]:
             if db.execute("SELECT 1 FROM runs WHERE run_id=?", (run_id,)).fetchone() is None:
                 raise UnknownRun(run_id)
+            if step is not None:
+                _check_log_step(db, run_id, step)
             return _log_events(db, run_id, step, after, limit)
 
         return self._state.read_snapshot(query)

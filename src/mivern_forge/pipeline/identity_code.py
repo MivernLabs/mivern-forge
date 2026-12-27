@@ -32,6 +32,7 @@ from mivern_forge.pipeline.identity_syntax import (
 )
 from mivern_forge.pipeline.sibling_imports import (
     SiblingImports,
+    loaded_source,
     same_source,
     sibling_conflict,
     sibling_source,
@@ -447,27 +448,27 @@ class _Trace:
         return tuple(dict.fromkeys(hits))
 
     def _check_sibling(self, name: str, path: Path, *, deferred: bool) -> None:
-        """Find an import that gets a file beside the step, or the wrong file of that name."""
+        """Find an import in a function that gets a file beside the step, or the wrong one."""
         if self.folder is None or not path.is_relative_to(self.folder):
             return
-        # Python runs the top of a file that is not loaded yet when the step imports it.
-        deferred = deferred or not self.loaded.get(path)
-        if not deferred and name in self.declared:
+        # Python runs the top of a file that is not loaded yet when the step imports it. Forge
+        # checked the files that are loaded already when it loaded them.
+        if not deferred and self.loaded.get(path):
             return
         sibling = sibling_source(name, self.folder)
         if sibling is None:
             return
         module = self.imports.modules.get(name)
-        if module is not None:
-            loaded = module_file(module)
+        if module is None:
+            if self.imports.is_shadowed(name, sibling):
+                return
+        else:
+            loaded = loaded_source(module)
             if loaded is None or not self.imports.inventory.is_user_source(loaded):
                 return
             if not same_source(loaded, sibling):
-                raise sibling_conflict(name, loaded, sibling, declarable=not deferred)
-        elif self.imports.is_shadowed(name, sibling):
-            return
-        if deferred:
-            self.siblings[name] = sibling
+                raise sibling_conflict(name, loaded, sibling)
+        self.siblings[name] = sibling
 
     def _follow(self, binding: ImportBinding, path: Path) -> None:
         relative = binding.name.startswith(".")

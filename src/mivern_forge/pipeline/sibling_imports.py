@@ -7,7 +7,7 @@ import importlib.abc
 import importlib.machinery
 import sys
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -16,41 +16,78 @@ from threading import Lock
 from types import ModuleType
 
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+from mivern_forge.pipeline.identity_imports import spec_source
 from mivern_forge.pipeline.identity_syntax import ImportGuards
 
 
 def sibling_source(name: str, folder: Path) -> Path | None:
-    """Find the Python file that a top-level module name has in this folder."""
-    spec = importlib.machinery.PathFinder.find_spec(name, [str(folder)])
-    if spec is None or spec.origin is None or not spec.origin.endswith(".py"):
+    """Find what a top-level module name stands for in this folder."""
+    return spec_source(importlib.machinery.PathFinder.find_spec(name, [str(folder)]))
+
+
+def loaded_source(module: object) -> Path | None:
+    """Return the source of a loaded module. An object that took its place has none."""
+    if not isinstance(module, ModuleType):
         return None
-    return Path(spec.origin).resolve()
+    spec = vars(module).get("__spec__")
+    is_spec = isinstance(spec, importlib.machinery.ModuleSpec)
+    return module_file(module) or (spec_source(spec) if is_spec else None)
 
 
 def same_source(first: Path, second: Path) -> bool:
-    return first == second or first.read_bytes() == second.read_bytes()
+    if first == second:
+        return True
+    return first.is_file() and second.is_file() and first.read_bytes() == second.read_bytes()
 
 
-def sibling_conflict(name: str, other: Path, sibling: Path, *, declarable: bool) -> ValueError:
-    advice = "Rename one of the files"
-    if declarable:
-        advice += ", or list each file in the code_dependencies of its own step"
+def sibling_conflict(name: str, other: Path, sibling: Path, advice: str = "") -> ValueError:
     return ValueError(
-        f"Two files have the module name {name!r}. The step needs {sibling}, but Python would "
-        f"use {other}. {advice}"
+        f"Two sources have the module name {name!r}. The step needs {sibling}, but Python would "
+        f"use {other}. Rename one of them{advice}"
     )
 
 
-def check_eager_imports(path: Path, content: bytes, base_dir: Path) -> None:
-    """Refuse a file that would get the loaded module of another folder, not the file beside it."""
-    for name in _eager_imports(ast.parse(content, filename=str(path))):
-        module = sys.modules.get(name)
-        loaded = None if module is None else module_file(module)
-        sibling = None if loaded is None else sibling_source(name, path.parent)
-        if loaded is None or sibling is None or same_source(loaded, sibling):
-            continue
-        if SourceInventory(base_dir).is_user_source(loaded):
-            raise sibling_conflict(name, loaded, sibling, declarable=True)
+def check_eager_imports(path: Path, content: bytes, listed: Collection[str], base: Path) -> None:
+    """Refuse a file that would get the loaded module of another folder, not the one beside it.
+
+    The files beside it that Python loads with it count too. Forge loads the ``listed`` modules
+    again for each step.
+    """
+    seen = {path}
+    pending = [ast.parse(content, filename=str(path))]
+    while pending:
+        for imported in _eager_imports(pending.pop()):
+            name, sibling = _sibling_file(imported, path.parent)
+            if sibling is None or sibling in seen:
+                continue
+            seen.add(sibling)
+            if name not in listed and name in sys.modules:
+                loaded = loaded_source(sys.modules[name])
+                if loaded is None or same_source(loaded, sibling):
+                    continue
+                if SourceInventory(base).is_user_source(loaded):
+                    advice = ", or list each file in the code_dependencies of its own step"
+                    raise sibling_conflict(name, loaded, sibling, advice)
+            else:
+                try:
+                    pending.append(ast.parse(sibling.read_bytes(), filename=str(sibling)))
+                except (SyntaxError, ValueError):
+                    continue  # Python reports the error if it does import the file.
+
+
+def _sibling_file(name: str, folder: Path) -> tuple[str, Path | None]:
+    """Find the first file that this import loads from the folder.
+
+    Python can merge packages without __init__.py from several folders, so only their files count.
+    """
+    first, _, rest = name.partition(".")
+    source = sibling_source(first, folder)
+    if source is None or source.is_file():
+        return first, source
+    if not rest:
+        return first, None
+    found, file = _sibling_file(rest, source)
+    return f"{first}.{found}", file
 
 
 def _eager_imports(tree: ast.Module) -> set[str]:
@@ -59,19 +96,25 @@ def _eager_imports(tree: ast.Module) -> set[str]:
     pending: list[ast.AST] = [ImportGuards(unused, skip_main=True).visit(tree)]
     while pending:
         node = pending.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            continue
-        if isinstance(node, ast.Import):
-            names.update(alias.name.partition(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.add(node.module.partition(".")[0])
+        match node:
+            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda():
+                continue
+            case ast.Import():
+                names.update(alias.name for alias in node.names)
+            case ast.ImportFrom(module=str(module), level=0):
+                names.update(f"{module}.{alias.name}" for alias in node.names)
+            case ast.Call(
+                func=ast.Name("import_module") | ast.Attribute(attr="import_module"),
+                args=[ast.Constant(str(module)), *_],
+            ):
+                names.add(module)
         pending.extend(ast.iter_child_nodes(node))
     return names
 
 
 @dataclass(frozen=True)
 class SiblingImports:
-    """The files that a step imports from the folder of its source file when it runs."""
+    """The modules that a step imports from the folder of its source file when it runs."""
 
     folder: Path
     modules: Mapping[str, Path]
@@ -79,16 +122,14 @@ class SiblingImports:
     def check_other_step(self, other: SiblingImports) -> None:
         for name in self.modules.keys() & other.modules.keys():
             if not same_source(self.modules[name], other.modules[name]):
-                raise sibling_conflict(
-                    name, other.modules[name], self.modules[name], declarable=False
-                )
+                advice = ", or give one step a compute block to run it in its own process"
+                raise sibling_conflict(name, other.modules[name], self.modules[name], advice)
 
     def check_loaded(self) -> None:
         for name, sibling in self.modules.items():
-            module = sys.modules.get(name)
-            loaded = None if module is None else module_file(module)
+            loaded = loaded_source(sys.modules.get(name))
             if loaded is not None and not same_source(loaded, sibling):
-                raise sibling_conflict(name, loaded, sibling, declarable=False)
+                raise sibling_conflict(name, loaded, sibling)
 
 
 _running: Counter[Path] = Counter()

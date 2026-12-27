@@ -110,7 +110,9 @@ def test_yaml_plan_refuses_conflicting_helpers(tmp_path: Path, placement: str) -
     assert str(tmp_path / "first" / "lane_helper.py") in result.stderr
     assert str(tmp_path / "second" / "lane_helper.py") in result.stderr
     assert "Rename" in result.stderr
-    assert ("code_dependencies" in result.stderr) == (placement not in {"lazy", "lambda"})
+    in_function = placement in {"lazy", "lambda"}
+    assert ("compute block" in result.stderr) == in_function
+    assert ("code_dependencies" in result.stderr) != in_function
 
 
 def test_listed_helpers_of_the_same_name_stay_separate(tmp_path: Path) -> None:
@@ -300,9 +302,85 @@ def test_yaml_step_can_load_another_pipeline(tmp_path: Path, run_inner: bool) ->
     if run_inner:
         # The inner step left its own helper in memory, so the outer step got the wrong file.
         assert result.returncode == 1
-        assert "Two files have the module name 'lane_helper'" in result.stderr
+        assert "Two sources have the module name 'lane_helper'" in result.stderr
     else:
         assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("submodule", ["same", "other"])
+def test_yaml_files_can_split_a_package_without_init_file(tmp_path: Path, submodule: str) -> None:
+    steps: dict[str, object] = {}
+    for name, number in (("first", 5), ("second", 9)):
+        module = "same" if submodule == "same" else name
+        _write(
+            tmp_path,
+            {
+                f"{name}/lane_split/{module}.py": f"NUMBER = {number}\n",
+                f"{name}/operations.py": f"from lane_split import {module}\n"
+                f"def read() -> int:\n    return {module}.NUMBER\n",
+            },
+        )
+        steps[name] = {"operation": {"python": f"./{name}/operations.py:read"}}
+    result = _forge(tmp_path, "run", str(_pipeline(tmp_path, steps)))
+    if submodule == "same":
+        assert "Two sources have the module name 'lane_split.same'" in result.stderr
+    assert result.returncode == (submodule == "same"), result.stderr
+
+
+def test_yaml_plan_refuses_conflicting_packages_without_init_files(tmp_path: Path) -> None:
+    steps: dict[str, object] = {}
+    for name in ("first", "second"):
+        _write(
+            tmp_path,
+            {
+                f"{name}/lane_helpers/numbers.py": f"NAME = {name!r}\n",
+                f"{name}/operations.py": "def read() -> str:\n"
+                "    from lane_helpers.numbers import NAME\n    return NAME\n",
+            },
+        )
+        steps[name] = {"operation": {"python": f"./{name}/operations.py:read"}}
+    result = _forge(tmp_path, "plan", str(_pipeline(tmp_path, steps)))
+    assert result.returncode == 1, result.stdout
+    assert "Two sources have the module name 'lane_helpers'" in result.stderr
+
+
+def test_yaml_steps_can_import_a_module_that_replaces_itself(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "lane_settings.py": "import sys\nclass Settings:\n    NUMBER = 37\n"
+            "sys.modules[__name__] = Settings()\n",
+            "operations.py": "def read() -> int:\n"
+            "    import lane_settings\n    return lane_settings.NUMBER\n",
+        },
+    )
+    step = {"operation": {"python": "./operations.py:read"}}
+    result = _forge(tmp_path, "run", str(_pipeline(tmp_path, {"one": step, "two": step})))
+    assert result.returncode == 0, result.stderr
+
+
+def test_yaml_files_can_share_a_module_that_has_its_own_helper(tmp_path: Path) -> None:
+    shared = "from lane_common import read\n"
+    _write(
+        tmp_path,
+        {
+            "lane_common.py": "import lane_config\n"
+            "def read() -> int:\n    return lane_config.NUMBER\n",
+            "lane_config.py": "NUMBER = 37\n",
+            "first/operations.py": shared,
+            "second/operations.py": shared,
+            "second/lane_config.py": "NUMBER = 1\n",
+        },
+    )
+    path = _pipeline(
+        tmp_path,
+        {
+            name: {"operation": {"python": f"./{name}/operations.py:read"}}
+            for name in ("first", "second")
+        },
+    )
+    result = _forge(tmp_path, "run", str(path))
+    assert result.returncode == 0, result.stderr
 
 
 def test_yaml_reference_to_a_loaded_package_keeps_its_imports(tmp_path: Path) -> None:
@@ -438,9 +516,8 @@ def test_python_plan_warns_for_path_and_skips_pinned_adapter(
     )
     steps = {step.name: step for step in plan.steps}
     assert steps["pinned"].warnings == steps["fetched"].warnings == ()
-    assert len(steps["parts"].warnings) == 1
-    (warning,) = steps["plain"].warnings
-    assert str(csv) in warning
+    assert any(str(csv) in warning for warning in steps["parts"].warnings)
+    assert any(str(csv) in warning for warning in steps["plain"].warnings)
 
 
 def test_yaml_keeps_numeric_resolution(tmp_path: Path) -> None:

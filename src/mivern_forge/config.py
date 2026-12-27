@@ -148,7 +148,7 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         }
         sys.modules[module_name] = module
         try:
-            check_eager_imports(path, content[path], base_dir)
+            check_eager_imports(path, content[path], scoped_names, base_dir)
             sys.path.insert(0, str(path.parent))
             sys.meta_path.insert(0, _DeclaredSourceFinder(sources, content, declared))
             loader.exec_module(module)

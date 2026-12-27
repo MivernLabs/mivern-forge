@@ -36,7 +36,7 @@ This section is Done.
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
   ([records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py)). Forge runs it through
   [local compute](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#local-compute) or through Modal. A separate Modal profile enables offline planning
-  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L316)).
+  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L318)).
 - A Modal compute profile places each requested step in a detached app with one
   function call. The adapter requests CPU, GPU, memory and disk according to the
   step and records the app ID and call ID as they arrive.
@@ -91,8 +91,8 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L797) or
-[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L316). The
+through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L793) or
+[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L318). The
 [profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L79) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
 ([cli.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/cli.py)). The SkyPilot profile is Planned.
@@ -132,7 +132,8 @@ image: ghcr.io/me/train@sha256:...
 
 The command is `forge run pipeline.yaml --profile modal.yaml --allow-modal`. The existing rule
 stands that a hosted Modal run needs `--allow-modal` ([cli.md](https://docs.mivern.ai/forge/reference/cli)). `forge plan` with a
-profile asks no provider, so it needs no such flag.
+profile asks no provider. Approval flags are optional for planning. If supplied, each flag must
+match the profile's provider.
 
 - `gpus` sets `gpus_per_node` in the request below. The other step fields keep the names in that
   table.
@@ -280,7 +281,7 @@ names.
 
 The offline Modal check is Done ([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L90)).
 The compiler reports every failing step and field together
-([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L268)), and `forge plan` prints each note
+([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L270)), and `forge plan` prints each note
 on a step. The adapter's Volume check is Done
 ([ModalVolume._open](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L174)). The SkyPilot checks are Planned.
 
@@ -371,13 +372,13 @@ digest. The [state and receipt format](https://github.com/MivernLabs/mivern-forg
 
 The Modal adapter is Done. Its SDK tests use native response payloads offline.
 ([submit](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L451),
-[lookup](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L548),
+[lookup](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L550),
 [test_modal_compute.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py))
 
 | Item | Modal | SkyPilot |
 | --- | --- | --- |
 | Provider IDs | The adapter calls the runner to save the ephemeral app ID before `spawn` and the function call ID as soon as `spawn` returns ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L520-L530)). | `sky.jobs.launch` returns a request ID, and the result of that request holds the job IDs ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Between the two, Forge resolves the stored request ID first and falls back to the name lookup. |
-| Caller-chosen name | The app name is `forge-<execution key>`. The adapter uses the app description to find the marker when it polls a saved call ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L588-L597)). | The job name, set with `-n` or `name` ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)) and derived from the execution key. Name length, characters and uniqueness are `unverified`. |
+| Caller-chosen name | The app name is `forge-<execution key>`. The adapter uses the app description to find the marker when it polls a saved call ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L590-L599)). | The job name, set with `-n` or `name` ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)) and derived from the execution key. Name length, characters and uniqueness are `unverified`. |
 | Lookup by execution key | Forge reads the start marker. The wrapper put the ID from `modal.current_function_call_id()` in it ([Modal reference](https://modal.com/docs/reference/modal.current_function_call_id)). A job that has not started has no marker, so its step stays unresolved until it starts. | `sky.jobs.queue_v2` with `name_match` ([sdk.py at v0.15.0, lines 346 to 374](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/jobs/client/sdk.py#L346-L374)). It matches substrings ([state.py at v0.15.0, line 1932](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/jobs/state.py#L1932)), so Forge keeps only exact names. Several exact matches make the step unresolved (G7). |
 
 An app ID without a function call ID is an ambiguous submit. Forge does not stop that app on its
@@ -398,7 +399,7 @@ states come from `ManagedJobStatus` in
 | `cancelling` | Forge requested cancel and the app is not yet stopped with zero tasks. | `CANCELLING`. |
 | `exited` | `get` returns a value or raises the step's exception, and the app is stopped with zero tasks. While a task still runs, the status stays `running`. An app that stopped without an output, or whose container failed to start, is `exited` too. `get` can also raise `OutputExpiredError`, because results are kept for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). The call has then ended with an unknown cause. A receipt means success. Otherwise the outcome record gives the class. | `SUCCEEDED` and `FAILED`, classified by the receipt or the outcome record. `FAILED_SETUP` and `FAILED_PRECHECKS`, which can have no outcome record and are deterministic failures, so they count as code-class. `FAILED_NO_RESOURCE`, which is infrastructure-class. `FAILED_CONTROLLER`, which is infrastructure-class and also triggers a check that the cluster was released. |
 | `timed_out` | `get` raises `modal.exception.FunctionTimeoutError` ([Modal timeouts](https://modal.com/docs/guide/timeouts)), and the app is stopped with zero tasks. | Not a SkyPilot status. See "Retry classes". |
-| `cancelled` | Forge requested cancel and the app has stopped with no containers ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L573-L578)). | `CANCELLED`. The v0.15.0 source says the cluster "has been cleaned up" in that state. A scheduling timeout also "ends CANCELLED" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). If Forge did not ask for the cancel, it records no capacity, which is infrastructure-class. |
+| `cancelled` | Forge requested cancel and the app has stopped with no containers ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L575-L580)). | `CANCELLED`. The v0.15.0 source says the cluster "has been cleaned up" in that state. A scheduling timeout also "ends CANCELLED" ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). If Forge did not ask for the cancel, it records no capacity, which is infrastructure-class. |
 | `unknown` | The provider did not answer. | The API server did not answer. |
 
 `get(timeout=0)` raises Python's built-in `TimeoutError` when the call has no output yet
@@ -413,7 +414,7 @@ its receipt. The adapter waits for zero containers, calls `App.stop()`, and retu
 through `App.info(refresh=True)` and lists containers with
 `python -P -m modal container list --app-id <id> --json` in the profile environment. The command has
 a 10-second timeout. Tests replace the SDK transport and the command.
-([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L614-L629),
+([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L616-L631),
 [test_g11_attempt_limits](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute.py#L697))
 
 On SkyPilot, routine status calls pass `refresh=False`, because `refresh=True` restarts a stopped
@@ -427,7 +428,7 @@ Planned by the issue #10 defaults and G10.
 
 | Operation | Modal | SkyPilot |
 | --- | --- | --- |
-| Cancel | Done in the adapter. Call `FunctionCall.cancel(terminate_containers=True)`, then stop the attempt's app ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L631-L648)). With only the app ID recorded, an explicit cancel still stops the app. Forge reports `cancelled` only after the app shows stopped with zero tasks. | `sky.jobs.cancel(job_ids=[...])`, or by `name`. It returns a request ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Forge records that request ID and reports `cancelled` only after `status` shows `CANCELLED`. |
+| Cancel | Done in the adapter. Call `FunctionCall.cancel(terminate_containers=True)`, then stop the attempt's app ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L633-L650)). With only the app ID recorded, an explicit cancel still stops the app. Forge reports `cancelled` only after the app shows stopped with zero tasks. | `sky.jobs.cancel(job_ids=[...])`, or by `name`. It returns a request ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). Forge records that request ID and reports `cancelled` only after `status` shows `CANCELLED`. |
 | Reattach | Done in the adapter. `modal.FunctionCall.from_id(call_id)` rebuilds the handle ([Modal FunctionCall](https://modal.com/docs/reference/modal.FunctionCall)). The output stays readable for 7 days after completion ([Modal job queue](https://modal.com/docs/guide/job-queue)). Forge does not depend on that output, because the result is in the receipt. | `sky.jobs.queue_v2` with `job_ids`, and `sky.jobs.tail_logs` by job ID ([SkyPilot SDK](https://docs.skypilot.ai/en/latest/reference/api.html)). The managed-jobs controller keeps the job running without Forge ([SkyPilot managed jobs](https://docs.skypilot.ai/en/latest/examples/managed-jobs.html)). |
 
 ## Retry classes

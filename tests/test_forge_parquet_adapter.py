@@ -85,6 +85,22 @@ def test_binding_is_declaration_only_even_for_remote_only_source(
     assert adapter.cache == "reuse" and adapter.replay_safe
 
 
+def test_symlinked_shard_directory_is_named(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    nested = root / "data" / "nested"
+    nested.mkdir(parents=True)
+    original = _source(nested, "input.parquet", [1])
+    link = root / "link"
+    link.symlink_to(root / "data", target_is_directory=True)
+    files = [original.model_copy(update={"path": str(link / "nested" / "input.parquet")})]
+    adapter = ParquetAdapter()
+    binding = adapter.bind("read_shards", _arguments(files), root)
+    with task_context(_context(root / "worker", binding), binding):
+        with pytest.raises(ValueError, match=r"Path\(path\)\.resolve\(\)") as error:
+            adapter.read_shards(files)
+    assert repr(str(link)) in str(error.value)
+
+
 def test_source_location_does_not_change_semantics_but_order_does(tmp_path: Path) -> None:
     adapter = ParquetAdapter()
     first = SourceShard(path="a.parquet", sha256="1" * 64, size_bytes=1)

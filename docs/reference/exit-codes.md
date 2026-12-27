@@ -25,6 +25,8 @@ Both `forge` and `python -m mivern_forge` exit `130` if Ctrl-C arrives while loa
 - **stderr** receives live run progress, redirected Python output, CLI errors (`forge: ...`), usage errors, and `forge plan` code warnings and compute placement notes.
 - **Step logs** written via `current_task_context().log()` go into `control.sqlite` for in-process steps. Compute steps write stdout and stderr to `log.txt` inside their attempt directory. On Modal they also stream to the Modal app log; on Vast.ai they upload live output pieces to R2 every 10 seconds and save `log.txt` to R2.
 
+If a reader such as `head` closes the output pipe early, `plan`, `run`, `retry`, `cancel` and `publish` continue and return the exit code of the completed command. A program that your step starts gets the closed pipe until Forge itself writes to it, so that program can still fail.
+
 ## Error reports and spelling suggestions
 
 When a step fails, stderr prints the step name, error message (including the exception class unless it is `RuntimeError`), relevant user source lines for in-process steps, the count of completed steps, and the next inspection or `forge retry` command. For a separate-process compute step, the worker traceback is in its `log.txt` (read with `forge logs <run> --step <step> --output`).

@@ -12,6 +12,15 @@ from types import ModuleType
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
 
 
+def spec_source(spec: importlib.machinery.ModuleSpec | None) -> Path | None:
+    """Return the Python file of a module, or the folder of a package without __init__.py."""
+    if spec is None:
+        return None
+    if spec.origin is not None:
+        return Path(spec.origin).resolve() if spec.origin.endswith(".py") else None
+    return next((Path(item).resolve() for item in spec.submodule_search_locations or ()), None)
+
+
 class ImportSources:
     """Find modules as Python does in this process, or in a new one if not `loaded`.
 
@@ -133,9 +142,7 @@ class ImportSources:
         spec = importlib.machinery.PathFinder.find_spec(
             name, list(self.inventory.search_path)
         ) or _editable_spec(name, None)
-        if spec is None:
-            return False
-        return spec.origin is None or Path(spec.origin).resolve() != sibling
+        return spec is not None and spec_source(spec) != sibling
 
     def is_external(self, name: str) -> bool:
         path = self.file(name)
