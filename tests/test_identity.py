@@ -1059,6 +1059,36 @@ def test_identity_environment_skips_an_installation_without_a_readable_name(
     assert [package.name for package in environment.packages] == ["whole"]
 
 
+def test_identity_environment_leaves_out_bundled_packages(project: Path) -> None:
+    site = project / "site"
+    bundled = site / "outer/vendored"
+    nested = site / "nested"
+    distribution(bundled, "inner", "9", record="inner.py,,\n")
+    distribution(bundled, "shared", "9")
+    distribution(site, "shared", "1")
+    distribution(nested, "separate", "1")
+    distribution(
+        site,
+        "outer",
+        "1",
+        record="outer/__init__.py,,\nouter/vendored/inner.py,,\n"
+        "outer/vendored/inner-1.dist-info/METADATA,,\n",
+    )
+
+    def inventory(*search: Path) -> SourceInventory:
+        return SourceInventory(project, search_path=[str(path) for path in search])
+
+    before = inventory(site, nested).environment
+    versions = {package.name: package.version for package in before.packages}
+    assert versions == {"outer": "1", "separate": "1", "shared": "1"}
+    for search in ((site, nested, bundled), (bundled, site, nested)):
+        after = inventory(*search)
+        assert after.environment == before
+        assert not after.is_user_source(bundled / "inner.py")
+        with pytest.raises(ValueError, match="Install required package 'inner'"):
+            after.require(("inner",))
+
+
 @pytest.mark.parametrize("content", ["{", "[]", '{"dir_info": {"editable": true}}'])
 def test_identity_environment_names_a_package_with_damaged_metadata(
     project: Path, content: str

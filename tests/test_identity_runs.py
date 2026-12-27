@@ -641,6 +641,28 @@ def test_identity_does_not_offer_the_result_of_an_old_editable_package(project: 
     assert project.events("again") == ["reused"]
 
 
+def test_identity_reuses_after_a_step_imported_a_package_that_bundles_others(
+    project: Project,
+) -> None:
+    bundled = project.packages / "outer/vendored/inner-9.dist-info"
+    bundled.mkdir(parents=True)
+    (bundled / "METADATA").write_text("Name: inner\nVersion: 9\n")
+    (project.packages / "outer/__init__.py").write_text(
+        "import sys\n\nsys.path.append(__path__[0] + '/vendored')\n"
+    )
+    (project.packages / "fixture_demo-1.dist-info" / "RECORD").write_text(
+        "outer/__init__.py,,\nouter/vendored/inner-9.dist-info/METADATA,,\n"
+    )
+    project.write("steps.py", "def count() -> int:\n    import outer\n    return 1\n")
+    project.declare(inputs={})
+    project.python(
+        "from mivern_forge.config import load_pipeline\n"
+        "for run_id in ('first', 'second'):\n"
+        "    load_pipeline('pipeline.yaml').run('../runs', run_id=run_id)\n"
+    )
+    assert project.events("second") == ["reused"]
+
+
 _TRAINER = """
 from enum import Enum
 

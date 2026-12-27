@@ -127,11 +127,29 @@ class SourceInventory:
         return files
 
     @cached_property
+    def _package_path(self) -> list[str]:
+        """The search path without the folders of packages that another package bundles.
+
+        Ray and Setuptools add such a folder to sys.path on import. The version of the package
+        that bundles them covers them, and a plan must not depend on what was imported before.
+        """
+        folders = {entry: Path(entry).resolve() for entry in self.search_path}
+        return [
+            entry
+            for entry, folder in folders.items()
+            if not any(
+                _bundles(outer, folder.relative_to(outer))
+                for outer in set(folders.values())
+                if outer != folder and folder.is_relative_to(outer)
+            )
+        ]
+
+    @cached_property
     def _packages(self) -> dict[str, _Package]:
         packages: dict[str, _Package] = {}
         base_dir = self._base_dir
         pipeline_repo = _git_root(base_dir)
-        for dist in metadata.distributions(path=list(self.search_path)):
+        for dist in metadata.distributions(path=self._package_path):
             try:
                 fields = dist.metadata
                 # From Python 3.12, a lookup of a missing field gives a deprecation warning.
@@ -261,6 +279,15 @@ class SourceInventory:
         if operation_sha256 is not None:
             parts["operation"] = operation_sha256
         return digest(parts)
+
+
+def _bundles(site: Path, folder: Path) -> bool:
+    """Whether a package installed in ``site`` lists the metadata of packages in ``folder``."""
+    listed = re.compile(rf"^{re.escape(folder.as_posix())}/[^/]+\.(dist|egg)-info/", re.MULTILINE)
+    return any(
+        listed.search(dist.read_text("RECORD") or "")
+        for dist in metadata.distributions(path=[str(site)])
+    )
 
 
 def _editable_folder(direct: dict[str, object]) -> Path | None:

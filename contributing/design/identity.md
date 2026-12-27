@@ -358,9 +358,17 @@ This part is the SHA-256 of canonical JSON with these fields.
 | --- | --- |
 | `python` | `sys.implementation.name`, `platform.python_version()` and `sys.flags.optimize`, as a list. |
 | `system` | `sys.platform` and `platform.machine()`, as a list, such as `["linux", "x86_64"]`. The version of the operating system does not count. |
-| `packages` | One list of name, version and origin per installed package, sorted. Names are normalized as in PEP 503. If a name is installed twice, the first on `sys.path` counts, as for Python. |
+| `packages` | One list of name, version and origin per installed package, sorted. Names are normalized as in PEP 503. If a name is installed twice, the first on `sys.path` counts, as for Python. A package that another package bundles does not count. |
 
 This needs no lockfile and works the same with uv, pip, Poetry or conda.
+
+Some packages carry copies of others in a folder of their own, and add that folder to `sys.path`
+when Python imports them. Ray does this with `ray/thirdparty_files` and Setuptools with
+`setuptools/_vendor`. Without a rule for them, a step would get another key after an earlier step
+imported Ray in the same process. Forge leaves out a folder on `sys.path` if an installed package
+lists package metadata in that folder in its `RECORD`. The version of the outer package already
+fixes the versions inside. The copies still count if the outer package has no `RECORD`. A name in
+`packages` must be installed on its own.
 
 The origin matters for a package that can change without a new version.
 
@@ -392,7 +400,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 `image`, the `sha256:…` digest from the selected image reference, and `forge`, the Forge entry
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
-the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L255),
+the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L273),
 [planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L349))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
@@ -435,6 +443,7 @@ in a new process.
 | `test_identity_tells_wrapped_functions_apart` | Two decorators, two orders, two settings, two wrapped functions and two classes each give their own key. Loading the file again gives the same one. | 2 |
 | `test_identity_of_a_trainer_in_a_yaml_pipeline` | A trainer from a YAML pipeline keeps its result after an edit to an unused function and in a moved project. | 2 |
 | `test_identity_environment` | A package change, a changed editable library, a changed Git commit and `-O` each change the key. A changed lockfile alone does not. An edit to an unused function in the user's own editable package does not. | 2 |
+| `test_identity_environment_leaves_out_bundled_packages` and `test_identity_reuses_after_a_step_imported_a_package_that_bundles_others` | Done. A folder of bundled packages on `sys.path` changes neither the key nor the version that counts, wherever it stands on the path. A nested folder that no package lists still counts. | 2 |
 | `test_identity_replay_safe` | Changing `replay_safe` on a callable step keeps the result key and changes the plan key. | 2 |
 | `test_identity_untraced_files` | A local compute step that loads a file Forge did not see completes, and another run does not reuse its result. | 3a |
 | `test_identity_image` | Two image digests give two keys, for a callable step and for a registered operation. A package change on the Forge machine does not change the key of a callable step in an image. Both parts are Done, in `test_g4_placement_does_not_change_result_key` and `test_g4_controller_packages_do_not_change_a_step_in_an_image`. An installed module that hides a sent one stops the attempt. | 3a |
