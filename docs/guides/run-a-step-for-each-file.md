@@ -150,6 +150,8 @@ Results of the last steps
 → forge show first
 ```
 
+If the files are large, add [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run) to `forge run`, and Forge deletes the working copy of each part once its result is saved and checked.
+
 ## When a file fails
 
 Empty `raw/b.txt` and start a new run `one`:

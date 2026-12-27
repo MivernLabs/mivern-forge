@@ -146,6 +146,7 @@ from mivern_forge.pipeline.verification import (
     verify_outputs,
     verify_task_outputs,
 )
+from mivern_forge.pruning_delete import prune_finished_work
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace_paths import RUN_ID
 
@@ -324,8 +325,13 @@ class LocalRunner:
         concurrency: int = 1,
         describe: Callable[[CompiledPlan], Mapping[str, JsonValue]] | None = None,
         diagnostics: RunDiagnostics | None = None,
+        prune_work: Callable[[str], None] | None = None,
     ) -> None:
-        """Save what ``describe`` returns with each new run. It runs under the workspace lock."""
+        """Save what ``describe`` returns with each new run. It runs under the workspace lock.
+
+        With ``prune_work``, delete the working copy of each step that a run finished. The callable
+        gets a message about the first one that Forge cannot delete.
+        """
         concurrency = validate_concurrency(concurrency)
         self.workspace = Path(workspace).resolve()
         self.registry = registry
@@ -351,6 +357,9 @@ class LocalRunner:
         self._concurrency = concurrency
         self._describe = describe
         self._diagnostics = diagnostics
+        self._prune_work = prune_work
+        self._prune_failed = False
+        self._prune_lock = Lock()
         self._in_process: set[str] = set()
         # What a step raised that is no Exception, such as SystemExit.
         self._step_exits: list[BaseException] = []
@@ -1565,6 +1574,7 @@ class LocalRunner:
             run_id, step, inputs, step.task_key(inputs), unchecked, check, approved=approved
         )
         if saved is not None:
+            self._drop_work(run_id, step.name)
             return saved
         execute = self._execute
         if step.compute is not None:
@@ -1595,7 +1605,31 @@ class LocalRunner:
                 break
             except _InfrastructureFailure as error:
                 failure = error
-        return self.verified_step_outputs(run_id, step, inputs) if verify_new else outputs
+        if verify_new:
+            outputs = self.verified_step_outputs(run_id, step, inputs)
+        self._drop_work(run_id, step.name)
+        return outputs
+
+    def _drop_work(self, run_id: str, step: str) -> None:
+        """Delete the working copy of a step with a saved result, if the user asked for that.
+
+        A problem fails nothing. Forge says the first one, because the others are often the same.
+        """
+        if self._prune_work is None:
+            return
+        problem = prune_finished_work(self.state, run_id, step)
+        if problem is None:
+            return
+        with self._prune_lock:
+            if self._prune_failed:
+                return
+            self._prune_failed = True
+        with contextlib.suppress(OSError):  # The reader of the message can be gone.
+            self._prune_work(
+                f"Forge could not delete the working copy of step {step}. {problem.rstrip('.')}. "
+                "The run goes on, and Forge does not repeat this message for other steps. After "
+                "the run, forge prune lists the working copies that are left"
+            )
 
     def _allow_retry(
         self,

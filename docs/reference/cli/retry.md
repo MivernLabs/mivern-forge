@@ -6,7 +6,7 @@ description: Approve one replacement attempt for a step, optionally pick a check
 Approve one additional attempt for a step in a saved run, optionally pick a saved checkpoint, and continue the rest of the run.
 
 ```bash
-forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--part N] [--profile FILE] [--allow-modal] [--allow-vast]
+forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [--checkpoint PATH] [--part N] [--prune-work] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -21,6 +21,7 @@ forge retry <run> <step> [--workspace DIR] [--json] [--pipeline FILE] [--yes] [-
 | `--yes` | Confirm another attempt without prompting when earlier output files are unusable or a provider job cannot be found. |
 | `--checkpoint PATH` | Relative checkpoint folder in the step's store, such as `attempts/<attempt>/gen-<start>/checkpoints/<name>`. Defaults to the newest valid checkpoint. |
 | `--part N` | Approve only one part of a step with `each`. `N` is its position in the list, from `0`. |
+| `--prune-work` | Delete the working copy of each step once Forge has checked its saved result, as in [`forge run`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
 | `--profile FILE` | YAML compute profile. Defaults to the profile recorded when the run started. |
 | `--allow-modal` | Authorize Modal jobs for this run, which cost money. Required when the run has a Modal profile. |
 | `--allow-vast` | Authorize Forge to rent machines at Vast.ai for this run, which cost money. Required when the run has a Vast.ai profile. |
@@ -65,6 +66,7 @@ Results of the last steps
 - For a step with `each`, `forge retry` approves every part that has no result. `--part N` approves only the part at that position. The run then goes on like `forge run --resume`, so other failed parts start again too.
 - `--part N` exits `1` if the step has no `each`, if `N` is outside the list, or if the run does not know the list yet. Equal values share the part at the first position, and Forge says so on stderr.
 - A step with `each` takes `--checkpoint PATH` only together with `--part N`. The checkpoint must come from the same part.
+- `--prune-work` applies to the approved step and to every other step that the command finishes or takes from this run. The folders of failed or unfinished attempts stay, also when the new attempt succeeds. `forge prune` deletes them.
 - `--yes` skips confirmation when an earlier attempt finished without usable files or a remote job cannot be found. Without `--yes`, Forge prompts `Run the step again? [y/N]` on stderr only when stdin and stderr are terminals, `--no-input` is unset, and `CI` is empty or unset. Otherwise it exits `1` and tells you to pass `--yes`.
 - Forge refuses `forge retry` with exit `1` if `<step>` or the chosen part already has a verified result in `<run>`, if an earlier process of `<run>` may still be alive, if the artifact store is unavailable, or if Forge lacks read permission on an earlier attempt's files.
 - If another run already holds a verified reusable result matching `<step>` and reuse is allowed, Forge reuses that result without starting a new attempt or loading a checkpoint.

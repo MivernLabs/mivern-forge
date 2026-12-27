@@ -827,6 +827,7 @@ def _retry(
             checkpoint=arguments.checkpoint,
             part=arguments.part,
             profile=profile,
+            prune_work=arguments.prune_work,
         )
     except PlanChanged as error:
         raise ValueError(
@@ -872,13 +873,21 @@ def _profile_options(profile_path: Path | None) -> list[str]:
 
 
 def _retry_command(
-    run_id: str, step: str, part: int | None, workspace: str, profile_path: Path | None
+    run_id: str,
+    step: str,
+    part: int | None,
+    workspace: str,
+    profile_path: Path | None,
+    *,
+    prune_work: bool,
 ) -> str:
     words = ["forge", "retry", run_id, step]
     if part is not None:
         words += ["--part", str(part)]
     if workspace != ".forge":
         words += ["--workspace", workspace]
+    if prune_work:
+        words.append("--prune-work")
     return shlex.join([*words, *_profile_options(profile_path)])
 
 
@@ -903,6 +912,8 @@ def _show_carry(
             options += _option_words("--run-id", arguments.run_id)
         if arguments.json:
             options.append("--json")
+        if arguments.prune_work:
+            options.append("--prune-work")
         reason = arguments.reason
     options += set_option_words(overrides)
     options += _profile_options(profile)
@@ -966,6 +977,7 @@ def _dispatch(
         return status
     exit_code = 0
     workspace = ".forge" if arguments.workspace is None else arguments.workspace
+    prune_work = getattr(arguments, "prune_work", False)  # A plan has no such option.
     profile_path: Path | None = None
     pipeline_path: Path | None = None
     progress = RunProgress(errors)
@@ -1050,6 +1062,7 @@ def _dispatch(
                             carry=arguments.carry,
                             confirm=arguments.confirm,
                             reason=arguments.reason,
+                            prune_work=arguments.prune_work,
                         )
                     except PlanChanged as error:
                         if arguments.resume and arguments.run_id:
@@ -1088,10 +1101,22 @@ def _dispatch(
                 progress.close()
                 if pipeline_path is not None:
                     _show_step_errors(
-                        diagnostics, workspace, pipeline_path, profile_path, errors, overrides
+                        diagnostics,
+                        workspace,
+                        pipeline_path,
+                        profile_path,
+                        errors,
+                        overrides,
+                        prune_work,
                     )
             with contextlib.suppress(OSError):
-                _show_interruption(diagnostics.interruption, pipeline_path, profile_path, overrides)
+                _show_interruption(
+                    diagnostics.interruption,
+                    pipeline_path,
+                    profile_path,
+                    overrides,
+                    prune_work=prune_work,
+                )
                 sys.stderr.flush()
         finally:
             if force_exit is not None and diagnostics.force_exit:
@@ -1105,7 +1130,13 @@ def _dispatch(
         if pipeline_path is not None:
             with contextlib.suppress(OSError):
                 _show_step_errors(
-                    diagnostics, workspace, pipeline_path, profile_path, errors, overrides
+                    diagnostics,
+                    workspace,
+                    pipeline_path,
+                    profile_path,
+                    errors,
+                    overrides,
+                    prune_work,
                 )
             if any(error is reported for reported, _ in diagnostics.failures()):
                 return 1
@@ -1141,7 +1172,14 @@ def _dispatch(
             if isinstance(error, ApprovalNeeded):
                 print(
                     "forge: If it is safe to run the step again, approve one more attempt with: "
-                    + _retry_command(error.run_id, error.step, error.part, workspace, profile_path),
+                    + _retry_command(
+                        error.run_id,
+                        error.step,
+                        error.part,
+                        workspace,
+                        profile_path,
+                        prune_work=prune_work,
+                    ),
                     file=sys.stderr,
                 )
             _debug_error(error)
@@ -1233,6 +1271,7 @@ def _show_step_errors(
     profile: Path | None,
     errors: Terminal,
     overrides: Sequence[InputOverride] = (),
+    prune_work: bool = False,
 ) -> None:
     failures = diagnostics.failures()
     if not failures:
@@ -1311,7 +1350,9 @@ def _show_step_errors(
                 and step is not None
                 and step.status == "failed"
             ):
-                retry = _retry_command(info.run_id, info.step, only_part, workspace, profile)
+                retry = _retry_command(
+                    info.run_id, info.step, only_part, workspace, profile, prune_work=prune_work
+                )
                 _error_command(errors, retry)
                 errors.write("  Changed the code? Start a new run instead")
         _debug_error(item)
@@ -1327,6 +1368,8 @@ def _show_interruption(
     pipeline: Path | None,
     profile: Path | None,
     overrides: Sequence[InputOverride] = (),
+    *,
+    prune_work: bool = False,
 ) -> None:
     if interruption is None:
         print("forge: Interrupted", file=sys.stderr)
@@ -1341,6 +1384,7 @@ def _show_interruption(
             "--run-id",
             interruption.run_id,
             "--resume",
+            *(["--prune-work"] if prune_work else []),
             *set_option_words(overrides),
             *_profile_options(profile),
         ]
