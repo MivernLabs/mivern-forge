@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,13 @@ from mivern_forge.compute.records import Receipt
 from mivern_forge.compute.saved_artifacts import copy_saved_output
 from mivern_forge.compute.targets import Targets
 from mivern_forge.evaluation import Score
-from mivern_forge.pipeline.artifacts import ContractRegistry, Record, canonical_bytes
+from mivern_forge.pipeline.artifacts import (
+    ContractRegistry,
+    Record,
+    canonical_bytes,
+    ordered_bytes,
+)
+from mivern_forge.pipeline.entry_order import keeps_order
 from mivern_forge.pipeline.evaluation import (
     EVALUATION_PORT,
     StoredEvaluation,
@@ -76,16 +83,40 @@ class _Saved:
     fields: JsonValue
 
 
-def _with_parts(run: RunRecord, step: str | None = None) -> Iterator[tuple[str, StepRecord]]:
-    """Name each step, and each part by its value. A part can have another position in each run."""
+def _with_parts(
+    run: RunRecord, step: str | None = None, *, ordered: bool = True
+) -> Iterator[tuple[str, StepRecord]]:
+    """Name each step, and each part by its value. A part can have another position in each run.
+
+    Without ``ordered``, a name has the entries of each dictionary in sorted order, as in every run
+    of Forge 0.1. Parts that would then share a name match no part of such a run, because it does
+    not say which of them it had.
+    """
     for name, record in run.steps.items():
         if step is not None and step != name:
             continue
         yield name, record
         if record.parts is not None:
+            values = {
+                part.name: record.parts.value(part.name) for part in record.parts.records.values()
+            }
+            shared = Counter(map(canonical_bytes, values.values()))
             for part in record.parts.records.values():
-                value = canonical_bytes(record.parts.value(part.name)).decode()
-                yield f"{name} {value}", part
+                value, text = values[part.name], canonical_bytes(values[part.name])
+                if ordered:
+                    text = ordered_bytes(value)
+                elif shared[text] > 1:
+                    text = ordered_bytes(value) + b" in this order"
+                yield f"{name} {text.decode()}", part
+
+
+def _keeps_order(run: RunRecord) -> bool:
+    """Say whether the run saved the order of dictionary entries in every list of ``each``."""
+    return all(
+        keeps_order(run.plan_entry(name) or {})
+        for name, record in run.steps.items()
+        if record.parts is not None
+    )
 
 
 def _read_run(
@@ -96,9 +127,10 @@ def _read_run(
     profile: ComputeProfile | None,
     targets: Targets,
     contracts: ContractRegistry,
+    ordered: bool,
 ) -> dict[str, _Saved]:
     found: dict[str, _Saved] = {}
-    for name, record in _with_parts(run, step):
+    for name, record in _with_parts(run, step, ordered=ordered):
         result = record.result
         if result is None:
             continue
@@ -258,8 +290,19 @@ def compare_runs(
     contracts = ContractRegistry()
     contracts.register(EVALUATION_PORT.contract, validate_evaluation)
     targets = Targets()
-    scores_a = _read_run(a, step, workspace, profile=profile, targets=targets, contracts=contracts)
-    scores_b = _read_run(b, step, workspace, profile=profile, targets=targets, contracts=contracts)
+    ordered = _keeps_order(a) and _keeps_order(b)
+    scores_a, scores_b = (
+        _read_run(
+            run,
+            step,
+            workspace,
+            profile=profile,
+            targets=targets,
+            contracts=contracts,
+            ordered=ordered,
+        )
+        for run in (a, b)
+    )
     return RunComparison(
         run_a=a.run_id,
         run_b=b.run_id,

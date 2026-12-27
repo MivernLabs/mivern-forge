@@ -59,7 +59,7 @@ python branches.py
 ```
 
 ```text
-{'letters': 14, 'words': 3}
+{'words': 3, 'letters': 14}
 ```
 
 ## Run the same graph in YAML

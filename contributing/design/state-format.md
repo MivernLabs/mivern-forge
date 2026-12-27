@@ -51,7 +51,7 @@ This section is Done.
   ([state.py, lines 130 to 135](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L130-L135)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 431](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L431)), so state cannot
+  ([planning.py, line 434](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L434)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -71,6 +71,9 @@ database, so a new value needs no migration either.
 | `run_id`, `plan_key`, `plan_json`, `status`, `cancel_requested`, `updated_at` | As in version 1. |
 | `created_at` | When the run was registered. Empty for a run from version 1, which did not record it. |
 | `identity_version` | The identity scheme that made the plan key and the result keys. |
+
+The entry of a callable step in `plan_json` has
+[`order`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#order-of-entries). A plan of Forge 0.1 does not have it.
 
 The entry of a step in `plan_json` can have `carried`, if the user
 [carries a finished result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#carried-results) into the run. It names what executed, which
@@ -238,8 +241,8 @@ list of a run never changes after that.
 | --- | --- |
 | `run_id`, `step` | The run and the step with `each`. |
 | `source_json` | The identity of the artifact that has the list. Empty for a list in the pipeline. If the step before runs again and the new artifact has the same values, Forge saves the new identity here. |
-| `values_json` | The values in order. |
-| `first_json` | For each position, the first position with the same value. Equal values share one part. |
+| `values_json` | The values in order. A dictionary has its entries in the order of the user. Forge 0.1 sorted them. |
+| `first_json` | For each position, the first position with the same value. Equal values share one part. Two dictionaries with another order of entries are two values. |
 | `created_at` | When Forge saved the list. |
 
 Each different value has a row in `tasks` with the name `<step>:<position>`, for example `clean:17`.
@@ -343,7 +346,7 @@ attempt directory while it runs, so the next Forge can wait until it has ended
 The receipt, the outcome, the checkpoint record and the records of a step on several nodes share one
 shape. `sha256` is the digest of the
 canonical JSON of `body`, which Forge computes today for other records
-([artifacts.py, lines 16 to 23](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L23)).
+([artifacts.py, lines 16 to 29](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L29)).
 
 ```json
 {
@@ -372,7 +375,7 @@ version of itself. The start marker has no digest, because the provider either a
 | `forge_version` | The version of the wrapper. |
 
 The manifest already lists each file with its size and SHA-256
-([artifacts.py, lines 85 to 117](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L85-L117)). With it
+([artifacts.py, lines 91 to 123](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L91-L123)). With it
 inside the receipt, `forge show` can describe a remote result without a download.
 
 Forge accepts a receipt only when all of these hold.

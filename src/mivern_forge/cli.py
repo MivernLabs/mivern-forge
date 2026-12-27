@@ -54,6 +54,7 @@ from mivern_forge.pipeline.diagnostics import (
     RunDiagnostics,
     exception_message,
 )
+from mivern_forge.pipeline.entry_order import without_order
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.parts import (
@@ -253,7 +254,7 @@ def _show_explanation(record: StepExplanation) -> None:
             versions += " Every Python function or adapter step runs once more after that change."
         print(versions)
     print(f"Changed since run {record.against}:")
-    previous = record.previous_parts or {}
+    before, after = without_order(record.previous_parts or {}), without_order(record.parts)
     details = ProvenanceChanges(record.source_files, record.packages, record.python, record.system)
     for part in record.changed_parts:
         print(f"  {part}")
@@ -263,8 +264,10 @@ def _show_explanation(record: StepExplanation) -> None:
                 print(f"    {clean_text(line) if has_carry else line}")
             if explained:
                 continue
-        for line in _changed_values(previous.get(part), record.parts.get(part)):
+        for line in _changed_values(before.get(part), after.get(part)):
             print(f"    {line}")
+        for name in record.reordered.get(part, ()):
+            print(f"    {name}  has the same entries in another order")
 
 
 def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:

@@ -19,6 +19,12 @@ def canonical_bytes(value: Any) -> bytes:
     ).encode("utf-8")
 
 
+def ordered_bytes(value: Any) -> bytes:
+    """Encode a value of the user. A step can depend on the order of the entries of a dictionary."""
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return text.encode("utf-8")
+
+
 def digest(value: Any) -> str:
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
 

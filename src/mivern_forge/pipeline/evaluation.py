@@ -13,8 +13,8 @@ from mivern_forge.pipeline.artifacts import (
     ArtifactIdentity,
     ArtifactManifest,
     Record,
-    canonical_bytes,
     digest,
+    ordered_bytes,
 )
 from mivern_forge.pipeline.files import FILE_CONTRACT, validate_closed
 from mivern_forge.pipeline.operations import Port, TaskContext
@@ -58,7 +58,7 @@ def dump_evaluation(
         benchmark=context.input_refs[name].identity(),
         benchmark_sha256=_content_sha256(context.input_manifests[name]),
     )
-    payload = canonical_bytes(record.model_dump(mode="json", warnings="error"))
+    payload = ordered_bytes(record.model_dump(mode="json", warnings="error"))
     if len(payload) > MAX_EVALUATION_BYTES:
         raise ValueError("Evaluation exceeds 1 MiB")
     destination.mkdir()

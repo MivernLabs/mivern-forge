@@ -15,6 +15,7 @@ from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS, check_modal
 from mivern_forge.compute.profile import ModalPlacement, ModalProfile, load_profile
 from mivern_forge.compute.records import ComputeRequest, StepSource
 from mivern_forge.config import load_pipeline
+from mivern_forge.datasets.table import TableExport
 from mivern_forge.pipeline import planning
 from mivern_forge.pipeline.artifacts import digest
 from mivern_forge.pipeline.identity_environment import SourceInventory
@@ -39,6 +40,10 @@ _REGISTERED = StepSource(
 
 def score() -> int:
     return 1
+
+
+def table() -> TableExport:
+    raise AssertionError("This test only plans")
 
 
 def test_profile_loads_strict_frozen_settings(tmp_path: Path) -> None:
@@ -323,7 +328,7 @@ def test_kinds_of_steps_that_run_on_one_node(tmp_path: Path) -> None:
     registry = fixture_registry(unexpected_execution)
     spec = PipelineSpec.model_validate_json((FIXTURES / "pipeline.json").read_bytes())
     spec._compute = {"number": ComputeSource(compute.request(), _REGISTERED)}
-    data = Step("data", score)
+    data = Step("data", table)
     request = TrainingRequest(dataset=data.output, recipe={})
     training = Step("train", _Trainer().train, inputs={"request": request}, compute=compute)
     pipeline = Pipeline("training", [data, training])

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from pydantic import JsonValue
 
-from mivern_forge.pipeline.artifacts import canonical_bytes
+from mivern_forge.pipeline.artifacts import ordered_bytes
 
 # The most values that ``each`` takes for one step.
 MAX_PARTS = 10_000
@@ -80,7 +80,7 @@ def equal_part_note(position: int, name: str) -> str | None:
 
 def shown_value(value: JsonValue) -> str:
     """Write the value of a part for a message, without the middle of a long one."""
-    text = canonical_bytes(value).decode()
+    text = ordered_bytes(value).decode()
     if len(text) > 2 * _SHOWN_END:
         return f"{text[:_SHOWN_END]}...{text[-_SHOWN_END:]}"
     return text
@@ -99,7 +99,10 @@ def step_names(names: Iterable[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class PartList:
-    """The values of ``each`` in order. Equal values share the part at their first position."""
+    """The values of ``each`` in order. Equal values share the part at their first position.
+
+    Two dictionaries are equal only if their entries have the same order.
+    """
 
     values: tuple[JsonValue, ...]
     first: tuple[int, ...]
@@ -108,7 +111,7 @@ class PartList:
     def of(cls, values: Sequence[JsonValue]) -> PartList:
         seen: dict[bytes, int] = {}
         first = tuple(
-            seen.setdefault(canonical_bytes(value), index) for index, value in enumerate(values)
+            seen.setdefault(ordered_bytes(value), index) for index, value in enumerate(values)
         )
         return cls(tuple(values), first)
 
@@ -119,7 +122,7 @@ class PartList:
     @property
     def encoded(self) -> str:
         """Return the values as JSON text, which also tells 1 from 1.0 and true."""
-        return canonical_bytes(list(self.values)).decode()
+        return ordered_bytes(list(self.values)).decode()
 
     @property
     def positions(self) -> tuple[int, ...]:

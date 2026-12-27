@@ -51,7 +51,7 @@ python fit.py
 
 ```text
 Fitting 4 values, GPUs: none
-{'gpus': 'none', 'mean': 3.0}
+{'mean': 3.0, 'gpus': 'none'}
 ```
 
 `data` has no `compute` block, so it runs inside Forge. `model` sets `compute`, so Forge runs it in its own local process group. Because `model` asks for no GPUs, Forge clears `CUDA_VISIBLE_DEVICES`. If `max_duration` expires, Forge kills the processes of the step.

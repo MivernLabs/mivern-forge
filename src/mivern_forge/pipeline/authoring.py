@@ -13,11 +13,18 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import count, takewhile
 from pathlib import Path
-from typing import Any, Literal, get_args, get_origin, get_type_hints
+from typing import Any, Literal, get_args, get_origin
 
-from pydantic import BaseModel, Field, JsonValue, TypeAdapter
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
 
-from mivern_forge.adapters.base import Adapter, CallBinding, TrainingAdapter, task_context
+from mivern_forge.adapters.base import (
+    Adapter,
+    CallBinding,
+    ModelExport,
+    TrainingAdapter,
+    task_context,
+)
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
@@ -28,16 +35,24 @@ from mivern_forge.pipeline.artifacts import (
     ArtifactRef,
     ContractRegistry,
     Record,
-    canonical_bytes,
     digest,
+    ordered_bytes,
 )
 from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryPreview, CarryRequest, preview_carry
+from mivern_forge.pipeline.dataset_operations import DatasetChecks
 from mivern_forge.pipeline.diagnostics import RunDiagnostics, StepFailure
+from mivern_forge.pipeline.entry_order import with_order
 from mivern_forge.pipeline.evaluation import INPUT_CHECKS, dump_evaluation
 from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
 from mivern_forge.pipeline.identity_callable import callable_state
-from mivern_forge.pipeline.identity_code import CodeTrace, python_function, trace_code
+from mivern_forge.pipeline.identity_code import (
+    CodeTrace,
+    python_function,
+    trace_code,
+)
 from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.input_types import refuse_input_type
+from mivern_forge.pipeline.json_values import dump_json, not_json_message
 from mivern_forge.pipeline.operations import (
     BoundParameters,
     Operation,
@@ -61,11 +76,13 @@ from mivern_forge.pipeline.runner import LocalRunner, StepRetry, validate_concur
 from mivern_forge.pipeline.sibling_imports import SiblingImports, sibling_imports
 from mivern_forge.pipeline.state import IDENTITY_VERSION, Location, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.pipeline.type_hints import function_hints, function_signature, needed_hints
 from mivern_forge.pipeline.values import (
     LIMITED_KINDS,
     PORTS,
     ValueKind,
     dump_value,
+    held_artifact,
     json_value,
     load_value,
     output_kind,
@@ -152,7 +169,7 @@ def _typed_argument(value: object, annotation: Any) -> object:
         return _dataset_input(value)
     if isinstance(value, DatasetInput) and value_kind(annotation) == "dataframe":
         return value.to_pandas()
-    if annotation is Path and isinstance(value, (FileExport, DirectoryExport)):
+    if annotation is Path and isinstance(value, (FileExport, DirectoryExport, ModelExport)):
         return value.path
     if _is_empty_list(value, annotation):
         return []
@@ -186,14 +203,72 @@ def _dataset_input(value: object) -> DatasetInput:
     return DatasetInput.from_dataframe(value)
 
 
-def _json_argument(value: object, annotation: Any) -> JsonValue:
+def _json_argument(value: object, annotation: Any, label: str = "") -> JsonValue:
     typed = _typed_argument(value, annotation)
     if _is_empty_list(typed, annotation):
         return []
     if annotation not in (inspect.Signature.empty, Any, object):
-        serializer: TypeAdapter[object] = TypeAdapter(annotation)
-        typed = serializer.dump_python(typed, mode="json", warnings="error")
-    return json_value(typed)
+        typed = dump_json(typed, annotation)
+    return json_value(typed, label)
+
+
+def _refuse_artifact(label: str, value: object, *at: int) -> None:
+    """Refuse a JSON result that holds an artifact. ``at`` leads from the result to ``value``."""
+    if (held := held_artifact(value, at)) is not None:
+        place, name = held
+        raise ValueError(
+            f"{label} has a {name} at {place}, and JSON would keep only its path. Return the "
+            f"{name} from a step of its own, with {name} as its return annotation"
+            if place
+            else f"{label} is a {name}, and its function does not say so. Annotate the function "
+            f"with {name} as its return type"
+        )
+
+
+def _json_result(step: Step, value: object, annotation: Any) -> JsonValue:
+    """Write the result of a step, or say which part of it JSON cannot hold.
+
+    A generator runs its code here, so this belongs inside the context of the step.
+    """
+    label = f"The result of step {step.name}"
+    _refuse_artifact(label, value)
+    typed = _typed_argument(value, annotation)
+    if _is_empty_list(typed, annotation):
+        return []
+    annotated = annotation not in (inspect.Signature.empty, Any, object)
+    given: list[object] = []
+
+    def items(values: Iterator[object]) -> Iterator[object]:
+        for position, item in enumerate(values):
+            _refuse_artifact(label, item, position)
+            given.append(item)
+            yield item
+
+    if annotated and isinstance(typed, Iterator):
+        typed = items(typed)
+    elif typed is not value:
+        _refuse_artifact(label, typed)
+    try:
+        encoded = dump_json(typed, annotation) if annotated else typed
+    except PydanticSerializationError as error:
+        problem = not_json_message(given or typed, annotated=True)
+        raise ValueError(f"{label} cannot be saved. {problem}") from error
+    try:
+        return json_value(encoded)
+    except ValidationError as error:
+        problem = not_json_message(encoded, annotated=False)
+        raise ValueError(f"{label} cannot be saved. {problem}") from error
+    except ValueError as error:
+        raise ValueError(f"{label} cannot be saved. {error}") from error
+
+
+def _refuse_async(step: Step, function: Callable[..., object]) -> None:
+    """Refuse a function whose call returns before its code has run."""
+    if inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function):
+        raise ValueError(
+            f"Step {step.name} is an async function, and Forge does not await it. Use a plain "
+            "function that calls asyncio.run"
+        )
 
 
 def _entry_annotation(label: str, annotation: Any) -> Any:
@@ -244,6 +319,13 @@ def _reads_parts(value: object) -> bool:
     return isinstance(value, StepOutput) and bool(value.step.each)
 
 
+def _return_annotation(value: object) -> Any:
+    """Return what the function that makes an input says about it, if Forge knows the function."""
+    if not isinstance(value, StepOutput) or isinstance(value.step.operation, Operation):
+        return inspect.Signature.empty
+    return function_hints(value.step.operation).found.get("return", inspect.Signature.empty)
+
+
 def _call_operation(
     step: Step,
     input_kinds: Mapping[str, ValueKind],
@@ -259,7 +341,8 @@ def _call_operation(
     if step.params:
         raise ValueError("Callable steps take arguments through inputs, not params")
     python_function(function)
-    signature = inspect.signature(function)
+    _refuse_async(step, step._traced or function)
+    signature = function_signature(function)
     if any(
         parameter.kind
         in (parameter.POSITIONAL_ONLY, parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
@@ -269,7 +352,9 @@ def _call_operation(
             "Step functions require explicit keyword-compatible parameters. "
             "Any decorator must use functools.wraps, so that Forge sees those parameters."
         )
-    hints = get_type_hints(function)
+    hints = needed_hints(
+        function, step.name, {"return", *step.inputs, *step.each, *step._input_lists}
+    )
     result_kind = output_kind(hints.get("return", inspect.Signature.empty))
     limits = step.limits
     if limits is not None and not isinstance(limits, ArtifactLimits):
@@ -307,6 +392,20 @@ def _call_operation(
                 f"{label} has results of different types ({', '.join(sorted(found))}). Use one "
                 "list for each type"
             )
+    # The run checks what Forge's own dataset steps get. A user does not know their names.
+    own = isinstance(getattr(function, "__self__", None), DatasetChecks)
+    for port, kind in input_kinds.items():
+        if own or port in auxiliary:
+            continue
+        name = port if port in hints else port.partition(".")[0]
+        refuse_input_type(
+            step.name,
+            name,
+            kind,
+            entry_annotations.get(name, hints.get(name, object)),
+            made_with=_return_annotation(step.inputs[port]),
+            checked=port in step._dataset_checks,
+        )
     traced = step._traced or function
     listed = tuple(step.code_dependencies)
 
@@ -343,6 +442,15 @@ def _call_operation(
             f"each of step {step.name} gives {each} a JSON value, and the parameter has "
             f"{inspect.formatannotation(hints[each])}"
         )
+    if each is not None:
+        refuse_input_type(
+            step.name,
+            each,
+            "json",
+            hints.get(each, object),
+            made_with=inspect.Signature.empty,
+            checked=False,
+        )
     packages = (*step.packages, *(adapter.packages if adapter is not None else ()))
     if result_kind == "dataframe" or "dataframe" in input_kinds.values():
         packages = (*packages, "pandas", "pyarrow")
@@ -353,7 +461,7 @@ def _call_operation(
 
     def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
-        if callable_state(function, inventory) != state:
+        if ordered_bytes(callable_state(function, inventory)) != ordered_bytes(state):
             raise ValueError(
                 "Callable defaults, held values or configuration changed after planning"
             )
@@ -369,7 +477,9 @@ def _call_operation(
         return binding
 
     def semantic(binding: CallBinding) -> dict[str, JsonValue]:
-        return {"identity": IDENTITY_VERSION, "binding": binding.semantic, "callable": state}
+        return with_order(
+            {"identity": IDENTITY_VERSION, "binding": binding.semantic, "callable": state}
+        )
 
     # One operation per named step avoids sharing closures bound to different adapter instances.
     name = "python." + digest(step.name)[:24] + "@1"
@@ -446,7 +556,7 @@ def _call_operation(
                 loaded = dataset.select({name: str(value) for name, value in fields.items()})
                 evidence[port] = report
             if kind == "json" and annotation not in (object, Any, inspect.Signature.empty):
-                return TypeAdapter(annotation).validate_json(canonical_bytes(loaded))
+                return TypeAdapter(annotation).validate_json(ordered_bytes(loaded))
             return _typed_argument(loaded, annotation)
 
         def load_entry(name: str, port: str, kind: ValueKind) -> object:
@@ -470,14 +580,20 @@ def _call_operation(
             context = replace(context, limits=limits)
         with sibling_imports(planned.siblings), task_context(context, binding):
             returned = function(**kwargs)
-        if context.node_rank:
-            return {}
-        annotation = hints.get("return", object)
-        returned = (
-            _json_argument(returned, annotation)
-            if result_kind == "json"
-            else _typed_argument(returned, annotation)
-        )
+            if inspect.iscoroutine(returned):
+                returned.close()
+                raise ValueError(
+                    f"Step {step.name} returned a coroutine, so its code did not run. Call the "
+                    "async function with asyncio.run"
+                )
+            if context.node_rank:
+                return {}
+            annotation = hints.get("return", object)
+            returned = (
+                _json_result(step, returned, annotation)
+                if result_kind == "json"
+                else _typed_argument(returned, annotation)
+            )
         destination = context.workdir / "result"
         if result_kind == "evaluation":
             assert isinstance(returned, Evaluation)
@@ -759,7 +875,11 @@ class Pipeline:
         for step in steps:
             references: dict[str, str | ArtifactRef] = {}
             literal: dict[str, JsonValue] = {}
-            hints = {} if isinstance(step.operation, Operation) else get_type_hints(step.operation)
+            hints = (
+                {}
+                if isinstance(step.operation, Operation)
+                else function_hints(step.operation).found
+            )
             for name, value in step.inputs.items():
                 if isinstance(value, StepOutput):
                     references[name] = f"step://{value.step.name}/{value.port}"
@@ -767,7 +887,7 @@ class Pipeline:
                     references[name] = value
                 else:
                     try:
-                        literal[name] = _json_argument(value, hints.get(name, object))
+                        literal[name] = _json_argument(value, hints.get(name, object), name)
                     except Exception as error:
                         if diagnostics is not None:
                             diagnostics.fail(error, StepFailure(step.name, input=name))

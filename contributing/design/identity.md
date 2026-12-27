@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 247 to 501](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L247-L501)). The
+([authoring.py, lines 329 to 617](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L329-L617)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -36,6 +36,7 @@ Planning the keys in both columns is Done. Running a step in an image is Planned
 | A comment, a blank line, or a plain function that nothing in the step's code names | Reused | Reused |
 | A class, a constant or a decorated function in a file that the step reaches | Runs again | Runs again |
 | A default value of the step function | Runs again | Runs again |
+| The order of the entries of a dictionary that the step gets | Runs again | Runs again |
 | Any package added, removed or upgraded on the Forge machine | Runs again | Reused |
 | A new image digest | Does not apply | Runs again |
 | A new Forge version | Runs again | Runs again |
@@ -57,7 +58,7 @@ shows what version 2 puts in each part.
 | `code_sha256` | The digest from [Code](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#code). | The operation's own digest. Forge does not trace it. |
 | `environment_sha256` on the Forge machine | The digest from [Environment](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#environment), with or without a compute request. | The operation's own digest. |
 | `environment_sha256` in an image | A digest of the image digest and the Forge identity. | A digest of the operation's own digest, the image digest and the Forge identity. |
-| Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. | As in version 1. |
+| Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. `order` is there if a dictionary in one of the values is not in sorted order, see [Order of entries](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#order-of-entries). | As in version 1. |
 | `compute` | Only with a compute request. A fourth field next to `operation`, `params` and `inputs`, with `world_size`, `device_type` and `precision`. A precision that is not set is `null`. | Same. |
 
 - An input that is a list of step outputs has one port for each entry. The ports of the parameter
@@ -93,16 +94,38 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  380](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L380)).
+  382](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L382)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 139 to 145](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L139-L145)).
+  lines 140 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L140-L146)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 385 to 427](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L385-L427)). A plan that has only registered
+lines 386 to 430](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L386-L430)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
+
+## Order of entries
+
+Canonical JSON sorts every dictionary, and Forge uses it for all its digests. A step gets the entries
+of a dictionary in the order in which the user wrote them, so that order can change its result. This
+is Done ([entry_order.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/entry_order.py),
+[test_entry_order.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_entry_order.py)).
+
+- The semantic parameters of a callable step have the field `order` next to the values. It has the
+  SHA-256 of the unsorted JSON for each input, default value and captured value whose order is not
+  the sorted one. The values keep the form that they have in Forge 0.1. A step whose values are all
+  in sorted order has no such field, so this rule does not change its key.
+- The entry of each callable step in the plan has its own field `order`, for a list of `each` in the
+  pipeline. It is always there, and its content is empty if every item is in sorted order. A part has
+  its value in `binding`, so the key of a part covers the order in the same way as that of a step.
+- Forge writes `value.json` and `evaluation.json` in the order of the result. The digest of the file
+  is in the identity of the artifact, so a later step runs again if the order changes.
+- The order of the names of the inputs does not count, because a function gets them by name.
+- A plan without the field `order` in the entry comes from Forge 0.1. A carry, `forge explain` and
+  `forge compare` then leave the order out, because nobody recorded it.
+- Forge sorts the values of a set by their canonical JSON before it makes any digest.
+- A registered operation keeps the parameters and the key of version 1. Its order does not count.
 
 ## Carried results
 
@@ -116,6 +139,8 @@ entry points are Done ([test_carry_entry.py](https://github.com/MivernLabs/miver
 - A carry changes no result key. It changes the plan key, because the plan saves the choice. The
   result keeps the key under which its files were made, because their manifests name that key. Its
   row in the new run has the old key too.
+- A parameter whose entries have another order is a changed parameter. Forge cannot see this if the
+  result comes from Forge 0.1.
 - Only `code_sha256` and `environment_sha256` may differ between the plan that made the result and
   the new plan. `needs`, `cache` and `replay_safe` may differ too, because they are not in the
   result key. If the operation's name or ports, a parameter, an input reference or a compute setting
@@ -256,7 +281,7 @@ Two effects are worth knowing.
 ### How the digest is formed
 
 `code_sha256` is the SHA-256 of canonical JSON, in the form that Forge uses for every digest
-([artifacts.py, lines 16 to 23](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L23)).
+([artifacts.py, lines 16 to 29](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/artifacts.py#L16-L29)).
 
 ```json
 {"files": [
@@ -429,7 +454,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L393))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L394))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's

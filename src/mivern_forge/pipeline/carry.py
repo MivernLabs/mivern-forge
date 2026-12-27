@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record, canonical_bytes, digest
+from mivern_forge.pipeline.entry_order import reordered, without_order
 from mivern_forge.pipeline.planning import (
     CarriedResult,
     CompiledPlan,
@@ -371,15 +372,16 @@ def _find_source(
 
     ((attempt, run_id),) = attempts.items()
     made = state.made_result(attempt)
-    entry = json.loads(canonical_bytes(plan.snapshot["steps"][step]))
+    planned = json.loads(canonical_bytes(plan.snapshot["steps"][step]))
+    moved = reordered(made.entry, planned).get("params", ())
+    before, entry = without_order(made.entry), without_order(planned)
     ignored = _NO_EFFECT | {"inputs"}
-    changed = [
-        name for name in _differences(made.entry, entry) if name.split(".")[0] not in ignored
-    ]
+    changed = [name for name in _differences(before, entry) if name.split(".")[0] not in ignored]
     # An equal step can have made the result. It can read other steps, whose outputs are the same.
     named = [state.saved_plan(run)["steps"][step]["inputs"] for run in runs]
-    inputs = {name for before in named for name in _differences(before, entry["inputs"], "inputs")}
+    inputs = {name for saved in named for name in _differences(saved, entry["inputs"], "inputs")}
     refused = [name for name in changed if name not in _JUDGED] + sorted(inputs)
+    refused += [f"the order of the entries in params.{name}" for name in moved]
     if refused:
         reader = runs[run_id]
         needed = "" if reader is None else f" Step {reader} read its output, so it has to come too."

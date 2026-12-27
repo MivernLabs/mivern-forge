@@ -80,6 +80,7 @@ The result key is the same as in run one.
 | `130` | Ctrl-C interrupted Forge. |
 
 - Text output lists only the parts of the task key that changed. Pass `--json` to see `parts`, `previous_parts`, `changed_parts`, `decision`, `reason`, `source_files`, `packages`, `python`, `system`, `problems`, `warnings`, `identity_version`, and `previous_identity_version`.
+- If a changed value has the same entries in another order, Forge says so. `--json` then has `reordered`, which names those values under `params` or `each`.
 - When `code_sha256` or `environment_sha256` changes, Forge uses saved provenance to list the changed source files, packages, Python version, or system. If provenance was not recorded for both runs, Forge says so.
 - For traced Python files, comments do not change `code_sha256`. Files listed explicitly in `code_dependencies` are hashed as whole files, so comment edits there do change the digest.
 - A step that ran and was later kept by `--resume` reports `decision: "ran"`. A step that shared the result of an equal step in the same run reports `decision: "reused"` and names that step.

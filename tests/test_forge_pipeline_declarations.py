@@ -144,7 +144,7 @@ def test_runtime_binding_preparation_metadata_and_requirements_roundtrip(
     restored = load_pipeline_document(document, base_dir=tmp_path)
     assert pipeline.plan(tmp_path / "plan-a").key == restored.plan(tmp_path / "plan-b").key
     result = restored.run(tmp_path / "run")
-    assert result["consume"].value == {"rows": 2, "columns": ["negative", "positive", "query"]}
+    assert result["consume"].value == {"rows": 2, "columns": ["query", "positive", "negative"]}
     assert result["metadata"].value == 2
 
 

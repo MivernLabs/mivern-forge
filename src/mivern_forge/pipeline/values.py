@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import BaseModel, JsonValue, TypeAdapter
+from pydantic import BaseModel, JsonValue
 
 from mivern_forge.adapters.base import ModelExport
 from mivern_forge.datasets.table import (
@@ -23,7 +23,7 @@ from mivern_forge.pipeline.artifacts import (
     ArtifactDraft,
     ArtifactManifest,
     ContractRegistry,
-    canonical_bytes,
+    ordered_bytes,
 )
 from mivern_forge.pipeline.evaluation import EVALUATION_PORT, read_evaluation, validate_evaluation
 from mivern_forge.pipeline.files import (
@@ -39,12 +39,18 @@ from mivern_forge.pipeline.files import (
     validate_directory,
     validate_file,
 )
+from mivern_forge.pipeline.json_values import (
+    JSON_VALUE,
+    entries,
+    not_finite_message,
+    place,
+    sort_sets,
+)
 from mivern_forge.pipeline.operations import Port
 
 ValueKind = Literal["json", "dataframe", "model", "table", "file", "directory", "evaluation"]
 LIMITED_KINDS: frozenset[ValueKind] = frozenset({"model", "file", "directory"})
 MAX_VALUE_BYTES = 1024 * 1024
-JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 PORTS: dict[ValueKind, Port] = {
     "json": Port(kind="value", contract="mivern.forge.json/v1"),
     "dataframe": Port(kind="dataset", contract="mivern.forge.dataframe/v1"),
@@ -79,24 +85,84 @@ def value_kind(annotation: object) -> ValueKind:
     return "json"
 
 
+# Values whose files need an artifact of their own. JSON would hold only a path, or nothing.
+_EXPORTS = (FileExport, DirectoryExport, ModelExport, TableExport, DatasetInput)
+
+
 def output_kind(annotation: object) -> ValueKind:
     """Select a return codec, refusing nested values that require their own artifact."""
-    pending = list(get_args(annotation))
+    pending = [annotation]
+    seen: dict[int, object] = {}
     while pending:
         item = pending.pop()
-        if item in (FileExport, DirectoryExport):
-            raise ValueError("FileExport or DirectoryExport must be the whole return annotation")
-        if item is Evaluation:
-            raise ValueError("Evaluation must be the whole return annotation")
-        pending.extend(get_args(item))
+        if id(item) in seen:  # The name of a recursive type stands for a type that has this name.
+            continue
+        seen[id(item)] = item
+        name = _artifact_type(item)
+        if name is not None and item is not annotation:
+            raise ValueError(
+                f"{name} must be the whole return annotation, without None, a list or another "
+                "type around it. Return one from a step of its own"
+            )
+        if item is DatasetInput:
+            raise ValueError("A step returns a table as TableExport or DataFrame, not DatasetInput")
+        if name is not None and value_kind(item) == "json":
+            raise ValueError(
+                f"The return annotation {getattr(item, '__name__', item)} is a kind of {name}. "
+                f"Annotate the function with {name} itself"
+            )
+        pending.extend((*get_args(item), *_named_type(item)))
     return value_kind(annotation)
 
 
-def json_value(value: object) -> JsonValue:
+def _named_type(item: object) -> tuple[object, ...]:
+    """Return the type behind a name from the ``type`` statement or from ``NewType``."""
+    return tuple(
+        found
+        for attribute in ("__value__", "__supertype__")
+        if (found := getattr(item, attribute, None)) is not None
+    )
+
+
+def _artifact_type(item: object) -> str | None:
+    """Name the type of an artifact that an annotation or the class of a value stands for."""
+    if item is Evaluation:
+        return "Evaluation"
+    if not isinstance(item, type) or get_args(item):
+        return None
+    for known in _EXPORTS:
+        if issubclass(item, known):
+            return known.__name__
+    return "DataFrame" if any(value_kind(base) == "dataframe" for base in item.__mro__) else None
+
+
+def held_artifact(value: object, at: tuple[int, ...] = ()) -> tuple[str, str] | None:
+    """Find a value inside a JSON result that needs an artifact of its own.
+
+    Return its place, which is empty for the result itself, and its type. ``at`` leads from the
+    result to ``value``.
+    """
+    pending: list[tuple[tuple[object, ...], object]] = [(at, value)]
+    seen: set[int] = set()
+    while pending:
+        path, item = pending.pop()
+        name = _artifact_type(type(item))
+        if name is not None and name != "Evaluation":
+            return place(path), name
+        if id(item) not in seen:
+            seen.add(id(item))
+            pending.extend(((*path, key), entry) for key, entry in entries(item))
+    return None
+
+
+def json_value(value: object, label: str = "") -> JsonValue:
+    """Check that JSON can hold a value. ``label`` names it in an error."""
     if isinstance(value, BaseModel):
-        value = value.model_dump(mode="json")
+        value = sort_sets(value, value.model_dump(mode="json"))
     result = JSON_VALUE.validate_python(value, strict=True)
-    encoded = canonical_bytes(result)
+    if message := not_finite_message(result, label):
+        raise ValueError(message)
+    encoded = ordered_bytes(result)
     if len(encoded) > MAX_VALUE_BYTES:
         raise ValueError("Callable JSON value exceeds 1 MiB; use a dataset artifact")
     return result
@@ -145,7 +211,7 @@ def dump_value(
             contract=PORTS[kind].contract,
             files={"data.parquet": "application/vnd.apache.parquet"},
         )
-    (destination / "value.json").write_bytes(canonical_bytes(json_value(value)))
+    (destination / "value.json").write_bytes(ordered_bytes(json_value(value)))
     return ArtifactDraft(
         kind=PORTS[kind].kind,
         contract=PORTS[kind].contract,

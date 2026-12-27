@@ -194,7 +194,7 @@ print(json.loads(payload.read_text(encoding="utf-8")))
 ```
 
 ```text
-{'documents': 6, 'duplicates_removed': 2, 'files': 2, 'words': 84}
+{'files': 2, 'documents': 6, 'duplicates_removed': 2, 'words': 84}
 ```
 
 Run again with a new run ID to confirm reuse (timestamps vary):

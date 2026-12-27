@@ -25,7 +25,7 @@ from mivern_forge.adapters.base import Adapter
 from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.compute.records import StepSource
 from mivern_forge.datasets.contracts import DatasetRequirement
-from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes
+from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes, ordered_bytes
 from mivern_forge.pipeline.authoring import Pipeline, Step, StepOutput
 from mivern_forge.pipeline.bindings import (
     DatasetBinding,
@@ -38,6 +38,7 @@ from mivern_forge.pipeline.identity_code import defining_function, plain_step, t
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.lowering import TrainingCall, holds_reference
 from mivern_forge.pipeline.operations import Operation
+from mivern_forge.pipeline.type_hints import function_signature
 
 if TYPE_CHECKING:
     from mivern_forge.config import _AdapterSpec
@@ -66,7 +67,7 @@ def _literal(value: object) -> JsonValue:
         return str(value)
     if isinstance(value, BaseModel):
         encoded = _literal(value.model_dump(mode="python", warnings="error"))
-        checked = type(value).model_validate_json(canonical_bytes(encoded), strict=True)
+        checked = type(value).model_validate_json(ordered_bytes(encoded), strict=True)
         return _JSON.validate_python(checked.model_dump(mode="json"), strict=True)
     if isinstance(value, Mapping):
         if any(not isinstance(name, str) for name in value):
@@ -121,7 +122,7 @@ def _validate_defaults(function: Callable[..., object]) -> None:
     )
     actual = {
         name: parameter.default
-        for name, parameter in inspect.signature(target).parameters.items()
+        for name, parameter in function_signature(target).parameters.items()
         if parameter.default is not inspect.Parameter.empty
     }
     if actual.keys() != declared.keys():

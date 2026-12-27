@@ -7,7 +7,8 @@ from typing import Literal
 
 from pydantic import Field, JsonValue
 
-from mivern_forge.pipeline.artifacts import Record, canonical_bytes
+from mivern_forge.pipeline.artifacts import Record, canonical_bytes, ordered_bytes
+from mivern_forge.pipeline.entry_order import ORDER, keeps_order, reordered, without_order
 from mivern_forge.pipeline.parts import owning_step, part_position
 from mivern_forge.pipeline.planning import (
     CarriedResult,
@@ -49,6 +50,10 @@ class StepExplanation(Record):
     parts: dict[str, JsonValue]
     previous_parts: dict[str, JsonValue] | None
     changed_parts: tuple[str, ...]
+    # The values in a changed part that have the same entries in another order.
+    reordered: dict[str, tuple[str, ...]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     source_files: tuple[DetailChange, ...] | None
     packages: tuple[DetailChange, ...] | None
     python: DetailChange | None
@@ -91,14 +96,26 @@ def _part_value(run: RunRecord, part: StepRecord) -> JsonValue:
     return parts.value(part.name)
 
 
-def _part_with_value(run: RunRecord, step: str, value: JsonValue) -> StepRecord | None:
-    """Find the part with an equal value, which can be at another position in another run."""
-    parts = run.known_step(step).parts
-    key = canonical_bytes(value)
-    for part in parts.records.values() if parts is not None else ():
-        if canonical_bytes(_part_value(run, part)) == key:
-            return part
-    return None
+def _equal_part(
+    run: RunRecord, part: StepRecord, previous: RunRecord, before_step: str
+) -> StepRecord | None:
+    """Find the part of ``previous`` with an equal value, which can be at another position.
+
+    Without the order of the entries, several parts can have one value. Then none is the equal one.
+    """
+    step = owning_step(part.name)
+    entries = run.plan_entry(step), previous.plan_entry(before_step)
+    ordered = all(keeps_order(entry or {}) for entry in entries)
+    encode = ordered_bytes if ordered else canonical_bytes
+    key = encode(_part_value(run, part))
+
+    def equal_parts(record: RunRecord, name: str) -> list[StepRecord]:
+        parts = record.known_step(name).parts
+        found = parts.records.values() if parts is not None else ()
+        return [item for item in found if encode(_part_value(record, item)) == key]
+
+    found = equal_parts(previous, before_step)
+    return found[0] if len(found) == len(equal_parts(run, step)) == 1 else None
 
 
 def _saved_parts(run: RunRecord, step: str, part: StepRecord | None = None) -> dict[str, JsonValue]:
@@ -107,7 +124,9 @@ def _saved_parts(run: RunRecord, step: str, part: StepRecord | None = None) -> d
     if entry is None:
         raise ValueError(f"Missing saved plan for step {step} in run {run.run_id}")
 
-    parts = {name: value for name, value in entry.items() if name not in {"needs", "carried"}}
+    parts = {
+        name: value for name, value in entry.items() if name not in {"needs", "carried", ORDER}
+    }
     operation = parts.get("operation")
     if isinstance(operation, dict):
         parts["operation"] = {
@@ -278,13 +297,21 @@ def compare_step(
     if chosen is not None:
         current = chosen
         if previous is not None:
-            before_part = _part_with_value(previous, before_step, _part_value(run, chosen))
+            before_part = _equal_part(run, chosen, previous, before_step)
             baseline = before_part
     parts = _saved_parts(run, step, chosen)
     previous_parts = None
     if previous is not None and baseline is not None:
         previous_parts = _saved_parts(previous, before_step, before_part)
-    changed = changed_parts(previous_parts, parts) if previous_parts is not None else ()
+    changed: tuple[str, ...] = ()
+    moved: dict[str, tuple[str, ...]] = {}
+    if previous is not None and previous_parts is not None:
+        entries = previous.plan_entry(before_step) or {}, run.plan_entry(step) or {}
+        moved = reordered(*entries)
+        if chosen is not None:
+            moved.pop("each", None)  # The two parts have the same value, also in its order.
+        fields = changed_parts(without_order(previous_parts), without_order(parts))
+        changed = tuple(sorted({*fields, *moved}))
     if made_it:
         # Forge carries a result only to a step that reads the artifacts it was made from. An equal
         # step can have made it, and read them from steps with other names.
@@ -325,6 +352,7 @@ def compare_step(
         parts=parts,
         previous_parts=previous_parts,
         changed_parts=changed,
+        reordered=moved,
         source_files=provenance.source_files,
         packages=provenance.packages,
         python=provenance.python,
