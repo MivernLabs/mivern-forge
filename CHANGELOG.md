@@ -10,7 +10,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ### Fixed
 
-- A step without a compute block is now reused in the same Python process after an earlier step imported a library that carries copies of other packages, such as Ray or Setuptools. Forge no longer counts those copies as installed packages. A result saved while Forge counted them is computed once more.
+- Importing a library that carries copies of other packages, such as Ray or Setuptools, no longer makes the next run in the same Python process repeat its steps. Forge still counts a copy that replaces a different version you installed yourself. A result that was saved after such an import can be computed once more.
 
 ## [0.1.0] - 2026-12-26
 

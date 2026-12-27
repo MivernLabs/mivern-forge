@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 _FORGE = "mivern-forge"
 # The start of the module names under which YAML references are loaded.
 USER_MODULE = "_mivern_forge_user_"
+# A package's metadata folder below the site folder, such as ray/thirdparty_files/psutil-7.dist-info.
+# A path with a comma is quoted.
+_NESTED_METADATA = re.compile(r'"?(.+)/([^/-]+)(?:-[^/]*)?\.(?:dist|egg)-info/')
 _CACHES = {".git", "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"}
 
 
@@ -62,6 +65,13 @@ def module_file(module: ModuleType) -> Path | None:
     if isinstance(filename, str) and filename.endswith(".py"):
         return Path(filename).resolve()
     return None
+
+
+@dataclass(frozen=True)
+class _Found:
+    version: str | None
+    distribution: metadata.Distribution
+    root: Path
 
 
 @dataclass(frozen=True)
@@ -127,29 +137,9 @@ class SourceInventory:
         return files
 
     @cached_property
-    def _package_path(self) -> list[str]:
-        """The search path without the folders of packages that another package bundles.
-
-        Ray and Setuptools add such a folder to sys.path on import. The version of the package
-        that bundles them covers them, and a plan must not depend on what was imported before.
-        """
-        folders = {entry: Path(entry).resolve() for entry in self.search_path}
-        return [
-            entry
-            for entry, folder in folders.items()
-            if not any(
-                _bundles(outer, folder.relative_to(outer))
-                for outer in set(folders.values())
-                if outer != folder and folder.is_relative_to(outer)
-            )
-        ]
-
-    @cached_property
     def _packages(self) -> dict[str, _Package]:
-        packages: dict[str, _Package] = {}
-        base_dir = self._base_dir
-        pipeline_repo = _git_root(base_dir)
-        for dist in metadata.distributions(path=self._package_path):
+        found: dict[str, list[_Found]] = {}
+        for dist in metadata.distributions(path=list(self.search_path)):
             try:
                 fields = dist.metadata
                 # From Python 3.12, a lookup of a missing field gives a deprecation warning.
@@ -159,9 +149,19 @@ class SourceInventory:
                 continue  # Python cannot name this damaged installation either.
             if not recorded:
                 continue
-            name = _package_name(recorded)
-            if name in packages:
+            root = Path(str(dist.locate_file(""))).resolve()
+            found.setdefault(_package_name(recorded), []).append(_Found(version, dist, root))
+        bundled = _bundled({item.root for items in found.values() for item in items})
+
+        packages: dict[str, _Package] = {}
+        base_dir = self._base_dir
+        pipeline_repo = _git_root(base_dir)
+        for name, items in found.items():
+            self._installed.setdefault(items[0].root, []).append(items[0].distribution)
+            item = _counted(items, [(item.root, name) in bundled for item in items])
+            if item is None:
                 continue
+            dist = item.distribution
             try:
                 direct: object = json.loads(dist.read_text("direct_url.json") or "{}")
                 if not isinstance(direct, dict):
@@ -180,9 +180,7 @@ class SourceInventory:
                     or (pipeline_repo is not None and _git_root(editable) == pipeline_repo)
                 )
             )
-            packages[name] = _Package(name, version, dist, direct, editable, own)
-            root = Path(str(dist.locate_file(""))).resolve()
-            self._installed.setdefault(root, []).append(dist)
+            packages[name] = _Package(name, item.version, dist, direct, editable, own)
         return packages
 
     def is_user_source(self, path: Path) -> bool:
@@ -281,13 +279,40 @@ class SourceInventory:
         return digest(parts)
 
 
-def _bundles(site: Path, folder: Path) -> bool:
-    """Whether a package installed in ``site`` lists the metadata of packages in ``folder``."""
-    listed = re.compile(rf"^{re.escape(folder.as_posix())}/[^/]+\.(dist|egg)-info/", re.MULTILINE)
-    return any(
-        listed.search(dist.read_text("RECORD") or "")
-        for dist in metadata.distributions(path=[str(site)])
-    )
+def _bundled(roots: set[Path]) -> set[tuple[Path, str]]:
+    """The folder and name of each package that another installed package lists as its own files.
+
+    Ray and Setuptools add a folder with such copies to sys.path when Python imports them.
+    """
+    copies: set[tuple[Path, str]] = set()
+    for site in roots:
+        if not any(root != site and root.is_relative_to(site) for root in roots):
+            continue
+        for dist in metadata.distributions(path=[str(site)]):
+            try:
+                record = dist.read_text("RECORD") or ""
+            except (OSError, UnicodeDecodeError):
+                continue  # The copies of a package with a damaged record count.
+            for line in record.splitlines():
+                if "-info/" in line and (copy := _NESTED_METADATA.match(line)):
+                    copies.add((site / copy[1], _package_name(copy[2])))
+    return copies
+
+
+def _counted(items: Sequence[_Found], bundled: Sequence[bool]) -> _Found | None:
+    """Choose what counts of the installations of one name, in the order of sys.path.
+
+    Python uses the first. A bundled copy counts only if it hides another installation. Otherwise
+    the version of the package that bundles it covers it, and the key does not depend on imports.
+    """
+    if not bundled[0]:
+        return items[0]
+    installed = [item for item, copy in zip(items, bundled, strict=True) if not copy]
+    if not installed:
+        return None
+    same = installed[0].version == items[0].version
+    from_index = installed[0].distribution.read_text("direct_url.json") is None
+    return installed[0] if same and from_index else items[0]
 
 
 def _editable_folder(direct: dict[str, object]) -> Path | None:

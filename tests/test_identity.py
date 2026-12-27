@@ -1059,34 +1059,68 @@ def test_identity_environment_skips_an_installation_without_a_readable_name(
     assert [package.name for package in environment.packages] == ["whole"]
 
 
-def test_identity_environment_leaves_out_bundled_packages(project: Path) -> None:
+def bundle(site: Path, folder: str, *names: str) -> Path:
+    """Install a package that carries version 9 of the named packages in a folder of its own."""
+    record = "outer/__init__.py,,\n"
+    for name in names:
+        distribution(site / folder, name, "9", record=f"{name}.py,,\n")
+        rows = f"{folder}/{name}.py", f"{folder}/{name}-1.dist-info/METADATA"
+        record += "".join(f'"{row}",,\n' if "," in row else f"{row},,\n" for row in rows)
+    write(site / "outer-1.dist-info", {"METADATA": "Name: outer\nVersion: 1\n", "RECORD": record})
+    write(site / "outer", {"__init__.py": ""})
+    return site / folder
+
+
+def environment_of(project: Path, *search: Path) -> SourceInventory:
+    return SourceInventory(project, search_path=[str(path) for path in search])
+
+
+@pytest.mark.parametrize("folder", ["outer/vendored", "outer/a,b"])
+def test_identity_environment_leaves_out_bundled_packages(project: Path, folder: str) -> None:
     site = project / "site"
-    bundled = site / "outer/vendored"
-    nested = site / "nested"
-    distribution(bundled, "inner", "9", record="inner.py,,\n")
-    distribution(bundled, "shared", "9")
-    distribution(site, "shared", "1")
-    distribution(nested, "separate", "1")
-    distribution(
-        site,
-        "outer",
-        "1",
-        record="outer/__init__.py,,\nouter/vendored/inner.py,,\n"
-        "outer/vendored/inner-1.dist-info/METADATA,,\n",
-    )
-
-    def inventory(*search: Path) -> SourceInventory:
-        return SourceInventory(project, search_path=[str(path) for path in search])
-
-    before = inventory(site, nested).environment
-    versions = {package.name: package.version for package in before.packages}
-    assert versions == {"outer": "1", "separate": "1", "shared": "1"}
-    for search in ((site, nested, bundled), (bundled, site, nested)):
-        after = inventory(*search)
+    bundled = bundle(site, folder, "inner", "same")
+    distribution(site, "same", "9")
+    before = environment_of(project, site).environment
+    assert {package.name for package in before.packages} == {"outer", "same"}
+    for search in ((site, bundled), (bundled, site)):
+        after = environment_of(project, *search)
         assert after.environment == before
         assert not after.is_user_source(bundled / "inner.py")
         with pytest.raises(ValueError, match="Install required package 'inner'"):
             after.require(("inner",))
+
+
+def test_identity_environment_counts_a_bundled_package_that_hides_an_installed_one(
+    project: Path,
+) -> None:
+    site = project / "site"
+    bundled = bundle(site, "outer/vendored", "older", "from_git")
+    distribution(site, "older", "1")
+    distribution(site, "from_git", "9", origin={"vcs_info": {"vcs": "git", "commit_id": "a"}})
+
+    def rows(*search: Path) -> dict[str, tuple[str, str | None]]:
+        packages = environment_of(project, *search).environment.packages
+        return {package.name: (package.version, package.origin) for package in packages}
+
+    assert rows(site, bundled) == rows(site)
+    assert rows(site)["older"] == ("1", None) and rows(site)["from-git"] == ("9", "a")
+    # Python now runs the copies.
+    hidden = rows(bundled, site)
+    assert hidden["older"] == ("9", None) and hidden["from-git"] == ("9", None)
+
+
+def test_identity_environment_counts_a_nested_package_that_no_other_lists(project: Path) -> None:
+    site = project / "site"
+    bundled = bundle(site, "outer/vendored", "inner")
+    distribution(bundled, "neighbor", "1", record="neighbor.py,,\n")
+    # A damaged record says nothing about the package's files.
+    distribution(site, "damaged", "1")
+    (site / "damaged-1.dist-info/RECORD").write_bytes(b"\xff\xfe")
+    inventory = environment_of(project, site, bundled)
+    names = [package.name for package in inventory.environment.packages]
+    assert names == ["damaged", "neighbor", "outer"]
+    inventory.require(("neighbor",))
+    assert not inventory.is_user_source(bundled / "neighbor.py")
 
 
 @pytest.mark.parametrize("content", ["{", "[]", '{"dir_info": {"editable": true}}'])
