@@ -235,18 +235,24 @@ def _json_result(step: Step, value: object, annotation: Any) -> JsonValue:
     typed = _typed_argument(value, annotation)
     if _is_empty_list(typed, annotation):
         return []
-    encoded = typed
-    if annotation not in (inspect.Signature.empty, Any, object):
-        if isinstance(typed, Iterator):
-            # A generator can change an object that it gave before, so write each value at once.
-            encoded = [
-                _written_value(label, item, annotation, position)
-                for position, item in enumerate(typed)
-            ]
-        else:
-            if isinstance(value, Iterator):
-                _refuse_artifact(label, typed)
-            encoded = _written_value(label, typed, annotation)
+    annotated = annotation not in (inspect.Signature.empty, Any, object)
+    given: list[object] = []
+
+    def items(values: Iterator[object]) -> Iterator[object]:
+        for position, item in enumerate(values):
+            _refuse_artifact(label, item, position)
+            given.append(item)
+            yield item
+
+    if annotated and isinstance(typed, Iterator):
+        typed = items(typed)
+    elif typed is not value:
+        _refuse_artifact(label, typed)
+    try:
+        encoded = dump_json(typed, annotation) if annotated else typed
+    except PydanticSerializationError as error:
+        problem = not_json_message(given or typed, annotated=True)
+        raise ValueError(f"{label} cannot be saved. {problem}") from error
     try:
         return json_value(encoded)
     except ValidationError as error:
@@ -254,20 +260,6 @@ def _json_result(step: Step, value: object, annotation: Any) -> JsonValue:
         raise ValueError(f"{label} cannot be saved. {problem}") from error
     except ValueError as error:
         raise ValueError(f"{label} cannot be saved. {error}") from error
-
-
-def _written_value(label: str, value: object, annotation: Any, *position: int) -> JsonValue:
-    """Write a result, or the value at one position of the iterator that ``annotation`` describes."""
-    try:
-        if not position:
-            return dump_json(value, annotation)
-        _refuse_artifact(label, value, *position)
-        written = dump_json(iter([value]), annotation)
-        assert isinstance(written, list)
-        return written[0]
-    except PydanticSerializationError as error:
-        problem = not_json_message(value, annotated=True, at=position)
-        raise ValueError(f"{label} cannot be saved. {problem}") from error
 
 
 def _refuse_async(step: Step, function: Callable[..., object]) -> None:
@@ -449,6 +441,15 @@ def _call_operation(
         raise ValueError(
             f"each of step {step.name} gives {each} a JSON value, and the parameter has "
             f"{inspect.formatannotation(hints[each])}"
+        )
+    if each is not None:
+        refuse_input_type(
+            step.name,
+            each,
+            "json",
+            hints.get(each, object),
+            made_with=inspect.Signature.empty,
+            checked=False,
         )
     packages = (*step.packages, *(adapter.packages if adapter is not None else ()))
     if result_kind == "dataframe" or "dataframe" in input_kinds.values():

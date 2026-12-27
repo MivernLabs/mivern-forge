@@ -19,13 +19,18 @@ _LISTS = (list, tuple, set, frozenset, deque)
 def dump_json(value: object, annotation: Any) -> JsonValue:
     """Write a value the way its annotation says."""
     adapter: TypeAdapter[object] = TypeAdapter(annotation)
-    if isinstance(value, Iterator):
-        # Pydantic checks and writes the values of an Iterable while something reads them.
-        values = list(value)
-        written = adapter.dump_python(iter(values), mode="json", warnings="error")
-        return sort_sets(values, list(written))
-    encoded: JsonValue = adapter.dump_python(value, mode="json", warnings="error")
-    return sort_sets(value, encoded)
+    if not isinstance(value, Iterator):
+        return sort_sets(value, adapter.dump_python(value, mode="json", warnings="error"))
+    values: list[object] = []
+
+    def read() -> Iterator[object]:
+        for item in value:
+            values.append(item)
+            yield item
+
+    # A generator can change an object that it gave before, so Pydantic writes each value at once.
+    encoded = adapter.dump_python(read(), mode="json", warnings="error")
+    return sort_sets(values, encoded)
 
 
 def sort_sets(value: object, encoded: JsonValue) -> JsonValue:
@@ -151,14 +156,13 @@ def not_finite_message(value: JsonValue, label: str) -> str | None:
     )
 
 
-def not_json_message(value: object, *, annotated: bool, at: tuple[int, ...] = ()) -> str:
+def not_json_message(value: object, *, annotated: bool) -> str:
     """Say which part of the result of a step JSON cannot hold, and what to return instead.
 
     ``annotated`` says that Pydantic wrote the value by the return annotation of the function.
-    ``at`` leads from the result to ``value``.
     """
     path, item = _innermost(value, _pydantic_writes) if annotated else not_json(value)
-    subject, kind = place((*at, *path)) or "The value", type(item).__name__
+    subject, kind = place(path) or "The value", type(item).__name__
     if isinstance(item, Mapping):
         for key in item:
             if not isinstance(key, str):

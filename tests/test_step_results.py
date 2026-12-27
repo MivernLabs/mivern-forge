@@ -8,13 +8,14 @@ import functools
 import sys
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NewType, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, NewType, TypedDict
 
 import numpy as np
 import pandas as pd
 import pytest
 from forge_project import ForgeProject
-from pydantic import BaseModel
+from pydantic import BaseModel, PlainSerializer
+from typing_extensions import TypeAliasType
 
 from mivern_forge import DirectoryExport, FileExport, Pipeline, Step
 from mivern_forge.adapters.base import ModelExport, current_task_context
@@ -517,6 +518,16 @@ def fit(data: ndarray) -> int:
 """
 
 
+def test_each_refuses_a_type_that_json_cannot_make(tmp_path: Path) -> None:
+    def total(value: Iterator[int]) -> int:
+        return sum(value)
+
+    numbers = Step("numbers", _numbers)
+    step = Step("total", total, each={"value": numbers.output}, replay_safe=True)
+    with pytest.raises(ValueError, match="which Pydantic cannot make from JSON"):
+        Pipeline("x", [numbers, step]).plan(tmp_path)
+
+
 def test_the_commands_show_a_missing_type(tmp_path: Path) -> None:
     files = ForgeProject(tmp_path, _LAZY)
     files.pipeline(fit={"operation": "fit", "inputs": {"data": [1]}})
@@ -568,9 +579,34 @@ def test_each_value_of_a_generator_is_written_before_the_next_one_is_made(tmp_pa
         _run(wrong_first, tmp_path / "wrong")
 
 
+_Large = TypeAliasType(
+    "_Large",
+    Annotated[Iterable[int], PlainSerializer(lambda values: [n for n in values if n > 1])],
+)
+_Total = TypeAliasType("_Total", Annotated[Iterable[int], PlainSerializer(sum)])
+
+
+def test_a_serializer_of_an_iterable_gets_all_values(tmp_path: Path) -> None:
+    def large() -> _Large:
+        return [1, 2]
+
+    def large_later() -> _Large:
+        yield from (1, 2)
+
+    def total() -> _Total:
+        yield from (1, 2)
+
+    assert _run(large, tmp_path / "list") == [2]
+    assert _run(large_later, tmp_path / "generator") == [2]
+    assert _run(total, tmp_path / "total") == 3
+
+
 def test_an_iterator_hides_no_export(tmp_path: Path) -> None:
     def files() -> Iterable[Any]:
         return iter([1, {"file": FileExport(_file())}])
+
+    def view() -> list[Any]:
+        return {"file": FileExport(_file())}.values()  # type: ignore[return-value]  # the case
 
     def unknown() -> Iterable[Any]:
         yield 1
@@ -578,6 +614,8 @@ def test_an_iterator_hides_no_export(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=r"has a FileExport at \[1\].file"):
         _run(files, tmp_path / "files")
+    with pytest.raises(ValueError, match=r"has a FileExport at \[0\]"):
+        _run(view, tmp_path / "view")
     with pytest.raises(ValueError, match=r"\[1\].value has the type object"):
         _run(unknown, tmp_path / "unknown")
 
