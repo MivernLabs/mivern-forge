@@ -85,7 +85,7 @@ This section is Done. It records the behavior that the guarantees change or keep
 - The shared cache holds one row per task key, and a later run replaces it
   ([state.py, lines 121 to 135](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L121-L135)). A step with
   `cache="never"`, the default for a plain callable, never writes that row
-  ([authoring.py, line 329](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L329),
+  ([authoring.py, line 331](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L331),
   [runner.py, line 1483](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1483)).
 - A step whose earlier attempt left no verified output runs again only when it is replay-safe
   ([runner.py, lines 1363 to 1365](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1363-L1365)).

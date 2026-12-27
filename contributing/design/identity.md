@@ -291,8 +291,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 548 to
-  578](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L548-L578)). The code digest took the place
+  ([identity_code.py, lines 556 to
+  586](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L556-L586)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell

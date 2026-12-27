@@ -44,11 +44,13 @@ def sibling_conflict(name: str, other: Path, sibling: Path, advice: str = "") ->
     )
 
 
-def modules_of_other_folders(folder: Path, base_dir: Path) -> set[str]:
+def modules_of_other_folders(folder: Path, base_dir: Path, *, folder_first: bool) -> set[str]:
     """Name the loaded top-level modules that hide a file of this folder.
 
-    A module of the standard library or of an installed package may do that.
+    Python searches the folder first while it loads a step file, and last when the step runs. A
+    module of the standard library or of an installed package may hide a file.
     """
+    search = [str(folder), *sys.path] if folder_first else [*sys.path, str(folder)]
     inventory: SourceInventory | None = None
     names: set[str] = set()
     for name, module in sys.modules.copy().items():
@@ -57,6 +59,9 @@ def modules_of_other_folders(folder: Path, base_dir: Path) -> set[str]:
         sources = module_sources(module)
         sibling = sibling_source(name, folder) if sources else None
         if sibling is None or sibling in sources:
+            continue
+        # Python takes a module from any folder before a folder of the same name without Python.
+        if spec_source(importlib.machinery.PathFinder.find_spec(name, search)) != sibling:
             continue
         inventory = inventory or SourceInventory(base_dir)
         if inventory.is_user_source(sources[0]):
@@ -86,7 +91,9 @@ class SiblingImports:
 
 _running: Counter[Path] = Counter()
 _running_lock = Lock()
-_current: ContextVar[Path | None] = ContextVar("mivern_forge_step_folder", default=None)
+# The folder of the step that runs here. It is empty for code that has none, and None in a thread
+# that a step started.
+_current: ContextVar[tuple[Path, ...] | None] = ContextVar("mivern_forge_step_folder", default=None)
 
 
 class _SiblingFinder(importlib.abc.MetaPathFinder):
@@ -107,7 +114,7 @@ class _SiblingFinder(importlib.abc.MetaPathFinder):
             return None
         find = importlib.machinery.PathFinder.find_spec
         if (current := _current.get()) is not None:
-            return find(fullname, [str(current)])
+            return find(fullname, [str(folder) for folder in current]) if current else None
         with _running_lock:
             folders = sorted(_running)
         found = [folder for folder in folders if find(fullname, [str(folder)]) is not None]
@@ -131,13 +138,20 @@ def install_sibling_finder() -> None:
 
 @contextmanager
 def sibling_imports(step: SiblingImports | None) -> Iterator[None]:
-    """Make the files beside the step importable. Then check that Python used those files."""
+    """Make the files beside the step importable. Then check that Python used those files.
+
+    Without a step, the code does not get the files of a step around it.
+    """
     if step is None:
-        yield
+        token = _current.set(())
+        try:
+            yield
+        finally:
+            _current.reset(token)
         return
     with _running_lock:
         _running[step.folder] += 1
-    token = _current.set(step.folder)
+    token = _current.set((step.folder,))
     try:
         yield
     finally:

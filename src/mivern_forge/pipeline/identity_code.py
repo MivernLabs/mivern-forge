@@ -33,6 +33,7 @@ from mivern_forge.pipeline.identity_syntax import (
 from mivern_forge.pipeline.sibling_imports import (
     SiblingImports,
     module_sources,
+    modules_of_other_folders,
     sibling_conflict,
     sibling_source,
 )
@@ -175,7 +176,8 @@ def defining_function(function: Callable[..., object]) -> FunctionType:
 
 def declared_modules(function: FunctionType) -> Mapping[str, ModuleType]:
     """Return the helper modules that only the YAML reference to a step holds."""
-    for wrapper in function_wrappers(function):
+    # A decorator can come from a file that another step file loaded first.
+    for wrapper in reversed(tuple(function_wrappers(function))):
         declared = wrapper.__globals__.get(DECLARED_MODULES)
         if isinstance(declared, dict):
             return declared
@@ -200,12 +202,13 @@ def trace_code(
     starting_files: Sequence[Path] = (),
     execution: Literal["in-process", "new-process", "image"] = "in-process",
     inventory: SourceInventory | None = None,
-    source_folders: Collection[Path] = (),
+    source_folder: Path | None = None,
 ) -> CodeTrace:
     """Read callable source and imports. Compare loaded code for in-process steps.
 
     An in-process step whose loaded function is no longer in its file is refused. The step can
-    import the files beside it if its code is in one of the ``source_folders``.
+    import the files of the ``source_folder``, where the YAML reference to it leads, if it has its
+    own code there.
     """
     if inventory is not None and inventory.planned_trace is not None:
         return inventory.planned_trace
@@ -221,8 +224,15 @@ def trace_code(
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
     in_process = execution == "in-process"
-    folders = [folder for folder in source_folders if home and home.is_relative_to(folder)]
-    folder = max(folders, key=lambda path: len(path.parts), default=None)
+    folder = source_folder
+    if folder is not None and (home is None or not home.is_relative_to(folder)):
+        folder = None
+    # A new process does not have the modules that other step files loaded here.
+    absent = (
+        set()
+        if folder is None or in_process
+        else modules_of_other_folders(folder, base_dir, folder_first=False)
+    )
     trace = _Trace(
         base_dir,
         ImportSources(
@@ -232,6 +242,7 @@ def trace_code(
             in_image=execution == "image",
             declared=declared,
             folder=folder,
+            absent=absent,
         ),
         listed,
         declared,
@@ -446,19 +457,16 @@ class _Trace:
 
     def _check_sibling(self, name: str, path: Path, *, deferred: bool) -> None:
         """Find an import in a function that gets a file beside the step, or the wrong one."""
-        if self.folder is None or not path.is_relative_to(self.folder):
+        if not self.in_process or self.folder is None or not path.is_relative_to(self.folder):
             return
         # Python runs the top of a file that is not loaded yet when the step imports it.
         if not deferred and self.loaded.get(path):
             return
         sibling = sibling_source(name, self.folder)
-        if sibling is None:
+        if sibling is None or self.imports.is_shadowed(name, sibling):
             return
         module = self.imports.inventory.modules.get(name)
-        if module is None:
-            if self.imports.is_shadowed(name, sibling):
-                return
-        elif sibling not in (sources := module_sources(module)):
+        if module is not None and sibling not in (sources := module_sources(module)):
             if sources and self.imports.inventory.is_user_source(sources[0]):
                 raise sibling_conflict(name, sources[0], sibling)
             return

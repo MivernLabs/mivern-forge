@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -36,13 +36,18 @@ class ImportSources:
         in_image: bool = False,
         declared: Mapping[str, ModuleType] | None = None,
         folder: Path | None = None,
+        absent: Collection[str] = (),
     ) -> None:
         self.inventory = inventory
         self.in_image = in_image
         # The step's own file holds the declared modules, and Python has them no longer.
-        self.modules: Mapping[str, ModuleType] = (
-            {**inventory.modules, **(declared or {})} if loaded else {}
-        )
+        self.modules: Mapping[str, ModuleType] = {}
+        if loaded:
+            self.modules = {
+                name: module
+                for name, module in {**inventory.modules, **(declared or {})}.items()
+                if name.partition(".")[0] not in absent
+            }
         # Python does not search the folder of a module that it imported from a package.
         packaged = (
             loaded

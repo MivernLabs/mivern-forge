@@ -432,6 +432,175 @@ def test_yaml_step_can_load_another_pipeline(tmp_path: Path, run_inner: bool) ->
         assert result.returncode == 0, result.stderr
 
 
+def _values(folder: Path, before: str = "", runs: int = 1) -> str:
+    """Run the pipeline in a new process that has ``src`` on its import path, and return stdout."""
+    script = (
+        f"import sys; sys.path.insert(0, 'src'); {before or 'pass'}\n"
+        "from mivern_forge.config import load_pipeline\n"
+        "pipeline = load_pipeline('pipeline.yaml')\n"
+        f"for number in range({runs}):\n"
+        "    result = pipeline.run(f'workspace{number}')\n"
+        "    print([result[step.name].value for step in pipeline.plan().steps])\n"
+        "print([file.path for file in pipeline.plan().steps[-1].operation.trace.files])\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+_OPTIONAL = (
+    "def read() -> int:\n    try:\n        import lane_optional\n    except ImportError:\n"
+    "        return 37\n    return lane_optional.NUMBER\n"
+)
+
+
+@pytest.mark.parametrize("compute", [False, True])
+def test_a_plan_follows_the_same_named_helper_through_another_file(
+    tmp_path: Path, compute: bool
+) -> None:
+    read = "from lane_helper import NUMBER\ndef read() -> int:\n    return NUMBER\n"
+    _write(
+        tmp_path,
+        {
+            "first/lane_helper.py": "NUMBER = 5\n",
+            "first/operations.py": read,
+            "second/lane_helper.py": "NUMBER = 9\n",
+            "second/lane_only_second.py": read,
+            "second/operations.py": "from lane_only_second import read\n",
+        },
+    )
+    second: dict[str, object] = {"operation": {"python": "./second/operations.py:read"}}
+    _pipeline(
+        tmp_path,
+        {
+            "first": {"operation": {"python": "./first/operations.py:read"}},
+            "second": {**second, "compute": {}} if compute else second,
+        },
+    )
+    output = _values(tmp_path)
+    assert output.startswith("[5, 9]")
+    assert "second/lane_helper.py" in output and "first/lane_helper.py" not in output
+
+
+def test_a_module_reference_does_not_get_the_folder_of_another_step(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "operations.py": "def one() -> int:\n    return 1\n",
+            "lane_optional.py": "NUMBER = 99\n",
+            "src/lane_package/__init__.py": "",
+            "src/lane_package/work.py": _OPTIONAL,
+        },
+    )
+    _pipeline(
+        tmp_path,
+        {
+            "one": {"operation": {"python": "./operations.py:one"}},
+            "two": {"operation": {"python": "lane_package.work:read"}},
+        },
+    )
+    output = _values(tmp_path, "sys.path.remove('')")
+    assert output.startswith("[1, 37]") and "lane_optional.py" not in output
+
+
+@pytest.mark.parametrize("beside", ["lane_data/train.csv", "lane_data.py"])
+@pytest.mark.parametrize("before", ["", "import lane_data"])
+def test_a_step_keeps_the_module_that_python_finds_first(
+    tmp_path: Path, beside: str, before: str
+) -> None:
+    _write(
+        tmp_path,
+        {
+            f"project/{beside}": "",
+            "src/lane_data.py": "NUMBER = 42\n",
+            "project/operations.py": "def read() -> int:\n    import lane_data\n"
+            "    return lane_data.NUMBER\n",
+        },
+    )
+    _pipeline(tmp_path, {"read": {"operation": {"python": "./project/operations.py:read"}}})
+    assert _values(tmp_path, before).startswith("[42]")
+
+
+def test_a_step_file_shares_the_loaded_module_with_a_data_folder_beside_it(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "lane_data/train.csv": "",
+            "src/lane_data.py": "TOKEN = object()\n",
+            "operations.py": "import sys\nimport lane_data\ndef read() -> bool:\n"
+            "    return lane_data is sys.modules['lane_data']\n",
+        },
+    )
+    _pipeline(tmp_path, {"read": {"operation": {"python": "./operations.py:read"}}})
+    assert _values(tmp_path, "sys.path.remove(''); import lane_data").startswith("[True]")
+
+
+def test_a_compute_step_can_have_the_same_file_name_as_a_step_in_this_process(
+    tmp_path: Path,
+) -> None:
+    path = _same_named_helpers(tmp_path, _FUNCTION_IMPORTS["statement"])
+    document = yaml.safe_load(path.read_text())
+    document["steps"]["second"]["compute"] = {}
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    output = _values(tmp_path, runs=2)
+    assert output.startswith("[5, 9]\n[5, 9]\n") and "second/lane_helper.py" in output
+
+
+@pytest.mark.parametrize("inner", ["yaml", "python"])
+def test_a_pipeline_in_a_step_does_not_get_the_folder_of_that_step(
+    tmp_path: Path, inner: str
+) -> None:
+    top = "try:\n    from lane_optional import NUMBER\nexcept ImportError:\n    NUMBER = 37\n"
+    _write(
+        tmp_path,
+        {
+            "inner/operations.py": top + "def read() -> int:\n    return NUMBER\n",
+            "src/lane_inner.py": _OPTIONAL,
+            "outer/lane_optional.py": "NUMBER = 99\n",
+            "outer/operations.py": "from pathlib import Path\nimport lane_inner\n"
+            "from mivern_forge import Pipeline, Step\n"
+            "from mivern_forge.config import load_pipeline\n"
+            "def yaml() -> int:\n    pipeline = load_pipeline('inner/pipeline.yaml')\n"
+            "    return pipeline.run('inner_workspace')['read'].value\n"
+            "def python() -> int:\n    pipeline = Pipeline('x', [Step('read', lane_inner.read)])\n"
+            "    return pipeline.run('inner_workspace')['read'].value\n",
+        },
+    )
+    _pipeline(tmp_path / "inner", {"read": {"operation": {"python": "./operations.py:read"}}})
+    _pipeline(tmp_path, {"outer": {"operation": {"python": f"./outer/operations.py:{inner}"}}})
+    assert _values(tmp_path).startswith("[37]")
+
+
+def test_a_failed_load_restores_the_import_path(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "lane_slots.py": "import sys\nclass Slots:\n    __slots__ = ('value',)\n"
+            "sys.modules[__name__] = Slots()\n",
+            "operations.py": "import lane_slots\ndef read() -> int:\n    return 1\n",
+        },
+    )
+    path = _pipeline(
+        tmp_path,
+        {
+            "read": {
+                "operation": {"python": "./operations.py:read"},
+                "code_dependencies": ["lane_slots.py"],
+            }
+        },
+    )
+    before = sys.path.copy()
+    load_pipeline(path)
+    assert sys.path == before
+
+
 @pytest.mark.parametrize("submodule", ["same", "other"])
 def test_yaml_files_can_split_a_package_without_init_file(tmp_path: Path, submodule: str) -> None:
     steps: dict[str, object] = {}

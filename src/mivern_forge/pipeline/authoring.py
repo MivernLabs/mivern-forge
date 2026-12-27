@@ -249,7 +249,7 @@ def _call_operation(
     inventory: SourceInventory,
     *,
     in_image: bool = False,
-    source_folders: Collection[Path] = (),
+    source_folder: Path | None = None,
     diagnostics: RunDiagnostics | None = None,
 ) -> Operation:
     function = step.operation
@@ -321,7 +321,7 @@ def _call_operation(
             code_dependencies=listed,
             execution=execution,
             inventory=inventory,
-            source_folders=source_folders,
+            source_folder=source_folder,
         )
 
     planned = trace()
@@ -625,9 +625,17 @@ class Pipeline:
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
         self._code_dependencies: tuple[Path, ...] = ()
-        # The folders of the Python files that a YAML document names.
-        self._source_folders: frozenset[Path] = frozenset()
+        # Each function or adapter for which a YAML document names a Python file, with its folder.
+        self._source_folders: tuple[tuple[object, Path], ...] = ()
         self._diagnostics: RunDiagnostics | None = None
+
+    def _source_folder(self, step: Step) -> Path | None:
+        function = step._traced or step.operation
+        owner = getattr(function, "__self__", None)
+        folders = (
+            folder for item, folder in self._source_folders if item is function or item is owner
+        )
+        return next(folders, None)
 
     def _take_diagnostics(self) -> RunDiagnostics | None:
         diagnostics = self._diagnostics
@@ -745,7 +753,7 @@ class Pipeline:
                         inventory,
                         in_image=in_image,
                         diagnostics=diagnostics,
-                        source_folders=self._source_folders,
+                        source_folder=self._source_folder(step),
                     )
                     if operation.trace is not None and (current := operation.trace.siblings):
                         for other in siblings:
