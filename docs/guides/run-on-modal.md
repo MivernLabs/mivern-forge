@@ -168,9 +168,9 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
 
 ## Give a step an API key or token
 
-A step on Modal can log to a tracker or read a gated model with a [Modal Secret](https://modal.com/docs/guide/secrets). Modal puts the variables of the Secret into the container. Forge reads the names of the variables and never a value. Tests cover this against a stubbed Modal server only. It is not tested live.
+A step on Modal can log to a tracker or read a gated model with a [Modal Secret](https://modal.com/docs/guide/secrets). Modal puts the variables of the Secret into the container. Forge reads the names of the variables and never a value. A [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-secrets-run.md) covered this for steps on one machine. On several machines, it is tested against a stubbed Modal server only.
 
-Create the Secret once. With `-` as the value, the command opens an editor, so the key does not end up in your shell history:
+Create the Secret once. With `-` as the value, the command asks for Enter and opens an editor, so the key does not end up in your shell history:
 
 ```bash
 modal secret create wandb WANDB_API_KEY=-
@@ -230,7 +230,9 @@ Step code can read every value, and so can each package that it imports. Forge d
 - Every step that runs with the profile gets all Secrets in the list, on every node.
 - Forge looks for each Secret before it uploads the inputs of a new attempt. If one does not exist, the run fails without an attempt, and the error shows the `modal secret create` command. Create the Secret and resume the run.
 - A Secret cannot set a variable that the worker needs, such as `PATH` or a name that starts with `FORGE_`, `MODAL_` or `PYTHON`. Forge refuses it before the upload. See [Variables from Modal Secrets](https://docs.mivern.ai/forge/reference/environment#variables-from-modal-secrets).
-- Forge checks a Secret once, before the upload. If someone edits the Secret after that, Forge does not stop the new variables.
+- Forge checks a Secret once, before the upload. If someone edits the Secret after that, Forge does not stop the new variables, and a container that Modal restarts gets the new values.
+- Do not delete a Secret while a job uses it. If Modal has to restart the container, it cannot start, and Forge stops the job only at its deadline.
+- If two Secrets set the same variable, Forge does not check it. In the live run, the last Secret in the list won. Give each variable its own name.
 - The names do not decide reuse. A changed list or a new value repeats no finished step.
 - A job that already runs keeps the Secrets that it started with. A new attempt gets the list that the profile has at that time.
 - `HubAdapter` does not use a token from a Secret. See [Private or gated repositories](https://docs.mivern.ai/forge/guides/fetch-from-the-hub#private-or-gated-repositories).

@@ -632,7 +632,8 @@ therefore reach the rest of the Modal workspace too.
 
 ### Modal Secrets of a step
 
-Done in the Modal adapter and tested with native SDK payloads offline. A live run is `unverified`.
+Done in the Modal adapter, tested with native SDK payloads offline and in a
+[live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-secrets-run.md) on one CPU node. Several nodes are `unverified`.
 `secrets` in the Modal profile lists names of Modal Secrets. Modal puts their variables into every
 container of the function, before the wrapper starts. Forge passes on names only.
 
@@ -656,7 +657,9 @@ Exact names cover `LD_*` and `NVIDIA_*`, so a key such as `NVIDIA_API_KEY` stays
 The check runs once. Forge does not stop someone who edits the Secret afterwards, so a container
 can then get a variable that the check would refuse. The wrapper still sets or removes its own
 `FORGE_*` variables and `CUDA_VISIBLE_DEVICES`, and it still removes `MODAL_*`, before it starts the
-step. The rest would come from the Secret. Which values a restarted container gets is `unverified`.
+step. The rest would come from the Secret. In the live run, a container that Modal started again after an
+edit got the new value. After the Secret was deleted, Modal could not start a container again, and
+Forge stopped the job at its deadline.
 
 The names stay out of the result key, because they do not describe the result. A change of the list
 has these effects.
