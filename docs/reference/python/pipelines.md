@@ -261,7 +261,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `str` | Required | Step name matching `[A-Za-z][A-Za-z0-9_.-]*` when compiled. |
-| `operation` | `Callable[..., object] \| Operation` | Required | Source-backed Python function, bound method, class method or registered operation. Decorated functions work when the decorator uses `functools.wraps`. Async functions are refused; a plain function can call `asyncio.run`. |
+| `operation` | `Callable[..., object] \| Operation` | Required | Source-backed Python function, bound method, class method or registered operation. Decorated functions work when the decorator uses `functools.wraps`. Forge refuses async functions; call `asyncio.run` inside a plain function. |
 | `inputs` | `Mapping[str, object]` | `{}` | Map of argument or port names to literals, `StepOutput`, a list or tuple of `StepOutput` with one result type, immutable artifact references or dataset declarations. For a list of step outputs, callables receive a `list` in order and accept `list[...]`, `Sequence[...]`, `Collection[...]`, `Iterable[...]` or no annotation. Forge refuses `tuple[...]` and `list[Path] \| None`. Registered operations cannot take a list of step outputs. |
 | `needs` | `Sequence[Step]` | `()` | Ordering-only upstream step dependencies. |
 | `params` | `Mapping[str, JsonValue]` | `{}` | Literal parameters for registered operations only. |
@@ -274,9 +274,9 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list. Allowed only for callable steps with `replay_safe=True`. A step that reads the output receives a list with one result for each value, in the same order. |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
-Values in `inputs` and `each` keep the order of dictionary entries, and that order counts for reuse. Forge sorts the values of a `set` or `frozenset`.
+Forge keeps dictionary entry order in `inputs` and `each`, counts that order for reuse, and sorts `set` and `frozenset` values.
 
-Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a needed type that is imported only under `if TYPE_CHECKING:`, a parameter that cannot take what the earlier step returns, untraced held objects, missing distributions in `packages` or `limits` on a step without a file, directory or model output. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
+Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a needed type imported only under `if TYPE_CHECKING:`, a parameter that cannot accept the upstream step's return type, untraced held objects, missing distributions in `packages` or `limits` on a step without a file, directory or model output. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
 
 ### `Step.output` and `Step.outputs`
 
@@ -350,7 +350,7 @@ DirectoryExport(path: Path) -> DirectoryExport
 | `path` | `Path` | Required | When returned by a step, a closed file or directory inside the task work directory. When received downstream, the verified file or directory in the artifact store. |
 | Returns | `FileExport` or `DirectoryExport` | | Frozen export wrapper. |
 
-Annotate the producing step's return type as `FileExport` or `DirectoryExport` as the whole annotation; planning raises `ValueError` for forms such as `FileExport | None` or `list[FileExport]`. The same holds for `ModelExport`, `TableExport`, `Evaluation` and `pandas.DataFrame`. A step whose annotation does not name an export fails if its result is or holds one. A downstream parameter annotated `Path` receives the path directly, while one annotated with the export class or left unannotated receives the export object. Stored files are read-only, and Forge rechecks inputs after the step returns and fails the step if they changed. Publication raises `ValueError` for missing paths, file names with a backslash, symlinks, paths outside the work directory, empty directories, nonordinary files or outputs over their limits.
+Annotate the producing step's return type with `FileExport` or `DirectoryExport` alone, as with `ModelExport`, `TableExport`, `Evaluation` and `pandas.DataFrame`. Planning raises `ValueError` for wrapped forms such as `FileExport | None` or `list[FileExport]`, and a step without an export return annotation fails if its result is or holds an export. A downstream parameter annotated `Path` receives the path directly, while one annotated with the export class or left unannotated receives the export object. Stored files are read-only, and Forge rechecks inputs after the step returns and fails the step if they changed. Publication raises `ValueError` for missing paths, file names with a backslash, symlinks, paths outside the work directory, empty directories, nonordinary files or outputs over their limits.
 
 ## `ArtifactLimits`
 
