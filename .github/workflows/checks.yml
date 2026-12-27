@@ -34,7 +34,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
       # Same install as CONTRIBUTING.md, plus pytest-xdist to use both cores and the
-      # dependencies for the datatrove and Ray Data examples.
+      # dependencies for the datatrove, Ray Data, TRL and Trackio examples.
       # The CPU backend keeps the CUDA builds of torch off the runner, since no test
       # uses a GPU.
       - name: Install Forge and check tools
@@ -46,7 +46,7 @@ jobs:
             -e '.[hub,modal,sentence-transformers,vast]' pytest pytest-xdist ruff mypy \
             types-PyYAML pandas-stubs types-protobuf markdown-it-py \
             'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3' \
-            'ray[data]==2.61.0'
+            'ray[data]==2.61.0' 'trl==1.20.0' 'peft==0.22.0' 'trackio==0.46.0'
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       # The completion tests press Tab in each shell. Ubuntu's image has only Bash.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh fish
