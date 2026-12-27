@@ -114,6 +114,72 @@ Give `forge compare` three or more run IDs to rank saved runs in one table. The 
 
 Forge picks the metric and scope when only one of each is available. If several are available, the table keeps its input order and lists the names to use with `--metric` or `--scope`. Rows with missing or incompatible scores follow the ranked rows and show the reason. Forge prints the table and exits with code 1 when a saved evaluation file is missing or damaged. A failed or unfinished part gets a row and leaves the exit code at 0.
 
+### Sweep learning rates
+
+To train a small model at each rate, copy `examples/how-to/sweep-learning-rates` to a working folder. The model fits one coefficient by taking eight gradient steps on three training rows. Each part starts with the same weight and scores its model on the same held-out file. A step with `each` cannot consume the outputs of another `each` step, so each part trains and evaluates in one function.
+
+[`sweep.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/sweep-learning-rates/sweep.py)
+```python
+from math import fsum
+from pathlib import Path
+
+from mivern_forge import Evaluation, FileExport, Metric, Pipeline, Score, Step, current_task_context
+
+MSE = Metric("mean_squared_error", version="1", higher_is_better=False)
+
+
+def write_benchmark() -> FileExport:
+    path = current_task_context().workdir / "held-out.csv"
+    path.write_text("0.25,0.5\n0.75,1.5\n1.25,2.5\n", encoding="utf-8")
+    return FileExport(path)
+
+
+def fit_and_score(benchmark: Path, learning_rate: float) -> Evaluation:
+    training = [(0.5, 1.1), (1.0, 1.9), (1.5, 3.1)]
+    weight = 0.0
+    for _ in range(8):
+        gradient = fsum(2 * x * (weight * x - y) for x, y in training) / len(training)
+        weight -= learning_rate * gradient
+
+    rows = [line.split(",") for line in benchmark.read_text(encoding="utf-8").splitlines()]
+    errors = [(weight * float(x) - float(y)) ** 2 for x, y in rows]
+    count = len(errors)
+    return Evaluation(
+        benchmark="benchmark",
+        settings={"averaging": "per_row"},
+        scores=[Score(MSE, fsum(errors) / count, evaluated=count, expected=count)],
+    )
+
+
+if __name__ == "__main__":
+    benchmark = Step("benchmark", write_benchmark)
+    trials = Step(
+        "trials",
+        fit_and_score,
+        {"benchmark": benchmark.output},
+        each={"learning_rate": [0.05, 0.2, 0.8]},
+        replay_safe=True,
+    )
+    pipeline = Pipeline("sweep-learning-rates", [benchmark, trials], base_dir=Path(__file__).parent)
+    pipeline.run(".forge", run_id="rates")
+```
+
+```bash
+python sweep.py
+forge compare rates --step trials
+```
+
+```text
+trials
+Reference part: 0
+RANK  PART  trials.learning_rate  mean_squared_error (all)
+1     1     0.2                   0.000170512
+2     2     0.8                   0.27767
+3     0     0.05                  0.381553
+```
+
+On these rows, `0.2` gave the lowest mean squared error.
+
 ## Read the comparison in scripts or Python
 
 Pass `--json` to `forge compare` for one-line JSON, or use `Workspace.compare` in Python without loading the pipeline:

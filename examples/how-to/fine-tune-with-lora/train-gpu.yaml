@@ -1,0 +1,32 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: fine-tune-with-lora
+adapters: {files: {type: files}}
+steps:
+  base:
+    operation: files.read_folder
+    inputs: {path: base}
+    cache: reuse
+  training_data:
+    operation: files.read
+    inputs: {path: train.jsonl}
+  benchmark:
+    operation: files.read
+    inputs: {path: held-out.jsonl}
+  train:
+    operation: {python: ./steps.py:train}
+    inputs:
+      base: step://base/result
+      training_data: step://training_data/result
+      steps: 20
+      save_steps: 5
+    packages: [torch, transformers, datasets, accelerate, trl, peft]
+    replay_safe: true
+    compute: {gpus: 1, device_type: a10, memory: 16384, precision: bf16, max_duration: 10m}
+  evaluate:
+    operation: {python: ./steps.py:evaluate}
+    inputs:
+      base: step://base/result
+      adapter: step://train/result
+      benchmark: step://benchmark/result
+    packages: [torch, transformers, peft]
