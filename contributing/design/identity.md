@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 245 to 500](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L245-L500)). The
+([authoring.py, lines 247 to 501](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L247-L501)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -93,7 +93,7 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  376](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L376)).
+  380](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L380)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
   lines 139 to 145](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L139-L145)).
@@ -170,21 +170,17 @@ loaded, its file counts. Otherwise Forge looks in these places, in order, and ta
 2. The folders of `sys.path`.
 3. The finder that setuptools installs for some editable packages.
 
-A YAML file reference loads a file with its folder first on the import path. If another folder has
-loaded a module of the same name as a file in this folder, Forge sets that module aside while it
-loads the file, and puts it back after that. So each file gets the modules beside it. Forge does
-the same for the files in `code_dependencies`. The digest counts the files that the step file got.
-
-While the step runs, Python looks in the folder after every other place. Forge does this with an
-import finder of its own and leaves `sys.path` as it is, because the installed packages in the key
-come from `sys.path`
+A YAML file reference loads a file with its folder first on the import path. While the step runs,
+Python looks in that folder after every other place. Forge does this with an import finder of its
+own and leaves `sys.path` as it is, because the installed packages in the key come from `sys.path`
 ([sibling_imports.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/sibling_imports.py)).
 Two parallel steps do not see each other's folders.
 
-Python keeps one module per name in a process, so an import inside a function can get the file of
-another folder. Forge refuses the plan if it finds that. After the step function returns, it checks
-once more that Python used the files that the plan counted. A module of the standard library or of
-an installed package comes first inside functions and is no conflict.
+Python keeps one module per name in a process, so a step can get the file of another folder. Forge
+refuses the plan if an import of the step finds such a module in memory and its own folder has
+another file of that name. After the step function returns, Forge checks once more that Python used
+the files that the plan counted. A file that Python finds on its normal import path comes first and
+is no conflict.
 
 A step can also run a listed file as a script. Python then searches the folder of the script first
 and has nothing loaded. Forge cannot tell, so it also looks up every import in that way, and both
@@ -291,8 +287,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 556 to
-  586](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L556-L586)). The code digest took the place
+  ([identity_code.py, lines 549 to
+  579](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L549-L579)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell

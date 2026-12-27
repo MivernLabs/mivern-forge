@@ -47,9 +47,9 @@ from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInvent
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import PipelineSpec, step_reference
 from mivern_forge.pipeline.sibling_imports import (
-    install_sibling_finder,
-    module_sources,
-    modules_of_other_folders,
+    add_step_folder,
+    hidden_file,
+    sibling_conflict,
     sibling_imports,
 )
 
@@ -138,7 +138,6 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
     module = importlib.util.module_from_spec(spec)
     sources = _declared_modules(dependencies, path.parent, base_dir)
     with _IMPORT_LOCK:
-        install_sibling_finder()
         original_path = sys.path.copy()
         original_finders = sys.meta_path.copy()
         previous_module = sys.modules.get(module_name)
@@ -146,15 +145,11 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         for name in sources:
             parts = name.split(".")
             scoped_names.update(".".join(parts[:length]) for length in range(1, len(parts) + 1))
-        # The file gets the modules beside it, also if another folder has loaded the same names.
-        hidden = modules_of_other_folders(path.parent, base_dir, folder_first=True)
-        scoped_names.update(name for name in sys.modules if name.partition(".")[0] in hidden)
         # Parent packages must be isolated too: ``import package.helper`` keeps
         # the package object in user globals, and must retain its fresh helper.
         previous_helpers = {
             name: sys.modules.pop(name) for name in scoped_names if name in sys.modules
         }
-        loaded_before = set(sys.modules)
         sys.modules[module_name] = module
         try:
             sys.path.insert(0, str(path.parent))
@@ -170,23 +165,11 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
                 sys.modules[module_name] = previous_module
             raise
         finally:
-            scoped_names.update(name for name in sys.modules if name.partition(".")[0] in hidden)
             for name in scoped_names & sys.modules.keys():
                 declared[name] = sys.modules.pop(name)
-            # The other files of this folder got these modules too.
-            holders = [
-                item
-                for name, item in sys.modules.items()
-                if name not in loaded_before
-                and any(source.is_relative_to(path.parent) for source in module_sources(item))
-            ]
             sys.modules.update(previous_helpers)
             sys.meta_path[:] = original_finders
             sys.path[:] = original_path
-            if declared:
-                for item in (*declared.values(), *holders):
-                    if isinstance(item, ModuleType):
-                        setattr(item, DECLARED_MODULES, declared)
     return module
 
 
@@ -372,8 +355,28 @@ class _PythonReferences:
         self.base_dir = base_dir
         self.dependencies = dependencies
         self.modules: dict[Path, ModuleType] = {}
-        # Each function or adapter that came from a file, with the folder of that file.
-        self.folders: list[tuple[object, Path]] = []
+        self.adapter_folders: dict[str, Path | None] = {}
+
+    def folder(self, reference: str) -> Path | None:
+        """Return the folder of the file that a reference names. A module name has none."""
+        target = reference.rpartition(":")[0]
+        return (self.base_dir / target).resolve().parent if target.endswith(".py") else None
+
+    def operation_folder(self, spec: str | _PythonSpec) -> Path | None:
+        if isinstance(spec, _PythonSpec):
+            return self.folder(spec.python)
+        return self.adapter_folders.get(spec.rpartition(".")[0])
+
+    def _check_helper(self, value: object, path: Path) -> None:
+        """Refuse a function that the file imported from a file of another step's folder."""
+        name = getattr(value, "__module__", None)
+        if not isinstance(name, str) or name.startswith(USER_MODULE):
+            return
+        modules = {**sys.modules, **vars(self.modules[path]).get(DECLARED_MODULES, {})}
+        found = hidden_file(name, path.parent, modules)
+        if found is not None:
+            sibling, other = found
+            raise sibling_conflict(sibling.name, other, sibling.path)
 
     def load(self, reference: str) -> object:
         target, separator, attribute = reference.rpartition(":")
@@ -386,19 +389,19 @@ class _PythonReferences:
             if target.endswith(".py"):
                 path = (self.base_dir / target).resolve()
                 if path not in self.modules:
-                    with sibling_imports(None):
-                        self.modules[path] = _import_source(path, self.base_dir, self.dependencies)
+                    add_step_folder(path.parent)
+                    self.modules[path] = _import_source(path, self.base_dir, self.dependencies)
                 module = self.modules[path]
             else:
                 if "/" in target or "\\" in target:
                     raise ValueError(f"Local Python references must name a .py file: {reference}")
-                with _IMPORT_LOCK, sibling_imports(None):
+                with _IMPORT_LOCK:
                     module = importlib.import_module(target)
             value: object = module
             for name in attributes:
                 value = getattr(value, name)
             if target.endswith(".py"):
-                self.folders.append((value, path.parent))
+                self._check_helper(value, path)
             return value
         except (ImportError, AttributeError) as error:
             raise ValueError(f"Cannot resolve Python reference {reference}: {error}") from error
@@ -422,14 +425,12 @@ def _load_adapters(
     adapters: dict[str, object] = {}
     for name, spec in specs.items():
         reference = spec.python or builtin_references[spec.type or ""]
+        references.adapter_folders[name] = references.folder(reference)
         factory = _require_callable(references.load(reference), f"Adapter {name}")
         try:
             adapters[name] = factory(**spec.config)
         except TypeError as error:
             raise ValueError(f"Invalid configuration for adapter {name}: {error}") from error
-        references.folders.extend(
-            [(adapters[name], folder) for item, folder in references.folders if item is factory]
-        )
     return adapters
 
 
@@ -542,6 +543,7 @@ class _InputReferences:
                 packages=tuple(resolver.packages),
                 cache=resolver.cache,
                 replay_safe=resolver.replay_safe,
+                _source_folder=self.references.operation_folder(operation),
             )
         elif isinstance(spec.fields, str):
             if not spec.fields.startswith("step:"):
@@ -561,6 +563,7 @@ class _InputReferences:
                 packages=tuple(item.packages),
                 cache=item.cache,
                 replay_safe=item.replay_safe,
+                _source_folder=self.references.operation_folder(item.operation),
             )
             for item in spec.prepare
         )
@@ -628,9 +631,9 @@ def load_pipeline(path: str | Path) -> Pipeline:
 
     This schema is separate from legacy ``mivern.pipeline/v1`` specifications.
     Installed modules are imported only when explicitly named; no discovery or
-    dependency installation occurs. Step functions can import files
-    of their own folder.
-    Declared Python ``code_dependencies`` imported at module scope use fresh source bytes.
+    dependency installation occurs. A step function can import the Python files beside
+    its own file. Declared Python ``code_dependencies`` imported at module scope use
+    fresh source bytes; undeclared imports retain normal Python caching.
     """
     path = Path(path).resolve()
     try:
@@ -643,6 +646,7 @@ def load_pipeline(path: str | Path) -> Pipeline:
     return load_pipeline_document(raw, base_dir=path.parent, _source={"pipeline": str(path)})
 
 
+@sibling_imports(None)
 def load_pipeline_document(
     raw: object,
     *,
@@ -715,6 +719,7 @@ def load_pipeline_document(
             limits=step.limits,
             compute=step.compute,
         )
+        steps[name]._source_folder = references.operation_folder(step.operation)
     inputs = _InputReferences(steps, adapters, registry, references)
     for name, step in spec.steps.items():
         unknown = set(step.needs) - steps.keys()
@@ -744,6 +749,5 @@ def load_pipeline_document(
         document=document,
     )
     pipeline._source = _source
-    pipeline._source_folders = tuple(references.folders)
     pipeline._code_dependencies = dependencies
     return pipeline

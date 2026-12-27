@@ -136,8 +136,6 @@ class ImportBinding:
     # The code goes on without the module, so a missing one is not a problem.
     optional: bool = False
     line: int = 0
-    # The import runs when a function is called, not when Python loads the file.
-    deferred: bool = False
 
 
 def _imports(node: ast.Import | ast.ImportFrom, package: str) -> tuple[ImportBinding, ...]:
@@ -300,13 +298,6 @@ def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
     dotted_bases = {node.value for node in nodes if isinstance(node, ast.Attribute)}
     direct_calls = {node.func for node in nodes if isinstance(node, ast.Call)}
     optional = _optional_imports(nodes)
-    bodies: list[ast.AST] = []
-    for node in nodes:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            bodies.extend(node.body)
-        elif isinstance(node, ast.Lambda):
-            bodies.append(node.body)
-    deferred = {child for body in bodies for child in ast.walk(body)}
     uses = StatementUses(set(), set(), [], [], [])
     for node in nodes:
         bound = _bound_name(node)
@@ -314,9 +305,7 @@ def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
             uses.words.add(bound)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             uses.imports.extend(
-                replace(
-                    binding, optional=node in optional, line=node.lineno, deferred=node in deferred
-                )
+                replace(binding, optional=node in optional, line=node.lineno)
                 for binding in _imports(node, source.package)
             )
             for alias in node.names:
@@ -351,7 +340,6 @@ def statement_uses(statement: ast.stmt, source: SourceSyntax) -> StatementUses:
                 source.aliases,
                 loose=node not in dotted_bases,
                 optional=node in optional,
-                deferred=node in deferred,
             )
     return uses
 
@@ -403,7 +391,6 @@ def _call_uses(
     *,
     loose: bool,
     optional: bool,
-    deferred: bool,
 ) -> None:
     name = _dotted(node.func)
     targets = _aliases(name, aliases)
@@ -416,11 +403,7 @@ def _call_uses(
             )
         if module:
             binding = module if loose else ""
-            uses.imports.append(
-                ImportBinding(
-                    module, binding, optional=optional, line=node.lineno, deferred=deferred
-                )
-            )
+            uses.imports.append(ImportBinding(module, binding, optional=optional, line=node.lineno))
             if loose:
                 uses.loose.add(module)
         else:

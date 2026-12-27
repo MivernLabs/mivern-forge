@@ -98,6 +98,8 @@ class Step:
     each: Mapping[str, object] = field(default_factory=dict)
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
+    # The folder of the Python file that a YAML document names for the function.
+    _source_folder: Path | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
     # The number of entries of each input that is a list of step outputs. ``inputs`` then has one
     # port for each entry, and none for the list.
@@ -249,7 +251,6 @@ def _call_operation(
     inventory: SourceInventory,
     *,
     in_image: bool = False,
-    source_folder: Path | None = None,
     diagnostics: RunDiagnostics | None = None,
 ) -> Operation:
     function = step.operation
@@ -321,7 +322,7 @@ def _call_operation(
             code_dependencies=listed,
             execution=execution,
             inventory=inventory,
-            source_folder=source_folder,
+            source_folder=step._source_folder,
         )
 
     planned = trace()
@@ -625,17 +626,7 @@ class Pipeline:
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
         self._code_dependencies: tuple[Path, ...] = ()
-        # Each function or adapter for which a YAML document names a Python file, with its folder.
-        self._source_folders: tuple[tuple[object, Path], ...] = ()
         self._diagnostics: RunDiagnostics | None = None
-
-    def _source_folder(self, step: Step) -> Path | None:
-        function = step._traced or step.operation
-        owner = getattr(function, "__self__", None)
-        folders = (
-            folder for item, folder in self._source_folders if item is function or item is owner
-        )
-        return next(folders, None)
 
     def _take_diagnostics(self) -> RunDiagnostics | None:
         diagnostics = self._diagnostics
@@ -753,7 +744,6 @@ class Pipeline:
                         inventory,
                         in_image=in_image,
                         diagnostics=diagnostics,
-                        source_folder=self._source_folder(step),
                     )
                     if operation.trace is not None and (current := operation.trace.siblings):
                         for other in siblings:

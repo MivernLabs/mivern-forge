@@ -6,67 +6,99 @@ import importlib.abc
 import importlib.machinery
 import sys
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from types import ModuleType
+from typing import NamedTuple
 
-from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
-from mivern_forge.pipeline.identity_imports import spec_source
-
-
-def sibling_source(name: str, folder: Path) -> Path | None:
-    """Find what a top-level module name stands for in this folder."""
-    return spec_source(importlib.machinery.PathFinder.find_spec(name, [str(folder)]))
+from mivern_forge.pipeline.identity_environment import module_file
 
 
-def module_sources(module: object) -> tuple[Path, ...]:
-    """Return the Python file of a loaded module, or the folders of a package without __init__.py.
+class ModuleFile(NamedTuple):
+    """The first part of a dotted module name that has a file, and that file."""
 
-    An extension module has none, and neither has an object that took the place of its module.
+    name: str
+    path: Path
+
+
+def find_module_file(name: str, search: Iterable[str | Path]) -> ModuleFile | None:
+    """Find the Python file of a module as Python does, without loading a package.
+
+    A folder without __init__.py has no file of its own, so the next part of the name decides.
     """
-    if not isinstance(module, ModuleType):
-        return ()
-    if (file := module_file(module)) is not None:
-        return (file,)
-    if vars(module).get("__file__") is not None:
-        return ()
-    return tuple(Path(folder).resolve() for folder in vars(module).get("__path__", ()))
+    folders = [Path(folder) for folder in search]
+    parts = name.split(".")
+    for count, part in enumerate(parts, start=1):
+        for folder in folders:
+            for path in (folder / part / "__init__.py", folder / f"{part}.py"):
+                if path.is_file():
+                    return ModuleFile(".".join(parts[:count]), path.resolve())
+        folders = [folder / part for folder in folders if (folder / part).is_dir()]
+    return None
+
+
+def loaded_module_file(name: str, modules: Mapping[str, object]) -> ModuleFile | None:
+    """Find the same for the modules that this process has loaded.
+
+    An extension module has no Python file, and neither has an object that replaced its module.
+    """
+    parts = name.split(".")
+    for count in range(1, len(parts) + 1):
+        prefix = ".".join(parts[:count])
+        module = modules.get(prefix)
+        if not isinstance(module, ModuleType):
+            return None
+        if (path := module_file(module)) is not None:
+            return ModuleFile(prefix, path)
+        if vars(module).get("__file__") is not None or "__path__" not in vars(module):
+            return None
+    return None
+
+
+# The folders of the step files that YAML references loaded in this process.
+_step_folders: set[Path] = set()
+
+
+def add_step_folder(folder: Path) -> None:
+    _step_folders.add(folder)
+
+
+def hidden_file(
+    name: str, folder: Path, modules: Mapping[str, object]
+) -> tuple[ModuleFile, Path] | None:
+    """Find a file of this step folder, and the loaded file of another one that took its place.
+
+    A file that Python finds on its normal import path before the one in this folder does not count,
+    and neither does a file that the step chose by its own change of ``sys.path``.
+    """
+    sibling = find_module_file(name, [folder])
+    if sibling is None or find_module_file(name, [*sys.path, folder]) != sibling:
+        return None
+    loaded = loaded_module_file(name, modules)
+    if loaded is None or loaded == sibling:
+        return None
+    if any(find_module_file(name, [other]) == loaded for other in _step_folders.copy()):
+        return sibling, loaded.path
+    return None
+
+
+def hidden_modules(folder: Path, modules: Mapping[str, object]) -> set[str]:
+    """Name the loaded modules that hide a file of this folder, and that a new process lacks."""
+    return {name for name in modules if hidden_file(name, folder, modules) is not None}
 
 
 def sibling_conflict(name: str, other: Path, sibling: Path, advice: str = "") -> ValueError:
     return ValueError(
-        f"Two sources have the module name {name!r}. The step needs {sibling}, but Python would "
+        f"Two files have the module name {name!r}. The step needs {sibling}, but Python would "
         f"use {other}. Rename one of them{advice}"
     )
 
 
-def modules_of_other_folders(folder: Path, base_dir: Path, *, folder_first: bool) -> set[str]:
-    """Name the loaded top-level modules that hide a file of this folder.
-
-    Python searches the folder first while it loads a step file, and last when the step runs. A
-    module of the standard library or of an installed package may hide a file.
-    """
-    search = [str(folder), *sys.path] if folder_first else [*sys.path, str(folder)]
-    inventory: SourceInventory | None = None
-    names: set[str] = set()
-    for name, module in sys.modules.copy().items():
-        if "." in name or name in {"__main__", "__mp_main__"}:
-            continue
-        sources = module_sources(module)
-        sibling = sibling_source(name, folder) if sources else None
-        if sibling is None or sibling in sources:
-            continue
-        # Python takes a module from any folder before a folder of the same name without Python.
-        if spec_source(importlib.machinery.PathFinder.find_spec(name, search)) != sibling:
-            continue
-        inventory = inventory or SourceInventory(base_dir)
-        if inventory.is_user_source(sources[0]):
-            names.add(name)
-    return names
+OWN_PROCESS = ", or give one step a compute block to run it in its own process"
 
 
 @dataclass(frozen=True)
@@ -79,14 +111,13 @@ class SiblingImports:
     def check_other_step(self, other: SiblingImports) -> None:
         for name in self.modules.keys() & other.modules.keys():
             if self.modules[name] != other.modules[name]:
-                advice = ", or give one step a compute block to run it in its own process"
-                raise sibling_conflict(name, other.modules[name], self.modules[name], advice)
+                raise sibling_conflict(name, other.modules[name], self.modules[name], OWN_PROCESS)
 
     def check_loaded(self) -> None:
-        for name, sibling in self.modules.items():
-            sources = module_sources(sys.modules.get(name))
-            if sources and sibling not in sources:
-                raise sibling_conflict(name, sources[0], sibling)
+        for name in self.modules:
+            if (found := hidden_file(name, self.folder, sys.modules)) is not None:
+                sibling, other = found
+                raise sibling_conflict(name, other, sibling.path, OWN_PROCESS)
 
 
 _running: Counter[Path] = Counter()
@@ -149,6 +180,7 @@ def sibling_imports(step: SiblingImports | None) -> Iterator[None]:
         finally:
             _current.reset(token)
         return
+    install_sibling_finder()
     with _running_lock:
         _running[step.folder] += 1
     token = _current.set((step.folder,))

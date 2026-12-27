@@ -10,15 +10,7 @@ from pathlib import Path
 from types import ModuleType
 
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
-
-
-def spec_source(spec: importlib.machinery.ModuleSpec | None) -> Path | None:
-    """Return the Python file of a module, or the folder of a package without __init__.py."""
-    if spec is None:
-        return None
-    if spec.origin is not None:
-        return Path(spec.origin).resolve() if spec.origin.endswith(".py") else None
-    return next((Path(item).resolve() for item in spec.submodule_search_locations or ()), None)
+from mivern_forge.pipeline.sibling_imports import ModuleFile, find_module_file
 
 
 class ImportSources:
@@ -34,19 +26,15 @@ class ImportSources:
         *,
         loaded: bool,
         in_image: bool = False,
-        declared: Mapping[str, ModuleType] | None = None,
         folder: Path | None = None,
         absent: Collection[str] = (),
     ) -> None:
         self.inventory = inventory
         self.in_image = in_image
-        # The step's own file holds the declared modules, and Python has them no longer.
         self.modules: Mapping[str, ModuleType] = {}
         if loaded:
             self.modules = {
-                name: module
-                for name, module in {**inventory.modules, **(declared or {})}.items()
-                if name.partition(".")[0] not in absent
+                name: module for name, module in inventory.modules.items() if name not in absent
             }
         # Python does not search the folder of a module that it imported from a package.
         packaged = (
@@ -146,14 +134,13 @@ class ImportSources:
             )
         return self._shadowed[top]
 
-    def is_shadowed(self, name: str, sibling: Path) -> bool:
+    def is_shadowed(self, name: str, sibling: ModuleFile) -> bool:
         """Whether a running step finds another module of this name before the file beside it."""
-        if name in sys.builtin_module_names:
-            return True
-        spec = importlib.machinery.PathFinder.find_spec(
-            name, list(self.inventory.search_path)
-        ) or _editable_spec(name, None)
-        return spec is not None and spec_source(spec) != sibling
+        first = find_module_file(name, self.inventory.search_path)
+        if first is not None:
+            return first != sibling
+        top = name.partition(".")[0]
+        return top in sys.builtin_module_names or _editable_spec(top, None) is not None
 
     def is_external(self, name: str) -> bool:
         path = self.file(name)

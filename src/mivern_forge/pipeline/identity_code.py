@@ -31,11 +31,13 @@ from mivern_forge.pipeline.identity_syntax import (
     statement_uses,
 )
 from mivern_forge.pipeline.sibling_imports import (
+    OWN_PROCESS,
     SiblingImports,
-    module_sources,
-    modules_of_other_folders,
+    find_module_file,
+    hidden_file,
+    hidden_modules,
+    loaded_module_file,
     sibling_conflict,
-    sibling_source,
 )
 
 _PLAIN = (str, bytes, int, float, bool)
@@ -176,8 +178,7 @@ def defining_function(function: Callable[..., object]) -> FunctionType:
 
 def declared_modules(function: FunctionType) -> Mapping[str, ModuleType]:
     """Return the helper modules that only the YAML reference to a step holds."""
-    # A decorator can come from a file that another step file loaded first.
-    for wrapper in reversed(tuple(function_wrappers(function))):
+    for wrapper in function_wrappers(function):
         declared = wrapper.__globals__.get(DECLARED_MODULES)
         if isinstance(declared, dict):
             return declared
@@ -207,8 +208,7 @@ def trace_code(
     """Read callable source and imports. Compare loaded code for in-process steps.
 
     An in-process step whose loaded function is no longer in its file is refused. The step can
-    import the files of the ``source_folder``, where the YAML reference to it leads, if it has its
-    own code there.
+    import the files of ``source_folder``, where a YAML reference leads, if it has its code there.
     """
     if inventory is not None and inventory.planned_trace is not None:
         return inventory.planned_trace
@@ -228,11 +228,7 @@ def trace_code(
     if folder is not None and (home is None or not home.is_relative_to(folder)):
         folder = None
     # A new process does not have the modules that other step files loaded here.
-    absent = (
-        set()
-        if folder is None or in_process
-        else modules_of_other_folders(folder, base_dir, folder_first=False)
-    )
+    absent = set() if folder is None or in_process else hidden_modules(folder, inventory.modules)
     trace = _Trace(
         base_dir,
         ImportSources(
@@ -240,7 +236,6 @@ def trace_code(
             inventory,
             loaded=True,
             in_image=execution == "image",
-            declared=declared,
             folder=folder,
             absent=absent,
         ),
@@ -455,27 +450,25 @@ class _Trace:
         hits = (hit for imports in (self.imports, *self.scripts) for hit in imports.reached(name))
         return tuple(dict.fromkeys(hits))
 
-    def _check_sibling(self, name: str, path: Path, *, deferred: bool) -> None:
-        """Find an import in a function that gets a file beside the step, or the wrong one."""
+    def _check_sibling(self, name: str, path: Path) -> None:
+        """Find an import that gets a file beside the step, or the file of another step instead."""
         if not self.in_process or self.folder is None or not path.is_relative_to(self.folder):
             return
-        # Python runs the top of a file that is not loaded yet when the step imports it.
-        if not deferred and self.loaded.get(path):
+        sibling = find_module_file(name, [self.folder])
+        if sibling is None or sibling.name in self.declared:
             return
-        sibling = sibling_source(name, self.folder)
-        if sibling is None or self.imports.is_shadowed(name, sibling):
+        if self.imports.is_shadowed(name, sibling):
             return
-        module = self.imports.inventory.modules.get(name)
-        if module is not None and sibling not in (sources := module_sources(module)):
-            if sources and self.imports.inventory.is_user_source(sources[0]):
-                raise sibling_conflict(name, sources[0], sibling)
-            return
-        self.siblings[name] = sibling
+        modules = self.imports.inventory.modules
+        if (found := hidden_file(name, self.folder, modules)) is not None:
+            raise sibling_conflict(sibling.name, found[1], sibling.path, OWN_PROCESS)
+        if loaded_module_file(name, modules) in (None, sibling):
+            self.siblings[sibling.name] = sibling.path
 
     def _follow(self, binding: ImportBinding, path: Path) -> None:
         relative = binding.name.startswith(".")
         if not relative:
-            self._check_sibling(binding.name.partition(".")[0], path, deferred=binding.deferred)
+            self._check_sibling(binding.name, path)
         hits = () if relative else self._reached(binding.name)
         member = binding.name.rpartition(".")[2]
         for name, source in hits:
