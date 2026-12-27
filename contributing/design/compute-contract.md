@@ -255,6 +255,10 @@ Placement also sets the file location of the step's outputs. `forge plan` report
 must be copied from another location first. The report is Done
 ([cli.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/cli.py)).
 
+A local `FilesAdapter` step publishes a file or directory through the same artifact handoff as
+any local callable. A compute consumer receives its verified files at the worker. Planning the
+consumer needs no provider call. See [the offline planning test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_files_adapter.py).
+
 ## Device type
 
 The Modal planner's exact device mapping is Done

@@ -1,9 +1,34 @@
 ---
-title: Hub, training and custom adapters
-description: Reference for Adapter, HubAdapter, SentenceTransformersAdapter, TrainingRequest, recipes and ModelExport.
+title: Files, Hub, training and custom adapters
+description: Reference for FilesAdapter, HubAdapter, SentenceTransformersAdapter, TrainingRequest, recipes, ModelExport and Adapter.
 ---
 
-Use this page to fetch commit-pinned files from Hugging Face Hub, run Sentence Transformers training or write a custom `Adapter` subclass.
+Use these adapters to track local files, fetch files from Hugging Face Hub at a pinned commit, or train a Sentence Transformers model.
+
+## Files adapter
+
+Import `FilesAdapter` from `mivern_forge.adapters.files`. The base install includes it.
+
+```python
+from mivern_forge import ArtifactLimits, Step
+from mivern_forge.adapters.files import FilesAdapter
+
+raw = Step(
+    "raw",
+    FilesAdapter().read,
+    inputs={"path": "data.txt"},
+    limits=ArtifactLimits(max_bytes=1024**3),
+)
+```
+
+| Method | Returns | What enters the key |
+| --- | --- | --- |
+| `read(path: str)` | `FileExport` | The file name and bytes. |
+| `read_folder(path: str)` | `DirectoryExport` | The relative names and bytes of the files in the folder. |
+
+Use a literal path. Relative paths start from `Pipeline.base_dir`, which defaults to the current working directory. Both methods default to `cache="reuse"` and `replay_safe=True`. Forge checks the digest while it copies the files during execution. If the file or folder changed after planning, start the run again.
+
+`ArtifactLimits` defaults to 512 MiB and up to 4,096 files in a folder. Both methods reject a symlink as the input path. A folder needs at least one regular file and cannot contain symlinks or special files. A later step can take the result as a verified `Path`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
 
 ## Hub adapter
 

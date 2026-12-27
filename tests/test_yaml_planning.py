@@ -830,6 +830,7 @@ def test_plan_warns_about_literal_file_inputs(tmp_path: Path) -> None:
     payload = json.loads(with_preview.stdout)
     (warning,) = payload["reuse_preview"]["read"]["warnings"]
     assert "value" in warning and "data.txt" in warning and "does not see changes" in warning
+    assert "Read it with FilesAdapter" in warning
     assert "step read" in with_preview.stderr
     assert payload["reuse_preview"]["uncached"]["warnings"] == []
     assert "do not print this" not in with_preview.stderr

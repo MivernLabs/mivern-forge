@@ -1,0 +1,16 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: read-files
+adapters: {files: {type: files}}
+steps:
+  predictions:
+    operation: files.read
+    inputs: {path: predictions.jsonl}
+  groups:
+    operation: {python: ./pass_files.py:group_by_label}
+    inputs: {predictions: step://predictions/result}
+    cache: reuse
+  counts:
+    operation: {python: ./pass_files.py:count_rows}
+    inputs: {groups: step://groups/result}
+    cache: reuse
