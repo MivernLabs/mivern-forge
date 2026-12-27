@@ -279,6 +279,20 @@ COMMANDS = {
             ),
         ),
     ),
+    "get": Command(
+        "Look",
+        "Read or copy a verified result from a saved run",
+        ("forge get first report", "forge get first train --to ./model"),
+        (RUN, Argument("step", "Step with the saved result", value="step")),
+        (
+            WORKSPACE,
+            JSON,
+            Argument("--output", "Name of the output when a step has several", "NAME"),
+            PART._replace(description="Select the part at this position in the list"),
+            Argument("--to", "Copy the result to a new path", "PATH", value="file"),
+        ),
+        (READ_PROFILE, REMOTE_READ, BUCKET_READ),
+    ),
     "status": Command(
         "Look",
         "Show the state of each step of a run",

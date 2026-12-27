@@ -161,6 +161,13 @@ class FileArtifactStore:
         return directory
 
     @staticmethod
+    def _payload_root(directory: Path) -> Path:
+        root = directory / "payload"
+        if root.is_symlink():
+            raise ValueError("Artifact payload directory is a symlink")
+        return root
+
+    @staticmethod
     def _payload(root: Path, path: str) -> Path:
         relative_path(path)
         target = root / path
@@ -186,9 +193,7 @@ class FileArtifactStore:
         self._reload()
         try:
             directory, manifest = self._read_manifest(ref)
-            payload_root = directory / "payload"
-            if payload_root.is_symlink():
-                raise ValueError("Artifact payload directory is a symlink")
+            payload_root = self._payload_root(directory)
             for item in manifest.payloads:
                 target = self._payload(payload_root, item.path)
                 if file_digest(target) != (item.sha256, item.size_bytes):

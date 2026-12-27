@@ -32,7 +32,12 @@ def _saved(rows: Iterable[tuple[object, str]]) -> list[Candidate]:
 
 
 def _catalog(
-    workspace: str, *, run: str | None = None, parts_of: str | None = None, retry: bool = False
+    workspace: str,
+    *,
+    run: str | None = None,
+    parts_of: str | None = None,
+    retry: bool = False,
+    finished_parts: bool = False,
 ) -> list[Candidate]:
     import sqlite3
 
@@ -45,14 +50,19 @@ def _catalog(
             if version not in {1, 2}:
                 return []
             if run is not None and parts_of is not None:
-                # A list can have 10,000 values. Only the parts that need a look are offered.
+                # A list can have 10,000 values. Bound the number of suggestions.
                 prefix = f"{parts_of}:"
+                results = (
+                    "result_id IS NOT NULL"
+                    if finished_parts
+                    else "attempt_id IS NOT NULL AND result_id IS NULL"
+                )
                 return _saved(
                     (name.removeprefix(prefix), str(status))
                     for name, status in db.execute(
                         "SELECT name, status FROM tasks WHERE run_id = ? "
                         "AND substr(name, 1, length(?)) = ? "
-                        "AND attempt_id IS NOT NULL AND result_id IS NULL "
+                        f"AND {results} "
                         "ORDER BY length(name), name LIMIT 100",
                         (run, prefix, prefix),
                     )
@@ -196,7 +206,9 @@ def candidates(words: Sequence[str]) -> list[Candidate]:
         # Only forge logs takes the step as an option.
         named = operands[1] if len(operands) > 1 else given.get("--step")
         if named is not None:
-            saved = _catalog(workspace, run=operands[0], parts_of=named)
+            saved = _catalog(
+                workspace, run=operands[0], parts_of=named, finished_parts=command_name == "get"
+            )
     elif pending.value == "release":
         saved = _releases(workspace)
     choices = [(item.value, item.description) for item in saved]

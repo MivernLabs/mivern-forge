@@ -182,19 +182,11 @@ forge: 19:47:33 ✓ Run first succeeded in 10s, 2 steps done
 Read the `report` result from `.forge`:
 
 ```bash
-python -c '
-import json
-from pathlib import Path
-from mivern_forge import Workspace
-
-run = Workspace(".forge").run("first")
-payload = Path(".forge/artifacts", run.steps["report"].result.outputs["result"].path, "payload/value.json")
-print(json.loads(payload.read_text(encoding="utf-8")))
-'
+forge get first report --json
 ```
 
 ```text
-{'files': 2, 'documents': 6, 'duplicates_removed': 2, 'words': 84}
+{"files": 2, "documents": 6, "duplicates_removed": 2, "words": 84}
 ```
 
 Run again with a new run ID to confirm reuse (timestamps vary):

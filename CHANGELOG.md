@@ -6,6 +6,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.1, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
 
+### Added
+
+- Read verified saved results with `forge get` or `Workspace.result` without loading the pipeline. Use `forge get --to` to copy the payload to a new path.
+
 ### Fixed
 
 - A run no longer succeeds after it saved only the path of an exported file, folder or model. Forge refuses return annotations such as `ModelExport | None`, `list[ModelExport]` and `TableExport | None` in the plan. If a function without such an annotation returns an export, or a dictionary or dataclass that holds one, the step fails and names the place.

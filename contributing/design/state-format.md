@@ -329,7 +329,7 @@ In the workspace, the wrapper writes each record under a temporary name, flushes
 
 A step without a compute request keeps today's layout, `attempts/<attempt id>/<output>/`, and
 writes no receipt. Its manifests are the proof that Forge checks, as today
-([storage.py, lines 163 to 218](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py#L163-L218)).
+([storage.py, lines 163 to 223](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py#L163-L223)).
 
 `log.txt` is saved on a best effort. It never counts as proof, and a missing log fails nothing.
 
@@ -635,6 +635,7 @@ print(record.steps["train"].result.outputs)
 | `Workspace(path)` | A reader. It fails if the folder has no state, and creates nothing. | All |
 | `runs(limit=50, before=None, pipeline=None, status=None)` | Run summaries, last registered first. `before` takes the last run ID of the previous page. | `forge runs` |
 | `run(run_id)` | One run with its plan, its details and every step. Each step has its result and all its attempts. | `forge show`, `forge status`, `forge explain` |
+| `result(run_id, step, *, output=None, part=None, profile=None, allow_modal=False, allow_vast=False)` | A verified `ArtifactValue` or `PartsValue` for an accepted result. | `forge get` |
 | `reusable(result_key)` | The recorded result that a new run would try to reuse, or `None`. The preview and runner use the same query, then check the files. | `forge plan --workspace` |
 | `logs(run_id, step=None, after=0, limit=100)` | Events in order. `after` takes the last sequence number seen, and 0 starts at the beginning. For a step with a compute request, the attempt record gives the path of `log.txt`. | `forge logs`, `forge explain` |
 
@@ -651,7 +652,7 @@ print(record.steps["train"].result.outputs)
   SQLite restore the last committed state. If another Forge process holds the lock, the reader tries
   its read-only open once more. If that fails too, the error says that recovery is pending and that
   the user can try again. Without write access, the error says that recovery needs it.
-- They read records, not files. Checking a file's digest stays with the artifact store.
+- Catalog queries read records. `Workspace.result` asks the artifact store to verify the selected files.
 - A part is not a step of the run in these records. `StepRecord.parts` has the values and the
   parts of a step with `each`, and `RunRecord.part` returns the part at a position of the list. `forge status`
   and `forge show` print counts, and name only the parts that started and have no valid result.
@@ -664,6 +665,8 @@ without a verified copy on this machine needs an explicit profile and
 authorization. Forge then downloads it to a temporary folder. This is Done for a
 Modal Volume and for an R2 bucket
 ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)).
+
+`forge get` and `Workspace.result` use the run record's accepted result and the store's digest checks. For an uncached remote output they use the same receipt and storage checks as compare and release, then keep the verified local copy under `artifacts/copies/`. This read changes no saved run records. The CLI checks output kinds from the run record before opening files. It stages exports beside the destination, checks that the destination is still unused, then renames the staged output into place.
 
 ### Status that is worked out when reading
 

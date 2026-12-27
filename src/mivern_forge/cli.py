@@ -26,6 +26,7 @@ from mivern_forge.cli_approval import (
     missing_approval,
 )
 from mivern_forge.cli_entry import main as main
+from mivern_forge.cli_get import run_get
 from mivern_forge.cli_help import discard_closed_pipe, given_approvals
 from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
@@ -853,7 +854,7 @@ def _show_carry(
 
 
 _INSPECTION_COMMANDS = frozenset(
-    {"runs", "show", "status", "logs", "explain", "compare", "release", "releases", "prune"}
+    {"runs", "show", "get", "status", "logs", "explain", "compare", "release", "releases", "prune"}
 )
 
 
@@ -874,6 +875,8 @@ def _dispatch(
                 status = _list_releases(arguments, output, errors)
             elif arguments.command == "prune":
                 status = run_prune(arguments, output)
+            elif arguments.command == "get":
+                run_get(arguments, output)
             elif arguments.command == "logs":
                 status = inspect_logs(arguments, output, errors)
             else:

@@ -36,6 +36,7 @@ from mivern_forge.pipeline.state_schema import _made_by
 from mivern_forge.suggestions import UnknownRun, UnknownStep
 
 if TYPE_CHECKING:
+    from mivern_forge.pipeline.authoring import ArtifactValue
     from mivern_forge.pruning import PrunePreview
     from mivern_forge.pruning_delete import PruneReport
     from mivern_forge.publishing import (
@@ -580,6 +581,25 @@ class Workspace:
             lambda db, projection, active: _run_record(
                 db, projection, active, self._state.workspace, run_id
             )
+        )
+
+    def result(
+        self,
+        run_id: str,
+        step: str,
+        *,
+        output: str | None = None,
+        part: int | None = None,
+        profile: str | Path | None = None,
+        allow_modal: bool = False,
+        allow_vast: bool = False,
+    ) -> ArtifactValue:
+        """Verify and open one saved output without loading the pipeline."""
+        from mivern_forge.saved_results import _open_result, _select_result
+
+        selected = _select_result(self.run(run_id), step, output=output, part=part)
+        return _open_result(
+            self._state, selected, profile=profile, allow_modal=allow_modal, allow_vast=allow_vast
         )
 
     def compare(
