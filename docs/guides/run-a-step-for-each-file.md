@@ -150,7 +150,7 @@ Results of the last steps
 → forge show first
 ```
 
-If the files are large, add [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run) to `forge run`, and Forge deletes the working copy of each part once its result is saved and checked.
+If the files are large, pass [`--prune-work`](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run) to `forge run` so Forge deletes each part's working copy as soon as it checks the saved result.
 
 ## When a file fails
 
@@ -278,7 +278,7 @@ If the list has equal values, they share the part at the first position. Passing
 
 ## Run a second step for each result
 
-A second step with `each` can run once for each result of the first. Point its `each` at the output of the first step. Part `1` of `tokenize` then reads the file that part `1` of `clean` made.
+A second step with `each` can run once for each saved result of the first. Point its `each` at the first step's output so part `1` of `tokenize` reads the file that part `1` of `clean` made.
 
 The example folder has a second pipeline that splits each cleaned file into words and counts them all:
 
@@ -331,7 +331,7 @@ forge get tokens tokenize --part 1 --json
 ["the", "file", "is", "good", "now"]
 ```
 
-`clean` is the same step as before, so run `tokens` reuses its three results from run `two`. Now change one file and run again:
+`clean` is unchanged, so run `tokens` reuses its three saved results from run `two`. Change one file and run again:
 
 ```bash
 printf 'Another good file\n' > raw/c.txt
@@ -349,7 +349,7 @@ Changed since run tokens:
     shard  ab37fc98f557 to 3965339c3601
 ```
 
-A changed file repeats only its own part in each step. A change of `tokenize` repeats no part of `clean`. A change of `clean` repeats both steps.
+Editing one file reruns only its own part in each step. Editing `tokenize` reruns no part of `clean`, and editing `clean` reruns both steps.
 
 Forge shows a part of the second step with the value from the first list, so you can tell which file it belongs to:
 
@@ -367,10 +367,11 @@ The result key is the same as in run tokens.
 
 These rules hold for such a chain:
 
-- The second step starts when all parts of the first step are done.
-- If a part of the first step fails, its other parts still finish, but the second step does not start. After you fix the file, a new run reuses the finished parts of `clean` and then runs `tokenize`.
-- If a part of the second step fails, the results of the first step stay. `forge retry <run> tokenize --part N` runs only that part again. If a result of the first step is missing or damaged, Forge makes that part again first.
-- If each part of the first step returns a list, the second step gets that whole list in one part. Forge does not split it into more parts. To run once for each entry, join the lists in a step between the two that returns one list.
+- Forge starts the second step only after every part of the first step finishes.
+- If a part of the first step fails, Forge still finishes its other parts and does not start the second step. After you fix the file, a new run reuses the finished parts of `clean` and then runs `tokenize`.
+- If a part of the second step fails, the saved results of the first step stay. Run `forge retry <run> tokenize --part N` to approve that part and resume the run without repeating `clean`.
+- If a saved result of the first step is missing or damaged, Forge runs that part again first.
+- If each part of the first step returns a list, Forge passes that whole list to one part of the second step without splitting it. To run once per entry, add a step between them that joins the lists into one list.
 - A chain can have more than two steps, and several steps can read the parts of the same step.
 
 ## Rules and limits

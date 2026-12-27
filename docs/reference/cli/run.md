@@ -22,7 +22,7 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--set 
 | `--carry STEP=RUN` | Take a finished step and the steps that made its inputs from a saved run in this workspace. Repeat to name more than one step. |
 | `--confirm CODE` | Accept the exact results shown in the carry preview. Requires `--carry` and a reason. |
 | `--reason TEXT` | Explain why the changes do not affect the carried results. Forge saves the reason with the new run. |
-| `--prune-work` | Delete the working copy of each step once Forge has checked its saved result. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
+| `--prune-work` | Delete each step's working copy once Forge checks its saved result. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
 | `--profile FILE` | YAML profile that places steps with a compute request on Modal or Vast.ai. Needs `--allow-modal` or `--allow-vast`. |
 | `--allow-modal` | Authorize Modal jobs for this run, which cost money. Needs `--profile`. |
 | `--allow-vast` | Authorize Forge to rent machines at Vast.ai for this run, which cost money. Needs `--profile`. |
@@ -92,7 +92,7 @@ Stderr reports both steps reused, and stdout prints one sorted JSON line (format
 
 ## Save disk space during a run
 
-A step writes in `work/<attempt>/`, and Forge copies its result to `artifacts/`. Both copies stay until you run [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune), which cannot run while a run uses the workspace. With `--prune-work`, Forge deletes the folder in `work/` as soon as it has saved and checked the result of that step or part:
+Each step writes its working copy in `work/<attempt>/`, and Forge copies the output to `artifacts/` as a saved result. Both copies stay until you run [`forge prune`](https://docs.mivern.ai/forge/reference/cli/prune), which cannot run while a run uses the workspace. With `--prune-work`, Forge deletes each step's or part's working copy as soon as it checks the saved result:
 
 ```bash
 forge run quickstart.yaml --workspace pruned --prune-work
@@ -105,16 +105,17 @@ After this run in a new workspace, `forge prune` finds no working copies:
 There is nothing to delete.
 ```
 
-- The option is your consent, so Forge does not ask again. Without it, Forge deletes nothing.
-- While Forge saves a step, the disk still needs space for two copies of that step. Plan for your largest step, and for several steps if they run at the same time.
-- A step that failed, was cancelled, timed out or did not finish keeps its folder.
-- Results, saved checkpoints, `log.txt` files, receipts and `code-snapshots/` stay. Reuse, `--resume` and `forge get` work as before.
-- If a step takes the result of another run, the folder of that run stays.
-- Forge stops saving checkpoints once the step has succeeded, because its result replaces them. A checkpoint that the step completes right before its end can exist only in `work/`, and it goes with the folder. Return what you want to keep as the result of the step.
-- If Forge cannot delete a folder, it says so once and the run goes on. `forge prune` lists what is left.
-- The option belongs to the command, not to the run. It does not change `plan_key`. Pass it again with `--resume`, or Forge keeps the folders of later steps. With it, `--resume` also deletes the folders of steps that this run finished earlier.
-- Do not return a path into `workdir` as plain text or a plain `Path`. Forge stores only the string, so the next step fails with `FileNotFoundError` once the folder is gone. Return a `FileExport`, `DirectoryExport` or `ModelExport` instead.
-- Forge keeps a folder that is its current directory, for example after a step called `os.chdir(workdir)` in the Forge process.
+- Passing `--prune-work` is your consent, so Forge deletes working copies without prompting. Without it, Forge deletes nothing.
+- While Forge saves a step, the disk still needs space for two copies of that step. Size the disk for your largest step, plus any other steps running at the same time.
+- A step that fails, times out, is cancelled or does not finish keeps its working copy.
+- Saved results, saved checkpoints, `log.txt` files, receipts, and `code-snapshots/` stay. Reuse, `--resume`, and `forge get` work as before.
+- If a step reuses a saved result from another run, that run's working copy stays.
+- Forge stops saving checkpoints once a step succeeds, so a checkpoint completed right before the step finishes can exist only in `work/` and goes with the working copy. Return anything you want to keep as the step's output.
+- If Forge cannot delete a working copy, it prints one message on stderr and continues the run. Run `forge prune` afterward to list what remains.
+- `--prune-work` belongs to the command, not the run, and does not change `plan_key`.
+- Pass `--prune-work` again with `--resume` to delete working copies of later steps and of steps this run finished earlier; omitting it keeps them.
+- Return files as `FileExport`, `DirectoryExport`, or `ModelExport` instead of a plain `Path` or text path into `workdir`. A plain path stores only the string, so the next step fails with `FileNotFoundError` once Forge deletes the working copy.
+- Forge keeps any working copy that is its current directory, such as after a step calls `os.chdir(workdir)` in the Forge process.
 
 ## Run steps at a provider
 

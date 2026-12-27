@@ -100,9 +100,9 @@ forge run pipeline.yaml --run-id <new-run-id> --profile vast.yaml --allow-vast
 forge: <place> holds a path in the workspace <workspace>, which a remote worker cannot reach. Pass the file as an input
 ```
 
-A step that runs on Modal or Vast.ai has a path inside the local workspace. The workspace stays on your machine. Read a local file or folder with a [FilesAdapter step](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) without `compute`, and pass its result to the remote step through `inputs`. If the error names a source file, move it into the project folder.
+A Modal or Vast.ai step holds an absolute path inside the local workspace, which stays on your machine. Read a local file or folder in a [FilesAdapter step](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) without `compute`, and pass its saved result to the remote step through `inputs`. If the error names a source file, move that file into the project folder.
 
-`forge plan` and `forge run` refuse such a path before any step starts, if it is in the pipeline or in its source files. Plan with the same `--profile` and `--workspace` as the run. Forge finds a path that an earlier step returns only when it prepares the job. The same is true for `--resume` and `forge retry`.
+For paths in the pipeline or its source files, `forge plan` and a new `forge run` refuse the run before any step starts. Plan with the same `--profile` and `--workspace` as the run. When an earlier step returns a workspace path, or when you run `--resume` or `forge retry`, Forge catches it when preparing the remote job. For a relative path, Forge only prints [a warning](https://docs.mivern.ai/forge/troubleshooting#is-a-path-on-this-machine), because it cannot tell the path from an ordinary word.
 
 ## `holds the value of HF_TOKEN`
 
@@ -137,9 +137,9 @@ forge run pipeline.yaml --run-id <run> --resume
 forge: Warning for step model. Input labels has 'labels.csv', which is a path on this machine. The remote worker cannot reach that path. If the step reads it, read it in a FilesAdapter step without compute instead and pass that step's result.
 ```
 
-A literal input of a step on Modal or Vast.ai matches a file or folder on your machine. Forge reads relative paths from the project folder. The warning stops nothing. Ignore it if the value is no path for the step, for example the split `train` beside a folder with that name.
+A literal step input of a Modal or Vast.ai step matches a file or folder on your machine. Forge resolves relative paths from the project folder. This warning does not stop the plan or run. Ignore it if the value is not a path, such as the split name `train` beside a local `train` folder.
 
-If the step reads the path, read it with a [FilesAdapter step](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) without `compute`, and pass its result to the remote step. Forge sends files in `code_dependencies`, so they give no warning. The same goes for system folders such as `/usr` and `/etc`, for `/tmp` itself, and for paths in `/forge-volume` on Modal.
+If the step reads that path, read it in a [FilesAdapter step](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) without `compute` and pass its saved result to the remote step. Forge sends files in `code_dependencies`, so they trigger no warning. It also skips system folders such as `/usr` and `/etc`, `/tmp` itself, and paths under `/forge-volume` on Modal.
 
 ## `Loaded Python code has changed source; reload it`
 

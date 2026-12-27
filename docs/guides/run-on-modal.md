@@ -94,7 +94,7 @@ forge: Forge uploads input values of model to the Volume, unless it is there
 forge: Forge downloads input model of summary from the Volume
 ```
 
-Plan with the workspace you will use for the run. Forge refuses a path inside the workspace for a step on Modal, and warns when a literal input is a file or folder on your machine. To send local data, [read it with FilesAdapter](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) in a step without `compute` and pass its result to the remote step.
+Plan with the same `--workspace` you will use for the run. Forge refuses an absolute path inside the workspace for a Modal step and warns when a literal step input matches a file or folder on your machine. To send local data, [read it with FilesAdapter](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) in a step without `compute` and pass its saved result to the remote step.
 
 Running without `--allow-modal` stops before contacting Modal and exits with code 1:
 

@@ -3,7 +3,7 @@ title: Log metrics to Trackio or Weights & Biases
 description: Send metrics from a Forge step to a local Trackio project or use a Modal Secret with W&B.
 ---
 
-Call your metrics tracker directly inside a Forge step. The example logs loss as a weight approaches its target and returns the final weight as a Forge result.
+Call your metrics tracker directly inside a Forge step. The example logs loss as a weight approaches its target and returns the final weight as a saved result.
 
 ## Log to Trackio locally
 
@@ -46,9 +46,9 @@ steps:
     cache: reuse
 ```
 
-The saved weight is `3.5` and Trackio reports a loss of `0.25` at step 3. Open the project with `trackio show --project forge-demo`.
+The saved result is `3.5`, and Trackio reports a loss of `0.25` at step 3. Open the project with `trackio show --project forge-demo`.
 
-Run `forge run track.yaml --run-id repeat` with the same inputs and code. Forge reuses the saved weight. It skips the step body, including tracker initialization and every metric log, so the new Forge run adds no tracker run or metrics.
+Run `forge run track.yaml --run-id repeat` with the same step inputs and code. Forge reuses the saved result and skips the step body, including tracker initialization and every metric log, so the repeat run adds no tracker run or metrics.
 
 ## Switch to Weights & Biases on Modal
 
@@ -68,6 +68,6 @@ Replace these lines in `steps.py`:
 +        wandb.finish()
 ```
 
-Install `wandb` in the Modal image. You need it on your machine only if you plan or run the step without the profile. Change `packages: [trackio]` to `packages: [wandb]` in `track.yaml`, and add `compute: {max_duration: 5m}` under `fit` to place it on Modal when you use a Modal profile.
+Install `wandb` in the Modal image. You need it on your machine only if you plan or run the step without the profile. Change `packages: [trackio]` to `packages: [wandb]` in `track.yaml`, and add `compute: {max_duration: 5m}` under `fit` to run it on Modal with a Modal profile.
 
-Create a Modal Secret named `wandb` with the variable `WANDB_API_KEY`, and add `secrets: [wandb]` to your profile. The SDK reads the key from the container environment. Follow [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token) for the profile and secret setup. The Trackio run was verified locally. The W&B variant has not been run on Modal.
+Create a Modal Secret named `wandb` with the variable `WANDB_API_KEY`, and add `secrets: [wandb]` to your profile. The `wandb` SDK reads the key from the container environment. Follow [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token) for profile and Modal Secret setup. The Trackio run was verified locally. The W&B variant has not been run on Modal.

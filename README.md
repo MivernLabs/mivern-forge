@@ -88,6 +88,10 @@ forge run core.yaml --workspace ./yaml-runs --run-id first
 - [Track local files](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) as verified artifacts so edits run dependent steps again.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts.
 - [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) on the same benchmark.
+- [Fine-tune with LoRA and TRL](https://docs.mivern.ai/forge/guides/fine-tune-with-lora) on a laptop and score the saved adapter.
+- [Sweep learning rates](https://docs.mivern.ai/forge/guides/compare-runs#sweep-learning-rates) and rank held-out scores with `forge compare`.
+- [Log to Trackio or Weights & Biases](https://docs.mivern.ai/forge/guides/track-metrics) from inside a step.
+- [Run from a Jupyter notebook](https://docs.mivern.ai/forge/guides/run-from-a-notebook) and read saved results in a cell.
 - [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) with its sources, licenses and scores on the card.
 
 ## Documentation

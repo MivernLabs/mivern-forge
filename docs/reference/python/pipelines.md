@@ -111,7 +111,7 @@ Pipeline.run(
 | `carry` | `Mapping[str, str] \| None` | `None` | Maps steps to source run IDs in this workspace. Only pass it for a new run. |
 | `confirm` | `str \| None` | `None` | Accepts the carry shown by `Pipeline.preview_carry`. Raises `CarryNotConfirmed` if the code is absent or stale. |
 | `reason` | `str \| None` | `None` | Required with a matching code. Explains why the carried results still apply. |
-| `prune_work` | `bool` | `False` | Deletes `work/<attempt-id>/` of each step once its saved result is checked. A step that did not succeed keeps its folder. If Forge cannot delete a folder, it prints one message on stderr and the run goes on. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
+| `prune_work` | `bool` | `False` | Deletes each step's working copy (`work/<attempt-id>/`) once Forge checks its saved result. Failed or unfinished steps keep their working copies, and a deletion error prints one message on stderr without failing the run. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
 | Returns | `PipelineResult` | | Run summary and verified step outputs. Cooperative local cancellation returns `status == "cancelled"`. |
 
 Raises `ValueError` for invalid run IDs, plan mismatches, missing resume state or invalid inputs. Raises `ReplayRefused` or `UnsettledStep` (subclasses of `ValueError`) when an incomplete step requires explicit approval. Raises `RuntimeError` when `profile` is passed without the matching `modal` or `vast` extra or required provider keys. Raises `KeyboardInterrupt` on Ctrl-C and leaves remote provider jobs running. In-process step failures propagate their original exception, while compute step failures raise `ValueError` with the recorded failure message.
@@ -275,7 +275,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
-| `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list or has `each` itself. After a step with `each`, each part gets the result of the same part of that step. Allowed only for callable steps with `replay_safe=True`. A step that reads the output receives a list with one result for each value, in the same order. |
+| `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list or uses `each`. After another `each` step, each part receives the matching part's saved result. Requires a callable step with `replay_safe=True`. A downstream step receives a list with one result per value in the same order. |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
 Forge keeps dictionary entry order in `inputs` and `each`, counts that order for reuse, and sorts `set` and `frozenset` values.
