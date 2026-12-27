@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -125,6 +125,10 @@ def reusable_rows(db: sqlite3.Connection, task_key: str) -> Iterator[sqlite3.Row
         "WHERE task_key=? AND reusable=1 AND invalid_at IS NULL ORDER BY result_id DESC",
         (task_key,),
     )
+
+
+def _same_work(entry: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: entry.get(name) for name in ("operation", "params", "compute")}
 
 
 def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
@@ -1145,6 +1149,34 @@ class StateStore:
         with self.connection() as db:
             outputs = cached_outputs(db, task_key)
             return json.loads(outputs) if outputs is not None else None
+
+    def cached_keys(self, task_keys: Iterable[str]) -> set[str]:
+        """Return the keys that have a result which another run can take."""
+        with self.connection() as db:
+            return {key for key in task_keys if cached_outputs(db, key) is not None}
+
+    def has_result_of(self, entry: Mapping[str, Any]) -> bool:
+        """Say whether a run has a valid result of a step with this plan entry.
+
+        The inputs from other steps and the values of ``each`` can differ.
+        """
+        with self.connection() as db:
+            if state_version(db) == 1:
+                return False  # Its steps ran without a compute request.
+            done: dict[str, set[str]] = {}
+            for run_id, name in db.execute(
+                "SELECT DISTINCT run_id, step FROM results WHERE invalid_at IS NULL"
+            ):
+                done.setdefault(run_id, set()).add(owning_step(name))
+            wanted = json.loads(json.dumps(_same_work(entry)))
+            for run_id, names in done.items():
+                (plan,) = db.execute(
+                    "SELECT plan_json FROM runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+                steps = json.loads(plan)["steps"]
+                if any(_same_work(steps[name]) == wanted for name in names):
+                    return True
+            return False
 
     def reusable_results(self, task_key: str) -> list[SavedResult]:
         with self.connection(snapshot=True) as db:

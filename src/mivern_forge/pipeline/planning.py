@@ -136,6 +136,7 @@ class PlannedStep:
     compute: PlannedCompute | None = None
     notes: tuple[str, ...] = ()
     carried: CarriedResult | None = None
+    remote_warnings: tuple[str, ...] = ()
 
     def task_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
         return semantic_task_key(
@@ -164,8 +165,12 @@ class PlannedStep:
         """Name code and file inputs Forge cannot fully track for reuse."""
         trace = self.operation.trace
         if self.cache != "reuse":
-            return ()
-        return (*(() if trace is None else trace.warnings), *self.parameters.warnings)
+            return self.remote_warnings
+        return (
+            *(() if trace is None else trace.warnings),
+            *self.parameters.warnings,
+            *self.remote_warnings,
+        )
 
     @property
     def reusable(self) -> bool:
@@ -201,17 +206,29 @@ def _has_digest(values: Collection[object]) -> bool:
     return any(isinstance(value, str) and re.fullmatch(SHA256, value) for value in values)
 
 
-def _path_literals(value: object, *, beside_digest: bool = False) -> Iterator[str | Path]:
+def _path_literals(
+    value: object, *, beside_digest: bool, track_digest: bool
+) -> Iterator[str | Path]:
     if isinstance(value, (str, Path)):
         if not beside_digest:
             yield value
     elif isinstance(value, (list, tuple)):
         for item in value:
-            yield from _path_literals(item, beside_digest=beside_digest)
+            yield from _path_literals(item, beside_digest=beside_digest, track_digest=track_digest)
     elif isinstance(value, dict):
-        has_digest = _has_digest(value.values())
+        has_digest = track_digest and _has_digest(value.values())
         for item in value.values():
-            yield from _path_literals(item, beside_digest=has_digest)
+            yield from _path_literals(item, beside_digest=has_digest, track_digest=track_digest)
+
+
+def existing_path_literals(
+    value: object, *, cwd: Path, beside_digest: bool = False, track_digest: bool = True
+) -> Iterator[tuple[str, Path]]:
+    literals = _path_literals(value, beside_digest=beside_digest, track_digest=track_digest)
+    for literal in dict.fromkeys(literals):
+        text = str(literal)
+        if text.strip() and "\n" not in text:
+            yield text, cwd / literal
 
 
 def untracked_file_warnings(
@@ -220,18 +237,15 @@ def untracked_file_warnings(
     warnings: dict[str, None] = {}
     has_digest = _has_digest(arguments.values())
     for name, value in arguments.items():
-        for literal in dict.fromkeys(_path_literals(value, beside_digest=has_digest)):
-            if not str(literal).strip() or "\n" in str(literal):
-                continue
+        for literal, path in existing_path_literals(value, cwd=cwd, beside_digest=has_digest):
             try:
-                path = cwd / literal
                 if not path.is_file() or path.resolve() in dependencies:
                     continue
             except (OSError, ValueError):
                 # An arbitrary string need not be a valid path on this system.
                 continue
             warning = (
-                f"Input {name} names the file {str(literal)!r}. Forge does not see changes "
+                f"Input {name} names the file {literal!r}. Forge does not see changes "
                 "to this file. Read it with FilesAdapter, pass a file digest from a listing "
                 "step, use PandasAdapter for CSV or Parquet, or list it in code_dependencies."
             )

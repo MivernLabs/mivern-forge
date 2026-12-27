@@ -942,8 +942,12 @@ class Pipeline:
     def plan(
         self, workspace: str | Path = ".forge", *, profile: ComputeProfile | None = None
     ) -> CompiledPlan:
-        """Plan locally or check a Modal compute profile without starting any work."""
-        plan, _ = self._compile_local_plan(workspace, profile=profile)
+        """Plan locally or check a remote compute profile without starting any work."""
+        plan, runner = self._compile_local_plan(workspace, profile=profile)
+        if profile is not None:
+            from mivern_forge.preview import preview_remote_paths
+
+            plan, _ = preview_remote_paths(plan, runner)
         return plan
 
     def _compile_local_plan(

@@ -133,6 +133,7 @@ confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 
 - If you pass an approval flag, Forge exits `1` when `--profile` is missing or names another provider.
 - `--profile FILE` works offline with no Modal login, Vast.ai or R2 keys, or approval flag. Forge prints on stderr where each compute step runs and which step inputs it will upload or download.
+- For a remote step that can start, Forge refuses a path inside the workspace and warns about each literal input that is a path on this machine. Use the same `--workspace` as the run. Forge checks a value from an earlier step only in the run. See [Troubleshooting](https://docs.mivern.ai/forge/troubleshooting#holds-a-path-in-the-workspace).
 - With a Modal profile that lists `secrets`, stderr names the Modal Secrets of each step. With a Vast.ai profile, stderr prints each step's maximum cost and the per-GB transfer limit.
 - Without `--profile`, Forge checks every local compute request against the current machine. If the machine lacks requested GPUs, CPU, memory, or disk, `forge plan` exits `1` and lists each missing requirement on stderr.
 - For a step with `each`, Forge prints on stderr how many times the step runs. If the list comes from an earlier step, Forge names that step, because the number is known only in the run. The reuse preview does not look for results of single parts.

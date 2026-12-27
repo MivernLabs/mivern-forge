@@ -319,7 +319,7 @@ on a step. The adapter's Volume check is Done
 | Placement | Accept one documented container region through `region=`. It adds a price multiplier of 1.15 for broad regions and 1.75 for narrow ones ([Modal region selection](https://modal.com/docs/guide/region-selection)). Reject a pinned instance type or provider other than Modal, because Modal takes no instance type. | Map provider and region to `infra`, and instance type to `instance_type` ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). |
 | Container image | Require a digest-pinned registry image from the step or profile ([images.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15), [modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L138)). | `image_id: docker:<image>` is documented for Azure, AWS, GCP and RunPod only ([SkyPilot YAML spec](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)). The Vast.ai driver in v0.15.0 reads a Docker image ([vast.py at v0.15.0, lines 205 to 208](https://github.com/skypilot-org/skypilot/blob/v0.15.0/sky/clouds/vast.py#L205-L208)), but Vast.ai image support is `unverified` until a phase 3b run exercises it. Reject an image-based step on any cloud outside the documented list until then. |
 | File location | Done. Resolve the named Volume in the profile environment and require version 2 ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L189)). Version 2 holds at most 262,144 files in one directory, and each file must be under 1 TiB ([Modal Volumes](https://modal.com/docs/guide/volumes)). Planned: the wrapper fails a step whose output exceeds either limit. Forge does not check them yet. | Reject a step whose placement has no file location. OQ-C3 defines them. |
-| Worker access | Done in the job builder. Check that the job request holds no hub token and no workspace path ([remote_job.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L230-L270), G13). | Same. Also require the credential settings under "Worker access". |
+| Worker access | Done in the offline preview and job builder. Check planned workspace paths for steps that will launch and check the finished job for workspace paths and credentials ([remote_job.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py), G13). | Same. Also require the credential settings under "Worker access". |
 | Controller survives a closed laptop | Not applicable. | Reject a local API server with consolidation mode forced on, because the controller would then stop with the laptop. A remote API server, or a local API server with the default separate controller, qualifies. Consolidation mode is on by default only for remote API servers ([SkyPilot config](https://docs.skypilot.ai/en/latest/reference/config.html)). |
 
 ## Time limits
@@ -775,9 +775,15 @@ The step process sees these variables and no others.
 | `FORGE_RESUME_DIR` | The wrapper, only if there is a checkpoint to resume from. It removes a value that the container has. |
 | The variables under [Topology handoff](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#topology-handoff) | The wrapper. |
 
-Forge refuses to build a job that holds a path in the workspace, or the value of `HF_TOKEN` or
-`HUGGING_FACE_HUB_TOKEN` on the Forge machine
-([remote_job.py, lines 230 to 276](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L230-L276)).
+The offline preview and the start of a new run check a remote step's planned values and source
+paths when reuse does not supply its result. Parts share a source bundle and the checks of shared
+values. The new run looks up reuse in the workspace catalog and verifies result files when it takes
+them during execution. A step that waits for another one is refused too, unless a valid result of the
+same step exists that its inputs can still match. Values from earlier steps, or a saved result that
+fails verification, defer the path check until Forge prepares an attempt. Resumed and retried runs use the job builder's check. The
+builder checks workspace paths and known credential values in the completed task and bundle. It
+verifies the bundled source bytes against the digests in the plan
+([remote_job.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py)).
 
 ## Checkpoints of a step
 

@@ -130,6 +130,8 @@ forge: model can cost at most $0.35 on one machine with a 32 GiB disk. That is $
 forge: Transfer can cost up to $0.02 more for each GB
 ```
 
+Plan with the workspace you will use for the run. Forge refuses a path inside the workspace for a step on Vast.ai, and warns when a literal input is a file or folder on your machine. To send local data, [read it with FilesAdapter](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) in a step without `compute` and pass its result to the remote step.
+
 Forge computes the ceiling for one machine by multiplying `max_price_per_hour` by `max_queue_time` plus `max_duration` plus 10 minutes, rounded up to a cent. Transfer is extra, up to `max_price_per_gb` per GB. If a step sets `replay_safe: true`, Forge also prints the ceiling across up to 2 machines in one run. If a step uses `each`, each value can rent its own machine.
 
 Running without `--allow-vast` prints the cost lines, contacts nobody, creates no workspace, and exits with code 1:
