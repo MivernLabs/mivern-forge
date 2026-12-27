@@ -348,16 +348,22 @@ COMMANDS = {
     ),
     "compare": Command(
         "Look",
-        "Compare the scores of two runs",
-        ("forge compare first second --step evaluate",),
+        "Compare two runs or rank evaluation scores",
         (
-            Argument("run_a", "First run ID", value="run"),
-            Argument("run_b", "Second run ID", value="run"),
+            "forge compare first second --step evaluate",
+            "forge compare first second third --metric accuracy",
+            "forge compare sweep --step evaluate --metric accuracy",
+        ),
+        (
+            RUN._replace(description="Baseline run, or the run whose parts to rank"),
+            Argument("runs", "Additional run IDs", "run", value="run", repeated=True),
         ),
         (
             WORKSPACE,
             JSON,
-            Argument("--step", "Compare only this evaluation step", "STEP", value="step"),
+            Argument("--step", "Compare or rank this evaluation step", "STEP", value="step"),
+            Argument("--metric", "Rank by this metric", "NAME"),
+            Argument("--scope", "Rank by this scope", "NAME"),
         ),
         (READ_PROFILE, REMOTE_READ, BUCKET_READ),
     ),

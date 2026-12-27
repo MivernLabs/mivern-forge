@@ -1,6 +1,6 @@
 ---
-title: Compare two runs
-description: Return typed Evaluation artifacts and compare scores across two runs with forge compare or Workspace.compare.
+title: Compare and rank runs
+description: Verify saved Evaluation scores and rank several runs or the parts of one each step.
 ---
 
 Comparing two models by eyeballing printed numbers makes it easy to miss a changed benchmark file, a different scoring setting, or skipped examples. Return an `Evaluation` from your evaluation step so `forge compare` verifies both runs match before naming a winner.
@@ -45,14 +45,23 @@ def evaluate(benchmark_file: Path, threshold: int) -> Evaluation:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("run_id")
-    parser.add_argument("threshold", type=int)
+    parser.add_argument("threshold", type=int, nargs="+")
     parser.add_argument("--workspace", type=Path, default=Path(".forge"))
     args = parser.parse_args()
 
     data = Step("benchmark", benchmark)
-    scores = Step(
-        "evaluate", evaluate, {"benchmark_file": data.output, "threshold": args.threshold}
-    )
+    if len(args.threshold) == 1:
+        scores = Step(
+            "evaluate", evaluate, {"benchmark_file": data.output, "threshold": args.threshold[0]}
+        )
+    else:
+        scores = Step(
+            "evaluate",
+            evaluate,
+            {"benchmark_file": data.output},
+            each={"threshold": args.threshold},
+            replay_safe=True,
+        )
     pipeline = Pipeline(
         "compare-evaluations", [data, scores], base_dir=Path(__file__).resolve().parent
     )
@@ -80,6 +89,31 @@ evaluate
 
 Omit `--step` to compare all evaluation steps. If only one run has a step, Forge says that the other score is missing. Pass `--workspace PATH` if your runs are not in `.forge`.
 
+## Rank a sweep
+
+Pass several thresholds to the example. The evaluation uses `each` and saves one result per distinct threshold. It runs locally with the same four-row benchmark for every part.
+
+```bash
+python compare.py sweep 6 5 4 7
+forge compare sweep --step evaluate --metric accuracy
+```
+
+```text
+evaluate
+Reference part: 0
+RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
+1     1     5                   1.0             0.0
+2     0     6                   0.75            1.0
+2     2     4                   0.75            1.0
+4     3     7                   0.5             2.0
+```
+
+Parts use zero-based positions in the original list. Part 0 is the reference because it is the first part with a measured accuracy score and full coverage. Part 1 scored best. Parts 0 and 2 tied at rank 2, so the next rank is 4.
+
+Give `forge compare` three or more run IDs to rank saved runs in one table. The first run is the baseline. Forge shows literal inputs from the saved plans that differ across runs, including changes in earlier steps. In the sweep, it shows the varying input of `each`. Use `--json` to read the full values when a terminal shortens them.
+
+Forge picks the metric and scope when only one of each is available. If several are available, the table keeps its input order and lists the names to use with `--metric` or `--scope`. Rows with missing or incompatible scores follow the ranked rows and show the reason. A missing or damaged evaluation file returns exit code 1 after Forge prints the table. A failed or unfinished part has a row and leaves the exit code at 0.
+
 ## Read the comparison in scripts or Python
 
 Pass `--json` to `forge compare` for one-line JSON, or use `Workspace.compare` in Python without loading the pipeline:
@@ -99,6 +133,8 @@ errors all b -1.0
 ```
 
 `difference` is `B - A`, so a lower-is-better improvement is negative. Tied scores report `better == "tie"`.
+
+For ranking in Python, call `Workspace.rank` with one or more run IDs. See [Evaluation results](https://docs.mivern.ai/forge/reference/python/workspace#evaluation-results) for the ranking record.
 
 If an evaluation ran on Modal or Vast.ai and is not cached locally, pass `--profile FILE` with `--allow-modal` or `--allow-vast` (one profile must fit every evaluation that Forge still has to download).
 
@@ -127,6 +163,6 @@ If an evaluation ran on Modal or Vast.ai and is not cached locally, pass `--prof
 
 ## Limits
 
-Each saved evaluation is capped at 1 MiB. `forge compare` compares two runs in one workspace and does not run statistical tests or draw plots. See [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for error details.
+Each saved evaluation is capped at 1 MiB. All runs must be in one workspace. See [Limits](https://docs.mivern.ai/forge/reference/limits) and [Troubleshoot Forge](https://docs.mivern.ai/forge/troubleshooting) for error details.
 
 Next, see [Post-train a model and publish it](https://docs.mivern.ai/forge/guides/post-train-and-publish) to pair comparison with a checked release bundle.

@@ -238,4 +238,4 @@ Run `forge prune` (add `--profile modal.yaml --allow-modal` for Modal checkpoint
 
 - `forge release` checks source licenses for pinned `HubAdapter` inputs only. Its secret scan catches known token prefixes and private key blocks, not passwords or personal data.
 - `forge publish` creates private repositories only and never changes repository visibility.
-- See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) and [Limits](https://docs.mivern.ai/forge/reference/limits) for comparison and publish bounds.
+- See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) and [Limits](https://docs.mivern.ai/forge/reference/limits) for comparison and publish bounds.

@@ -179,6 +179,8 @@ def test_python_reference_imports() -> None:
     root_bullets = re.findall(r"^- (.+)$", root_section, re.MULTILINE)
     root_names = set(re.findall(r"`(\w+)`", " ".join(root_bullets)))
     assert root_names == set(mivern_forge.__all__)
+    assert f"Browse all {len(root_names)} public" in index
+    assert f"Import these {len(root_names)} names" in index
 
     pages = "\n".join(path.read_text(encoding="utf-8") for path in sorted(reference.glob("*.md")))
     imports = [

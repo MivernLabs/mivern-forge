@@ -34,6 +34,7 @@ from mivern_forge.cli_output import (
     parts_summary,
     release_text,
     show_comparison,
+    show_ranking,
     show_releases,
     show_run,
     show_runs,
@@ -568,6 +569,24 @@ def _publish(arguments: argparse.Namespace, errors: Terminal) -> int:
     return 0
 
 
+def _rank(arguments: argparse.Namespace, output: Terminal) -> int:
+    ranking = Workspace(arguments.workspace).rank(
+        arguments.run,
+        *arguments.runs,
+        step=arguments.step,
+        metric=arguments.metric,
+        scope=arguments.scope,
+        profile=arguments.profile,
+        allow_modal=arguments.allow_modal,
+        allow_vast=arguments.allow_vast,
+    )
+    if arguments.json:
+        output.write(ranking.model_dump_json())
+    else:
+        show_ranking(output, ranking)
+    return int(any(entry.read_failed for entry in ranking.entries))
+
+
 def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
     workspace = Workspace(arguments.workspace)
     result: object
@@ -590,8 +609,8 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
         return
     if arguments.command == "compare":
         comparison = workspace.compare(
-            arguments.run_a,
-            arguments.run_b,
+            arguments.run,
+            arguments.runs[0],
             step=arguments.step,
             profile=arguments.profile,
             allow_modal=arguments.allow_modal,
@@ -876,6 +895,8 @@ def _dispatch(
                 status = run_prune(arguments, output)
             elif arguments.command == "logs":
                 status = inspect_logs(arguments, output, errors)
+            elif arguments.command == "compare" and len(arguments.runs) != 1:
+                status = _rank(arguments, output)
             else:
                 _inspect(arguments, output)
             sys.stdout.flush()

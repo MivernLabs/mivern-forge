@@ -277,7 +277,7 @@ def _add(
     if item.type:
         spec["type"] = item.type
     if item.repeated:
-        spec["nargs"] = "*"
+        spec.update(nargs="*", default=[])
     if item.required and not in_group:
         spec["required"] = True
     parser.add_argument(*item.flags, **spec)
@@ -309,12 +309,21 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
                 _add(child, item)
     arguments, extras = parser.parse_known_args(words)
     selected = arguments.command
+    if selected == "compare" and extras:
+        # argparse leaves trailing run IDs in extras when options separate the operands.
+        end_options = extras.index("--") if "--" in extras else len(extras)
+        if all(not word.startswith("-") for word in extras[:end_options]):
+            arguments.runs.extend(extras[:end_options] + extras[end_options + 1 :])
+            extras.clear()
     if extras:
         flags = ROOT_FLAGS if selected is None else COMMANDS[selected].flags
         message = f"unrecognized arguments: {' '.join(extras)}"
         failed = commands.get(selected, parser)
         failed.guess = _option_suggestion(extras, flags)
         failed.error(message)
+    if selected == "compare" and len(arguments.runs) == 1:
+        if arguments.metric is not None or arguments.scope is not None:
+            commands[selected].error("--metric and --scope need one run ID or at least three")
     if selected == "logs":
         if arguments.part is not None and arguments.step is None:
             commands[selected].error("--part requires --step STEP")

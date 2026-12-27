@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 
 from pydantic import JsonValue
@@ -10,9 +11,11 @@ from pydantic import JsonValue
 from mivern_forge.cli_logs import write_log_commands
 from mivern_forge.comparison import RunComparison, ScoreComparison
 from mivern_forge.compute.provider_rules import find_location_rules
+from mivern_forge.pipeline.artifacts import ordered_bytes
 from mivern_forge.pipeline.parts import shown_value, step_names
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.publishing import PublishRecord
+from mivern_forge.ranking import RankedEntry, RunRanking
 from mivern_forge.release import ReleaseBundle, show_release_value
 from mivern_forge.terminal import (
     BOLD,
@@ -334,6 +337,88 @@ def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
             indent="  ",
             after_row=show_reasons,
         )
+
+
+def _ranking_input_column(
+    entries: Sequence[RankedEntry], name: str, *, interactive: bool
+) -> list[Cell]:
+    values: list[tuple[str, str]] = []
+    originals: dict[str, set[str]] = defaultdict(set)
+    for entry in entries:
+        if name not in entry.inputs:
+            values.append(("-", "-"))
+            continue
+        value = entry.inputs[name]
+        full = ordered_bytes(value).decode()
+        short = shown_value(value, end=14) if interactive else full
+        values.append((full, short))
+        originals[short].add(full)
+    return [Cell(full if len(originals.get(short, ())) > 1 else short) for full, short in values]
+
+
+def show_ranking(terminal: Terminal, ranking: RunRanking) -> None:
+    if not terminal.interactive and terminal.color:
+        terminal = Terminal(terminal.stream, color=False)
+    parts = len(ranking.run_ids) == 1
+    if ranking.step is not None:
+        terminal.paragraph(ranking.step, style=BOLD)
+    if not parts:
+        terminal.paragraph(f"Baseline: {ranking.run_ids[0]}")
+    elif ranking.reference_part is not None:
+        terminal.paragraph(f"Reference part: {ranking.reference_part}")
+    for notice in ranking.notices:
+        terminal.paragraph(notice)
+
+    inputs = sorted({name for entry in ranking.entries for name in entry.inputs})
+    selected = (ranking.metric, ranking.scope)
+    keys = {(score.metric.name, score.scope) for entry in ranking.entries for score in entry.scores}
+    scores = sorted(keys, key=lambda key: (key != selected, key))
+    headers = ["RANK", "PART" if parts else "RUN", *inputs]
+    headers.extend(f"{metric} ({scope})" for metric, scope in scores)
+    optional = {index: 1 + index for index in range(3 + len(inputs), len(headers))}
+
+    input_columns = [
+        _ranking_input_column(ranking.entries, name, interactive=terminal.interactive)
+        for name in inputs
+    ]
+    rows = []
+    for index, entry in enumerate(ranking.entries):
+        label = str(entry.part) if entry.part is not None else entry.run_id
+        row = [Cell(str(entry.rank) if entry.rank is not None else "-"), Cell(label)]
+        row.extend(column[index] for column in input_columns)
+        values = {(score.metric.name, score.scope): score.value for score in entry.scores}
+        for key in scores:
+            value = values.get(key)
+            text = "missing"
+            if key in values:
+                text = (
+                    "unmeasured"
+                    if value is None
+                    else _score(value)
+                    if terminal.interactive
+                    else str(value)
+                )
+            row.append(Cell(text))
+        rows.append(row)
+
+    def show_reasons(index: int) -> None:
+        for reason in ranking.entries[index].reasons:
+            terminal.paragraph(reason, indent="  ")
+
+    terminal.table(
+        headers,
+        rows,
+        optional=optional,
+        after_row=show_reasons,
+        fit=terminal.interactive,
+        stack_optional=True,
+    )
+    for item in ranking.carried:
+        terminal.paragraph(f"{item.run_id} took {item.step} from run {item.source_run_id}")
+    for entry in ranking.entries:
+        if entry.code_changed:
+            label = f"part {entry.part}" if entry.part is not None else entry.run_id
+            terminal.paragraph(f"Step code differs for {label} ({entry.code_sha256})")
 
 
 def show_releases(
