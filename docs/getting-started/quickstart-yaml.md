@@ -108,6 +108,28 @@ cat yaml-runs/artifacts/attempts/<attempt-id>/result/payload/value.json
 
 The file contains `10`. [Inspect a run and its artifacts](https://docs.mivern.ai/forge/guides/inspect-a-run) shows how to read results from Python, where Forge checks the files first.
 
+## Try several values with `--set`
+
+Pass `--set STEP.inputs.NAME=VALUE` to run the same YAML file with another literal input value without editing the file. This loop runs `quickstart.yaml` with three values of `left`:
+
+```bash
+for left in 2 5 10; do
+  forge run quickstart.yaml --workspace yaml-runs --run-id "left-$left" --set "sum.inputs.left=$left"
+done
+forge runs --workspace yaml-runs
+```
+
+Each value creates its own run in `yaml-runs` (`left-2` reuses the saved result of `first` if it is already in the workspace, while `left-5` and `left-10` run with the new inputs; timestamps vary):
+
+```text
+RUN ID   PIPELINE    STATUS       UPDATED
+left-10  quickstart  ✓ succeeded  today 03:55
+left-5   quickstart  ✓ succeeded  today 03:55
+left-2   quickstart  ✓ succeeded  today 03:55
+```
+
+Values are read as JSON (`0.01`, `1e-4`, `true`, `null`, `[1, 2]`, `{"a": 1}`), and plain text that is not JSON stays a string. A loop over `--set` starts one run per value. For a sweep inside a single run where downstream steps read all parts together, use [`each`](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file) instead.
+
 ## Next steps
 
 Train and evaluate a small model in the [first ML pipeline](https://docs.mivern.ai/forge/getting-started/first-ml-pipeline). The [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) lists every field, and the [CLI reference](https://docs.mivern.ai/forge/reference/cli) every command.

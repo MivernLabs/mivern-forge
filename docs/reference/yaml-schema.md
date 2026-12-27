@@ -125,6 +125,8 @@ Specify exactly one of `type` or `python`.
 
 PyYAML follows YAML 1.1. In an untyped mapping, it reads `1e-5` as text, `1.0e-5` as a number, `12:30:00` as `45000` and `010` as `8`. Quote dates, timestamps and any value you want to keep as text.
 
+To replace an existing literal entry under `steps.<name>.inputs` from the command line without editing the file, pass `--set STEP.inputs.NAME=VALUE` (repeatable) to [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan) or [`forge run`](https://docs.mivern.ai/forge/reference/cli/run). Forge reads `VALUE` as JSON (`0.01`, `1e-4`, `true`, `null`, `[1, 2]`, `{"a": 1}`) and treats non-JSON text as a string. Quote numbers as JSON (for example `--set 'step.inputs.version="123"'`) when the step parameter expects a string. `NaN`, `Infinity`, `step://` references, dataset bindings, training requests, `each`, `cache`, `compute`, and adapters cannot be changed with `--set`. Literal file or dataset paths keep the same relative resolution and file-tracking warnings as in the YAML file, and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) applies the options saved with the run automatically.
+
 ### `steps.<name>.limits`
 
 | Field | Type | Default | Allowed values and rules |

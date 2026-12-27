@@ -10,6 +10,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, NoReturn, TextIO
 
+from mivern_forge.cli_set import parse_set_args
 from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument, Command
 from mivern_forge.suggestions import suggest
 from mivern_forge.terminal import BOLD, Terminal
@@ -343,6 +344,11 @@ def parse(words: Sequence[str]) -> argparse.Namespace:
             commands[selected].error(f"--profile and {approvals[0]} need --output")
         if arguments.follow and arguments.limit is not None:
             commands[selected].error("--follow cannot be used with --limit")
+    if selected in {"plan", "run"}:
+        try:
+            arguments.set = parse_set_args(arguments.set or ())
+        except ValueError as error:
+            commands[selected].error(str(error))
     if selected in {"plan", "run"} and arguments.carry is not None:
         carries: dict[str, str] = {}
         for choice in arguments.carry:

@@ -267,13 +267,15 @@ One row per run, written when the run is registered.
 | Column | Meaning |
 | --- | --- |
 | `run_id`, `pipeline` | The run and its pipeline's name. |
-| `source_json` | The full paths of the pipeline file and the profile file. Empty for a pipeline written in Python. |
+| `source_json` | The full paths of the pipeline file and the profile file, and `set` as one shell string when the run started with `--set`. Empty for a pipeline written in Python. |
 | `details_json` | The readable provenance ([provenance.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/provenance.py)). It has the package list with origins, the files of each callable step with their code digests, and the lockfile. |
 
 `forge retry <run> <step>` and a resume need the pipeline, and state holds only its digests.
-Forge loads the files named in `source_json` and plans again. If the plan key differs, it stops
-and says that the pipeline changed. Without `source_json`, the user passes the file, or retries
-from the Python program that defines the pipeline.
+Forge loads the files named in `source_json`, applies any saved `set` options on `forge retry`, and
+plans again. If the plan key differs, it stops and says that the pipeline changed (or on
+`forge run --resume`, shows the saved `--set` options when they differ from the given ones).
+Without `source_json`, the user passes the file, or retries from the Python program that defines
+the pipeline.
 
 Provider, region and file location are not part of the plan key (G4), so a changed profile can
 pass that check. An attempt that exists keeps its saved request. A new attempt uses the profile as

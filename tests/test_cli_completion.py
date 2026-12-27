@@ -90,6 +90,11 @@ def test_callback_uses_command_table(catalog: Path, monkeypatch: pytest.MonkeyPa
     assert candidates(["plan", "--profile=x"]) == [("--profile=", "", "file")]
     assert candidates(["runs", "--workspace", "x"]) == [("", "", "directory")]
     workspace = f"--workspace={catalog}"
+    for command in ("plan", "run"):
+        assert _values(command, "--se") == ["--set"]
+    for command in ("retry", "show"):
+        assert _values(command, "--se") == []
+    assert _values("run", "p.yaml", "--set", "") == []
     assert _values("run", "p.yaml", "--ca") == ["--carry"]
     assert _values("run", "p.yaml", "--rea") == ["--reason"]
     assert _values("run", "p.yaml", "--reason", "") == []
