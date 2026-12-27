@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
+from mivern_forge.cli_help import discard_closed_pipe
 from mivern_forge.cli_logs import log_command
 from mivern_forge.cli_output import gpu_label, store_label
 from mivern_forge.compute.modal import APP_KIND
@@ -134,8 +135,12 @@ class RunProgress:
         data = memoryview(
             (line + "\n").encode(stream.encoding or "utf-8", stream.errors or "strict")
         )
-        while data:
-            data = data[os.write(self._descriptor, data) :]
+        try:
+            while data:
+                data = data[os.write(self._descriptor, data) :]
+        except BrokenPipeError:
+            # Step code and its child processes can still write to the same descriptor.
+            discard_closed_pipe(stream)
 
     def _prefix(self, event: RunEvent) -> str:
         time = self._terminal.paint(self._terminal.clock(event.time), DIM)

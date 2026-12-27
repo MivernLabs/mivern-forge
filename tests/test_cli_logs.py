@@ -18,6 +18,7 @@ from terminal_program import forge
 
 from mivern_forge.cli import main
 from mivern_forge.pipeline.state import Location, StateStore, controller_lock
+from mivern_forge.suggestions import UnknownStep
 from mivern_forge.workspace import Workspace
 
 _TIMEOUT = 30
@@ -264,6 +265,16 @@ def test_version_one_logs_stay_read_only(tmp_path: Path) -> None:
     assert b"terminal of the run" in output.err
     assert path.read_bytes() == original
     assert not (tmp_path / "control.v1.sqlite").exists()
+
+
+def test_workspace_logs_rejects_an_unknown_step(tmp_path: Path) -> None:
+    pipeline = _pipeline(tmp_path, "def train() -> int:\n    return 1\n")
+    workspace = tmp_path / "runs"
+    assert forge(workspace, "run", str(pipeline), "--run-id", "test").code == 0
+    reader = Workspace(workspace)
+    assert reader.logs("test", step="train")
+    with pytest.raises(UnknownStep, match="Unknown pipeline step: trian.*Valid steps: train"):
+        reader.logs("test", step="trian")
 
 
 @pytest.mark.parametrize(

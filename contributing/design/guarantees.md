@@ -253,7 +253,7 @@ still accepts one result.
 
 | Target | An attempt has ended when |
 | --- | --- |
-| Modal | The function call has settled and the app is stopped with zero tasks. A second container can settle the call while the first one still uploads, so Forge first waits for zero tasks. The adapter stops the app itself and checks again ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L614-L629)). In the [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md), a detached app stopped on its own within seconds after its calls. |
+| Modal | The function call has settled and the app is stopped with zero tasks. A second container can settle the call while the first one still uploads, so Forge first waits for zero tasks. The adapter stops the app itself and checks again ([modal.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L616-L631)). In the [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md), a detached app stopped on its own within seconds after its calls. |
 | SkyPilot | The job has a final status. |
 | Local compute | No process of the attempt's process group is alive, and no other process of the user carries the attempt's execution key. "Local compute" in the compute contract says how Forge recognizes them. |
 

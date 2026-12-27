@@ -14,6 +14,7 @@ import sys
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from textwrap import indent
 from typing import Literal
 
 import pytest
@@ -432,6 +433,154 @@ def test_run_works_with_a_closed_stream(saved: Path, tmp_path: Path, closed: str
     assert result.returncode == 0, result
     assert Workspace(tmp_path).run("quiet").status == "succeeded"
     assert (b'"status": "succeeded"' in result.stdout) == (closed == "2>&-")
+
+
+def _without_reader(workspace: Path, *args: str, merge: bool = False) -> int:
+    command = [sys.executable, "-m", "mivern_forge", *args, "--workspace", str(workspace)]
+    if merge:
+        result = subprocess.run(
+            ["/bin/bash", "-o", "pipefail", "-c", '"$@" 2>&1 | head -n 1', "bash", *command],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        assert b"Broken pipe" not in result.stderr, result.stderr
+        return result.returncode
+
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as output:
+        result = subprocess.run(
+            command,
+            stdout=output,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            check=False,
+        )
+    assert b"Broken pipe" not in result.stderr, result.stderr
+    return result.returncode
+
+
+@pytest.mark.parametrize("command, merge", [("plan", False), ("run", False), ("run", True)])
+@pytest.mark.parametrize("size", [7, 256 * 1024])
+def test_closed_output_pipe_keeps_plan_and_run_success(
+    tmp_path: Path, command: str, merge: bool, size: int
+) -> None:
+    pipeline = tmp_path / "pipeline.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: pipe\n"
+        "steps:\n  source:\n    operation: {python: ./steps.py:source}\n"
+        f"    inputs: {{message: '{'x' * size}'}}\n"
+    )
+    (tmp_path / "steps.py").write_text(
+        "def source(message: str) -> int:\n"
+        "    import sys\n"
+        "    print(message)\n"
+        "    print(message, file=sys.stderr, flush=True)\n"
+        "    return 1\n"
+    )
+    workspace = tmp_path / "runs"
+    options = ["--run-id", "test"] if command == "run" else []
+    assert _without_reader(workspace, command, str(pipeline), *options, merge=merge) == 0
+    if command == "run":
+        assert Workspace(workspace).run("test").status == "succeeded"
+
+
+def _run_with_step(folder: Path, body: str, *, merge: bool) -> int:
+    pipeline = folder / "pipeline.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: pipe\n"
+        "steps:\n  wait:\n    operation: {python: ./steps.py:wait}\n"
+        "  source:\n    operation: {python: ./steps.py:source}\n    needs: [wait]\n"
+    )
+    (folder / "steps.py").write_text(
+        "import copy, subprocess, sys, time\n\n"
+        "def wait() -> int:\n    time.sleep(0.5)\n    return 1\n\n"
+        f"def source() -> int:\n{indent(body, '    ')}\n"
+        "    return 1\n"
+    )
+    return _without_reader(folder / "runs", "run", str(pipeline), "--run-id", "one", merge=merge)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "sys.stdout.buffer.write(b'x' * 100_000)\nsys.stdout.buffer.flush()",
+        "print('x', file=sys.__stderr__, flush=True)",
+        "subprocess.run(['/bin/sh', '-c', 'echo x >&2'], check=True)",
+        "subprocess.run(['/bin/echo', 'x'], check=True)",
+    ],
+)
+def test_step_can_write_below_the_console_stream_after_the_reader_left(
+    tmp_path: Path, body: str
+) -> None:
+    # The line about the first step already meets the closed pipe.
+    assert _run_with_step(tmp_path, body, merge=True) == 0
+
+
+def test_step_can_copy_the_console(tmp_path: Path) -> None:
+    assert _run_with_step(tmp_path, "assert copy.copy(sys.stderr) is sys.stderr", merge=False) == 0
+
+
+@pytest.mark.parametrize("library", ["cloudpickle", "dill"])
+def test_step_can_send_the_console_to_another_process(tmp_path: Path, library: str) -> None:
+    pytest.importorskip(library)
+    body = (
+        f"import {library} as library\n"
+        "stream = sys.stderr\n"
+        "assert library.loads(library.dumps(lambda: stream))() is sys.stderr"
+    )
+    assert _run_with_step(tmp_path, body, merge=False) == 0
+
+
+def test_step_owned_pipe_still_fails_with_closed_console(tmp_path: Path) -> None:
+    pipeline = tmp_path / "pipeline.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: pipe\n"
+        "steps:\n  source:\n    operation: {python: ./steps.py:source}\n"
+    )
+    (tmp_path / "steps.py").write_text(
+        "def source() -> int:\n"
+        "    import os\n"
+        "    print('first, write to the console')\n"
+        "    reader, writer = os.pipe()\n"
+        "    os.close(reader)\n"
+        "    with os.fdopen(writer, 'w') as pipe:\n"
+        "        print('write to the step pipe', file=pipe, flush=True)\n"
+        "    return 1\n"
+    )
+    workspace = tmp_path / "runs"
+    assert _without_reader(workspace, "run", str(pipeline), "--run-id", "failed", merge=True) == 1
+    run = Workspace(workspace).run("failed")
+    assert run.status == "failed"
+    assert "BrokenPipeError" in str(run.steps["source"].attempts[-1].error)
+
+
+def test_retry_and_cancel_save_status_with_a_closed_output_pipe(tmp_path: Path) -> None:
+    ready = tmp_path / "ready"
+    pipeline = tmp_path / "pipeline.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: pipe\n"
+        "steps:\n  source:\n    operation: {python: ./steps.py:source}\n"
+        f"    inputs: {{ready: '{ready}'}}\n"
+    )
+    (tmp_path / "steps.py").write_text(
+        "from pathlib import Path\n\n"
+        "def source(ready: str) -> int:\n"
+        "    if not Path(ready).exists():\n"
+        "        raise ValueError('Wait for the ready file')\n"
+        "    return 1\n"
+    )
+    workspace = tmp_path / "runs"
+    assert _forge(workspace, "run", str(pipeline), "--run-id", "retry").code == 1
+    ready.touch()
+    assert _without_reader(workspace, "retry", "retry", "source", "--yes") == 0
+    assert Workspace(workspace).run("retry").status == "succeeded"
+
+    state = StateStore(workspace)
+    state.register("cancel", "key", {}, ["source"], pipeline="pipe")
+    assert _without_reader(workspace, "cancel", "cancel") == 0
+    assert Workspace(workspace).run("cancel").status == "cancelled"
 
 
 def test_show_says_that_the_code_had_uncommitted_changes(saved: Path, tmp_path: Path) -> None:
