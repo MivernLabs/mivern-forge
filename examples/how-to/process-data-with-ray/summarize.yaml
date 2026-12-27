@@ -1,0 +1,12 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: process-data-with-ray
+steps:
+  summarize:
+    operation: {python: ./steps.py:summarize}
+    inputs: {shards: [raw/readings-00.jsonl, raw/readings-01.jsonl], cpus: 2}
+    code_dependencies: [raw/readings-00.jsonl, raw/readings-01.jsonl]
+    packages: [ray, numpy, pyarrow]
+    cache: reuse
+    replay_safe: true
+    compute: {cpu: 2, max_duration: 5m}

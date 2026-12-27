@@ -292,7 +292,7 @@ See [Limits](https://docs.mivern.ai/forge/reference/limits) and [YAML schema](ht
 Skip `each` in these cases:
 
 - One step finishes fast anyway.
-- The parts need each other's results, such as whole-corpus deduplication. Use a data engine inside one step instead, as in [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove).
+- The parts need each other's results, such as whole-corpus deduplication. Use a data engine inside one step instead, as in [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove) or [Process data with Ray Data](https://docs.mivern.ai/forge/guides/process-data-with-ray).
 - A costly model has to stay loaded between parts. Each part runs the step function on its own.
 - You want to train on all parts as one table. Bind a sharded dataset instead, as in [Bind a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset).
 - You want to run `each` over the output of another step with `each`.
