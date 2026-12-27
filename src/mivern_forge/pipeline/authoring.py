@@ -249,6 +249,7 @@ def _call_operation(
     inventory: SourceInventory,
     *,
     in_image: bool = False,
+    source_folders: Collection[Path] = (),
     diagnostics: RunDiagnostics | None = None,
 ) -> Operation:
     function = step.operation
@@ -320,6 +321,7 @@ def _call_operation(
             code_dependencies=listed,
             execution=execution,
             inventory=inventory,
+            source_folders=source_folders,
         )
 
     planned = trace()
@@ -623,6 +625,8 @@ class Pipeline:
         self.registry = registry
         self.document = copy.deepcopy(dict(document)) if document is not None else None
         self._code_dependencies: tuple[Path, ...] = ()
+        # The folders of the Python files that a YAML document names.
+        self._source_folders: frozenset[Path] = frozenset()
         self._diagnostics: RunDiagnostics | None = None
 
     def _take_diagnostics(self) -> RunDiagnostics | None:
@@ -741,6 +745,7 @@ class Pipeline:
                         inventory,
                         in_image=in_image,
                         diagnostics=diagnostics,
+                        source_folders=self._source_folders,
                     )
                     if operation.trace is not None and (current := operation.trace.siblings):
                         for other in siblings:

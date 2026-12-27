@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,11 @@ from mivern_forge import Pipeline, Step
 from mivern_forge.adapters.datasets import PandasAdapter
 from mivern_forge.adapters.hub import HubAdapter
 from mivern_forge.config import load_pipeline
+from mivern_forge.pipeline.sibling_imports import (
+    SiblingImports,
+    install_sibling_finder,
+    sibling_imports,
+)
 
 
 def _pipeline(folder: Path, steps: dict[str, object]) -> Path:
@@ -29,6 +36,13 @@ def _pipeline(folder: Path, steps: dict[str, object]) -> Path:
         )
     )
     return path
+
+
+def _write(folder: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
 
 def _forge(folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -65,54 +79,160 @@ def test_yaml_step_imports_sibling_at_runtime(tmp_path: Path, compute: bool) -> 
     assert json.loads((value / "payload" / "value.json").read_text()) == 37
 
 
-@pytest.mark.parametrize("placement", ["eager", "lazy", "lambda", "preloaded", "reexport"])
-def test_yaml_plan_refuses_conflicting_helpers(tmp_path: Path, placement: str) -> None:
+_NAMED_IMPORTS = {
+    "statement": "from lane_helper import NUMBER\ndef read() -> int:\n    return NUMBER\n",
+    "call": "from importlib import import_module as load\nhelper = load(name='lane_helper')\n"
+    "def read() -> int:\n    return helper.NUMBER\n",
+    "reexport": "from lane_helper import read\n",
+    "package": "from lane_package.numbers import read\n",
+    "wrapper": "from lane_wrapper import read\n",
+    "branch": "import sys\nNUMBER = 37\nif sys.platform == 'none':\n    import lane_helper\n"
+    "def read() -> int:\n    return NUMBER\n",
+}
+
+
+def _same_named_helpers(folder: Path, operations: str, **step: object) -> Path:
     steps: dict[str, object] = {}
+    helper = "NUMBER = {}\ndef read() -> int:\n    return NUMBER\n"
     for name, number in (("first", 5), ("second", 9)):
-        folder = tmp_path / name
-        folder.mkdir()
-        (folder / "lane_helper.py").write_text(
-            f"NUMBER = {number}\ndef read() -> int:\n    return NUMBER\n"
+        _write(
+            folder,
+            {
+                f"{name}/lane_helper.py": helper.format(number),
+                f"{name}/lane_wrapper.py": "from lane_helper import read\n",
+                f"{name}/lane_package/__init__.py": "",
+                f"{name}/lane_package/numbers.py": helper.format(number),
+                f"{name}/operations.py": operations,
+            },
         )
-        body = (
-            "from lane_helper import NUMBER\ndef read() -> int:\n    return NUMBER\n"
-            if placement != "lazy"
-            else "def read() -> int:\n    from lane_helper import NUMBER\n    return NUMBER\n"
-        )
-        if placement == "lambda":
-            body = (
-                "from importlib import import_module\nload = lambda: import_module('lane_helper')\n"
-                "def read() -> int:\n    return load().NUMBER\n"
-            )
-        if placement == "reexport":
-            body = "from lane_helper import read\n"
-        (folder / "operations.py").write_text(body)
-        steps[name] = {"operation": {"python": f"./{name}/operations.py:read"}}
-    path = _pipeline(tmp_path, {"second": steps["second"]} if placement == "preloaded" else steps)
-    if placement == "preloaded":
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import sys; sys.path.insert(0, 'first'); import lane_helper; sys.path.pop(0); "
-                "from mivern_forge.cli import main; sys.exit(main(['plan', 'pipeline.yaml']))",
-            ],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    else:
-        result = _forge(tmp_path, "plan", str(path))
+        steps[name] = {"operation": {"python": f"./{name}/operations.py:read"}, **step}
+    return _pipeline(folder, steps)
+
+
+@pytest.mark.parametrize("compute", [False, True])
+@pytest.mark.parametrize("how", _NAMED_IMPORTS)
+def test_each_yaml_file_loads_the_helper_beside_it(tmp_path: Path, how: str, compute: bool) -> None:
+    step: dict[str, object] = {"compute": {}} if compute else {}
+    path = _same_named_helpers(tmp_path, _NAMED_IMPORTS[how], **step)
+    script = (
+        "import sys; before = sys.path.copy(); "
+        "from mivern_forge.config import load_pipeline; pipeline = load_pipeline('pipeline.yaml'); "
+        "steps = pipeline.plan().steps; result = pipeline.run('workspace'); "
+        "assert sys.path == before; "
+        "print([result[name].value for name in ('first', 'second')], "
+        "[step.name in file.path for step in steps for file in step.operation.trace.files])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=path.parent,
+        capture_output=True,
+        text=True,
+        timeout=40,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("[37, 37]" if how == "branch" else "[5, 9]")
+    assert "False" not in result.stdout
+
+
+_FUNCTION_IMPORTS = {
+    "statement": "def read() -> int:\n    from lane_helper import NUMBER\n    return NUMBER\n",
+    "lambda": "from importlib import import_module\nload = lambda: import_module('lane_helper')\n"
+    "def read() -> int:\n    return load().NUMBER\n",
+    "package": "def read() -> int:\n    from lane_package.numbers import NUMBER\n    return NUMBER\n",
+}
+
+
+@pytest.mark.parametrize("how", _FUNCTION_IMPORTS)
+def test_yaml_plan_refuses_same_names_in_functions(tmp_path: Path, how: str) -> None:
+    path = _same_named_helpers(tmp_path, _FUNCTION_IMPORTS[how])
+    result = _forge(tmp_path, "plan", str(path))
     assert result.returncode == 1, result.stdout
-    assert "lane_helper" in result.stderr
-    assert str(tmp_path / "first" / "lane_helper.py") in result.stderr
-    assert str(tmp_path / "second" / "lane_helper.py") in result.stderr
-    assert "Rename" in result.stderr
-    in_function = placement in {"lazy", "lambda"}
-    assert ("compute block" in result.stderr) == in_function
-    assert ("code_dependencies" in result.stderr) != in_function
+    name = "lane_package" if how == "package" else "lane_helper"
+    assert f"Two sources have the module name {name!r}" in result.stderr
+    assert str(tmp_path / "first" / name) in result.stderr
+    assert str(tmp_path / "second" / name) in result.stderr
+    assert "Rename" in result.stderr and "compute block" in result.stderr
+
+
+@pytest.mark.parametrize("own_first", [False, True])
+def test_a_yaml_file_keeps_the_loaded_modules_of_others(tmp_path: Path, own_first: bool) -> None:
+    lazy = "    import lane_helper\n    return lane_helper.NUMBER\n"
+    _write(tmp_path, {"library/lane_helper.py": "NUMBER = 5\n"})
+    _write(tmp_path, {"project/lane_helper.py": "NUMBER = 9\n"})
+    top = "import lane_helper\n" if own_first else ""
+    _write(tmp_path, {"project/operations.py": top + "def read() -> int:\n" + lazy})
+    path = _pipeline(
+        tmp_path / "project", {"read": {"operation": {"python": "./operations.py:read"}}}
+    )
+    script = (
+        "import sys; sys.path.insert(0, 'library'); import lane_helper; sys.path.pop(0); "
+        "from mivern_forge.config import load_pipeline; "
+        f"pipeline = load_pipeline({str(path)!r}); assert sys.modules['lane_helper'] is lane_helper; "
+        "pipeline.plan()"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    # A function would get the library's module from memory, so the plan stops.
+    assert result.returncode == 1
+    assert "Two sources have the module name 'lane_helper'" in result.stderr
+
+
+def test_yaml_folders_do_not_change_a_python_pipeline(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "library/lane_helper.py": "NUMBER = 5\n",
+            "project/lane_helper.py": "NUMBER = 9\n",
+            "project/lane_steps.py": "def read() -> int:\n    import lane_helper\n"
+            "    return lane_helper.NUMBER\n",
+            "project/other.py": "def read() -> int:\n    return 1\n",
+        },
+    )
+    path = _pipeline(tmp_path / "project", {"read": {"operation": {"python": "./other.py:read"}}})
+    script = (
+        "import sys; sys.path[:0] = ['library', 'project']; import lane_helper, lane_steps; "
+        "from mivern_forge import Pipeline, Step; from mivern_forge.config import load_pipeline; "
+        f"load_pipeline({str(path)!r}).plan(); "
+        "result = Pipeline('python', [Step('read', lane_steps.read)]).run('workspace'); "
+        "assert result['read'].value == 5"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_yaml_step_from_a_package_can_import_beside_its_file(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "project/lane_helper.py": "NUMBER = 37\n",
+            "project/lane_package/__init__.py": "",
+            "project/lane_package/work.py": "def read() -> int:\n    import lane_helper\n"
+            "    return lane_helper.NUMBER\n",
+            "project/operations.py": "from lane_package.work import read\n",
+        },
+    )
+    path = _pipeline(
+        tmp_path / "project", {"read": {"operation": {"python": "./operations.py:read"}}}
+    )
+    result = _forge(tmp_path, "run", str(path))
+    assert result.returncode == 0, result.stderr
+    trace = load_pipeline(path).plan().steps[0].operation.trace
+    assert trace is not None
+    assert "lane_helper.py" in {file.path for file in trace.files}
 
 
 def test_listed_helpers_of_the_same_name_stay_separate(tmp_path: Path) -> None:
@@ -227,13 +347,6 @@ def test_yaml_keeps_normal_helper_imports(tmp_path: Path, compute: bool, mode: s
     assert json.loads(result.stdout)["status"] == "succeeded"
 
 
-def _write(folder: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
-        path = folder / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-
 @pytest.mark.parametrize("compute", [False, True])
 @pytest.mark.parametrize("at_top", [False, True])
 def test_yaml_step_can_have_a_file_named_like_a_loaded_module(
@@ -276,6 +389,18 @@ def test_parallel_yaml_steps_import_from_their_own_folder(tmp_path: Path) -> Non
     )
     result = _forge(tmp_path, "run", str(path))
     assert result.returncode == 0, result.stderr
+
+
+def test_a_thread_does_not_guess_between_the_folders_of_running_steps(tmp_path: Path) -> None:
+    folders = [tmp_path / name for name in ("first", "second")]
+    for folder in folders:
+        _write(folder, {"lane_thread_helper.py": ""})
+    install_sibling_finder()
+    with sibling_imports(SiblingImports(folders[0], {})), ThreadPoolExecutor(1) as pool:
+        with sibling_imports(SiblingImports(folders[1], {})):
+            load = pool.submit(import_module, "lane_thread_helper")
+            with pytest.raises(ImportError, match="A thread of a step imports"):
+                load.result()
 
 
 @pytest.mark.parametrize("run_inner", [False, True])
@@ -321,10 +446,12 @@ def test_yaml_files_can_split_a_package_without_init_file(tmp_path: Path, submod
             },
         )
         steps[name] = {"operation": {"python": f"./{name}/operations.py:read"}}
-    result = _forge(tmp_path, "run", str(_pipeline(tmp_path, steps)))
-    if submodule == "same":
-        assert "Two sources have the module name 'lane_split.same'" in result.stderr
-    assert result.returncode == (submodule == "same"), result.stderr
+    result = load_pipeline(_pipeline(tmp_path, steps)).run(tmp_path / "workspace")
+    try:
+        assert (result["first"].value, result["second"].value) == (5, 9)
+    finally:
+        for name in [name for name in sys.modules if name.startswith("lane_split")]:
+            del sys.modules[name]
 
 
 def test_yaml_plan_refuses_conflicting_packages_without_init_files(tmp_path: Path) -> None:

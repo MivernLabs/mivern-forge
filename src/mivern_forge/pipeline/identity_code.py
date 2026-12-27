@@ -32,8 +32,7 @@ from mivern_forge.pipeline.identity_syntax import (
 )
 from mivern_forge.pipeline.sibling_imports import (
     SiblingImports,
-    loaded_source,
-    same_source,
+    module_sources,
     sibling_conflict,
     sibling_source,
 )
@@ -183,19 +182,6 @@ def declared_modules(function: FunctionType) -> Mapping[str, ModuleType]:
     return {}
 
 
-def _yaml_folder(home: Path | None, inventory: SourceInventory) -> Path | None:
-    """Return the folder of the step's code if a YAML file reference loaded a file in it."""
-    if home is None or any(
-        scope.get("__package__") for scope in inventory.loaded_files.get(home, ())
-    ):
-        return None
-    for module in inventory.modules.values():
-        source = module_file(module) if DECLARED_MODULES in vars(module) else None
-        if source is not None and source.parent == home.parent:
-            return home.parent
-    return None
-
-
 def callable_index(function: Callable[..., object]) -> int | None:
     """Tell apart two functions with the same qualified name in one file."""
     return definition_index(defining_function(function))
@@ -214,10 +200,12 @@ def trace_code(
     starting_files: Sequence[Path] = (),
     execution: Literal["in-process", "new-process", "image"] = "in-process",
     inventory: SourceInventory | None = None,
+    source_folders: Collection[Path] = (),
 ) -> CodeTrace:
     """Read callable source and imports. Compare loaded code for in-process steps.
 
-    An in-process step whose loaded function is no longer in its file is refused.
+    An in-process step whose loaded function is no longer in its file is refused. The step can
+    import the files beside it if its code is in one of the ``source_folders``.
     """
     if inventory is not None and inventory.planned_trace is not None:
         return inventory.planned_trace
@@ -233,13 +221,22 @@ def trace_code(
     home = next((path for path in candidates if path and inventory.is_user_source(path)), None)
     listed = [(base_dir / path).resolve() for path in code_dependencies]
     in_process = execution == "in-process"
+    folders = [folder for folder in source_folders if home and home.is_relative_to(folder)]
+    folder = max(folders, key=lambda path: len(path.parts), default=None)
     trace = _Trace(
         base_dir,
-        ImportSources(home, inventory, loaded=True, in_image=execution == "image"),
+        ImportSources(
+            home,
+            inventory,
+            loaded=True,
+            in_image=execution == "image",
+            declared=declared,
+            folder=folder,
+        ),
         listed,
         declared,
         in_process=in_process,
-        folder=_yaml_folder(home, inventory),
+        folder=folder,
     )
     trace.add_value(function)
     for path in (*starting, *sorted(trace.listed)):
@@ -451,23 +448,20 @@ class _Trace:
         """Find an import in a function that gets a file beside the step, or the wrong one."""
         if self.folder is None or not path.is_relative_to(self.folder):
             return
-        # Python runs the top of a file that is not loaded yet when the step imports it. Forge
-        # checked the files that are loaded already when it loaded them.
+        # Python runs the top of a file that is not loaded yet when the step imports it.
         if not deferred and self.loaded.get(path):
             return
         sibling = sibling_source(name, self.folder)
         if sibling is None:
             return
-        module = self.imports.modules.get(name)
+        module = self.imports.inventory.modules.get(name)
         if module is None:
             if self.imports.is_shadowed(name, sibling):
                 return
-        else:
-            loaded = loaded_source(module)
-            if loaded is None or not self.imports.inventory.is_user_source(loaded):
-                return
-            if not same_source(loaded, sibling):
-                raise sibling_conflict(name, loaded, sibling)
+        elif sibling not in (sources := module_sources(module)):
+            if sources and self.imports.inventory.is_user_source(sources[0]):
+                raise sibling_conflict(name, sources[0], sibling)
+            return
         self.siblings[name] = sibling
 
     def _follow(self, binding: ImportBinding, path: Path) -> None:

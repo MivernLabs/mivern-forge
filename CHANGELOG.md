@@ -8,7 +8,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 - Planning warns when a reusable step receives a literal file path without a digest or a tracked binding.
 - A YAML step can import a Python file from its own folder inside a function. Before, the run failed with `ModuleNotFoundError`.
-- Forge refuses a YAML pipeline when two steps import different files with the same module name in one process. Before, the second step used the first step's file without a message.
+- Two YAML step files in different folders can each import a helper with the same file name. Before, the second step used the first step's helper without a message. If they import it inside a function, `forge plan` stops and names both files.
 - YAML pipeline errors identify empty documents and show where to quote a date or timestamp.
 - Keep the command's exit status when the output reader closes early during a plan, run, retry, cancellation or publish. In-process steps can keep printing to the console after the reader leaves.
 - Raise the unknown-step error from `Workspace.logs` when a step name is missing from the run.

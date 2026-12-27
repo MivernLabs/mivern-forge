@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 245 to 498](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L245-L498)). The
+([authoring.py, lines 245 to 500](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L245-L500)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -170,17 +170,21 @@ loaded, its file counts. Otherwise Forge looks in these places, in order, and ta
 2. The folders of `sys.path`.
 3. The finder that setuptools installs for some editable packages.
 
-A YAML file reference loads a file with its folder first on the import path. While the step runs,
-Python looks in that folder after every other place. Forge does this with an import finder of its
-own and leaves `sys.path` as it is, because the installed packages in the key come from `sys.path`
+A YAML file reference loads a file with its folder first on the import path. If another folder has
+loaded a module of the same name as a file in this folder, Forge sets that module aside while it
+loads the file, and puts it back after that. So each file gets the modules beside it. Forge does
+the same for the files in `code_dependencies`. The digest counts the files that the step file got.
+
+While the step runs, Python looks in the folder after every other place. Forge does this with an
+import finder of its own and leaves `sys.path` as it is, because the installed packages in the key
+come from `sys.path`
 ([sibling_imports.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/sibling_imports.py)).
 Two parallel steps do not see each other's folders.
 
-Python keeps one module per name in a process. Forge refuses the pipeline if a step would get a
-file of another folder in place of the file of that name beside it. It checks the imports at the
-top of a file when it loads the file, and the imports in functions when it plans. After the step
-function returns, it checks once more that Python used the files that the plan counted. A name that
-the standard library or an installed package already has does not count as a conflict.
+Python keeps one module per name in a process, so an import inside a function can get the file of
+another folder. Forge refuses the plan if it finds that. After the step function returns, it checks
+once more that Python used the files that the plan counted. A module of the standard library or of
+an installed package comes first inside functions and is no conflict.
 
 A step can also run a listed file as a script. Python then searches the folder of the script first
 and has nothing loaded. Forge cannot tell, so it also looks up every import in that way, and both
@@ -287,8 +291,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 554 to
-  584](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L554-L584)). The code digest took the place
+  ([identity_code.py, lines 548 to
+  578](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L548-L578)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell

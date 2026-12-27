@@ -203,7 +203,7 @@ class SourceSyntax:
 
         if not listed:
             skipped = {test for test, name in typing_guards.items() if bindings[name] == 1}
-            ImportGuards(skipped, not script and not bindings["__name__"]).visit(tree)
+            _ImportGuards(skipped, not script and not bindings["__name__"]).visit(tree)
 
         self.docstring = _docstring(tree)
         self.statements: list[ast.stmt] = []
@@ -218,7 +218,7 @@ class SourceSyntax:
             self.statements.append(statement)
 
 
-class ImportGuards(ast.NodeTransformer):
+class _ImportGuards(ast.NodeTransformer):
     def __init__(self, skipped: Collection[str], skip_main: bool) -> None:
         self.skipped = skipped
         self.skip_main = skip_main

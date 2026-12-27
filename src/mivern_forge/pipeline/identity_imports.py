@@ -34,10 +34,15 @@ class ImportSources:
         *,
         loaded: bool,
         in_image: bool = False,
+        declared: Mapping[str, ModuleType] | None = None,
+        folder: Path | None = None,
     ) -> None:
         self.inventory = inventory
         self.in_image = in_image
-        self.modules: Mapping[str, ModuleType] = inventory.modules if loaded else {}
+        # The step's own file holds the declared modules, and Python has them no longer.
+        self.modules: Mapping[str, ModuleType] = (
+            {**inventory.modules, **(declared or {})} if loaded else {}
+        )
         # Python does not search the folder of a module that it imported from a package.
         packaged = (
             loaded
@@ -45,7 +50,8 @@ class ImportSources:
             and any(scope.get("__package__") for scope in inventory.loaded_files.get(home, ()))
         )
         first = [] if home is None or packaged else [str(home.parent)]
-        self.search_path = list(dict.fromkeys([*first, *inventory.search_path]))
+        last = [] if folder is None else [str(folder)]
+        self.search_path = list(dict.fromkeys([*first, *inventory.search_path, *last]))
         self._specs: dict[str, importlib.machinery.ModuleSpec | None] = {}
         self._inferred: dict[Path, str] = {}
         self._shadowed: dict[str, bool] = {}

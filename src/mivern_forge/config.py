@@ -46,7 +46,7 @@ from mivern_forge.pipeline.identity_code import DECLARED_MODULES
 from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import PipelineSpec, step_reference
-from mivern_forge.pipeline.sibling_imports import check_eager_imports, install_sibling_finder
+from mivern_forge.pipeline.sibling_imports import install_sibling_finder, modules_of_other_folders
 
 _IMPORT_LOCK = threading.RLock()
 
@@ -141,6 +141,9 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         for name in sources:
             parts = name.split(".")
             scoped_names.update(".".join(parts[:length]) for length in range(1, len(parts) + 1))
+        # The file gets the modules beside it, also if another folder has loaded the same names.
+        hidden = modules_of_other_folders(path.parent, base_dir)
+        scoped_names.update(name for name in sys.modules if name.partition(".")[0] in hidden)
         # Parent packages must be isolated too: ``import package.helper`` keeps
         # the package object in user globals, and must retain its fresh helper.
         previous_helpers = {
@@ -148,7 +151,6 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         }
         sys.modules[module_name] = module
         try:
-            check_eager_imports(path, content[path], scoped_names, base_dir)
             sys.path.insert(0, str(path.parent))
             sys.meta_path.insert(0, _DeclaredSourceFinder(sources, content, declared))
             loader.exec_module(module)
@@ -162,8 +164,10 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
                 sys.modules[module_name] = previous_module
             raise
         finally:
+            scoped_names.update(name for name in sys.modules if name.partition(".")[0] in hidden)
             for name in scoped_names & sys.modules.keys():
                 declared[name] = sys.modules.pop(name)
+                setattr(declared[name], DECLARED_MODULES, declared)
             sys.modules.update(previous_helpers)
             sys.meta_path[:] = original_finders
             sys.path[:] = original_path
@@ -716,5 +720,6 @@ def load_pipeline_document(
         document=document,
     )
     pipeline._source = _source
+    pipeline._source_folders = frozenset(source.parent for source in references.modules)
     pipeline._code_dependencies = dependencies
     return pipeline
