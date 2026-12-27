@@ -4,13 +4,17 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+Forge's version is part of what decides reuse. After the upgrade from 0.1.0, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
 ### Added
 
 - Guide and runnable example for processing and aggregating data with Ray Data in a local Forge step (`examples/how-to/process-data-with-ray/`).
 
 ### Fixed
 
-- Importing a library that carries copies of other packages, such as Ray or Setuptools, no longer makes the next run in the same Python process repeat its steps. Forge still counts a copy that replaces an installed package with another version or from another source. Steps whose results you saved with 0.1.0 after such an import run once more.
+- Importing a library that carries copies of other packages, such as Ray or Setuptools, no longer makes the next run in the same Python process repeat its steps. Forge still counts a copy that replaces an installed package with another version or from another source.
 
 ## [0.1.0] - 2026-12-26
 
@@ -43,5 +47,6 @@ Mivern Forge runs machine-learning pipelines in Python or YAML on your machine o
 - Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
 
-[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.0...main
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...main
+[0.1.1]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MivernLabs/mivern-forge/releases/tag/v0.1.0
