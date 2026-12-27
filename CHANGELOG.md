@@ -4,6 +4,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Run a step with `each` over the results of another step with `each`, for example to tokenize each cleaned file or to evaluate each trained model. Each part reads the result of the same part, so a changed file repeats only its own parts. See [Run a second step for each result](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#run-a-second-step-for-each-result).
+
 ## [0.2.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.2, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).

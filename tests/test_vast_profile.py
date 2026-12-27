@@ -231,6 +231,34 @@ def test_a_plan_names_the_cost_of_its_remote_steps(tmp_path: Path) -> None:
     assert plan_lines(modal, tmp_path) == []
 
 
+def triple(value: int) -> int:
+    return value * 3
+
+
+def numbers() -> list[int]:
+    return [1, 2]
+
+
+def test_a_plan_names_the_cost_of_a_chain(tmp_path: Path) -> None:
+    def lines(values: object, *steps: Step) -> list[str]:
+        remote = Compute(gpus=1, device_type="t4", max_duration="30m")
+        one = Step("one", number, each={"value": values}, replay_safe=True)
+        two = Step("two", triple, each={"value": one.output}, replay_safe=True)
+        three = Step("three", triple, each={"value": two.output}, compute=remote, replay_safe=True)
+        plan = Pipeline("x", [*steps, one, two, three], base_dir=tmp_path).plan(profile=PROFILE)
+        return list(cost_lines(plan))
+
+    # Equal values share one part in every step of the chain.
+    known = lines([1, 2, 2, 3])
+    assert "three rents a machine for each of its 3 values, for at most $0.45" in known[1]
+    assert known[2].endswith("three then costs at most $0.90")
+    assert lines([]) == []
+    listed = Step("numbers", numbers)
+    unknown = lines(listed.output, listed)
+    assert unknown[1] == "three rents a machine for each value of its list"
+    assert unknown[2].endswith("for at most $0.30 per value")
+
+
 def test_the_provider_is_no_part_of_a_key(tmp_path: Path) -> None:
     """A step keeps its result when only the provider changes, because its image is the same."""
     remote = Compute(gpus=1, device_type="t4", max_duration="30m")

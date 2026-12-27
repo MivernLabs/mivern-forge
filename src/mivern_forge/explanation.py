@@ -9,7 +9,7 @@ from pydantic import Field, JsonValue
 
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes, ordered_bytes
 from mivern_forge.pipeline.entry_order import ORDER, keeps_order, reordered, without_order
-from mivern_forge.pipeline.parts import owning_step, part_position
+from mivern_forge.pipeline.parts import linked_inputs, owning_step, part_position
 from mivern_forge.pipeline.planning import (
     CarriedResult,
     NoReuse,
@@ -118,6 +118,11 @@ def _equal_part(
     return found[0] if len(found) == len(equal_parts(run, step)) == 1 else None
 
 
+def _artifact_id(step: StepRecord | None, port: str) -> str | None:
+    output = step.result.outputs.get(port) if step is not None and step.result else None
+    return output.artifact_id if output is not None else None
+
+
 def _saved_parts(run: RunRecord, step: str, part: StepRecord | None = None) -> dict[str, JsonValue]:
     """Read what the result key of a step covers. A part has its value instead of the list."""
     entry = run.plan_entry(step)
@@ -152,8 +157,15 @@ def _saved_parts(run: RunRecord, step: str, part: StepRecord | None = None) -> d
                 producer, port = step_reference(value)
                 upstream = run.steps.get(producer)
                 upstream_keys[producer] = upstream.task_key if upstream else None
-                output = upstream.result.outputs.get(port) if upstream and upstream.result else None
-                upstream_artifacts[name] = output.artifact_id if output is not None else None
+                upstream_artifacts[name] = _artifact_id(upstream, port)
+    steps = run.plan.get("steps")
+    if part is not None and isinstance(steps, dict):
+        # The equal part of another run can have another position, so the name has none.
+        for name, value in linked_inputs(steps, step).items():
+            producer, port = step_reference(value)
+            made = run.part(producer, part_position(part.name))
+            upstream_keys.setdefault(producer, made.task_key)
+            upstream_artifacts[name] = _artifact_id(made, port)
     if upstream_keys:
         parts["upstream"] = upstream_keys
         parts["upstream_artifacts"] = upstream_artifacts

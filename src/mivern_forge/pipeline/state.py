@@ -16,7 +16,14 @@ from urllib.parse import quote
 from pydantic import JsonValue
 
 from mivern_forge.pipeline.artifacts import Producer
-from mivern_forge.pipeline.parts import PartList, is_part, owning_step, part_position
+from mivern_forge.pipeline.parts import (
+    PartList,
+    is_part,
+    linked_inputs,
+    owning_step,
+    part_position,
+    part_reference,
+)
 from mivern_forge.pipeline.state_schema import (
     PARTS_SCHEMA,
     PUBLISH_SCHEMA,
@@ -376,12 +383,17 @@ def _open_attempts(db: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[
         )
         for run_id in {row["run_id"] for row in rows}
     }
-    return [
-        _open_attempt(row, plans[row["run_id"]]["steps"][owning_step(row["step"])]) for row in rows
-    ]
+    return [_open_attempt(row, plans[row["run_id"]]["steps"]) for row in rows]
 
 
-def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
+def _open_attempt(row: sqlite3.Row, steps: Mapping[str, Any]) -> OpenAttempt:
+    name = owning_step(row["step"])
+    step = steps[name]
+    references = dict(step["inputs"])
+    if is_part(row["step"]):
+        position = part_position(row["step"])
+        for parameter, value in linked_inputs(steps, name).items():
+            references[parameter] = part_reference(value, position)
     entries = json.loads(row["provider_ids_json"] or "[]")
     request = json.loads(row["request_json"])
     ended_at, start_by, deadline = row["ended_at"], row["start_by"], row["deadline"]
@@ -394,7 +406,7 @@ def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
         error=row["error"],
         task_key=row["task_key"],
         operation=step["operation"],
-        references=step["inputs"],
+        references=references,
         request_json=row["request_json"],
         reusable=request["reusable"],
         replaced={int(name): problem for name, problem in request["replaced"].items()},

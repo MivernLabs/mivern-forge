@@ -74,6 +74,8 @@ from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
 from mivern_forge.pipeline.parts import (
     equal_part_note,
+    first_list,
+    linked_inputs,
     part_name,
     part_position,
     shown_value,
@@ -303,7 +305,7 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
         if step.name in carried:
             continue
         if step.spec.each is not None:
-            print(f"forge: {_each_note(step)}", file=sys.stderr)
+            print(f"forge: {_each_note(plan, step)}", file=sys.stderr)
         if step.compute is not None:
             request = step.compute.request
             devices = "CPU only"
@@ -323,16 +325,28 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
         print(f"forge: {cost}", file=sys.stderr)
 
 
-def _each_note(step: PlannedStep) -> str:
+def _each_note(plan: CompiledPlan, step: PlannedStep) -> str:
     """Say how often a step with ``each`` runs, if that is known before the run."""
-    assert step.spec.each is not None
-    ((name, values),) = step.spec.each.items()
+    steps = plan.snapshot["steps"]
+    _, name, values = first_list(steps, step.name)
+    if linked := linked_inputs(steps, step.name):
+        (made_by,) = (step_reference(value)[0] for value in linked.values())
+        if isinstance(values, str):
+            return (
+                f"{step.name} runs once for each part of {made_by}. Forge knows the number when "
+                f"{step_reference(values)[0]} has a result"
+            )
+        assert isinstance(values, list)
+        if len(values) == 1:
+            return f"{step.name} runs once, for the 1 part of {made_by}"
+        return f"{step.name} runs once for each of the {len(values)} parts of {made_by}"
     if isinstance(values, str):
         producer = step_reference(values)[0]
         return (
             f"{step.name} runs once for each value of {name} in the result of {producer}. Forge "
             f"knows the number when {producer} has a result"
         )
+    assert isinstance(values, list)
     if len(values) == 1:
         return f"{step.name} runs once, for the 1 value of {name}"
     return f"{step.name} runs once for each of the {len(values)} values of {name}"
@@ -340,11 +354,14 @@ def _each_note(step: PlannedStep) -> str:
 
 def _copies(step: PlannedStep, remote: set[str], storage: str) -> Iterator[str]:
     """Name each input that the step reads somewhere else than where it was made."""
+    inputs: dict[str, object] = dict(step.spec.inputs)
     for name, values in (step.spec.each or {}).items():
+        if name in step.operation.inputs:
+            inputs[name] = values  # Each part reads the result of one part, and not a list.
         # Forge reads the list itself, also for parts that run at the provider.
-        if isinstance(values, str) and step_reference(values)[0] in remote:
+        elif isinstance(values, str) and step_reference(values)[0] in remote:
             yield f"Forge downloads the list for {name} of {step.name} from the {storage}"
-    for name, value in step.spec.inputs.items():
+    for name, value in inputs.items():
         producer = step_reference(value)[0] if isinstance(value, str) else None
         if step.name in remote and producer not in remote:
             yield f"Forge uploads input {name} of {step.name} to the {storage}, unless it is there"

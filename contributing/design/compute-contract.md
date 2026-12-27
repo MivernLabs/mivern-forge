@@ -36,14 +36,14 @@ This section is Done.
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
   ([records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py)). Forge runs it through
   [local compute](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#local-compute) or through Modal. A separate Modal profile enables offline planning
-  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L319)).
+  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L330)).
 - A Modal compute profile places each requested step in a detached app with one
   function call. The adapter requests CPU, GPU, memory and disk according to the
   step and records the app ID and call ID as they arrive.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L559-L593).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L965-L985)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L968-L988)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L189-L206).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
@@ -102,8 +102,8 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L933) or
-[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L319). The
+through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L937) or
+[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L330). The
 [profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L91) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
 ([cli.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/cli.py)). The SkyPilot profile is Planned.
@@ -653,7 +653,7 @@ Done in the Modal adapter, tested with native SDK payloads offline and in a
 container of the function, before the wrapper starts. Forge passes on names only.
 
 For each new attempt, Forge asks Modal for each Secret once. It does so
-[before it uploads an input](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1766-L1767), beside the lookup of the Volume. In SDK 1.7.0,
+[before it uploads an input](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1770-L1771), beside the lookup of the Volume. In SDK 1.7.0,
 `Secret.from_name(...).hydrate()` sends `SecretGetOrCreate` without a creation type, and the answer
 has the Secret's ID and the names of its variables. It has no field for a value
 ([check](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L456-L497)). The names come from `_get_keys`, which is private in the SDK. The SDK
@@ -965,12 +965,18 @@ when the program reads `path` or `value`.
 A step with `each` sends one job for each different value of its list, and the table applies to each
 of these parts. The one difference is a part that fails for its own reason. The other parts go on,
 and Forge cancels the running ones only after 10 different parts have failed. A corrupt input stops
-the run at once, because all parts of the step share it. If Forge dies before it recorded the
+the run at once, because the parts of a step share their inputs. If Forge dies before it recorded the
 failure of the step, the next start leaves a part alone that failed for its own reason or has no
-automatic attempt left. Only `--resume` starts it again. This is Done on a fake backend
+automatic attempt left. Only `--resume` starts it again. If the step takes the results of another
+step with `each`, a corrupt input belongs to one part. It still stops the run, because Forge has to
+make that input again first. This is Done on a fake backend
 ([test_each_remote.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_each_remote.py)).
 
-The job of a step that reads the parts names every one of them in its request. For 10,000 parts,
+A step with `each` after another one with `each` starts when all parts of the first one are done. The
+job of each part names one result of the first step, however long the list is. In the same storage it
+reads the result in place. Otherwise Forge copies one result for each part.
+
+The job of a step that reads all parts names every one of them in its request. For 10,000 parts,
 which is the most that `each` takes, the inputs alone are about 3.4 MB of JSON. Whether Modal
 accepts a request of that size is `unverified`.
 
