@@ -175,7 +175,8 @@ def remote_path_warnings(
 
         image_paths = (*image_paths, Path(VOLUME_MOUNT))
     base = compute.base_dir
-    sent = {(base / path).resolve() for path in compute.source.code_dependencies}
+    declared = _declared_files(compute.source.document)
+    sent = {(base / path).resolve() for path in (*compute.source.code_dependencies, *declared)}
     arguments = compute.source.arguments if step.operation.trace is not None else step.spec.params
 
     def host_path(value: object) -> str | None:
@@ -233,6 +234,13 @@ def _references(document: Mapping[str, JsonValue]) -> Iterator[dict[str, JsonVal
             yield entry
             if isinstance(operation := entry.get("operation"), dict):
                 yield operation
+
+
+def _declared_files(document: Mapping[str, JsonValue]) -> Iterator[str]:
+    """Return each file that a step document lists in ``code_dependencies``."""
+    for entry in _references(document):
+        if isinstance(listed := entry.get("code_dependencies"), list):
+            yield from (str(path) for path in listed)
 
 
 def _locations(document: Mapping[str, JsonValue]) -> Iterator[str]:
@@ -365,9 +373,17 @@ def _workspace_path_check(
                 )
     end = re.compile(re.escape(str(workspace)) + r"(?![\w.-])")
 
+    def in_workspace(text: str) -> bool:
+        if end.search(text):
+            return True
+        # Another name of the folder, such as /tmp for /private/tmp on macOS.
+        with suppress(OSError, RuntimeError, ValueError):
+            return text.startswith("/") and Path(text).resolve().is_relative_to(workspace)
+        return False
+
     def refuse_path(values: JsonValue, step: str) -> None:
         for place, text in _texts(values, step):
-            if end.search(text):
+            if in_workspace(text):
                 raise ValueError(
                     f"{place} holds a path in the workspace {workspace}, which a remote worker "
                     "cannot reach. Pass the file as an input"

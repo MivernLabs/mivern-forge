@@ -1176,7 +1176,7 @@ class StateStore:
             return {key for key in task_keys if cached_outputs(db, key) is not None}
 
     def has_result_of(self, entry: Mapping[str, Any]) -> bool:
-        """Say whether a run has a valid result of a step with this plan entry.
+        """Say whether a run has a reusable result of a step with this plan entry.
 
         The inputs from other steps and the values of ``each`` can differ.
         """
@@ -1185,7 +1185,8 @@ class StateStore:
                 return False  # Its steps ran without a compute request.
             done: dict[str, set[str]] = {}
             for run_id, name in db.execute(
-                "SELECT DISTINCT run_id, step FROM results WHERE invalid_at IS NULL"
+                "SELECT DISTINCT run_id, step FROM results WHERE reusable=1 "
+                "AND invalid_at IS NULL AND run_id IS NOT NULL AND step IS NOT NULL"
             ):
                 done.setdefault(run_id, set()).add(owning_step(name))
             wanted = json.loads(json.dumps(_same_work(entry)))
