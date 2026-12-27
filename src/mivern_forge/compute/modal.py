@@ -539,6 +539,8 @@ class ModalProvider:
                     "Modal did not answer while it prepared the app, so no job started"
                 ) from error
             except (InvalidError, NotFoundError) as error:
+                # Spawn can raise from FunctionPutInputs after FunctionMap created the call.
+                # Without a returned ID, the follower still has to look for its start marker.
                 raise ProviderRefused(f"Modal refused the job. {error}") from error
             if interrupted:
                 raise KeyboardInterrupt

@@ -17,8 +17,8 @@ forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--a
 | `--workspace DIR` | Preview reuse against saved results in `DIR`. Omit to print only the compiled plan. |
 | `--carry STEP=RUN` | Preview taking a finished step from a saved run. Requires `--workspace`. Repeat to name more than one step. |
 | `--profile FILE` | YAML compute profile that places steps with a compute request on a provider. |
-| `--allow-modal` | Accepted alongside `--profile`, matching `forge run`. Planning starts no jobs. |
-| `--allow-vast` | Accepted alongside `--profile`, matching `forge run`. Planning rents no machine. |
+| `--allow-modal` | Optional with a Modal profile. |
+| `--allow-vast` | Optional with a Vast.ai profile. |
 
 This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
 
@@ -103,7 +103,7 @@ confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 
 `forge plan` exits `0` when the pipeline and all compute requests are valid, `1` on validation, import, or compute-check errors, `2` on CLI usage errors, and `130` on Ctrl-C.
 
-- `--allow-modal` and `--allow-vast` each require `--profile FILE`. Passing either flag alone exits `1`.
+- If you pass an approval flag, Forge exits `1` when the profile is missing or names a different provider.
 - `--profile FILE` works offline with no Modal login, no Vast.ai or R2 keys, and no approval flag. Forge prints on stderr where each compute step runs and which inputs it will upload or download. For a Vast.ai profile, stderr also prints each step's maximum cost and the per-GB transfer limit.
 - Without `--profile`, Forge checks every local compute request against the current machine. If the machine lacks requested GPUs, CPU, memory, or disk, `forge plan` exits `1` and lists each missing requirement on stderr.
 - For a step with `each`, Forge prints on stderr how many times the step runs. If the list comes from an earlier step, Forge names that step, because the number is known only in the run. The reuse preview does not look for results of single parts.

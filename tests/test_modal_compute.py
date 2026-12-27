@@ -288,6 +288,37 @@ def _bind_submission(transport: Transport) -> None:
     )
 
 
+@pytest.mark.parametrize("error_name", ["InvalidError", "NotFoundError"])
+def test_spawn_error_after_call_allocation_keeps_the_app(
+    transport: Transport, project: Project, error_name: str
+) -> None:
+    from modal._serialization import serialize
+    from modal.exception import InvalidError, NotFoundError
+    from modal_proto import api_pb2 as a
+
+    _bind_submission(transport)
+    error_type = {"InvalidError": InvalidError, "NotFoundError": NotFoundError}[error_name]
+
+    def define(request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+        return _created(request.function)
+
+    def put_inputs(request: api.FunctionPutInputsRequest) -> api.FunctionPutInputsResponse:
+        assert request.function_call_id == CALL
+        transport.marker = serialize(_marker().model_dump_json())
+        raise error_type("The second request failed")
+
+    transport.bind("FunctionCreate", define)
+    transport.bind("FunctionMap", lambda request: a.FunctionMapResponse(function_call_id=CALL))
+    transport.bind("FunctionPutInputs", put_inputs)
+    provider = ModalProvider(PROFILE)
+    ids: dict[str, str] = {}
+    with pytest.raises(ProviderRefused, match="The second request failed"):
+        provider.submit(_job(project), ids.__setitem__, print)
+    assert ids == {APP_KIND: APP}
+    assert "AppStop" not in transport.events
+    assert provider.lookup(KEY) == (CALL,)
+
+
 def _created(function: api.Function) -> api.FunctionCreateResponse:
     from modal_proto import api_pb2 as a
 

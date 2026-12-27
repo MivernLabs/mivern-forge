@@ -19,9 +19,14 @@ from typing import NoReturn
 from pydantic import JsonValue, ValidationError
 
 from mivern_forge.adapters.hub_publish import PUBLIC_HUB
-from mivern_forge.cli_approval import approval_flag, cost_lines, missing_approval
+from mivern_forge.cli_approval import (
+    approval_flag,
+    check_plan_approval,
+    cost_lines,
+    missing_approval,
+)
 from mivern_forge.cli_entry import main as main
-from mivern_forge.cli_help import given_approvals
+from mivern_forge.cli_help import discard_closed_pipe, given_approvals
 from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
     describe_location,
@@ -847,6 +852,11 @@ def _show_carry(
     errors.write(clean_text(shlex.join(["forge", "run", str(pipeline), *options])))
 
 
+_INSPECTION_COMMANDS = frozenset(
+    {"runs", "show", "status", "logs", "explain", "compare", "release", "releases", "prune"}
+)
+
+
 def _dispatch(
     arguments: argparse.Namespace,
     output: Terminal,
@@ -857,17 +867,7 @@ def _dispatch(
         return _cancel(arguments.workspace, arguments.run, errors)
     if arguments.command == "publish":
         return _publish(arguments, errors)
-    if arguments.command in {
-        "runs",
-        "show",
-        "status",
-        "logs",
-        "explain",
-        "compare",
-        "release",
-        "releases",
-        "prune",
-    }:
+    if arguments.command in _INSPECTION_COMMANDS:
         status = 0
         try:
             if arguments.command == "releases":
@@ -880,8 +880,7 @@ def _dispatch(
                 _inspect(arguments, output)
             sys.stdout.flush()
         except BrokenPipeError:
-            # A reader such as head has what it needs. Python flushes stdout again at exit.
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            discard_closed_pipe(sys.stdout)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
             release = arguments.command in {"release", "releases"}
             _error_line(errors, f"forge: {error}", release=release)
@@ -907,9 +906,12 @@ def _dispatch(
         progress.workspace = workspace
         progress.profile = arguments.profile or (str(profile_path) if profile_path else None)
         profile = None if profile_path is None else load_profile(profile_path)
-        if profile is not None and arguments.command != "plan":
+        if profile is not None:
             shown = arguments.profile or str(profile_path)
-            _require_approval(arguments, profile, shown, diagnostics)
+            if arguments.command == "plan":
+                check_plan_approval(arguments, shown, profile)
+            else:
+                _require_approval(arguments, profile, shown, diagnostics)
         pipeline_path = Path(
             arguments.pipeline or _saved_pipeline(workspace, arguments.run)
         ).absolute()

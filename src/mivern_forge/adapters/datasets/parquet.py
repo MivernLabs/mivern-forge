@@ -50,12 +50,20 @@ def _canonical_path(path: str, base_dir: Path) -> str:
     return os.path.abspath(source)
 
 
+def _check_source_directory(path: Path) -> None:
+    for folder in reversed(path.parents):
+        if folder.is_symlink():
+            raise ValueError(
+                f"Parquet source {str(path)!r} goes through the symlinked folder {str(folder)!r}. "
+                "Pass the resolved source path with Path(path).resolve()"
+            )
+
+
 def _copy_shard(
     source: SourceShard, destination: Path, check_cancelled: Callable[[], None]
 ) -> None:
     path = Path(source.path)
-    if path.parent.resolve() != path.parent:
-        raise ValueError("Parquet sources must not traverse symlinked directories")
+    _check_source_directory(path)
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as reader:
         details = os.fstat(reader.fileno())
