@@ -602,7 +602,8 @@ def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> Non
 
     A run is only complete with results for its current inputs. The rows stay valid, and the
     runner gives a step its result back if its input is still the same. A step with ``each`` takes
-    its readers along, because they read the results of its parts.
+    its readers along, because they read the results of its parts. Its parts lose their results only
+    if they read the producer. A new list with the same values leaves them as they are.
     """
     if is_part(producer):
         step = owning_step(producer)
@@ -613,13 +614,19 @@ def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> Non
     plan = json.loads(
         db.execute("SELECT plan_json FROM runs WHERE run_id=?", (run_id,)).fetchone()[0]
     )
+
+    def reads(references: Mapping[str, object]) -> bool:
+        return any(str(value).startswith(f"step://{producer}/") for value in references.values())
+
     for name, entry in plan["steps"].items():
         each = entry.get("each", {})
-        reads = any(
-            str(value).startswith(f"step://{producer}/")
-            for value in (*entry["inputs"].values(), *each.values())
-        )
-        if reads and _detach(db, run_id, name) and each:
+        if each and reads(entry["inputs"]):
+            db.execute(
+                "UPDATE tasks SET status='pending',result_id=NULL "
+                "WHERE run_id=? AND name>? AND name<? AND result_id IS NOT NULL",
+                (run_id, f"{name}:", f"{name};"),  # The semicolon follows the colon in ASCII.
+            )
+        if reads({**entry["inputs"], **each}) and _detach(db, run_id, name) and each:
             _detach_consumers(db, run_id, name)
 
 

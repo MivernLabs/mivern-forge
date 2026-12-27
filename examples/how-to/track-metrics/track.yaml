@@ -1,0 +1,9 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: track-metrics
+steps:
+  fit:
+    operation: {python: ./steps.py:fit}
+    inputs: {target: 4.0}
+    packages: [trackio]
+    cache: reuse

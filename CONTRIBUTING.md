@@ -28,12 +28,12 @@ The `--exclude-newer '7 days'` flag restricts package resolution to releases at 
 - `modal` tests per-step Modal placement against native SDK payloads, local fixtures and fake transports. Always set `MODAL_CONFIG_PATH=/dev/null` during tests.
 - `vast` provides `boto3`, which tests file storage in Cloudflare R2 against a local loopback server.
 
-CI also installs `pytest-xdist` and the pinned example dependencies. The command below adds the datatrove and Ray Data dependencies to the local test environment.
+CI also installs `pytest-xdist` and the pinned example dependencies. The command below adds the datatrove, Ray Data, TRL and Trackio dependencies to the local test environment.
 
 ```bash
 uv pip install --exclude-newer '7 days' --python .venv/bin/python \
   'datatrove==0.11.0' 'orjson==3.13.0' 'regex==2026.12.10' 'tokenizers==0.23.3' \
-  'ray[data]==2.61.0'
+  'ray[data]==2.61.0' 'trl==1.20.0' 'peft==0.22.0' 'trackio==0.46.0'
 ```
 
 Ray leaves session folders with logs in `/tmp/ray` after each run of the Ray Data tests.

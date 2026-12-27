@@ -47,6 +47,10 @@ The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-
 - [Track local files](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) as verified artifacts so edits run dependent steps again.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts, not three hours into it.
 - [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) using verified benchmark scores.
+- [Fine-tune with LoRA and TRL](https://docs.mivern.ai/forge/guides/fine-tune-with-lora) on a laptop and score the saved adapter.
+- [Sweep learning rates](https://docs.mivern.ai/forge/guides/compare-runs#sweep-learning-rates) and rank held-out scores with `forge compare`.
+- [Log to Trackio or Weights & Biases](https://docs.mivern.ai/forge/guides/track-metrics) from inside a step.
+- [Run from a Jupyter notebook](https://docs.mivern.ai/forge/guides/run-from-a-notebook) and read results in a cell.
 - [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) to the Hugging Face Hub with its sources, licenses and scores on the card.
 
 ## Where to go next

@@ -43,7 +43,7 @@ This section is Done.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L559-L593).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L965-L985)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L974-L994)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L189-L206).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
@@ -624,7 +624,7 @@ attempt, and a last line that says whether the step has a saved result. Tests co
 provider, and a [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md)
 showed it on Modal. See the
 [worker entry point](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L409-L441),
-[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L303), and
+[log capture](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/local.py#L316), and
 [receipt upload](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_worker.py#L746-L762).
 
 A live [probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md) exercised the Volume primitives on a
@@ -653,7 +653,7 @@ Done in the Modal adapter, tested with native SDK payloads offline and in a
 container of the function, before the wrapper starts. Forge passes on names only.
 
 For each new attempt, Forge asks Modal for each Secret once. It does so
-[before it uploads an input](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1766-L1767), beside the lookup of the Volume. In SDK 1.7.0,
+[before it uploads an input](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1800-L1801), beside the lookup of the Volume. In SDK 1.7.0,
 `Secret.from_name(...).hydrate()` sends `SecretGetOrCreate` without a creation type, and the answer
 has the Secret's ID and the names of its variables. It has no field for a value
 ([check](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L456-L497)). The names come from `_get_keys`, which is private in the SDK. The SDK

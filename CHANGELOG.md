@@ -7,6 +7,12 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 ### Added
 
 - Pass `--prune-work` to `forge run` or `forge retry`, or `prune_work=True` in Python, to delete the working copy of each step as soon as its saved result is checked. A run of many large parts then needs space for one copy of each result, plus a second copy of the steps that Forge is saving. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run).
+- Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
+
+### Fixed
+
+- In rare cases, Ctrl-C could make `forge run` hang while a step with `compute` ran on this machine.
+- After a damaged input got a new value, `forge get --part` could still print the old value of a part if Ctrl-C stopped the resume. That part now has no result until it has run again.
 
 ## [0.2.0] - 2026-12-27
 
