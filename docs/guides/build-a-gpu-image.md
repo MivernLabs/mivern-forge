@@ -7,7 +7,7 @@ A Modal or Vast.ai GPU step uses the packages in its container. Build the image 
 
 ## Prepare the lock file
 
-Start in [`examples/how-to/build-a-gpu-image`](https://github.com/MivernLabs/mivern-forge/tree/main/examples/how-to/build-a-gpu-image) in a copy of the repository. The example locks Python 3.11 dependencies for Linux `amd64`. It selects PyTorch from the CUDA 11.8 wheel index and includes `pip`, `pydantic`, `pyyaml` and `boto3`. Add the packages your step imports before updating the lock.
+Start in [`examples/how-to/build-a-gpu-image`](https://github.com/MivernLabs/mivern-forge/tree/main/examples/how-to/build-a-gpu-image) in a copy of the repository. The example locks Python 3.11 dependencies for Linux `amd64`. It selects PyTorch from the CUDA 11.8 wheel index and includes NumPy, `pip`, `pydantic`, `pyyaml` and `boto3`. Add the packages your step imports before updating the lock.
 
 [`pyproject.toml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/build-a-gpu-image/pyproject.toml)
 ```toml
@@ -17,6 +17,7 @@ version = "0.1.0"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "boto3>=1.36,<2",
+    "numpy>=2,<3",
     "pip",
     "pydantic>=2.13.4",
     "pyyaml>=6.0.3",
@@ -71,6 +72,7 @@ The example build installed these versions.
 
 ```text
  + boto3==1.45.5
+ + numpy==2.4.6
  + pip==26.3.1
  + pydantic==2.14.4
  + pyyaml==6.0.5

@@ -19,9 +19,7 @@ modal volume create --version=2 my-forge-files
 
 Never delete and recreate a Volume under the same name while runs refer to it. Forge tracks the Volume ID and treats a recreated Volume as different storage.
 
-Build and check the Linux `amd64` image for your remote steps using the GPU image guide. Forge ships itself and your step files with each job. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image)
-
-The image must meet these requirements.
+Every remote step runs inside a Linux `amd64` container image that you supply. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image) shows how to make and check one. Forge ships itself and your step files with each job, so the image only needs:
 
 - A digest pin (`@sha256:` plus 64 lowercase hex digits).
 - Python 3.11 or later, Pydantic, PyYAML, and your step's third-party packages.
@@ -301,9 +299,7 @@ image: example.invalid/train@sha256:00000000000000000000000000000000000000000000
 max_queue_time: 1h
 ```
 
-Set `image` in `modal.yaml` to the digest of an image with a CUDA build of PyTorch. The GPU image guide shows how to check it before planning. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image)
-
-Plan the pipeline with the updated profile.
+Set `image` in `modal.yaml` to the digest of an image with a CUDA build of PyTorch. With a CPU build, the example fails when it starts. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image) shows how to check this first. Then plan the pipeline:
 
 ```bash
 forge plan train.yaml --profile modal.yaml

@@ -44,9 +44,7 @@ The owner of a rented machine can technically read the files on it ([Vast.ai on 
 
 ### Prepare a container image
 
-Build and check the Linux `amd64` image for your Vast.ai steps using the GPU image guide. Forge ships itself and your step files in each job bundle. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image)
-
-The image must meet these requirements.
+Every Vast.ai step runs inside a Linux `amd64` container image that you supply. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image) shows how to make and check one. Forge ships itself and your step files in each job bundle, so the image needs:
 
 - A digest pin (`@sha256:` plus 64 lowercase hex digits).
 - `python3` on `PATH` running Python 3.11 or later. The container supervisor rejects older Python versions and destroys the machine.
