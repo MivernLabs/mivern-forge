@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import IO
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -186,6 +187,22 @@ def test_wrapper_publishes_receipt_for_verified_outputs(tmp_path: Path, corrupt:
         producer=launch.producer,
     )
     assert result.state == ("not-written" if corrupt else "accepted")
+
+
+def test_following_a_job_leaves_no_lock_for_ctrl_c_to_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Popen.wait with a timeout takes this lock right before a try block. A Ctrl-C between the two
+    # leaves it held, and the wait for the end of the job then never returns.
+    launch = _launch(tmp_path, _command("import time; time.sleep(60)"))
+    with local_job(tmp_path, launch) as job:
+        job.start()
+        lock = MagicMock()
+        with monkeypatch.context() as patch:
+            patch.setattr(job._process, "_waitpid_lock", lock)
+            with pytest.raises(subprocess.TimeoutExpired):
+                job.wait(0.1)
+        assert not lock.mock_calls
 
 
 def test_wrapper_refuses_invalid_start_marker(tmp_path: Path) -> None:

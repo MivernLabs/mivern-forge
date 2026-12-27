@@ -144,10 +144,13 @@ def free_port() -> int:
 class LocalJob:
     """Keep this handle open while Forge owns the running attempt."""
 
-    def __init__(self, process: subprocess.Popen[bytes], group: int, control: IO[bytes]) -> None:
+    def __init__(
+        self, process: subprocess.Popen[bytes], group: int, control: IO[bytes], output: IO[bytes]
+    ) -> None:
         self._process = process
         self.group = group
         self._control = control
+        self._output = output
         self._started = False
 
     @property
@@ -167,7 +170,17 @@ class LocalJob:
         self._control.close()
 
     def wait(self, timeout: float | None = None) -> int:
-        return self._process.wait(timeout=timeout)
+        """Wait for the end of the wrapper, which closes its output.
+
+        Ctrl-C can arrive here. Inside Popen.wait with a timeout it can leave a lock held, and every
+        later wait for the process then hangs.
+        """
+        if self._process.returncode is not None:
+            return self._process.returncode
+        if not select.select((self._output,), (), (), timeout)[0]:
+            assert timeout is not None
+            raise subprocess.TimeoutExpired(self._process.args, timeout)
+        return self._process.wait()
 
 
 def step_environment(
@@ -254,7 +267,7 @@ def local_job(root: Path, launch: LocalLaunch, *, gpus: tuple[GPU, ...] = ()) ->
             if not line.strip().isdigit():
                 raise OSError("The local wrapper exited before reporting its process group")
             group = int(line)
-            yield LocalJob(process, group, control)
+            yield LocalJob(process, group, control, ready)
         finally:
             control.close()
             try:
