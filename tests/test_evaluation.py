@@ -18,11 +18,13 @@ from test_remote_steps import Project
 
 from mivern_forge import DatasetBinding, Evaluation, Metric, Pipeline, Score, Step, Workspace
 from mivern_forge.cli import main
+from mivern_forge.cli_output import show_ranking
 from mivern_forge.config import load_pipeline
 from mivern_forge.pipeline.artifacts import ArtifactIdentity, ArtifactManifest, canonical_bytes
 from mivern_forge.pipeline.evaluation import read_evaluation, validate_evaluation
 from mivern_forge.pipeline.identity_environment import LocalEnvironment, SourceInventory
 from mivern_forge.pipeline.state import StateStore
+from mivern_forge.terminal import Terminal
 
 _SOURCE = """
 from pathlib import Path
@@ -193,6 +195,14 @@ def test_compare_uses_content_and_notes_changed_code(
     assert "Step code differs" in output
     assert "accuracy [all]  A 0.5  B 0.75" in output
     assert "Run B is better by 0.25" in output and "Tie" in output
+    ranking = Workspace(runs).rank("a", "b", step="evaluate", metric="accuracy")
+    winner, reference = ranking.entries
+    assert winner.run_id == "b" and winner.rank == 1 and winner.code_changed
+    assert reference.code_sha256 != winner.code_sha256 and not reference.code_changed
+    show_ranking(Terminal(sys.stdout, color=False), ranking)
+    output = capsys.readouterr().out
+    assert output.index("accuracy (all)") < output.index("Step code differs for b")
+
     assert (runs / "control.sqlite").read_bytes() == before
 
 

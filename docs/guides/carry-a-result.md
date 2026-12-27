@@ -139,7 +139,7 @@ Changed since run first:
     .../steps.py  f7c9f146235f to 08e3ad3371c8
 ```
 
-`forge show second` marks the step with `carried from run first`. `forge compare` lists carried steps before its score tables. If a release contains a carried model or dataset made by earlier code or packages, `forge release` adds one sentence to the card. The card does not name the run or your reason.
+`forge show second` marks the step with `carried from run first`. `forge compare` lists carried steps above the scores when comparing two runs. When ranking runs or parts, it lists them below the table. If a release contains a carried model or dataset made by earlier code or packages, `forge release` adds one sentence to the card. The card does not name the run or your reason.
 
 ## Carry a result in Python
 

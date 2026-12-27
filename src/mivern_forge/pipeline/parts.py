@@ -78,11 +78,11 @@ def equal_part_note(position: int, name: str) -> str | None:
     return f"Position {position} has the same value as position {first}, so part {first} stands for both"
 
 
-def shown_value(value: JsonValue) -> str:
+def shown_value(value: JsonValue, *, end: int = _SHOWN_END) -> str:
     """Write the value of a part for a message, without the middle of a long one."""
     text = ordered_bytes(value).decode()
-    if len(text) > 2 * _SHOWN_END:
-        return f"{text[:_SHOWN_END]}...{text[-_SHOWN_END:]}"
+    if end > 0 and len(text) > 2 * end + len("..."):
+        return f"{text[:end]}...{text[-end:]}"
     return text
 
 

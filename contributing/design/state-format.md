@@ -660,8 +660,11 @@ print(record.steps["train"].result.outputs)
 - They do not ask providers. A remote step shows its last observed status and the time of it.
 - In version 1, `run_details` can be missing. The pipeline's name is then `None`.
 
-`forge compare` and `Workspace.compare` read both runs in one snapshot and
-verify the evaluation files with the artifact store. An evaluation on a provider
+`forge compare`, `Workspace.compare` and `Workspace.rank` read the selected runs in one
+snapshot and verify the evaluation files with the artifact store. Ranking reads literal inputs
+from the saved plan and item values from the saved part list. It uses the same score comparability
+checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
+and the CLI exits with code 1 after printing the other rows. An evaluation on a provider
 without a verified copy on this machine needs an explicit profile and
 authorization. Forge then downloads it to a temporary folder. This is Done for a
 Modal Volume and for an R2 bucket
