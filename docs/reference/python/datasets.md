@@ -184,6 +184,8 @@ Raises `ValueError` for invalid or out-of-range bounds.
 | --- | --- | --- |
 | `read_shards` | `(files: list[SourceShard]) -> TableExport` | Copies ordinary Parquet files in order, verifies pinned SHA-256 digests and byte counts, checks schema agreement and publishes `table.json`. Raises `ValueError` for empty, duplicate, oversized or schema-conflicting shards, Pydantic `ValidationError` for malformed shard fields, and `OSError` for unreadable files. |
 
+Pass `str(Path(path).resolve())` to `SourceShard` if a source passes through a symlinked folder such as macOS `/tmp`. Forge checks folders for local steps during planning and checks them again where the step reads the files.
+
 ### `SourceShard`
 
 Immutable pin for one Parquet shard file passed to `ParquetAdapter.read_shards`.

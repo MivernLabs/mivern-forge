@@ -375,6 +375,8 @@ def _call_operation(
         elif declaring_base[0] != base_dir:
             raise ValueError("A compiled callable cannot change its declaring directory")
         binding = resolve_call(raw, base_dir)
+        if not in_image and binding._check_local is not None:
+            binding._check_local()
         return BoundParameters(
             _Arguments.model_validate(raw.model_dump()), semantic(binding), binding.placement
         )

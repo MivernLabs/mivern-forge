@@ -8,7 +8,7 @@ import sys
 import textwrap
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TextIO
 
 from mivern_forge.cli_table import APPROVALS, COMMANDS, GENERAL, ROOT_FLAGS, Argument, Command
 from mivern_forge.suggestions import suggest
@@ -23,9 +23,13 @@ def output_may_close() -> Iterator[None]:
         yield
         sys.stdout.flush()
     except BrokenPipeError:
-        # Python flushes stdout again at exit.
-        with open(os.devnull, "wb") as null:
-            os.dup2(null.fileno(), sys.stdout.fileno())
+        discard_closed_pipe(sys.stdout)
+
+
+def discard_closed_pipe(stream: TextIO) -> None:
+    # Python flushes the original stream again at exit.
+    with open(os.devnull, "wb") as null:
+        os.dup2(null.fileno(), stream.fileno())
 
 
 def _usage(name: str | None) -> str:

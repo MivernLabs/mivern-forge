@@ -398,6 +398,32 @@ def test_allow_modal_requires_profile(
     assert not workspace.exists()
 
 
+@pytest.mark.parametrize(
+    "flags", [("--allow-vast",), ("--allow-modal",), (), ("--allow-modal", "--allow-vast")]
+)
+def test_plan_checks_approval_against_the_profile(tmp_path: Path, flags: tuple[str, ...]) -> None:
+    _write_operations(tmp_path)
+    pipeline = _write_pipeline(tmp_path)
+    profile = tmp_path / "modal.yaml"
+    profile.write_text(f"provider: modal\nvolume: files\nimage: python@sha256:{'1' * 64}\n")
+    result = _forge(tmp_path, "plan", str(pipeline), "--profile", str(profile), *flags)
+    if flags == ("--allow-vast",):
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr == (
+            f"forge: With the profile {profile}, steps run on Modal and cost money. "
+            "Add --allow-modal to allow that\n"
+        )
+    elif len(flags) == 2:
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert "Remove --allow-vast" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["plan_key"]
+    assert not (tmp_path / ".forge").exists()
+
+
 def test_duplicate_yaml_keys_are_rejected_before_import(tmp_path: Path) -> None:
     path = tmp_path / "pipeline.yaml"
     path.write_text("name: first\nname: second\n", encoding="utf-8")

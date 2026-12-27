@@ -4,11 +4,45 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from contextlib import redirect_stderr, redirect_stdout
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import NoReturn
+    from typing import NoReturn, TextIO
+
+
+class _ConsoleOutput:
+    """Let command and step code keep writing after the console reader has left."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except BrokenPipeError:
+            self._discard()
+            return len(text)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except BrokenPipeError:
+            self._discard()
+
+    def _discard(self) -> None:
+        from mivern_forge.cli_help import discard_closed_pipe
+
+        discard_closed_pipe(self._stream)
 
 
 def main(
@@ -39,16 +73,25 @@ def main(
                 print(SCRIPTS[arguments.shell], end="")
             return 0
 
-        from mivern_forge.cli import _dispatch, _unexpected_error
+        from mivern_forge.cli import _INSPECTION_COMMANDS, _dispatch, _unexpected_error
         from mivern_forge.terminal import Terminal
 
         color = getattr(arguments, "color", None)
-        output = Terminal(sys.stdout, color)
-        errors = Terminal(sys.stderr, color)
-        try:
-            return _dispatch(arguments, output, errors, force_exit)
-        except Exception as error:  # noqa: BLE001 - the CLI owns the failure report
-            return _unexpected_error(error, errors)
+        # Inspection commands stop reading and writing as soon as their pipe closes.
+        inspecting = arguments.command in _INSPECTION_COMMANDS
+        stdout = sys.stdout if inspecting else cast("TextIO", _ConsoleOutput(sys.stdout))
+        stderr = cast("TextIO", _ConsoleOutput(sys.stderr))
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            output = Terminal(stdout, color)
+            errors = Terminal(stderr, color)
+            try:
+                status = _dispatch(arguments, output, errors, force_exit)
+            except Exception as error:  # noqa: BLE001 - the CLI owns the failure report
+                status = _unexpected_error(error, errors)
+            if not inspecting:
+                stdout.flush()
+            stderr.flush()
+            return status
     except KeyboardInterrupt:
         if words[:1] == ["__complete"]:
             return 0

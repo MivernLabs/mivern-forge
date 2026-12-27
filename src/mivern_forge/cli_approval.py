@@ -30,6 +30,20 @@ def missing_approval(
     )
 
 
+def check_plan_approval(arguments: argparse.Namespace, path: str, profile: ComputeProfile) -> None:
+    """Planning accepts an optional approval for the provider in the profile."""
+    approvals = given_approvals(arguments)
+    if not approvals:
+        return
+    problem = missing_approval(arguments, path, profile, use="steps run on")
+    if problem is not None:
+        raise ValueError(problem)
+    expected = require_provider_rules(profile.provider).approval_flag
+    for flag in approvals:
+        if flag != expected:
+            raise ValueError(f"{flag} does not match the profile {path}. Remove {flag}")
+
+
 def approval_flag(path: Path) -> str:
     """Return the option that allows a profile, for a command that Forge shows."""
     try:

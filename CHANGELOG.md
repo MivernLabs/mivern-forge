@@ -4,6 +4,13 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the command's exit status when the output reader closes early during a plan, run, retry, cancellation or publish. In-process steps can keep printing to the console after the reader leaves.
+- Raise the unknown-step error from `Workspace.logs` when a step name is missing from the run.
+- Name the symlinked Parquet source folder and show how to resolve it. Local plans report it before starting a run.
+- Reject an approval flag that names a different provider from the profile passed to `forge plan`.
+
 ## [0.1.1] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.0, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
