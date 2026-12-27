@@ -97,12 +97,12 @@ shows what version 2 puts in each part.
   388](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L388)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 140 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L140-L146)).
+  lines 141 to 147](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L141-L147)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 386 to 430](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L386-L430)). A plan that has only registered
+lines 400 to 444](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L400-L444)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Order of entries
@@ -378,7 +378,7 @@ and [its tests](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_
 ### Files sent to a worker
 
 This section is Done
-([remote_job.py, lines 35 to 90](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L35-L90),
+([remote_job.py, lines 37 to 215](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L37-L215),
 [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py)).
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
@@ -465,7 +465,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L394))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L408))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's

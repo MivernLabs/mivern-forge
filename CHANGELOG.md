@@ -7,6 +7,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 ### Added
 
 - `forge plan` and `forge run` now find local paths in the inputs of Modal and Vast.ai steps before any step starts. Forge refuses a path inside the workspace, and warns about another file or folder of your machine. Before, the step failed at the provider or after the steps before it had run. See [Troubleshooting](https://docs.mivern.ai/forge/troubleshooting#is-a-path-on-this-machine).
+- Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
 
 ## [0.2.0] - 2026-12-27
 
