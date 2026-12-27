@@ -376,7 +376,8 @@ class _PythonReferences:
         found = hidden_file(name, path.parent, modules)
         if found is not None:
             sibling, other = found
-            raise sibling_conflict(sibling.name, other, sibling.path)
+            advice = ", or list each one in the code_dependencies of its step"
+            raise sibling_conflict(sibling.name, other, sibling.path, advice)
 
     def load(self, reference: str) -> object:
         target, separator, attribute = reference.rpartition(":")

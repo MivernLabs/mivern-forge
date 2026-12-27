@@ -119,6 +119,16 @@ def test_two_yaml_files_cannot_load_helpers_of_the_same_name(tmp_path: Path, how
     assert str(tmp_path / "second/lane_") in result.stderr
 
 
+def test_steps_from_listed_files_of_the_same_name_stay_separate(tmp_path: Path) -> None:
+    path = _same_named_helpers(tmp_path, _NAMED_IMPORTS["reexport"])
+    assert "code_dependencies of its step" in _forge(tmp_path, "plan", str(path)).stderr
+    document = yaml.safe_load(path.read_text())
+    for name, step in document["steps"].items():
+        step["code_dependencies"] = [f"{name}/lane_helper.py"]
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    assert _values(tmp_path).startswith("[5, 9]")
+
+
 @pytest.mark.parametrize("how", ["statement", "branch", "call"])
 def test_compute_steps_can_load_helpers_of_the_same_name(tmp_path: Path, how: str) -> None:
     _same_named_helpers(tmp_path, _NAMED_IMPORTS[how], compute={})
