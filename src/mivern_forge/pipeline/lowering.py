@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, get_type_hints
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, JsonValue
 
@@ -19,6 +19,7 @@ from mivern_forge.pipeline.dataset_operations import DatasetChecks
 from mivern_forge.pipeline.identity_callable import callable_state
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import Operation, entry_port
+from mivern_forge.pipeline.type_hints import needed_hints
 from mivern_forge.pipeline.values import PORTS, json_value, output_kind
 
 if TYPE_CHECKING:
@@ -88,7 +89,8 @@ def _is_model(value: object) -> bool:
     operation = value.step.operation
     if isinstance(operation, Operation):
         return operation.outputs.get(value.port) == port
-    return output_kind(get_type_hints(operation).get("return")) == "model"
+    hints = needed_hints(operation, value.step.name, {"return"})
+    return output_kind(hints.get("return")) == "model"
 
 
 def holds_reference(value: object) -> bool:
@@ -388,9 +390,9 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
             inputs = arguments(original.inputs, step.name, step, lower_bindings=False)
             requirements: dict[str, DatasetRequirement] = {}
             if isinstance(owner, Adapter) and not isinstance(original.operation, Operation):
-                hints = get_type_hints(original.operation)
+                hints = needed_hints(original.operation, original.name, original.inputs.keys())
                 literals = {
-                    name: _json_argument(value, hints.get(name, object))
+                    name: _json_argument(value, hints.get(name, object), name)
                     for name, value in original.inputs.items()
                     if not isinstance(value, ArtifactRef) and not holds_reference(value)
                 }

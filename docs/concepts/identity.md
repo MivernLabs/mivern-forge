@@ -61,6 +61,7 @@ Forge parses your `.py` files and follows imports into your own code without run
 | Edit the step function or a helper it calls | Runs again |
 | Edit a class, constant, or decorated function in a reachable file | Runs again |
 | Change a parameter, default argument, or upstream output | Runs again |
+| Change the order of the entries of a dictionary in one of them | Runs again |
 | Rename the step | Runs again |
 | Add, remove, or upgrade an installed package or Python version | Runs again |
 | Change GPU type, GPU count, precision, or add `Compute` | Runs again |

@@ -70,6 +70,14 @@ def _walk(root: Path) -> Iterator[tuple[str, os.stat_result]]:
                 yield path.relative_to(root).as_posix(), details
 
 
+def _check_name(path: str, label: str) -> None:
+    if "\\" in path:
+        raise ValueError(
+            f"{label} has the file {path!r}, and an artifact cannot have a backslash in a file "
+            "name. Rename the file"
+        )
+
+
 def _inventory(root: Path, limits: ArtifactLimits, label: str) -> dict[str, str]:
     files: dict[str, str] = {}
     entries = size = 0
@@ -85,6 +93,7 @@ def _inventory(root: Path, limits: ArtifactLimits, label: str) -> dict[str, str]
             continue
         if not stat.S_ISREG(details.st_mode):
             raise ValueError(f"{label} requires ordinary files without symlinks")
+        _check_name(path, label)
         size += details.st_size
         files[path] = MEDIA_TYPE
         if len(files) > limits.max_files or size > limits.max_bytes:
@@ -142,6 +151,7 @@ def stage_file(
     resolved, private = source.resolve(), workdir.resolve()
     if source.is_symlink() or not source.is_file() or not resolved.is_relative_to(private):
         raise ValueError("File export must be a private ordinary file under the task workdir")
+    _check_name(resolved.name, "File export")
     size = resolved.stat().st_size
     if size > limits.max_bytes:
         raise ValueError(f"File export exceeds {limits.max_bytes} bytes; raise max_bytes in limits")

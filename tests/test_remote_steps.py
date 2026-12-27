@@ -140,7 +140,7 @@ class Project:
                 for step, settings in steps.items()
             },
         }
-        (self.root / f"{name}.yaml").write_text(yaml.safe_dump(document))
+        (self.root / f"{name}.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
 
     def command(
         self, run_id: str, *options: str, name: str = "x", remote: bool = True

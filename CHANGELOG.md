@@ -4,6 +4,18 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+Forge's version is part of what decides reuse. After the upgrade from 0.1.1, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
+### Fixed
+
+- A run no longer succeeds after it saved only the path of an exported file, folder or model. Forge refuses return annotations such as `ModelExport | None`, `list[ModelExport]` and `TableExport | None` in the plan. If a function without such an annotation returns an export, or a dictionary or dataclass that holds one, the step fails and names the place.
+- The order of dictionary entries now counts for the inputs, defaults and captured values of a Python function, for the items of `each`, and for the results that a later step reads. A step gets the entries in the order in which you wrote them or an earlier step returned them, also in a local, Modal or Vast.ai worker. A result that you read keeps its order too. Before, Forge could reuse the result of another order. `forge explain` says when only the order changed. The columns of a dataset binding now have the order of its `fields`. Before, they were sorted by name.
+- Forge now sorts the values of a `set` or `frozenset`, so `--resume`, `forge retry` and reuse work for a step that takes or returns one. A set also works as a default argument of a step with `compute`.
+- A parameter with the annotation `Path` now gets the folder of a `ModelExport`. Forge refuses a plan in which a parameter can never take what the earlier step returns, for example `str` for a model.
+- An error about a result that JSON cannot hold, such as `NaN`, a tuple, a dictionary with integer keys or a NumPy number, now names its place and says what to return instead. An exported file with a backslash in its name gets a clear message too.
+- Forge refuses an async function as a step in the plan. Before, the step failed when it ran. A plain function can call `asyncio.run`.
+- A type that is imported only under `if TYPE_CHECKING:` no longer stops a plan if Forge does not need it. If Forge needs it, the error names the step, the parameter and the type.
+
 ## [0.1.1] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.0, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).

@@ -25,7 +25,7 @@ from mivern_forge.adapters.base import Adapter
 from mivern_forge.adapters.training.request import TrainingRequest
 from mivern_forge.compute.records import StepSource
 from mivern_forge.datasets.contracts import DatasetRequirement
-from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes
+from mivern_forge.pipeline.artifacts import ArtifactRef, canonical_bytes, ordered_bytes
 from mivern_forge.pipeline.authoring import Pipeline, Step, StepOutput
 from mivern_forge.pipeline.bindings import (
     DatasetBinding,
@@ -66,7 +66,7 @@ def _literal(value: object) -> JsonValue:
         return str(value)
     if isinstance(value, BaseModel):
         encoded = _literal(value.model_dump(mode="python", warnings="error"))
-        checked = type(value).model_validate_json(canonical_bytes(encoded), strict=True)
+        checked = type(value).model_validate_json(ordered_bytes(encoded), strict=True)
         return _JSON.validate_python(checked.model_dump(mode="json"), strict=True)
     if isinstance(value, Mapping):
         if any(not isinstance(name, str) for name in value):

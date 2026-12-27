@@ -36,6 +36,7 @@ Planning the keys in both columns is Done. Running a step in an image is Planned
 | A comment, a blank line, or a plain function that nothing in the step's code names | Reused | Reused |
 | A class, a constant or a decorated function in a file that the step reaches | Runs again | Runs again |
 | A default value of the step function | Runs again | Runs again |
+| The order of the entries of a dictionary that the step gets | Runs again | Runs again |
 | Any package added, removed or upgraded on the Forge machine | Runs again | Reused |
 | A new image digest | Does not apply | Runs again |
 | A new Forge version | Runs again | Runs again |
@@ -57,7 +58,7 @@ shows what version 2 puts in each part.
 | `code_sha256` | The digest from [Code](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#code). | The operation's own digest. Forge does not trace it. |
 | `environment_sha256` on the Forge machine | The digest from [Environment](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#environment), with or without a compute request. | The operation's own digest. |
 | `environment_sha256` in an image | A digest of the image digest and the Forge identity. | A digest of the operation's own digest, the image digest and the Forge identity. |
-| Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. | As in version 1. |
+| Semantic parameters | `binding` and `callable` as in version 1, plus `identity` with the value 2. `policy` is gone, and with it `replay_safe`. `order` is there if a dictionary in one of the values is not in sorted order, see [Order of entries](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#order-of-entries). | As in version 1. |
 | `compute` | Only with a compute request. A fourth field next to `operation`, `params` and `inputs`, with `world_size`, `device_type` and `precision`. A precision that is not set is `null`. | Same. |
 
 - An input that is a list of step outputs has one port for each entry. The ports of the parameter
@@ -104,6 +105,28 @@ also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
 lines 341 to 383](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L341-L383)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
+## Order of entries
+
+Canonical JSON sorts every dictionary, and Forge uses it for all its digests. A step gets the entries
+of a dictionary in the order in which the user wrote them, so that order can change its result. This
+is Done ([entry_order.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/entry_order.py),
+[test_entry_order.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_entry_order.py)).
+
+- The semantic parameters of a callable step have the field `order` next to the values. It has the
+  SHA-256 of the unsorted JSON for each input, default value and captured value whose order is not
+  the sorted one. The values keep the form that they have in Forge 0.1. A step whose values are all
+  in sorted order has no such field, so this rule does not change its key.
+- The entry of each callable step in the plan has its own field `order`, for a list of `each` in the
+  pipeline. It is always there, and its content is empty if every item is in sorted order. A part has
+  its value in `binding`, so the key of a part covers the order in the same way as that of a step.
+- Forge writes `value.json` and `evaluation.json` in the order of the result. The digest of the file
+  is in the identity of the artifact, so a later step runs again if the order changes.
+- The order of the names of the inputs does not count, because a function gets them by name.
+- A plan without the field `order` in the entry comes from Forge 0.1. A carry, `forge explain` and
+  `forge compare` then leave the order out, because nobody recorded it.
+- Forge sorts the values of a set by their canonical JSON before it makes any digest.
+- A registered operation keeps the parameters and the key of version 1. Its order does not count.
+
 ## Carried results
 
 A new key means that Forge runs the step again. Sometimes the user knows that the change does not
@@ -116,6 +139,8 @@ entry points are Done ([test_carry_entry.py](https://github.com/MivernLabs/miver
 - A carry changes no result key. It changes the plan key, because the plan saves the choice. The
   result keeps the key under which its files were made, because their manifests name that key. Its
   row in the new run has the old key too.
+- A parameter whose entries have another order is a changed parameter. Forge cannot see this if the
+  result comes from Forge 0.1.
 - Only `code_sha256` and `environment_sha256` may differ between the plan that made the result and
   the new plan. `needs`, `cache` and `replay_safe` may differ too, because they are not in the
   result key. If the operation's name or ports, a parameter, an input reference or a compute setting

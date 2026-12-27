@@ -70,8 +70,9 @@ def test_names_of_parts() -> None:
 
 def test_equal_values_share_the_first_position() -> None:
     parts = PartList.of(["b", "a", "b", {"x": 1, "y": 2}, {"y": 2, "x": 1}])
-    assert parts.first == (0, 1, 0, 3, 3)
-    assert (parts.positions, parts.names("s")[2]) == ((0, 1, 3), "s:0")
+    # A step can depend on the order of the entries, so it counts.
+    assert parts.first == (0, 1, 0, 3, 4)
+    assert (parts.positions, parts.names("s")[2]) == ((0, 1, 3, 4), "s:0")
     assert PartList.of([1, 1.0, True, "1"]).first == (
         0,
         1,

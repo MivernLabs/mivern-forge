@@ -109,7 +109,7 @@ def test_runtime_mapping_is_visible_recorded_and_preserves_source(tmp_path: Path
     } <= names
     assert not (tmp_path / "store").exists()
     result = pipeline.run(tmp_path / "store")
-    assert result[model].value == {"columns": ["positive", "query"], "rows": 2}
+    assert result[model].value == {"columns": ["query", "positive"], "rows": 2}
     original = result[source].value
     assert isinstance(original, DataFrame)
     assert list(original.columns) == ["question", "answer", "unused"]
@@ -186,7 +186,7 @@ def test_new_sharded_codec_consumes_without_dataframe_materialization(
 
     monkeypatch.setattr("pandas.read_parquet", denied)
     result = Pipeline("shards", [source, selected]).run(tmp_path / "store")
-    assert result[selected].value == {"columns": ["positive", "query"], "rows": 2}
+    assert result[selected].value == {"columns": ["query", "positive"], "rows": 2}
     assert result[source].ref.contract == "mivern.forge.table/v1"
 
 
@@ -248,7 +248,7 @@ def test_nested_preparation_and_resolver_bindings_are_lowered(tmp_path: Path) ->
     )
     selected = Step("selected", consume, inputs={"dataset": binding})
     result = Pipeline("nested", [selected, source, other]).run(tmp_path / "store")
-    assert result[selected].value == {"columns": ["positive", "query"], "rows": 2}
+    assert result[selected].value == {"columns": ["query", "positive"], "rows": 2}
     assert "selected.dataset.prepare.0.right.validate" in result.outputs
     assert "selected.dataset.resolve.other.describe.input.validate" in result.outputs
 

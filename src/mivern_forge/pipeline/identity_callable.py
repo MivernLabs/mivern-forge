@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import FunctionType, ModuleType
-from typing import Any, get_type_hints
+from typing import Any
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, ValidationError
 from pydantic.errors import PydanticSchemaGenerationError
 from pydantic_core import PydanticSerializationError
 
@@ -22,7 +22,9 @@ from mivern_forge.pipeline.identity_code import (
     python_function,
 )
 from mivern_forge.pipeline.identity_environment import SourceInventory
-from mivern_forge.pipeline.values import JSON_VALUE, json_value
+from mivern_forge.pipeline.json_values import dump_json, is_json, not_json
+from mivern_forge.pipeline.type_hints import function_hints
+from mivern_forge.pipeline.values import json_value
 
 # A Pydantic model can hold an object that it cannot write.
 _NOT_JSON = (ValidationError, PydanticSerializationError)
@@ -36,7 +38,7 @@ def callable_state(
     declared = declared_modules(target)
     advice = advice or plain_step(target.__qualname__)
     describe = _Description(target.__qualname__, inventory, declared, advice)
-    hints = get_type_hints(function)
+    hints = function_hints(function).found
     defaults: dict[str, JsonValue] = {
         name: describe.default(name, parameter.default, hints.get(name, Any))
         for name, parameter in inspect.signature(function).parameters.items()
@@ -75,32 +77,17 @@ def _json_closure(function: FunctionType) -> dict[str, JsonValue] | None:
         return {
             name: {"class": value.__qualname__}
             if name == "__class__" and isinstance(value, type)
-            else json_value(value)
+            else json_value(value, name)
             for name, value in closure_values(function).items()
         }
     except _NOT_JSON:
         return None
 
 
-def _is_json(value: object) -> bool:
-    try:
-        JSON_VALUE.validate_python(value, strict=True)
-    except ValidationError:
-        return False
-    return True
-
-
 def _not_json(place: str, value: object) -> tuple[str, object]:
     """Find the innermost value that JSON cannot hold, so that an error can name it."""
-    entries: Iterable[tuple[object, object]] = ()
-    if isinstance(value, dict):
-        entries = value.items()
-    elif isinstance(value, list):
-        entries = enumerate(value)
-    for key, item in entries:
-        if not _is_json(item):
-            return _not_json(f"{place}[{key!r}]", item)
-    return place, value
+    path, item = not_json(value)
+    return place + "".join(f"[{key!r}]" for key in path), item
 
 
 class _Description:
@@ -123,7 +110,7 @@ class _Description:
 
     def value(self, place: str, value: object) -> JsonValue:
         try:
-            return json_value(value)
+            return json_value(value, place[0].upper() + place[1:])
         except _NOT_JSON as error:
             raise self._refuse(*_not_json(place, value)) from error
 
@@ -136,7 +123,7 @@ class _Description:
             return json_value(dict(attributes))
         except ValidationError as error:
             for name, value in attributes.items():
-                if not _is_json(value):
+                if not is_json(value):
                     raise self._refuse(*_not_json(f"the attribute {name!r}", value)) from error
             raise
 
@@ -145,12 +132,12 @@ class _Description:
 
     def _default(self, place: str, value: object, annotation: Any) -> JsonValue:
         try:
-            serialized = TypeAdapter(annotation).dump_python(value, mode="json", warnings="error")
+            serialized = dump_json(value, annotation)
         except (PydanticSchemaGenerationError, PydanticSerializationError) as error:
             raise self._refuse(place, value) from error
         return {
-            "value": self.value(place, serialized),
             "type": self.inventory.class_name(type(value), self.declared),
+            "value": self.value(place, serialized),
         }
 
     def wrapper(self, function: FunctionType) -> JsonValue:

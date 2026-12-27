@@ -149,7 +149,7 @@ def test_pass_files_python_and_yaml(example: Callable[[str], Path]) -> None:
 def test_parallel_python_and_yaml(example: Callable[[str], Path]) -> None:
     folder = example("how-to/run-parallel-steps")
     python = run(folder, sys.executable, "branches.py")
-    assert python.stdout == "{'letters': 14, 'words': 3}\n"
+    assert python.stdout == "{'words': 3, 'letters': 14}\n"
     planned = run(folder, *FORGE, "plan", "branches.yaml", "--workspace", "yaml-runs")
     steps = json.loads(planned.stdout)["steps"]
     assert steps["words"]["needs"] == steps["letters"]["needs"] == ["ready"]
@@ -196,7 +196,7 @@ def test_request_compute_python_and_yaml(example: Callable[[str], Path]) -> None
     python = run(folder, sys.executable, "fit.py")
     assert python.stdout.splitlines() == [
         "Fitting 4 values, GPUs: none",
-        "{'gpus': 'none', 'mean': 3.0}",
+        "{'mean': 3.0, 'gpus': 'none'}",
     ]
     yaml = run(folder, *FORGE, "run", "fit.yaml", "--workspace", "yaml-runs")
     assert json_output(folder, "yaml-runs", yaml.stdout, "model") == {"mean": 3.0, "gpus": "none"}
@@ -255,7 +255,7 @@ def test_ready_branches_overlap(example: Callable[[str], Path]) -> None:
     assert source.count("rendezvous.wait()") == 2
     pipeline_file.write_text(source, encoding="utf-8")
     python = run(folder, sys.executable, "branches.py")
-    assert python.stdout == "{'letters': 14, 'words': 3}\n"
+    assert python.stdout == "{'words': 3, 'letters': 14}\n"
     result = run(folder, *FORGE, "run", "branches.yaml", "--workspace", "yaml-runs")
     assert json_output(folder, "yaml-runs", result.stdout, "summary") == {"words": 3, "letters": 14}
 

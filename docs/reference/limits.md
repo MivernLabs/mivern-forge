@@ -39,7 +39,7 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 | `disjoint_groups` validation index | `1,000,000` | groups | Validation fails with `ValueError`. |
 | Nested `DatasetBinding` depth | `32` | levels | Compilation fails with `ValueError`. |
 
-Set-valued string inputs can hash in a different order across Python processes, making cross-process reuse uncertain; pass sorted lists instead. On compute steps, a set used as a Python default argument is rejected before step code runs; pass it through `inputs`. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Datasets](https://docs.mivern.ai/forge/concepts/datasets).
+Forge sorts the values of a `set` or `frozenset` in inputs, default arguments and results, so they are the same in every Python process. Planning fails for a function that captures a set from an enclosing function; pass the set through `inputs`. See [Artifacts](https://docs.mivern.ai/forge/concepts/artifacts) and [Datasets](https://docs.mivern.ai/forge/concepts/datasets).
 
 ### Raise a limit
 

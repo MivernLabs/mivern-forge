@@ -25,7 +25,6 @@ from mivern_forge.pipeline.artifacts import (
     ArtifactRef,
     ContractRegistry,
     Producer,
-    canonical_bytes,
     digest,
     file_digest,
 )
@@ -138,14 +137,6 @@ def _check_code(task: StepTask, trace: CodeTrace) -> None:
         )
 
 
-def _unordered(value: JsonValue) -> JsonValue:
-    if isinstance(value, dict):
-        return {name: _unordered(item) for name, item in value.items()}
-    if isinstance(value, list):
-        return sorted(map(_unordered, value), key=canonical_bytes)
-    return value
-
-
 def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) -> None:
     found, planned = operation.identity(), task.operation
     if task.sent is not None:
@@ -156,14 +147,7 @@ def _check_plan(task: StepTask, operation: Operation, bound: BoundParameters) ->
         raise ValueError("The installed packages changed after planning. Start the run again")
     if found != planned:
         raise ValueError(f"Operation {operation.name} differs from the plan in a new process")
-    semantic, planned_semantic = bound.semantic, task.semantic_parameters
-    if operation.trace is not None:
-        # The arguments come from the plan. Only the order of a set can differ in this process.
-        semantic, planned_semantic = (
-            {**item, "binding": _unordered(item["binding"])}
-            for item in (semantic, planned_semantic)
-        )
-    if digest(semantic) != digest(planned_semantic):
+    if digest(bound.semantic) != digest(task.semantic_parameters):
         raise ValueError(
             f"The parameters, default values or settings of step {task.attempt.step} are not the "
             "same in a new Python process as in the plan. Set them in the file that defines the "

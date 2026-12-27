@@ -72,6 +72,9 @@ database, so a new value needs no migration either.
 | `created_at` | When the run was registered. Empty for a run from version 1, which did not record it. |
 | `identity_version` | The identity scheme that made the plan key and the result keys. |
 
+The entry of a callable step in `plan_json` has
+[`order`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#order-of-entries). A plan of Forge 0.1 does not have it.
+
 The entry of a step in `plan_json` can have `carried`, if the user
 [carries a finished result](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#carried-results) into the run. It names what executed, which
 can be an earlier run than the one that the user named.
@@ -238,8 +241,8 @@ list of a run never changes after that.
 | --- | --- |
 | `run_id`, `step` | The run and the step with `each`. |
 | `source_json` | The identity of the artifact that has the list. Empty for a list in the pipeline. If the step before runs again and the new artifact has the same values, Forge saves the new identity here. |
-| `values_json` | The values in order. |
-| `first_json` | For each position, the first position with the same value. Equal values share one part. |
+| `values_json` | The values in order. A dictionary has its entries in the order of the user. Forge 0.1 sorted them. |
+| `first_json` | For each position, the first position with the same value. Equal values share one part. Two dictionaries with another order of entries are two values. |
 | `created_at` | When Forge saved the list. |
 
 Each different value has a row in `tasks` with the name `<step>:<position>`, for example `clean:17`.

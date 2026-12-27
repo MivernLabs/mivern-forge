@@ -186,7 +186,7 @@ class Project:
             "steps": steps,
             **document,
         }
-        path = self.write("pipeline.yaml", yaml.safe_dump(content))
+        path = self.write("pipeline.yaml", yaml.safe_dump(content, sort_keys=False))
         pipeline = load_pipeline(path)
         spec, registry = pipeline._compile(SourceInventory(pipeline.base_dir))
         return compile_pipeline_spec(spec, pipeline.base_dir, registry).steps[-1]

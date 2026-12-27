@@ -15,6 +15,7 @@ from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.provider_rules import ProviderRules, require_provider_rules
 from mivern_forge.compute.records import ComputeRequest, Device, StepSource
 from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
+from mivern_forge.pipeline.entry_order import ORDER, entry_order
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_keys import compute_identity
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
@@ -379,6 +380,8 @@ def compile_pipeline_spec(
             snapshots[name]["each"] = step.each
         if compute is not None:
             snapshots[name]["compute"] = compute_identity(compute.request)
+        if operation.trace is not None:
+            snapshots[name][ORDER] = entry_order(step.each or {})
         if operation.trace is not None or compute is not None:
             snapshots[name]["replay_safe"] = operation.replay_safe
     no_reuse = steps_without_reuse(snapshots)

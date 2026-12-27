@@ -191,12 +191,12 @@ If you run `python publish.py --empty`, the script stops with `ValueError: Model
 | --- | --- | --- | --- |
 | Single file | `FileExport(path)` | `Path` or `FileExport` | 512 MiB, 1 file |
 | Directory | `DirectoryExport(dir)` | `Path` or `DirectoryExport` | 512 MiB, 4,096 files |
-| Model folder | `ModelExport(dir)` | `ModelExport`, read from `model.path` | 512 MiB, 4,096 files |
+| Model folder | `ModelExport(dir)` | `Path` or `ModelExport` | 512 MiB, 4,096 files |
 
 Follow four rules in every step that writes or reads files:
 
 - Write output inside `current_task_context().workdir` and close every file before returning.
-- Annotate the return type with the export class. A plain `Path` return stores text, not the file.
+- Annotate the return type with the export class alone. Forge refuses forms such as `ModelExport | None` and `list[FileExport]`. A plain `Path` return stores text, not the file.
 - Exported directories need at least one ordinary file and no symlinks. Forge checks bytes, not model formats.
 - Never edit a path you receive. Stored files are read-only, and Forge fails the step if an input changes. Copy files with `shutil.copyfile` into `workdir` before editing.
 
