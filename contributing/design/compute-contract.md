@@ -47,6 +47,17 @@ This section is Done.
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L189-L206).
 - The worker image must be a digest-pinned registry reference
   ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
+- For Modal, Forge stages the job under `/forge-job` and the bootstrap under `/root`. The image
+  supplies `python` and `pip` on `PATH`, Pydantic, PyYAML and the step's dependencies.
+  [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L480-L484),
+  [Modal registry image requirements](https://modal.com/docs/reference/modal.Image#from_registry).
+- On Vast.ai, the image supplies `python3` (3.11 or later) on `PATH`, Pydantic, PyYAML, boto3 and
+  the step's dependencies. The supervisor unpacks the job in `forge-job` below `TMPDIR` or `/tmp`.
+  The instance request sends the image reference and supervisor command without a registry login.
+  [Vast.ai supervisor](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/vast_supervisor.py#L297-L310),
+  [Vast.ai instance request](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/vast_client.py#L335-L345).
+- The [GPU image guide](https://docs.mivern.ai/forge/guides/build-a-gpu-image) shows how to build
+  one image for both providers and pin its digest in a profile.
 - A search of `src/` and `pyproject.toml` for `skypilot` finds nothing, so Forge has no SkyPilot
   code or dependency today.
 
