@@ -4,25 +4,25 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-27
+
 Forge's version is part of what decides reuse. After the upgrade from 0.1.1, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
 
 ### Fixed
 
-- A run no longer succeeds after it saved only the path of an exported file, folder or model. Forge refuses return annotations such as `ModelExport | None`, `list[ModelExport]` and `TableExport | None` in the plan. If a function without such an annotation returns an export, or a dictionary or dataclass that holds one, the step fails and names the place.
-- The order of dictionary entries now counts for the inputs, defaults and captured values of a Python function, for the items of `each`, and for the results that a later step reads. A step gets the entries in the order in which you wrote them or an earlier step returned them, also in a local, Modal or Vast.ai worker. A result that you read keeps its order too. Before, Forge could reuse the result of another order. `forge explain` says when only the order changed. The columns of a dataset binding now have the order of its `fields`. Before, they were sorted by name.
-- Forge now sorts the values of a `set` or `frozenset`, so `--resume`, `forge retry` and reuse work for a step that takes or returns one. A set also works as a default argument of a step with `compute`.
-- A parameter with the annotation `Path` now gets the folder of a `ModelExport`. Forge refuses a plan in which a parameter can never take what the earlier step returns, for example `str` for a model.
-- An error about a result that JSON cannot hold, such as `NaN`, a tuple, a dictionary with integer keys or a NumPy number, now names its place and says what to return instead. An exported file with a backslash in its name gets a clear message too.
-- Forge refuses an async function as a step in the plan. Before, the step failed when it ran. A plain function can call `asyncio.run`.
-- A type that is imported only under `if TYPE_CHECKING:` no longer stops a plan if Forge does not need it. If Forge needs it, the error names the step, the parameter and the type.
-- Planning warns when a reusable step receives a literal file path without a digest or a tracked binding.
-- A YAML step can import a Python file from its own folder inside a function. Before, the run failed with `ModuleNotFoundError`.
-- `forge plan` stops and names both files if two YAML steps in one process need different helpers with the same module name, such as `first/helper.py` and `second/helper.py`. Before, the second step used the first step's helper without a message. Rename one of them, or follow the other advice in the message.
-- YAML pipeline errors identify empty documents and show where to quote a date or timestamp.
-- Keep the command's exit status when the output reader closes early during a plan, run, retry, cancellation or publish. In-process steps can keep printing to the console after the reader leaves.
-- Raise the unknown-step error from `Workspace.logs` when a step name is missing from the run.
-- Name the symlinked Parquet source folder and show how to resolve it.
-- Reject an approval flag that names a different provider from the profile passed to `forge plan`.
+- A run could succeed after it saved only the path of a file, folder or model, without the files. Forge now refuses return annotations such as `ModelExport | None` and `list[ModelExport]` in the plan. If a function returns an export that its annotation does not show, the step fails and names the place. Return each export from a step of its own.
+- A change in the order of dictionary entries could reuse the result of the old order, and a step could get the entries sorted by name. Order now counts for inputs, defaults, captured values, items of `each` and results, and a step gets the entries in the order in which they were written, also on Modal and Vast.ai. The columns of a dataset binding follow its `fields`. `forge explain` says when only the order changed.
+- `forge plan` now warns when a step that reuses results gets the path of an existing file. Forge does not see edits to that file, so it could reuse an old result without a message.
+- Reuse, `--resume` and `forge retry` failed at random for steps that take or return a `set` or `frozenset`. Forge now sorts their values. A step with `compute` also accepts a set as a default argument.
+- A step from a YAML file can import a Python file from its own folder inside a function. Before, the run failed with `ModuleNotFoundError`.
+- Two YAML steps with different helpers of the same name, such as `first/helper.py` and `second/helper.py`, could both run the first one. `forge plan` now stops and names both files. Rename one, or follow the other advice in the message.
+- A parameter annotated `Path` now gets the folder of a `ModelExport`. The plan stops if a parameter can never take what the earlier step returns, for example `str` for a model.
+- A type imported only under `if TYPE_CHECKING:` no longer stops a plan that does not need it. If Forge needs it, the error names the step, the parameter and the type.
+- The plan refuses an async function as a step. Before, the step failed when it ran. Call `asyncio.run` in a plain function instead.
+- Errors now name the place and the remedy for results that JSON cannot hold, such as `NaN`, a tuple or a NumPy number, for file names with a backslash, for empty YAML files, for dates without quotes and for Parquet files behind a symlinked folder.
+- `forge plan`, `run`, `retry`, `cancel` and `publish` keep their exit code when the reader of their output closes early, as `head` does.
+- `forge plan` rejects an approval flag that names another provider than the profile.
+- `Workspace.logs` raises an error for a step name that is not in the run.
 
 ## [0.1.1] - 2026-12-27
 
@@ -67,6 +67,7 @@ Mivern Forge runs machine-learning pipelines in Python or YAML on your machine o
 - Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
 
-[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...main
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.2...main
+[0.1.2]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MivernLabs/mivern-forge/releases/tag/v0.1.0
