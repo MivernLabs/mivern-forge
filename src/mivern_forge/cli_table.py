@@ -91,6 +91,12 @@ GENERAL = (
 )
 ROOT_FLAGS = (HELP, VERSION, *GENERAL[1:])
 PIPELINE = Argument("pipeline", "Pipeline file, for example pipeline.yaml", value="file")
+SET = Argument(
+    "--set",
+    "Replace a literal input of a step with another value. Can be repeated",
+    "STEP.inputs.NAME=VALUE",
+    action="append",
+)
 CARRY = Argument(
     "--carry",
     "Take a finished step from a saved run. Can be repeated",
@@ -167,6 +173,7 @@ COMMANDS = {
                 description="Preview reuse in this folder. Without it, show the plan only",
                 default=None,
             ),
+            SET,
             CARRY,
         ),
         (
@@ -201,6 +208,7 @@ COMMANDS = {
             ),
             WORKSPACE,
             JSON,
+            SET,
             CARRY,
             Argument(
                 "--confirm", "Start with exactly the carried results shown by this code", "CODE"

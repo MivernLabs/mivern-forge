@@ -41,10 +41,21 @@ from mivern_forge.cli_output import (
 )
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
+from mivern_forge.cli_set import (
+    InputOverride,
+    SetOption,
+    load_yaml_pipeline,
+    parse_saved_set,
+    plan_overrides_json,
+    resume_set_message,
+    set_option_words,
+    show_plan_overrides,
+    string_override_hint,
+)
 from mivern_forge.comparison import RunComparison
 from mivern_forge.compute.profile import ComputeProfile, load_profile
 from mivern_forge.compute.provider_rules import find_location_rules, require_provider_rules
-from mivern_forge.config import _DocumentPipeline, load_pipeline, pipeline_key_errors
+from mivern_forge.config import _DocumentPipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
@@ -89,7 +100,7 @@ from mivern_forge.publishing import (
 from mivern_forge.release import CARD_PATH, RELEASES, ReleaseBundle, show_release_value
 from mivern_forge.release_card import HubSource
 from mivern_forge.secret_rules import shown_paths
-from mivern_forge.suggestions import UnknownRun, UnknownStep, suggest
+from mivern_forge.suggestions import UnknownInput, UnknownRun, UnknownStep, suggest
 from mivern_forge.terminal import CYAN, RED, Terminal
 from mivern_forge.text import clean_text
 from mivern_forge.workspace import AttemptRecord, RunRecord, Workspace
@@ -718,13 +729,18 @@ def _require_approval(
     diagnostics.on_plan = show_costs
 
 
-def _load(path: Path, profile_path: Path | None, diagnostics: RunDiagnostics) -> Pipeline:
-    pipeline = load_pipeline(path)
+def _load(
+    path: Path,
+    profile_path: Path | None,
+    diagnostics: RunDiagnostics,
+    set_options: Sequence[SetOption] = (),
+) -> tuple[Pipeline, tuple[InputOverride, ...]]:
+    pipeline, overrides = load_yaml_pipeline(path, set_options)
     if profile_path is not None and isinstance(pipeline, _DocumentPipeline):
         # A later retry finds the profile here.
         pipeline._source = {**(pipeline._source or {}), "profile": str(profile_path)}
     pipeline._diagnostics = diagnostics
-    return pipeline
+    return pipeline, overrides
 
 
 def _saved_pipeline(workspace: str, run_id: str) -> Path:
@@ -752,6 +768,7 @@ def _retry(
     profile: ComputeProfile | None,
     confirmed: bool,
     diagnostics: RunDiagnostics,
+    set_options: Sequence[SetOption] = (),
 ) -> PipelineResult:
     """Approve one more attempt. ``profile`` is the one whose provider and cost the user saw."""
     try:
@@ -782,14 +799,16 @@ def _retry(
         if sys.stdin.readline().strip().lower() not in {"y", "yes"}:
             raise ValueError("Nothing was started") from error
     # The pipeline and the state can be different after the wait, so this checks them again.
+    reloaded, _ = _load(path, profile_path, diagnostics, set_options)
     return _retry(
-        _load(path, profile_path, diagnostics),
+        reloaded,
         path,
         arguments,
         profile_path,
         profile=profile,
         confirmed=True,
         diagnostics=diagnostics,
+        set_options=set_options,
     )
 
 
@@ -822,6 +841,7 @@ def _show_carry(
     pipeline: Path,
     profile: Path | None,
     errors: Terminal,
+    overrides: Sequence[InputOverride] = (),
 ) -> None:
     for line in preview.lines(stamp=errors.stamp):
         errors.write(line)
@@ -837,6 +857,7 @@ def _show_carry(
         if arguments.json:
             options.append("--json")
         reason = arguments.reason
+    options += set_option_words(overrides)
     options += _profile_options(profile)
     for step, run in arguments.carry.items():
         options += _option_words("--carry", f"{step}={run}")
@@ -901,6 +922,7 @@ def _dispatch(
         progress.waiting, on_event=progress.event, log=progress.message, step_log=progress.step_log
     )
     run_result: PipelineResult | None = None
+    overrides: tuple[InputOverride, ...] = ()
     try:
         profile_path = _profile_path(arguments)
         progress.workspace = workspace
@@ -915,8 +937,13 @@ def _dispatch(
         pipeline_path = Path(
             arguments.pipeline or _saved_pipeline(workspace, arguments.run)
         ).absolute()
+        set_options: tuple[SetOption, ...] = (
+            parse_saved_set((Workspace(workspace).run(arguments.run).source or {}).get("set"))
+            if arguments.command == "retry"
+            else arguments.set
+        )
         with contextlib.redirect_stdout(sys.stderr):
-            pipeline = _load(pipeline_path, profile_path, diagnostics)
+            pipeline, overrides = _load(pipeline_path, profile_path, diagnostics, set_options)
             if profile_path is None:
                 for flag in given_approvals(arguments):
                     raise ValueError(f"{flag} requires --profile FILE")
@@ -927,16 +954,21 @@ def _dispatch(
                         workspace, arguments.carry, profile=profile
                     )
                     preview = preview_reuse(plan, runner, carries=carry_preview.steps)
-                    _show_carry(carry_preview, arguments, pipeline_path, profile_path, errors)
+                    _show_carry(
+                        carry_preview, arguments, pipeline_path, profile_path, errors, overrides
+                    )
                 elif arguments.workspace is not None:
                     plan, runner = pipeline._compile_local_plan(workspace, profile=profile)
                     preview = preview_reuse(plan, runner)
                 else:
                     plan = pipeline.plan(workspace=workspace, profile=profile)
                     preview = None
+                show_plan_overrides(overrides)
                 _show_code_notes(plan, carry_preview)
                 _show_compute(plan, carry_preview)
                 result = {"plan_key": plan.key, "run_id": plan.default_run_id, **plan.snapshot}
+                if overrides:
+                    result["set"] = plan_overrides_json(overrides)
                 if preview is not None:
                     result["reuse_preview"] = {
                         name: step.model_dump(mode="json") for name, step in preview.items()
@@ -953,17 +985,27 @@ def _dispatch(
                         profile=profile,
                         confirmed=arguments.yes,
                         diagnostics=diagnostics,
+                        set_options=set_options,
                     )
                 else:
-                    run_result = pipeline.run(
-                        workspace=workspace,
-                        run_id=arguments.run_id,
-                        resume=arguments.resume,
-                        profile=profile,
-                        carry=arguments.carry,
-                        confirm=arguments.confirm,
-                        reason=arguments.reason,
-                    )
+                    try:
+                        run_result = pipeline.run(
+                            workspace=workspace,
+                            run_id=arguments.run_id,
+                            resume=arguments.resume,
+                            profile=profile,
+                            carry=arguments.carry,
+                            confirm=arguments.confirm,
+                            reason=arguments.reason,
+                        )
+                    except PlanChanged as error:
+                        if arguments.resume and arguments.run_id:
+                            saved = (Workspace(workspace).run(arguments.run_id).source or {}).get(
+                                "set"
+                            )
+                            if message := resume_set_message(arguments.run_id, saved, overrides):
+                                raise ValueError(message) from error
+                        raise
                 result = run_result.as_dict()
                 if run_result.status == "cancelled":
                     exit_code = 3
@@ -973,13 +1015,14 @@ def _dispatch(
                 output, run_result, last_steps=diagnostics.last_steps, workspace=workspace
             )
         else:
-            print(json.dumps(result, sort_keys=True, allow_nan=False))
+            # The order of dictionary entries counts, so the values of --set keep theirs.
+            print(json.dumps(result, sort_keys="set" not in result, allow_nan=False))
         return exit_code
     except CarryNotConfirmed as error:
         progress.close()
         assert pipeline_path is not None
         _error_line(errors, f"forge: {error.summary}")
-        _show_carry(error.preview, arguments, pipeline_path, profile_path, errors)
+        _show_carry(error.preview, arguments, pipeline_path, profile_path, errors, overrides)
         return 1
     except CarryReasonRequired:
         progress.close()
@@ -991,9 +1034,11 @@ def _dispatch(
             with contextlib.suppress(KeyboardInterrupt, OSError):
                 progress.close()
                 if pipeline_path is not None:
-                    _show_step_errors(diagnostics, workspace, pipeline_path, profile_path, errors)
+                    _show_step_errors(
+                        diagnostics, workspace, pipeline_path, profile_path, errors, overrides
+                    )
             with contextlib.suppress(OSError):
-                _show_interruption(diagnostics.interruption, pipeline_path, profile_path)
+                _show_interruption(diagnostics.interruption, pipeline_path, profile_path, overrides)
                 sys.stderr.flush()
         finally:
             if force_exit is not None and diagnostics.force_exit:
@@ -1006,7 +1051,9 @@ def _dispatch(
         user_error: tuple[str, ...] = ()
         if pipeline_path is not None:
             with contextlib.suppress(OSError):
-                _show_step_errors(diagnostics, workspace, pipeline_path, profile_path, errors)
+                _show_step_errors(
+                    diagnostics, workspace, pipeline_path, profile_path, errors, overrides
+                )
             if any(error is reported for reported, _ in diagnostics.failures()):
                 return 1
             if isinstance(error, Exception):
@@ -1062,6 +1109,8 @@ def _lookup_suggestion(
         _spelling(errors, suggest(error.run_id, run_ids(workspace)), release=release)
     elif isinstance(error, UnknownStep):
         _spelling(errors, suggest(error.step, error.choices), release=release)
+    elif isinstance(error, UnknownInput):
+        _spelling(errors, suggest(error.name, error.choices), release=release)
 
 
 def _error_line(errors: Terminal, line: str, *, release: bool = False) -> None:
@@ -1130,6 +1179,7 @@ def _show_step_errors(
     pipeline: Path,
     profile: Path | None,
     errors: Terminal,
+    overrides: Sequence[InputOverride] = (),
 ) -> None:
     failures = diagnostics.failures()
     if not failures:
@@ -1146,6 +1196,8 @@ def _show_step_errors(
         else:
             subject = f"Step {info.step} failed"
         _error_line(errors, f"forge: {subject}. {message}")
+        if hint := string_override_hint(info.step, info.input, info.annotation, overrides):
+            errors.write(f"  {hint}")
         # The failure of a step with parts has the error of the last part as its cause.
         raised = item.__cause__ if info.worker else item
         if raised is not None:
@@ -1218,7 +1270,10 @@ def _error_command(errors: Terminal, command: str) -> None:
 
 
 def _show_interruption(
-    interruption: LocalRunInterruption | None, pipeline: Path | None, profile: Path | None
+    interruption: LocalRunInterruption | None,
+    pipeline: Path | None,
+    profile: Path | None,
+    overrides: Sequence[InputOverride] = (),
 ) -> None:
     if interruption is None:
         print("forge: Interrupted", file=sys.stderr)
@@ -1233,6 +1288,7 @@ def _show_interruption(
             "--run-id",
             interruption.run_id,
             "--resume",
+            *set_option_words(overrides),
             *_profile_options(profile),
         ]
     )

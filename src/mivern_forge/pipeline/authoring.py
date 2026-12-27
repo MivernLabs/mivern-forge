@@ -886,11 +886,14 @@ class Pipeline:
                 elif isinstance(value, ArtifactRef):
                     references[name] = value
                 else:
+                    annotation = hints.get(name, object)
                     try:
-                        literal[name] = _json_argument(value, hints.get(name, object), name)
+                        literal[name] = _json_argument(value, annotation, name)
                     except Exception as error:
                         if diagnostics is not None:
-                            diagnostics.fail(error, StepFailure(step.name, input=name))
+                            diagnostics.fail(
+                                error, StepFailure(step.name, input=name, annotation=annotation)
+                            )
                         raise
             each: dict[str, str | list[JsonValue]] = {}
             for name, value in step.each.items():

@@ -6,7 +6,7 @@ description: Run or resume a YAML pipeline locally, on Modal or on Vast.ai and e
 Run a `mivern.forge/v1` YAML pipeline, reusing verified results that still match, or resume a stopped run from its saved workspace state.
 
 ```bash
-forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--carry STEP=RUN] [--confirm CODE] [--reason TEXT] [--profile FILE] [--allow-modal] [--allow-vast]
+forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--set STEP.inputs.NAME=VALUE] [--carry STEP=RUN] [--confirm CODE] [--reason TEXT] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -18,6 +18,7 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--carr
 | `--resume` | Continue a run that failed, was cancelled, or was interrupted. Pair with `--run-id` if you chose a custom ID. |
 | `--workspace DIR` | Folder where Forge stores SQLite state, work folders, and local artifacts. |
 | `--json` | Print the run result as one JSON line on stdout even at a terminal. |
+| `--set STEP.inputs.NAME=VALUE` | Replace a literal input that `STEP` declares in YAML with another value. Repeat to change more than one input. |
 | `--carry STEP=RUN` | Take a finished step and the steps that made its inputs from a saved run in this workspace. Repeat to name more than one step. |
 | `--confirm CODE` | Accept the exact results shown in the carry preview. Requires `--carry` and a reason. |
 | `--reason TEXT` | Explain why the changes do not affect the carried results. Forge saves the reason with the new run. |
@@ -110,6 +111,7 @@ With `--profile FILE` and `--allow-modal` (for Modal) or `--allow-vast` (for Vas
 | `130` | Ctrl-C interrupted Forge. Stderr prints the run ID and recovery commands. |
 
 - Pair `--profile FILE` with `--allow-modal` for a Modal profile or `--allow-vast` for a Vast.ai profile. Passing `--profile` without the matching approval flag, or passing an approval flag without `--profile`, exits `1`.
-- `--resume` requires existing local state in `--workspace` and an unchanged compiled plan. A step with `replay_safe: false` that has no verified output stops resume with exit `1` and prints a `forge retry` command.
+- `--resume` requires existing local state in `--workspace` and an unchanged compiled plan. A run started with `--set` needs the same `--set` options on `--resume`. If Forge chose the default run ID, pass `--run-id ID` when resuming, because another `--set` value produces a different default run ID. When the plan differs on `--resume` and the given `--set` options do not match the saved ones, Forge prints the saved options or says that the run started without `--set`. A step with `replay_safe: false` that has no verified output stops resume with exit `1` and prints a `forge retry` command.
+- `--set STEP.inputs.NAME=VALUE` applies the value before validation, so `plan_key`, the default `--run-id`, reuse, and `forge explain` behave as if the value stood in the YAML file. Forge saves the `--set` options with the run so [`forge show`](https://docs.mivern.ai/forge/reference/cli/show) prints them and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) applies them automatically. Pass a JSON-quoted value such as `--set 'step.inputs.version="123"'` when a string parameter receives text that parses as a JSON number.
 - When stdout is piped or redirected, Forge prints the JSON result automatically even without `--json`. The JSON result is capped at 1 MiB.
 - Each `outputs.<step>.<port>.path` in JSON is relative to its artifact store (`<workspace>/artifacts/` for local steps, the Modal Volume for Modal steps, or the R2 bucket for Vast.ai steps). Run `forge show <run> --all` to see each path with its store.
