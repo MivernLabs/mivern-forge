@@ -25,6 +25,7 @@ from mivern_forge.adapters.base import (
     TrainingAdapter,
     task_context,
 )
+from mivern_forge.adapters.files import FilesAdapter
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput
@@ -459,7 +460,9 @@ def _call_operation(
     if not in_image:
         inventory.require(("mivern-forge", *packages))
 
-    def resolve_call(raw: BaseModel, base_dir: Path) -> CallBinding:
+    def resolve_call(
+        raw: BaseModel, base_dir: Path, planned_semantic: Mapping[str, object] | None = None
+    ) -> CallBinding:
         arguments = _Arguments.model_validate(raw.model_dump()).arguments
         if ordered_bytes(callable_state(function, inventory)) != ordered_bytes(state):
             raise ValueError(
@@ -468,6 +471,13 @@ def _call_operation(
         checked: dict[str, JsonValue] = {}
         for name, value in arguments.items():
             checked[name] = _json_argument(value, hints.get(name, object))
+        if isinstance(adapter, FilesAdapter):
+            if planned_semantic is not None:
+                return adapter._bind_pinned(checked, base_dir, planned_semantic.get("binding"))
+            try:
+                return adapter.bind(function.__name__, checked, base_dir, limits=limits)
+            except ValueError as error:
+                raise ValueError(f"Step {step.name} cannot read its input. {error}") from error
         binding = (
             adapter.bind(function.__name__, checked, base_dir)
             if adapter is not None
@@ -485,12 +495,14 @@ def _call_operation(
     name = "python." + digest(step.name)[:24] + "@1"
     declaring_base: list[Path] = []
 
-    def bind_at_base(raw: BaseModel, base_dir: Path) -> BoundParameters:
+    def bind_at_base(
+        raw: BaseModel, base_dir: Path, planned_semantic: Mapping[str, object] | None = None
+    ) -> BoundParameters:
         if not declaring_base:
             declaring_base.append(base_dir)
         elif declaring_base[0] != base_dir:
             raise ValueError("A compiled callable cannot change its declaring directory")
-        binding = resolve_call(raw, base_dir)
+        binding = resolve_call(raw, base_dir, planned_semantic)
         warnings: tuple[str, ...] = ()
         if (step.cache or default_cache) == "reuse":
             literals = {
@@ -534,7 +546,7 @@ def _call_operation(
             raise ValueError(
                 f"The code of step {step.name} changed after planning. Start the run again"
             )
-        binding = resolve_call(raw, declaring_base[0])
+        binding = resolve_call(raw, declaring_base[0], context.semantic_parameters)
         if semantic(binding) != context.semantic_parameters:
             raise ValueError("Callable resource bindings changed after planning")
         kwargs: dict[str, object] = {
@@ -620,6 +632,7 @@ def _call_operation(
         trace=planned,
         bind_each=None if each is None else bind_each,
         bind_empty=bind_empty if part_lists else None,
+        _bind_for_worker=bind_at_base if isinstance(adapter, FilesAdapter) else None,
     )
 
 
@@ -886,11 +899,14 @@ class Pipeline:
                 elif isinstance(value, ArtifactRef):
                     references[name] = value
                 else:
+                    annotation = hints.get(name, object)
                     try:
-                        literal[name] = _json_argument(value, hints.get(name, object), name)
+                        literal[name] = _json_argument(value, annotation, name)
                     except Exception as error:
                         if diagnostics is not None:
-                            diagnostics.fail(error, StepFailure(step.name, input=name))
+                            diagnostics.fail(
+                                error, StepFailure(step.name, input=name, annotation=annotation)
+                            )
                         raise
             each: dict[str, str | list[JsonValue]] = {}
             for name, value in step.each.items():

@@ -8,7 +8,6 @@ import json
 import shlex
 import sqlite3
 import time
-import unicodedata
 from collections.abc import Sequence
 from contextlib import ExitStack, suppress
 from pathlib import Path
@@ -32,7 +31,7 @@ from mivern_forge.pipeline.parts import (
 )
 from mivern_forge.pipeline.state import IN_PROCESS
 from mivern_forge.terminal import CYAN, Terminal
-from mivern_forge.text import clean_text
+from mivern_forge.text import TerminalText, clean_text, encodable_text
 from mivern_forge.workspace import AttemptRecord, LogRecord, RunRecord, Workspace
 
 _POLL_SECONDS = 1.0
@@ -162,7 +161,7 @@ class _StepWriter:
     def __init__(self, output: Terminal) -> None:
         self.output = output
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        self.state = ""
+        self.text = TerminalText()
         self.last = "\n"
 
     def write(self, data: bytes) -> None:
@@ -181,37 +180,13 @@ class _StepWriter:
                 self._write_text("\n")
 
     def _write_text(self, text: str) -> None:
-        # A sequence can go on in the next read, so its state stays. A line break always ends
-        # it, because an unfinished one must not hide the lines after it.
-        visible: list[str] = []
-        for char in text:
-            if char in "\n\r\t":
-                self.state = ""
-                visible.append(char)
-            elif char == "\x1b":
-                self.state = "escape"
-            elif self.state == "escape":
-                if char == "[":
-                    self.state = "csi"
-                elif char in "]PX^_":
-                    self.state = "string"
-                elif not " " <= char <= "/":
-                    self.state = ""
-            elif self.state == "csi":
-                if not " " <= char <= "?":
-                    self.state = ""
-            elif self.state == "string":
-                if char in "\x07\x18\x1a":
-                    self.state = ""
-            elif unicodedata.category(char) != "Cc":
-                visible.append(char)
-        if not visible:
+        text = self.text.strip_controls(text)
+        if not text:
             return
-        self.last = visible[-1]
-        text = "".join(visible)
+        self.last = text[-1]
         stream = self.output.stream
-        if not self.output.utf8 and stream.encoding is not None:
-            text = text.encode(stream.encoding, errors="replace").decode(stream.encoding)
+        if not self.output.utf8:
+            text = encodable_text(text, stream.encoding)
         stream.write(text)
         stream.flush()
 

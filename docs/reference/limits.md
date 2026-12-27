@@ -56,12 +56,13 @@ from mivern_forge import ArtifactLimits, Step
 Step("train", train, limits=ArtifactLimits(max_bytes=8 * 1024**3, max_files=10_000))
 ```
 
-Limits do not enter plan keys or task keys, so raising a limit lets you resume or retry the same run ID, and reducing a limit still reuses previously verified artifacts. Planning rejects `limits` on other return types and registered operations.
+Limits do not enter plan keys or task keys, so raising a limit lets you resume or retry the same run ID. For steps that check limits at publication, reducing a limit still reuses previously verified artifacts. Planning rejects `limits` on other return types and registered operations.
 
 ## Adapter limits
 
 | Adapter and limit | Value | Unit | Beyond the limit |
 | --- | --- | --- | --- |
+| `FilesAdapter` input | Step `limits` (512 MiB and 4,096 files per folder by default) | bytes, files | Forge rejects an oversized input during planning, before checking for reuse. |
 | `HubAdapter` commit hash | `40` | hex chars | Planning fails with `ValueError`. |
 | `HubAdapter` selection | Step `limits` | bytes, files | Preflight fails with `ValueError` before downloading. |
 | `PandasAdapter.max_source_bytes` | `1` byte to `64` MiB (`1` MiB default) | bytes | Constructor or read fails with `ValueError`. |

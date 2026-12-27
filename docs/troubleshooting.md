@@ -314,10 +314,10 @@ forge run pipeline.yaml --workspace <new-dir>
 ValueError: Use path/ref for an application-owned artifact contract
 ```
 
-You accessed `.value` on an artifact whose contract has no built-in Python decoder. Read the verified directory from `.path` or inspect metadata via `.ref` in Python, or list artifact paths from the CLI:
+You accessed `.value` on an artifact whose contract has no built-in Python decoder. In Python, read the verified directory from `.path` or inspect its metadata via `.ref`. Use [`forge get`](https://docs.mivern.ai/forge/reference/cli/get) to copy the verified payload into a new folder.
 
 ```bash
-forge show <run> --all
+forge get <run> <step> --to output
 ```
 
 ## `Vast.ai needs an API key`

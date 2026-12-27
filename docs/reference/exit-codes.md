@@ -39,7 +39,7 @@ When Forge recognizes a close match for a misspelled command, option, run ID, st
 
 When stdout is a terminal, `runs`, `show`, `status`, `compare`, `releases`, and `prune` format tables with local timestamps, drop optional columns when width is narrow, and stack fields onto separate lines below 60 columns. If the stream encoding is not UTF-8, Forge uses plain ASCII symbols instead of Unicode checkmarks and arrows.
 
-When stdout is piped or redirected, `forge run` and `forge retry` emit one sorted JSON line automatically, while inspection commands print tab-separated or plain text with UTC timestamps. Pass `--json` to force JSON at a terminal; JSON always preserves saved UTC timestamps.
+When stdout is piped or redirected, `forge run` and `forge retry` emit one sorted JSON line automatically. [`forge get`](https://docs.mivern.ai/forge/reference/cli/get) emits one JSON line for a saved JSON value. With `--to`, it prints the destination path, or a JSON line with the path and artifact ID if you also pass `--json`. Other inspection commands print tab-separated or plain text with UTC timestamps. Pass `--json` to force JSON at a terminal; JSON always preserves saved UTC timestamps.
 
 Every command accepts `--color` and `--no-color` before or after the command name. Forge decides color independently for stdout and stderr using the first rule that applies:
 

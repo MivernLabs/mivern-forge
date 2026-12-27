@@ -78,16 +78,31 @@ def _check_name(path: str, label: str) -> None:
         )
 
 
-def _inventory(root: Path, limits: ArtifactLimits, label: str) -> dict[str, str]:
-    files: dict[str, str] = {}
+def _limit_error(problem: str, default_advice: str, advice: str | None) -> ValueError:
+    if advice is not None:
+        return ValueError(f"{problem}. {advice}")
+    return ValueError(f"{problem}; {default_advice}")
+
+
+def directory_sizes(
+    root: Path,
+    limits: ArtifactLimits,
+    label: str,
+    *,
+    limit_advice: str | None = None,
+    empty_advice: str | None = None,
+) -> dict[str, int]:
+    files: dict[str, int] = {}
     entries = size = 0
     # Directories count as entries, so a tree of empty ones cannot grow without bound.
     max_entries = 2 * limits.max_files
     for path, details in _walk(root):
         entries += 1
         if entries > max_entries:
-            raise ValueError(
-                f"{label} exceeds {max_entries} filesystem entries; raise max_files in limits"
+            raise _limit_error(
+                f"{label} exceeds {max_entries} filesystem entries",
+                "raise max_files in limits",
+                limit_advice,
             )
         if stat.S_ISDIR(details.st_mode):
             continue
@@ -95,15 +110,35 @@ def _inventory(root: Path, limits: ArtifactLimits, label: str) -> dict[str, str]
             raise ValueError(f"{label} requires ordinary files without symlinks")
         _check_name(path, label)
         size += details.st_size
-        files[path] = MEDIA_TYPE
+        files[path] = details.st_size
         if len(files) > limits.max_files or size > limits.max_bytes:
-            raise ValueError(
-                f"{label} exceeds {limits.max_files} files or {limits.max_bytes} bytes; "
-                "raise the step's limits"
+            raise _limit_error(
+                f"{label} exceeds {limits.max_files} files or {limits.max_bytes} bytes",
+                "raise the step's limits",
+                limit_advice,
             )
     if not files:
-        raise ValueError(f"{label} is empty")
+        suffix = "" if empty_advice is None else f". {empty_advice}"
+        raise ValueError(f"{label} is empty{suffix}")
     return files
+
+
+def file_size(
+    path: Path,
+    limits: ArtifactLimits,
+    *,
+    label: str = "File export",
+    limit_advice: str | None = None,
+) -> int:
+    _check_name(path.name, label)
+    size = path.stat().st_size
+    if size > limits.max_bytes:
+        raise _limit_error(
+            f"{label} exceeds {limits.max_bytes} bytes",
+            "raise max_bytes in limits",
+            limit_advice,
+        )
+    return size
 
 
 def _is_in_place(source: Path, destination: Path) -> bool:
@@ -136,7 +171,7 @@ def stage_directory(
         or not resolved.is_relative_to(private)
     ):
         raise ValueError(f"{label} must be a private directory under the task workdir")
-    files = _inventory(source, limits, label)
+    files = dict.fromkeys(directory_sizes(source, limits, label), MEDIA_TYPE)
     if not _is_in_place(resolved, destination):
         staging = Path(mkdtemp(prefix=".export-", dir=private))
         _place(resolved.rename(staging / "output"), destination)
@@ -151,10 +186,7 @@ def stage_file(
     resolved, private = source.resolve(), workdir.resolve()
     if source.is_symlink() or not source.is_file() or not resolved.is_relative_to(private):
         raise ValueError("File export must be a private ordinary file under the task workdir")
-    _check_name(resolved.name, "File export")
-    size = resolved.stat().st_size
-    if size > limits.max_bytes:
-        raise ValueError(f"File export exceeds {limits.max_bytes} bytes; raise max_bytes in limits")
+    file_size(resolved, limits)
     if not _is_in_place(resolved.parent, destination):
         output = Path(mkdtemp(prefix=".export-", dir=private)) / "output"
         output.mkdir()

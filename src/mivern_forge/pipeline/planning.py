@@ -232,8 +232,8 @@ def untracked_file_warnings(
                 continue
             warning = (
                 f"Input {name} names the file {str(literal)!r}. Forge does not see changes "
-                "to this file. Pass a file digest from a listing step, use PandasAdapter for "
-                "CSV or Parquet, or list the file in code_dependencies to hash the whole file."
+                "to this file. Read it with FilesAdapter, pass a file digest from a listing "
+                "step, use PandasAdapter for CSV or Parquet, or list it in code_dependencies."
             )
             warnings[warning] = None
     return tuple(warnings)

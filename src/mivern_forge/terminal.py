@@ -136,6 +136,8 @@ class Terminal:
         indent: str = "",
         optional: Mapping[int, int] | None = None,
         after_row: Callable[[int], None] | None = None,
+        fit: bool = True,
+        stack_optional: bool = False,
     ) -> None:
         headings = tuple(clean_text(header) for header in headers)
         cells = [[Cell(clean_text(cell.text), cell.style) for cell in row] for row in rows]
@@ -145,16 +147,18 @@ class Terminal:
         ]
         optional = optional or {}
         required = [i for i in range(len(headings)) if i not in optional]
-        columns = [i for i in range(len(headings)) if self.columns >= optional.get(i, 0)]
+        columns = [i for i in range(len(headings)) if not fit or self.columns >= optional.get(i, 0)]
         available = self.columns - width(indent)
 
         def fits(indices: Sequence[int]) -> bool:
             return sum(widths[i] for i in indices) + 2 * (len(indices) - 1) <= available
 
-        while columns != required and not fits(columns):
+        while fit and columns != required and not fits(columns):
             priority = max(optional[i] for i in columns if i in optional)
             columns = [i for i in columns if optional.get(i) != priority]
-        stacked = self.columns < 60 or not fits(columns)
+        stacked = fit and (self.columns < 60 or not fits(columns))
+        if stacked and stack_optional:
+            columns = list(range(len(headings)))
 
         def row_line(row: Sequence[Cell]) -> str:
             fields = [

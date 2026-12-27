@@ -228,6 +228,13 @@ def test_plan_reference_explains_carry_preview_identity() -> None:
     assert "The JSON `plan_key` and `run_id` describe the run without the carry." in text
 
 
+def test_limits_reference_describes_files_adapter_planning() -> None:
+    text = (CLI.parent / "limits.md").read_text(encoding="utf-8")
+    (row,) = [line for line in text.splitlines() if line.startswith("| `FilesAdapter`")]
+    assert "512" in row and "4,096" in row
+    assert "planning" in row and "before checking for reuse" in row
+
+
 def test_cli_index_lists_commands_and_general_flags() -> None:
     index = CLI / "index.md"
     assert {page.stem for page in CLI.glob("*.md")} == {"index", *COMMANDS}
@@ -290,3 +297,20 @@ def test_shown_commands_use_real_flags(page: Path) -> None:
             assert command is not None or words[1].startswith("-"), (page, line)
             flags = {word.split("=", 1)[0] for word in words if word.startswith("-")}
             assert flags <= {flag for item in known for flag in item.flags}, (page, line)
+
+
+def test_compare_guide_links_use_its_title() -> None:
+    guide = DOCS / "guides" / "compare-runs.md"
+    frontmatter = FRONTMATTER.match(guide.read_text(encoding="utf-8"))
+    assert frontmatter is not None
+    title = yaml.safe_load(frontmatter[1])["title"]
+    for path in (
+        ROOT / "README.md",
+        DOCS / "index.md",
+        DOCS / "getting-started" / "first-ml-pipeline.md",
+        DOCS / "guides" / "post-train-and-publish.md",
+    ):
+        assert f"[{title}]({SITE}/guides/compare-runs)" in path.read_text(encoding="utf-8")
+    comparison = COMMANDS["compare"]
+    step = next(option for option in comparison.options if option.name == "--step")
+    assert "rank" in step.description

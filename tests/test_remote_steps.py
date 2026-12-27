@@ -627,7 +627,11 @@ def test_g6_ids_saved_before_wait(project: Project, forge: Forge) -> None:
 # G7. An ambiguous submit is found or reported unresolved.
 
 
-def test_g7_lost_submit_response(project: Project, forge: Forge) -> None:
+def test_g7_lost_submit_response(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The job shows up only after its processes have started.
+    monkeypatch.setattr(remote_follow, "LOOKUP_SECONDS", 30)
     project.pipeline(fit=remote("numbers", replay_safe=True))
     project.provider.change(drop_submit="after-call")
     assert re.search(r"did not confirm the start of the job \(.*execution key \w+\)", forge.run())

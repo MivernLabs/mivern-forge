@@ -156,6 +156,8 @@ def test_cli_carry_flow(
     assert outcome["outputs"]["train"]["result"]["artifact_id"] == old.outputs["result"].artifact_id
     assert main(["show", "second", "--workspace", options[2]]) == 0
     assert "carried from run first" in capsys.readouterr().out
+    assert main(["get", "second", "train", "--workspace", options[2]]) == 0
+    assert capsys.readouterr().out == "4\n"
     assert main(["explain", "second", "train", "--workspace", options[2]]) == 0
     explanation = capsys.readouterr().out
     assert "carried from run first" in explanation

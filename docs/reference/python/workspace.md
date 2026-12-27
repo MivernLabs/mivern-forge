@@ -56,6 +56,37 @@ Workspace.logs(
 
 `runs`, `run` and `logs` raise `ValueError` for unknown run IDs, unknown step names, nonpositive limits or negative cursors. Catalog queries read saved metadata without verifying payload files; verification runs when opening artifacts, comparing scores or previewing local CLI reuse.
 
+### Read a saved result
+
+```python
+Workspace.result(
+    run_id: str,
+    step: str,
+    *,
+    output: str | None = None,
+    part: int | None = None,
+    profile: str | Path | None = None,
+    allow_modal: bool = False,
+    allow_vast: bool = False,
+) -> ArtifactValue
+```
+
+`result` verifies the saved artifact without loading the pipeline. Use `output` to choose a named output if the step has several. Use `part` to choose a position in the list of a step with `each`, starting at 0. Omit it to receive the existing `PartsValue`, with the parts in list order.
+
+```python
+from mivern_forge import Workspace
+
+print(Workspace("cli-runs").result("first", "summary").value)
+```
+
+```text
+{'rows': 3}
+```
+
+The [`ArtifactValue`](https://docs.mivern.ai/forge/reference/python/pipelines#stepresult-and-artifactvalue) exposes the artifact reference through `.ref`, the verified payload folder through `.path` and a supported decoded value through `.value`. For an application-owned contract, use `.path` to read the payload. Forge raises `ValueError` if you ask for `.value` without a built-in decoder.
+
+Pass `profile` and the matching `allow_modal=True` or `allow_vast=True` only when reading a result that has to be downloaded from its Modal Volume or R2 bucket. Forge keeps a verified local copy in the workspace for future reads. A result marked invalid raises `ValueError` with its saved reason.
+
 ### Catalog record types
 
 Import `RunSummary`, `RunRecord`, `StepRecord`, `ResultRecord`, `AttemptRecord`, `PartsRecord` and `LogRecord` from `mivern_forge.workspace`. All seven models are frozen. Fields unrecorded by state version 1 or older Forge releases are `None`.
@@ -327,4 +358,47 @@ Workspace.compare(
 | `StepComparison` | `step: str`, `code_sha256_a: str \| None`, `code_sha256_b: str \| None`, `code_changed: bool`, `scores: tuple[ScoreComparison, ...]` | | Per-step score comparisons and evaluation code comparison. |
 | `ScoreComparison` | `metric: str`, `scope: str`, `a: Score \| None`, `b: Score \| None`, `difference: float \| None`, `better: Literal["a", "b", "tie"] \| None`, `reasons: tuple[str, ...]` | | `difference` is `B - A`, or `None` when unrankable or out of float range. |
 
-Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or a profile without the option for its provider. It raises `RuntimeError` if a download needs the `modal` or `vast` extra, or the keys for Vast.ai and R2, and they are missing. See [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.
+Invalid `Metric`, `Score` or `Evaluation` fields raise Pydantic `ValidationError` (a `ValueError`). `Workspace.compare` raises `ValueError` for unknown runs, unknown steps, corrupt evaluation artifacts or a profile without the option for its provider. It raises `RuntimeError` if a download needs the `modal` or `vast` extra, or the keys for Vast.ai and R2, and they are missing. See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) for ranking rules.
+
+### Rank saved evaluations
+
+Import `RunRanking`, `RankedEntry` and `RankingCarry` from `mivern_forge`. These records are frozen. Call `Workspace.rank` with one saved run ID to rank the parts of an evaluation step with `each`, or with several IDs to rank runs against the first one.
+
+```python
+Workspace.rank(
+    *run_ids: str,
+    step: str | None = None,
+    metric: str | None = None,
+    scope: str | None = None,
+    profile: str | Path | None = None,
+    allow_modal: bool = False,
+    allow_vast: bool = False,
+) -> RunRanking
+```
+
+If you omit `step`, Forge uses the only evaluation step of the baseline run, or looks across the supplied runs if the baseline has none. If you pass one run ID, Forge looks for an evaluation step with `each`. Choose `step` when several match. With one run, Forge uses the first part with a measured, full-coverage score as its reference.
+
+Set `metric` or `scope` to choose among the available scores. When an omitted field has several possible names, `notices` lists them and the rows keep their original order. Forge applies the same checks as `Workspace.compare`. Missing evaluations, incompatible scores and failed parts have a reason and no rank. An evaluation Forge could not read or verify has `read_failed=True`. An unknown run ID, an invalid step or profile selection, or a metric or scope that matches none of the verified scores raises `ValueError`. If an evaluation read failed and the metric or scope matches no verified score, the record includes the read failure and the selection notice.
+
+| Type | Public fields |
+| --- | --- |
+| `RunRanking` | `run_ids` in the order supplied, `step`, `metric`, `scope`, `reference_part` (zero-based position, or `None`), `entries` (tuple of `RankedEntry`), `notices` (tuple of strings), `carried` (tuple of `RankingCarry`). |
+| `RankedEntry` | `run_id`, `part` (zero-based position, or `None` for a run), `rank` (starts at 1, `None` if unranked), `inputs` (differing values keyed by `step.input`), `scores` (tuple of verified `Score` records), `reasons` (tuple of strings), `read_failed`, `code_sha256`, `code_changed` (relative to the reference). |
+| `RankingCarry` | `run_id`, `step`, `source_run_id`, `source_step`. |
+
+From the example folder in [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs#rank-a-sweep), run:
+
+```bash
+python compare.py sweep 6 5 4 7
+```
+
+```python
+from mivern_forge import Workspace
+
+ranking = Workspace(".forge").rank("sweep", metric="accuracy")
+print([(row.rank, row.inputs["evaluate.threshold"]) for row in ranking.entries])
+```
+
+```text
+[(1, 5), (2, 6), (2, 4), (4, 7)]
+```

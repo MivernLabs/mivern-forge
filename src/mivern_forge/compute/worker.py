@@ -223,7 +223,13 @@ def _build_step(task: StepTask) -> tuple[Operation, BoundParameters, ContractReg
     spec, registry = pipeline._compile_steps((step,), inventory)
     operation = registry.require(spec.steps[step.name].operation)
     raw = operation.parameters.model_validate(spec.steps[step.name].params)
-    return operation, operation.bind(raw, task.base_dir), registry.contracts
+    bind = operation._bind_for_worker
+    bound = (
+        operation.bind(raw, task.base_dir)
+        if bind is None
+        else bind(raw, task.base_dir, task.semantic_parameters)
+    )
+    return operation, bound, registry.contracts
 
 
 def run_step(task: StepTask) -> StepReport:
