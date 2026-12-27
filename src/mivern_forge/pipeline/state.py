@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,7 +16,14 @@ from urllib.parse import quote
 from pydantic import JsonValue
 
 from mivern_forge.pipeline.artifacts import Producer
-from mivern_forge.pipeline.parts import PartList, is_part, owning_step, part_position
+from mivern_forge.pipeline.parts import (
+    PartList,
+    is_part,
+    linked_inputs,
+    owning_step,
+    part_position,
+    part_reference,
+)
 from mivern_forge.pipeline.state_schema import (
     PARTS_SCHEMA,
     PUBLISH_SCHEMA,
@@ -125,6 +132,10 @@ def reusable_rows(db: sqlite3.Connection, task_key: str) -> Iterator[sqlite3.Row
         "WHERE task_key=? AND reusable=1 AND invalid_at IS NULL ORDER BY result_id DESC",
         (task_key,),
     )
+
+
+def _same_work(entry: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: entry.get(name) for name in ("operation", "params", "compute")}
 
 
 def cached_outputs(db: sqlite3.Connection, task_key: str) -> str | None:
@@ -376,12 +387,17 @@ def _open_attempts(db: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[
         )
         for run_id in {row["run_id"] for row in rows}
     }
-    return [
-        _open_attempt(row, plans[row["run_id"]]["steps"][owning_step(row["step"])]) for row in rows
-    ]
+    return [_open_attempt(row, plans[row["run_id"]]["steps"]) for row in rows]
 
 
-def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
+def _open_attempt(row: sqlite3.Row, steps: Mapping[str, Any]) -> OpenAttempt:
+    name = owning_step(row["step"])
+    step = steps[name]
+    references = dict(step["inputs"])
+    if is_part(row["step"]):
+        position = part_position(row["step"])
+        for parameter, value in linked_inputs(steps, name).items():
+            references[parameter] = part_reference(value, position)
     entries = json.loads(row["provider_ids_json"] or "[]")
     request = json.loads(row["request_json"])
     ended_at, start_by, deadline = row["ended_at"], row["start_by"], row["deadline"]
@@ -394,7 +410,7 @@ def _open_attempt(row: sqlite3.Row, step: Mapping[str, Any]) -> OpenAttempt:
         error=row["error"],
         task_key=row["task_key"],
         operation=step["operation"],
-        references=step["inputs"],
+        references=references,
         request_json=row["request_json"],
         reusable=request["reusable"],
         replaced={int(name): problem for name, problem in request["replaced"].items()},
@@ -620,7 +636,8 @@ def _detach_consumers(db: sqlite3.Connection, run_id: str, producer: str) -> Non
 
     for name, entry in plan["steps"].items():
         each = entry.get("each", {})
-        if each and reads(entry["inputs"]):
+        # A part of a linked step reads a part of the producer.
+        if each and reads({**entry["inputs"], **linked_inputs(plan["steps"], name)}):
             db.execute(
                 "UPDATE tasks SET status='pending',result_id=NULL "
                 "WHERE run_id=? AND name>? AND name<? AND result_id IS NOT NULL",
@@ -1152,6 +1169,34 @@ class StateStore:
         with self.connection() as db:
             outputs = cached_outputs(db, task_key)
             return json.loads(outputs) if outputs is not None else None
+
+    def cached_keys(self, task_keys: Iterable[str]) -> set[str]:
+        """Return the keys that have a result which another run can take."""
+        with self.connection() as db:
+            return {key for key in task_keys if cached_outputs(db, key) is not None}
+
+    def has_result_of(self, entry: Mapping[str, Any]) -> bool:
+        """Say whether a run has a valid result of a step with this plan entry.
+
+        The inputs from other steps and the values of ``each`` can differ.
+        """
+        with self.connection() as db:
+            if state_version(db) == 1:
+                return False  # Its steps ran without a compute request.
+            done: dict[str, set[str]] = {}
+            for run_id, name in db.execute(
+                "SELECT DISTINCT run_id, step FROM results WHERE invalid_at IS NULL"
+            ):
+                done.setdefault(run_id, set()).add(owning_step(name))
+            wanted = json.loads(json.dumps(_same_work(entry)))
+            for run_id, names in done.items():
+                (plan,) = db.execute(
+                    "SELECT plan_json FROM runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+                steps = json.loads(plan)["steps"]
+                if any(_same_work(steps[name]) == wanted for name in names):
+                    return True
+            return False
 
     def reusable_results(self, task_key: str) -> list[SavedResult]:
         with self.connection(snapshot=True) as db:

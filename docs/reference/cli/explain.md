@@ -86,5 +86,6 @@ The result key is the same as in run one.
 - A step that ran and was later kept by `--resume` reports `decision: "ran"`. A step that shared the result of an equal step in the same run reports `decision: "reused"` and names that step.
 - Without `--part`, the reason for a step with `each` says how many parts ran in the run and how many reused a saved result.
 - `--part N` compares the part with the part that has the same value in the earlier run, even at another position. If that run has no such value, Forge says so. `--json` then has a `part` object with `position`, `first`, `value` and `made_in`. `first` is the position of the first equal value, whose part stands for all of them. `made_in` is the run that made the result.
+- If the part reads the result of a part of another step with `each`, its value is the one from the first list. Forge lists a changed result of that other part under `upstream` and `upstream_artifacts`.
 - A carried step reports `decision: "carried"`, prints the saved reason, and compares against the source run by default. In `--json`, `carried` and `previous_carried` appear when either compared run carried the step.
 - See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what goes into a task key.

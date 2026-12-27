@@ -6,10 +6,12 @@ import json
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -295,6 +297,150 @@ VALUES = {"inputs": {"values": "step://data/result"}}
 
 
 # G1. Completion is an accepted result.
+
+
+def test_remote_path_check_preserves_the_reused_steps_file_warning(
+    project: Project, forge: Forge
+) -> None:
+    moved = project.workspace.with_name("moved")
+    moved.mkdir()
+    file = moved / "data.csv"
+    file.write_text("label\ncat\n")
+    with (project.root / "steps.py").open("a") as steps:
+        steps.write("\n\ndef size(file: str) -> int:\n    return Path(file).stat().st_size\n")
+    project.pipeline(fit=remote("size", inputs={"file": str(file)}, cache="reuse"))
+    arguments = (
+        "plan",
+        str(project.root / "x.yaml"),
+        "--profile",
+        str(project.root / "profile.yaml"),
+    )
+
+    planned = forge(*arguments, "--workspace", str(project.workspace))
+    assert "remote worker cannot reach that path" in planned
+    assert "Forge does not see changes" not in planned
+    assert forge.run("one", "--json").count("remote worker cannot reach that path") == 1
+
+    # The saved result now belongs to a workspace that contains the literal file.
+    for child in project.workspace.iterdir():
+        child.rename(moved / child.name)
+    project.workspace = moved
+
+    planned = forge(*arguments, "--workspace", str(moved))
+    assert '"status": "reuses"' in planned
+    assert "Forge does not see changes to this file" in planned
+    assert "remote worker cannot reach that path" not in planned
+    assert "remote worker cannot reach that path" not in forge.run("two")
+    assert project.jobs() == 1
+
+
+def test_a_waiting_step_can_keep_its_result_in_a_moved_workspace(
+    project: Project, forge: Forge
+) -> None:
+    moved = project.workspace.with_name("moved")
+    with (project.root / "steps.py").open("a") as steps:
+        steps.write(
+            "\n\ndef one() -> int:\n    return 1\n"
+            "\n\ndef name(count: int, path: str) -> str:\n    return path * count\n"
+        )
+    inputs = {"count": "step://count/result", "path": str(moved / "data.csv")}
+    project.pipeline(
+        count={"operation": "one", "cache": "never"},
+        fit=remote("name", inputs=inputs, cache="reuse"),
+    )
+    forge.run("one")
+    project.workspace.rename(moved)
+    project.workspace = moved
+    forge.run("two")
+    assert project.jobs() == 1
+    with closing(sqlite3.connect(moved / "control.sqlite")) as db, db:
+        db.execute("UPDATE results SET invalid_at='now', invalid_reason='corrupt' WHERE step='fit'")
+    assert "holds a path in the workspace" in forge.run("three", code=1)
+    assert {run.run_id for run in Workspace(moved).runs()} == {"one", "two"}
+
+
+def test_resume_follows_an_existing_job_before_checking_new_jobs(
+    project: Project, forge: Forge
+) -> None:
+    moved = project.workspace.with_name("moved")
+    moved.mkdir()
+    project.pipeline(
+        fit={
+            "operation": "wait",
+            "inputs": {"folder": str(moved)},
+            "compute": {"max_duration": "1m"},
+        },
+    )
+    with project.start(*project.command("one")) as controller:
+        until(lambda: next(moved.glob("*.ran"), None) is not None)
+        controller.kill()
+        controller.communicate(timeout=10)
+    for child in project.workspace.iterdir():
+        child.rename(moved / child.name)
+    project.workspace = moved
+
+    (moved / "go").touch()
+    assert "holds a path in the workspace" not in forge.resume()
+    assert project.jobs() == 1
+
+
+def test_retry_checks_remote_paths_only_when_building_the_job(
+    project: Project, forge: Forge
+) -> None:
+    moved = project.workspace.with_name("moved")
+    project.pipeline(
+        prepare={"operation": "gate", "inputs": {"value": 1, "folder": str(project.shared)}},
+        fit={
+            "operation": "gate",
+            "inputs": {"value": 2, "folder": str(moved / "data")},
+            "compute": {"max_duration": "1m"},
+            "needs": ["prepare"],
+        },
+    )
+    assert "The gate is closed" in forge.run(code=1)
+    project.workspace.rename(moved)
+    project.workspace = moved
+    (project.shared / "ready").touch()
+    report = forge.retry("--yes", step="prepare", code=1)
+    assert f"holds a path in the workspace {moved}" in report
+    assert len(project.attempts("prepare")) == 2
+    assert project.value("prepare") == 1
+    assert project.jobs() == 0
+
+
+def test_workspace_path_in_upstream_each_value_fails_when_building_job(
+    project: Project, forge: Forge
+) -> None:
+    project.pipeline(
+        listing={"operation": "one_path", "inputs": {"path": str(project.workspace / "items")}},
+        fit={
+            "operation": "path_length",
+            "each": {"path": "step://listing/result"},
+            "compute": {"max_duration": "1m"},
+            "replay_safe": True,
+        },
+    )
+    (project.root / "steps.py").write_text(
+        "def one_path(path: str) -> list[str]:\n    return [path]\n"
+        "\n\ndef path_length(path: str) -> int:\n    return len(path)\n"
+    )
+    plan = forge(
+        "plan",
+        str(project.root / "x.yaml"),
+        "--profile",
+        str(project.root / "profile.yaml"),
+        "--workspace",
+        str(project.workspace),
+    )
+    assert "holds a path" not in plan
+    report = forge.run(code=1)
+    assert (
+        f"fit:0.semantic_parameters.binding.path holds a path in the workspace {project.workspace}"
+        in report
+    )
+    assert project.value("listing") == [str(project.workspace / "items")]
+    assert "a path on this machine" not in report
+    assert project.jobs() == 0
 
 
 def test_g1_run_with_remote_and_local_steps(project: Project, forge: Forge) -> None:

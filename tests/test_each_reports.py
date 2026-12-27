@@ -391,7 +391,12 @@ def test_explain_shortens_a_long_list(tmp_path: Path, capsys: pytest.CaptureFixt
 @pytest.mark.parametrize(
     ("names", "line"),
     [
-        (["a", "b", "a"], "clean runs once for each of the 3 values of name"),
+        (["a", "b"], "clean runs once for each of the 2 values of name"),
+        (
+            ["a", "b", "a"],
+            "clean runs once for each of the 3 values of name. Equal values share a run, which "
+            "leaves 2",
+        ),
         (["a"], "clean runs once, for the 1 value of name"),
         (
             "step://files/result",
@@ -419,6 +424,149 @@ def test_plan_names_the_download_of_a_list(
     profile.write_text(yaml.safe_dump({"provider": "modal", "volume": "runs", "image": image}))
     assert main(["plan", str(path), "--profile", str(profile), "--allow-modal"]) == 0
     assert "Forge downloads the list for name of clean from the Volume" in capsys.readouterr().err
+
+
+def _chain(folder: Path, names: object, *, end: str = "!", **settings: object) -> Path:
+    """Add a step that runs once for each cleaned name. It fails for B until a file is there."""
+    path = _project(folder, names, **settings)
+    with (folder / "steps.py").open("a") as steps:
+        steps.write(
+            "\n\ndef shout(text: str, end: str, ready: str) -> str:\n"
+            "    if text == 'B' and not Path(ready).exists():\n"
+            "        raise ValueError('b is bad')\n"
+            "    return text + end\n"
+        )
+    document = yaml.safe_load(path.read_text())
+    document["steps"]["shout"] = {
+        "operation": {"python": "./steps.py:shout"},
+        "each": {"text": "step://clean/result"},
+        "inputs": {"end": end, "ready": str(folder / "shout-ready")},
+        "replay_safe": True,
+        "cache": "reuse",
+    }
+    document["steps"]["report"]["inputs"] = {"parts": "step://shout/result"}
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("names", "line"),
+    [
+        (["a", "b"], "shout runs once for each of the 2 parts of clean"),
+        (
+            ["a", "b", "a"],
+            "shout runs once for each of the 3 parts of clean. Equal values share a run, which "
+            "leaves 2",
+        ),
+        (["a"], "shout runs once, for the 1 part of clean"),
+        (
+            "step://files/result",
+            "shout runs once for each part of clean. Forge knows the number when files has a "
+            "result",
+        ),
+    ],
+)
+def test_plan_says_how_often_a_chained_step_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], names: object, line: str
+) -> None:
+    assert main(["plan", str(_chain(tmp_path, names))]) == 0
+    assert f"forge: {line}\n" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("there", "line"),
+    [
+        ("clean", "Forge downloads input text of shout from the Volume"),
+        ("shout", "Forge uploads input text of shout to the Volume, unless it is there"),
+    ],
+)
+def test_plan_names_the_files_that_a_chain_moves(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], there: str, line: str
+) -> None:
+    path = _chain(tmp_path, ["a", "b"])
+    document = yaml.safe_load(path.read_text())
+    document["steps"][there]["compute"] = {"max_duration": 60}
+    path.write_text(yaml.safe_dump(document))
+    profile = tmp_path / "modal.yaml"
+    image = "example.com/image@sha256:" + "a" * 64
+    profile.write_text(yaml.safe_dump({"provider": "modal", "volume": "runs", "image": image}))
+    assert main(["plan", str(path), "--profile", str(profile), "--allow-modal"]) == 0
+    shown = capsys.readouterr().err
+    assert f"forge: {line}\n" in shown and "downloads the list" not in shown
+
+
+def test_commands_on_a_part_of_a_chain(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runs = tmp_path / "runs"
+    path = _chain(tmp_path, ["a", "b", "a"])
+    failed = forge(runs, "run", str(path), "--run-id", "one")
+    assert failed.code == 1
+    assert '1 of 3 parts of step shout failed.\n  Part 1, "b". ValueError: b is bad' in (
+        failed.err.decode()
+    )
+    assert 'shout:1  failed  value "b"' in _out(capsys, "show", "one", workspace=runs)
+    assert "3 parts, 1 failed, 2 succeeded" in _out(capsys, "status", "one", workspace=runs)
+
+    (tmp_path / "shout-ready").touch()
+    assert forge(runs, "retry", "one", "shout", "--part", "1").code == 0
+    assert _out(capsys, "get", "one", "shout", "--part", "1", workspace=runs) == '"B!"\n'
+    assert _out(capsys, "get", "one", "report", workspace=runs) == '"A!,B!,A!"\n'
+    preview = _out(capsys, "prune", "one", workspace=runs)
+    confirm = re.search(r"--confirm (\w+)", preview)
+    assert "\tshout\tworking copies\t" in preview and confirm is not None
+    _out(capsys, "prune", "one", "--confirm", confirm[1], workspace=runs)
+    # The results stay, also those that the next step of the chain read.
+    for step, value in (("clean", '"B"\n'), ("shout", '"B!"\n')):
+        assert _out(capsys, "get", "one", step, "--part", "1", workspace=runs) == value
+
+
+def test_retry_of_a_chained_part_makes_the_missing_first_parts(tmp_path: Path) -> None:
+    runs, path = tmp_path / "runs", _chain(tmp_path, ["a", "b", "d"])
+    (tmp_path / "shout-ready").touch()
+    assert forge(runs, "run", str(path), "--run-id", "one").code == 0
+    record = Workspace(runs).run("one").part("clean", 1)
+    assert record.result is not None
+    with closing(sqlite3.connect(runs / "control.sqlite")) as db, db:
+        db.execute("UPDATE tasks SET result_id=NULL, status='pending' WHERE name='clean:1'")
+        db.execute("UPDATE tasks SET result_id=NULL, status='failed' WHERE name='shout:1'")
+        db.execute(
+            "UPDATE tasks SET result_id=NULL, status='pending' WHERE name IN "
+            "('clean', 'shout', 'report')"
+        )
+        db.execute("UPDATE runs SET status='failed'")
+    done = forge(runs, "retry", "one", "shout", "--part", "1")
+    assert done.code == 0, done.err.decode()
+    steps = Workspace(runs).run("one").steps
+    assert {step.status for step in steps.values()} == {"succeeded"}
+
+
+def test_explain_of_a_chained_part(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runs = tmp_path / "runs"
+    (tmp_path / "ready").touch()
+    (tmp_path / "shout-ready").touch()
+    assert forge(runs, "run", str(_chain(tmp_path, ["a", "b"])), "--run-id", "one").code == 0
+    path = _chain(tmp_path, ["b", "d", "a"])
+    assert forge(runs, "run", str(path), "--run-id", "two").code == 0
+    workspace = Workspace(runs)
+    # The equal part was at another position, and Forge reused it.
+    moved = explain_step(workspace, "two", "shout", part=2)
+    assert (moved.decision, moved.changed_parts) == ("reused", ())
+    assert moved.part == ExplainedPart(position=2, first=2, value="a", made_in="one")
+    assert explain_step(workspace, "two", "shout").reason == (
+        "The step has 3 parts. 1 ran in this run and 2 reused a saved result."
+    )
+
+    # Another first step gives the part another input, and the explanation names that step.
+    steps = tmp_path / "steps.py"
+    steps.write_text(steps.read_text().replace("return name.upper()", "return name.upper() * 2"))
+    assert forge(runs, "run", str(path), "--run-id", "three").code == 0
+    changed = explain_step(workspace, "three", "shout", part=2)
+    assert changed.decision == "ran"
+    assert changed.changed_parts == ("upstream", "upstream_artifacts")
+    first = [workspace.run(name).part("clean", 2) for name in ("two", "three")]
+    text = _out(capsys, "explain", "three", "shout", "--part", "2", workspace=runs)
+    before, after = (str(part.task_key)[:12] for part in first)
+    assert f"  upstream\n    clean  {before} to {after}\n" in text
+    assert "  upstream_artifacts\n    text  " in text
 
 
 def test_progress_has_at_most_ten_lines_for_many_parts() -> None:

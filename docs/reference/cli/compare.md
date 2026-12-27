@@ -78,6 +78,7 @@ RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
 - Forge verifies evaluation artifacts before comparing them. It reads saved runs without loading pipeline code or changing run state.
 - Forge ranks scores against the reference only when their benchmark content and fields, protocol settings, metric definition, and coverage agree. Otherwise it prints every reason ranking was refused and still exits `0`.
 - When ranking runs, the first run is the reference. When ranking parts of one run, the reference is the first part with a measured, full-coverage score for the selected metric and scope.
+- When the evaluation step takes the results of another step with `each`, the table shows the values of the first list and names their step, such as `train.lr`.
 - If you omit `--metric` or `--scope` and several names match, Forge lists the choices and keeps the rows in input order.
 - If verified scores exist and an explicit `--metric`, `--scope`, or `--step` matches none, Forge lists the available names and exits with code `1`. If an evaluation could not be read and the metric or scope matches no verified score, Forge prints the table with the read failure and exits with code `1`.
 - In a ranking, Forge prints carried steps and changes in evaluation code below the table. The JSON record includes carry sources and evaluation code digests.

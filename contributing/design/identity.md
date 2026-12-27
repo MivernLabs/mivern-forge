@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 330 to 630](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L330-L630)). The
+([authoring.py, lines 331 to 633](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L331-L633)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -65,6 +65,11 @@ shows what version 2 puts in each part.
   `all` are `all.0`, `all.1` and so on, in the order of the list. The order and the number of
   entries therefore count for the key. A list of plain values stays one value in `binding`, as in
   version 1.
+- A part of a step with `each` has the key of the same step with that one value as an input. If the
+  value is the result of a part of another step with `each`, the parameter is a port with that one
+  artifact, and not a value in `binding`. Neither the position nor the other parts count, so a
+  changed value repeats only its own part in each step of the chain
+  ([test_each_chain.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_each_chain.py)).
 - `callable` no longer holds the bytecode fingerprint, because the code digest covers the function.
   The fingerprint held line numbers, so a line added above a function changed it. It also differed
   between Python versions.
@@ -94,15 +99,15 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  388](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L388)).
+  384](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L384)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 140 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L140-L146)).
+  lines 141 to 147](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L141-L147)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 386 to 430](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L386-L430)). A plan that has only registered
+lines 412 to 456](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L412-L456)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Order of entries
@@ -378,7 +383,7 @@ and [its tests](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_
 ### Files sent to a worker
 
 This section is Done
-([remote_job.py, lines 35 to 90](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L35-L90),
+([remote_job.py, lines 37 to 215](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/remote_job.py#L37-L215),
 [test_remote_worker.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_remote_worker.py)).
 
 Forge sends every counted file and every file in `code_dependencies`, complete. Below the closest
@@ -465,7 +470,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L394))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L420))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's

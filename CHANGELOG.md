@@ -7,6 +7,8 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 ### Added
 
 - Pass `--prune-work` to `forge run` or `forge retry`, or `prune_work=True` in Python, to delete the working copy of each step as soon as its saved result is checked. A run of many large parts then needs space for one copy of each result, plus a second copy of the steps that Forge is saving. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run).
+- `forge plan` and `forge run` now find local paths in the inputs of Modal and Vast.ai steps before any step starts. Forge refuses a path inside the workspace, and warns about another file or folder of your machine. Before, the step failed at the provider or after the steps before it had run. See [Troubleshooting](https://docs.mivern.ai/forge/troubleshooting#is-a-path-on-this-machine).
+- Run a step with `each` over the results of another step with `each`, for example to tokenize each cleaned file or to evaluate each trained model. Each part reads the result of the same part, so a changed file repeats only its own parts. See [Run a second step for each result](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#run-a-second-step-for-each-result).
 - Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
 
 ### Fixed

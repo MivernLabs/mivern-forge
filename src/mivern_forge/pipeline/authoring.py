@@ -112,7 +112,8 @@ class Step:
     limits: ArtifactLimits | None = None
     compute: Compute | None = None
     # One parameter and its list. The step runs once for each value, and its output is the list of
-    # results. A step that reads that output takes a list.
+    # results. A step that reads that output takes a list, or has it in ``each`` too. Each of its
+    # parts then takes one of the results.
     each: Mapping[str, object] = field(default_factory=dict)
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
@@ -373,6 +374,8 @@ def _call_operation(
     # The number of entries of these lists is known only in the run.
     part_lists = [name for name, value in step.inputs.items() if _reads_parts(value)]
     each = next(iter(step.each), None)
+    # A part gets its value as an artifact if another step with each made it.
+    linked = each is not None and _reads_parts(step.each[each])
     arguments = {
         name: value
         for name, value in (*step.inputs.items(), *step.each.items())
@@ -404,7 +407,7 @@ def _call_operation(
             name,
             kind,
             entry_annotations.get(name, hints.get(name, object)),
-            made_with=_return_annotation(step.inputs[port]),
+            made_with=_return_annotation({**step.inputs, **step.each}[port]),
             checked=port in step._dataset_checks,
         )
     traced = step._traced or function
@@ -438,12 +441,12 @@ def _call_operation(
             f"Step {step.name} has each, so it needs replay_safe=True. Forge starts a part again "
             "after an interrupt"
         )
-    if each is not None and value_kind(hints.get(each, object)) != "json":
+    if each is not None and not linked and value_kind(hints.get(each, object)) != "json":
         raise ValueError(
             f"each of step {step.name} gives {each} a JSON value, and the parameter has "
             f"{inspect.formatannotation(hints[each])}"
         )
-    if each is not None:
+    if each is not None and not linked:
         refuse_input_type(
             step.name,
             each,
@@ -844,7 +847,8 @@ class Pipeline:
                             raise ValueError("Conflicting registered operation identities")
                 else:
                     kinds: dict[str, ValueKind] = {}
-                    for name, value in step.inputs.items():
+                    linked = {name: v for name, v in step.each.items() if _reads_parts(v)}
+                    for name, value in (*step.inputs.items(), *linked.items()):
                         port: Port | ArtifactRef
                         if isinstance(value, StepOutput):
                             producer = operations[value.step]
@@ -861,8 +865,8 @@ class Pipeline:
                                 break
                         else:
                             raise ValueError("Callable input requires a supported value codec")
-                    for value in step.each.values():
-                        if isinstance(value, StepOutput):
+                    for name, value in step.each.items():
+                        if isinstance(value, StepOutput) and name not in linked:
                             _check_list_output(step, value, operations[value.step])
                     in_image = step.compute is not None and (
                         step.compute.image is not None or profile is not None
@@ -942,8 +946,12 @@ class Pipeline:
     def plan(
         self, workspace: str | Path = ".forge", *, profile: ComputeProfile | None = None
     ) -> CompiledPlan:
-        """Plan locally or check a Modal compute profile without starting any work."""
-        plan, _ = self._compile_local_plan(workspace, profile=profile)
+        """Plan locally or check a remote compute profile without starting any work."""
+        plan, runner = self._compile_local_plan(workspace, profile=profile)
+        if profile is not None:
+            from mivern_forge.preview import preview_remote_paths
+
+            plan, _ = preview_remote_paths(plan, runner)
         return plan
 
     def _compile_local_plan(

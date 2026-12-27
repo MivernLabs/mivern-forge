@@ -33,3 +33,11 @@ def length(file: str) -> int:
 
 def saved_list(file: str) -> list[str]:
     return Path(file).read_text().split()
+
+
+def count_words(path: Path) -> int:
+    return len(path.read_text().split())
+
+
+def lower(path: Path) -> str:
+    return path.read_text().lower()
