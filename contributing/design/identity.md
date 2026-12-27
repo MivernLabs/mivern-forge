@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 300 to 565](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L300-L565)). The
+([authoring.py, lines 304 to 586](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L304-L586)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -94,7 +94,7 @@ shows what version 2 puts in each part.
 - The training wrapper that Forge builds around an adapter follows the same rules. Its configuration
   holds `callable` in the new form. Forge traces from the adapter's own `train`, so the user's files
   are starting files, not listed ones ([lowering.py, line
-  378](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L378)).
+  382](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L382)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
   lines 140 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L140-L146)).
@@ -102,7 +102,7 @@ shows what version 2 puts in each part.
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 342 to 386](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L342-L386)). A plan that has only registered
+lines 386 to 430](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L386-L430)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Order of entries
@@ -194,6 +194,18 @@ loaded, its file counts. Otherwise Forge looks in these places, in order, and ta
    that is the file of the object's class.
 2. The folders of `sys.path`.
 3. The finder that setuptools installs for some editable packages.
+
+A YAML file reference loads a file with its folder first on the import path. While the step runs,
+Python looks in that folder after every other place. Forge does this with an import finder of its
+own and leaves `sys.path` as it is, because the installed packages in the key come from `sys.path`
+([sibling_imports.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/sibling_imports.py)).
+Two parallel steps do not see each other's folders.
+
+Python keeps one module per name in a process, so a step can get the file of another folder. Forge
+refuses the plan if an import of the step finds such a module in memory and its own folder has
+another file of that name. After the step function returns, Forge checks once more that Python used
+the files that the plan counted. A file that Python finds on its normal import path comes first and
+is no conflict.
 
 A step can also run a listed file as a script. Python then searches the folder of the script first
 and has nothing loaded. Forge cannot tell, so it also looks up every import in that way, and both
@@ -300,8 +312,8 @@ may have loaded `helpers.py` before an edit, so it runs the old code while the f
 code. A check of the functions in memory does not see a changed constant.
 
 - Forge compares the functions in memory with their files and ignores line numbers in it
-  ([identity_code.py, lines 503 to
-  533](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L503-L533)). The code digest took the place
+  ([identity_code.py, lines 549 to
+  579](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_code.py#L549-L579)). The code digest took the place
   of the raw file digests that Forge saved when it loaded a file, so a new comment no longer stops a
   run.
 - If a counted file changed after the process started, and its module is loaded, Forge cannot tell
@@ -334,16 +346,19 @@ Forge reads source text. It misses code and data that a step finds only while it
 | --- | --- |
 | A computed `import_module` or `__import__`, `exec`, `eval`, `runpy`, or a file loaded by path with `spec_from_file_location` or `SourceFileLoader` | List the files in `code_dependencies`. |
 | A script that the step starts in a new process, such as a `torchrun` script | List the script. Forge then follows its imports. |
-| A data or configuration file that the step opens by path | Pass it as an input, or list it. |
+| A data or configuration file that the step opens by path | Pass a content digest or use an adapter that pins the bytes. List helper and configuration files in `code_dependencies`. |
 | A class that a library looks up by name | List the file. |
 
-Three checks make some of these cases visible.
+Forge makes some of these cases visible during planning and execution.
 
 - If counted code uses a call from the first row and `code_dependencies` is empty, the step takes
   and offers no saved result. `forge plan` names the line. Listing a file says that the list is
   complete, and reuse is back. A step that needs no other file can list the file it is defined in.
 - If counted code starts a process and the step lists no file, Forge only warns. Many steps start a
   tool such as `nvidia-smi` that has nothing to do with their own code.
+- A plan warns when an input literal names an existing file and the step requests reuse. It omits
+  paths counted by `code_dependencies`, pinned by an adapter, or supplied beside a digest in the
+  same mapping. The warning is outside the plan snapshot and does not change reuse.
 - After a step with a compute request on the Forge machine, the wrapper compares the user's own
   modules that were loaded with the files that counted. If one was not counted, the receipt names it
   in `untraced_files`, and Forge saves the result with `reusable` 0. The run goes on. The check does
@@ -439,7 +454,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L350))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L394))
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's

@@ -30,7 +30,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from yaml.nodes import MappingNode
+from yaml.nodes import MappingNode, Node
 
 from mivern_forge.adapters.base import TrainingAdapter
 from mivern_forge.adapters.training.request import TrainingRequest
@@ -46,6 +46,12 @@ from mivern_forge.pipeline.identity_code import DECLARED_MODULES
 from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import PipelineSpec, step_reference
+from mivern_forge.pipeline.sibling_imports import (
+    add_step_folder,
+    hidden_file,
+    sibling_conflict,
+    sibling_imports,
+)
 
 _IMPORT_LOCK = threading.RLock()
 
@@ -168,6 +174,15 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
+    def construct_object(self, node: Node, deep: bool = False) -> object:
+        if node.tag == "tag:yaml.org,2002:timestamp":
+            mark = node.start_mark
+            raise ValueError(
+                f"{mark.name}:{mark.line + 1}:{mark.column + 1} has a YAML date or timestamp. "
+                "Quote the value to pass it as text"
+            )
+        return super().construct_object(node, deep=deep)
+
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[object, object]:
         if not isinstance(node, MappingNode):
             raise ValueError("Expected a YAML mapping")
@@ -340,6 +355,29 @@ class _PythonReferences:
         self.base_dir = base_dir
         self.dependencies = dependencies
         self.modules: dict[Path, ModuleType] = {}
+        self.adapter_folders: dict[str, Path | None] = {}
+
+    def folder(self, reference: str) -> Path | None:
+        """Return the folder of the file that a reference names. A module name has none."""
+        target = reference.rpartition(":")[0]
+        return (self.base_dir / target).resolve().parent if target.endswith(".py") else None
+
+    def operation_folder(self, spec: str | _PythonSpec) -> Path | None:
+        if isinstance(spec, _PythonSpec):
+            return self.folder(spec.python)
+        return self.adapter_folders.get(spec.rpartition(".")[0])
+
+    def _check_helper(self, value: object, path: Path) -> None:
+        """Refuse a function that the file imported from a file of another step's folder."""
+        name = getattr(value, "__module__", None)
+        if not isinstance(name, str) or name.startswith(USER_MODULE):
+            return
+        modules = {**sys.modules, **vars(self.modules[path]).get(DECLARED_MODULES, {})}
+        found = hidden_file(name, path.parent, modules)
+        if found is not None:
+            sibling, other = found
+            advice = ", or list each one in the code_dependencies of its step"
+            raise sibling_conflict(sibling.name, other, sibling.path, advice)
 
     def load(self, reference: str) -> object:
         target, separator, attribute = reference.rpartition(":")
@@ -352,6 +390,7 @@ class _PythonReferences:
             if target.endswith(".py"):
                 path = (self.base_dir / target).resolve()
                 if path not in self.modules:
+                    add_step_folder(path.parent)
                     self.modules[path] = _import_source(path, self.base_dir, self.dependencies)
                 module = self.modules[path]
             else:
@@ -362,6 +401,8 @@ class _PythonReferences:
             value: object = module
             for name in attributes:
                 value = getattr(value, name)
+            if target.endswith(".py"):
+                self._check_helper(value, path)
             return value
         except (ImportError, AttributeError) as error:
             raise ValueError(f"Cannot resolve Python reference {reference}: {error}") from error
@@ -385,6 +426,7 @@ def _load_adapters(
     adapters: dict[str, object] = {}
     for name, spec in specs.items():
         reference = spec.python or builtin_references[spec.type or ""]
+        references.adapter_folders[name] = references.folder(reference)
         factory = _require_callable(references.load(reference), f"Adapter {name}")
         try:
             adapters[name] = factory(**spec.config)
@@ -502,6 +544,7 @@ class _InputReferences:
                 packages=tuple(resolver.packages),
                 cache=resolver.cache,
                 replay_safe=resolver.replay_safe,
+                _source_folder=self.references.operation_folder(operation),
             )
         elif isinstance(spec.fields, str):
             if not spec.fields.startswith("step:"):
@@ -521,6 +564,7 @@ class _InputReferences:
                 packages=tuple(item.packages),
                 cache=item.cache,
                 replay_safe=item.replay_safe,
+                _source_folder=self.references.operation_folder(item.operation),
             )
             for item in spec.prepare
         )
@@ -588,18 +632,22 @@ def load_pipeline(path: str | Path) -> Pipeline:
 
     This schema is separate from legacy ``mivern.pipeline/v1`` specifications.
     Installed modules are imported only when explicitly named; no discovery or
-    dependency installation occurs. Local modules should import sibling helpers
-    at module scope. Declared Python ``code_dependencies`` imported there use
+    dependency installation occurs. A step function can import the Python files beside
+    its own file. Declared Python ``code_dependencies`` imported at module scope use
     fresh source bytes; undeclared imports retain normal Python caching.
     """
     path = Path(path).resolve()
     try:
-        raw: object = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+        with path.open(encoding="utf-8") as stream:
+            raw: object = yaml.load(stream, Loader=_UniqueKeyLoader)
     except yaml.YAMLError as error:
         raise ValueError(f"Invalid Forge pipeline YAML: {error}") from error
+    if raw is None:
+        raise ValueError(f"{path} has an empty pipeline document. Add a pipeline mapping")
     return load_pipeline_document(raw, base_dir=path.parent, _source={"pipeline": str(path)})
 
 
+@sibling_imports(None)
 def load_pipeline_document(
     raw: object,
     *,
@@ -672,6 +720,7 @@ def load_pipeline_document(
             limits=step.limits,
             compute=step.compute,
         )
+        steps[name]._source_folder = references.operation_folder(step.operation)
     inputs = _InputReferences(steps, adapters, registry, references)
     for name, step in spec.steps.items():
         unknown = set(step.needs) - steps.keys()

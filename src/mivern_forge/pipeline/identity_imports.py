@@ -5,11 +5,12 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+from mivern_forge.pipeline.sibling_imports import ModuleFile, find_module_file
 
 
 class ImportSources:
@@ -25,10 +26,16 @@ class ImportSources:
         *,
         loaded: bool,
         in_image: bool = False,
+        folder: Path | None = None,
+        absent: Collection[str] = (),
     ) -> None:
         self.inventory = inventory
         self.in_image = in_image
-        self.modules: Mapping[str, ModuleType] = inventory.modules if loaded else {}
+        self.modules: Mapping[str, ModuleType] = {}
+        if loaded:
+            self.modules = {
+                name: module for name, module in inventory.modules.items() if name not in absent
+            }
         # Python does not search the folder of a module that it imported from a package.
         packaged = (
             loaded
@@ -36,7 +43,8 @@ class ImportSources:
             and any(scope.get("__package__") for scope in inventory.loaded_files.get(home, ()))
         )
         first = [] if home is None or packaged else [str(home.parent)]
-        self.search_path = list(dict.fromkeys([*first, *inventory.search_path]))
+        last = [] if folder is None else [str(folder)]
+        self.search_path = list(dict.fromkeys([*first, *inventory.search_path, *last]))
         self._specs: dict[str, importlib.machinery.ModuleSpec | None] = {}
         self._inferred: dict[Path, str] = {}
         self._shadowed: dict[str, bool] = {}
@@ -125,6 +133,14 @@ class ImportSources:
                 and selected.origin not in {"built-in", "frozen"}
             )
         return self._shadowed[top]
+
+    def is_shadowed(self, name: str, sibling: ModuleFile) -> bool:
+        """Whether a running step finds another module of this name before the file beside it."""
+        first = find_module_file(name, self.inventory.search_path)
+        if first is not None:
+            return first != sibling
+        top = name.partition(".")[0]
+        return top in sys.builtin_module_names or _editable_spec(top, None) is not None
 
     def is_external(self, name: str) -> bool:
         path = self.file(name)

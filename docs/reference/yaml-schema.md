@@ -123,6 +123,8 @@ Specify exactly one of `type` or `python`.
 | `limits` | `Limits \| null` | `null` | Publication limits for a callable returning `FileExport`, `DirectoryExport` or `ModelExport`. Rejected on other steps. |
 | `compute` | `Compute \| null` | `null` | Compute request run in a separate local process, or on Modal or Vast.ai when a profile is supplied. `compute: {}` runs in a separate local CPU process; `null` runs inside the Forge process. |
 
+PyYAML follows YAML 1.1. In an untyped mapping, `1e-5` is text and `1.0e-5` is a number. PyYAML reads `12:30:00` as `45000` and `010` as `8`. Quote dates, timestamps and any value you want to keep as text.
+
 ### `steps.<name>.limits`
 
 | Field | Type | Default | Allowed values and rules |
@@ -155,7 +157,9 @@ Python references appear in `operation: {python: ...}`, `adapters.<name>.python`
 - Installed module reference: `installed.module:public_callable`
 - File path reference: `./file.py:public_callable` or `/abs/path/file.py:public_callable`
 
-Relative `.py` paths resolve against the YAML file's directory. Dotted public attribute paths are allowed after `:`, while private attributes (leading `_`), missing `:` and non-`.py` file paths fail. Loading imports named trusted code and constructs adapters without running step bodies. Local `.py` files and declared `code_dependencies` load from raw source bytes rather than `.pyc` caches.
+Relative `.py` paths resolve against the YAML file's directory. Dotted public attribute paths are allowed after `:`, while private attributes (leading `_`), missing `:` and non-`.py` file paths fail. Loading imports named trusted code and constructs adapters without running step bodies. Local `.py` files and declared `code_dependencies` imported at module scope load from source.
+
+A step declared by file path can import the Python files in its own folder, at the top of the file or inside a function. Python uses one module per name for the whole process. If two steps need different files with the same module name, for example `first/helper.py` and `second/helper.py`, `forge plan` stops with an error that names both files. Rename one of them. You can also give one step a `compute` block, which runs it in its own process. If the step function itself comes from such a file, list each file in the `code_dependencies` of its step instead. Processes that a step starts do not get the step's folder on their import path. Install the code that such a process imports, or add its folder to `PYTHONPATH`.
 
 ## Referencing step outputs
 

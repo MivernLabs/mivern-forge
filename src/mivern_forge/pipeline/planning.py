@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -161,9 +161,11 @@ class PlannedStep:
 
     @property
     def warnings(self) -> tuple[str, ...]:
-        """Name what Forge does not follow in the code of a step with ``cache="reuse"``."""
+        """Name code and file inputs Forge cannot fully track for reuse."""
         trace = self.operation.trace
-        return trace.warnings if trace is not None and self.cache == "reuse" else ()
+        if self.cache != "reuse":
+            return ()
+        return (*(() if trace is None else trace.warnings), *self.parameters.warnings)
 
     @property
     def reusable(self) -> bool:
@@ -193,6 +195,48 @@ class CompiledPlan:
             # the same command would find the older values after a reload or in a later process.
             return f"{run_id}-{self._suffix}"
         return run_id
+
+
+def _has_digest(values: Collection[object]) -> bool:
+    return any(isinstance(value, str) and re.fullmatch(SHA256, value) for value in values)
+
+
+def _path_literals(value: object, *, beside_digest: bool = False) -> Iterator[str | Path]:
+    if isinstance(value, (str, Path)):
+        if not beside_digest:
+            yield value
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _path_literals(item, beside_digest=beside_digest)
+    elif isinstance(value, dict):
+        has_digest = _has_digest(value.values())
+        for item in value.values():
+            yield from _path_literals(item, beside_digest=has_digest)
+
+
+def untracked_file_warnings(
+    arguments: Mapping[str, object], *, cwd: Path, dependencies: Collection[Path]
+) -> tuple[str, ...]:
+    warnings: dict[str, None] = {}
+    has_digest = _has_digest(arguments.values())
+    for name, value in arguments.items():
+        for literal in dict.fromkeys(_path_literals(value, beside_digest=has_digest)):
+            if not str(literal).strip() or "\n" in str(literal):
+                continue
+            try:
+                path = cwd / literal
+                if not path.is_file() or path.resolve() in dependencies:
+                    continue
+            except (OSError, ValueError):
+                # An arbitrary string need not be a valid path on this system.
+                continue
+            warning = (
+                f"Input {name} names the file {str(literal)!r}. Forge does not see changes "
+                "to this file. Pass a file digest from a listing step, use PandasAdapter for "
+                "CSV or Parquet, or list the file in code_dependencies to hash the whole file."
+            )
+            warnings[warning] = None
+    return tuple(warnings)
 
 
 def compile_pipeline(

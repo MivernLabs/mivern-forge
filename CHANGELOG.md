@@ -15,6 +15,10 @@ Forge's version is part of what decides reuse. After the upgrade from 0.1.1, eac
 - An error about a result that JSON cannot hold, such as `NaN`, a tuple, a dictionary with integer keys or a NumPy number, now names its place and says what to return instead. An exported file with a backslash in its name gets a clear message too.
 - Forge refuses an async function as a step in the plan. Before, the step failed when it ran. A plain function can call `asyncio.run`.
 - A type that is imported only under `if TYPE_CHECKING:` no longer stops a plan if Forge does not need it. If Forge needs it, the error names the step, the parameter and the type.
+- Planning warns when a reusable step receives a literal file path without a digest or a tracked binding.
+- A YAML step can import a Python file from its own folder inside a function. Before, the run failed with `ModuleNotFoundError`.
+- `forge plan` stops and names both files if two YAML steps in one process need different helpers with the same module name, such as `first/helper.py` and `second/helper.py`. Before, the second step used the first step's helper without a message. Rename one of them, or follow the other advice in the message.
+- YAML pipeline errors identify empty documents and show where to quote a date or timestamp.
 - Keep the command's exit status when the output reader closes early during a plan, run, retry, cancellation or publish. In-process steps can keep printing to the console after the reader leaves.
 - Raise the unknown-step error from `Workspace.logs` when a step name is missing from the run.
 - Name the symlinked Parquet source folder and show how to resolve it.

@@ -68,10 +68,12 @@ from mivern_forge.pipeline.planning import (
     PipelineSpec,
     StepSpec,
     compile_pipeline_spec,
+    untracked_file_warnings,
 )
 from mivern_forge.pipeline.provenance import collect_provenance, read_provenance
 from mivern_forge.pipeline.provenance_comparison import compare_provenance, provenance_lines
 from mivern_forge.pipeline.runner import LocalRunner, StepRetry, validate_concurrency
+from mivern_forge.pipeline.sibling_imports import SiblingImports, sibling_imports
 from mivern_forge.pipeline.state import IDENTITY_VERSION, Location, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.pipeline.type_hints import function_hints, function_signature, needed_hints
@@ -113,6 +115,8 @@ class Step:
     each: Mapping[str, object] = field(default_factory=dict)
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
+    # The folder of the Python file that a YAML document names for the function.
+    _source_folder: Path | None = field(init=False, repr=False, default=None)
     _dataset_checks: dict[str, str] = field(init=False, repr=False, default_factory=dict)
     # The number of entries of each input that is a list of step outputs. ``inputs`` then has one
     # port for each entry, and none for the list.
@@ -392,12 +396,14 @@ def _call_operation(
             code_dependencies=listed,
             execution=execution,
             inventory=inventory,
+            source_folder=step._source_folder,
         )
 
     planned = trace()
     state = callable_state(function, inventory)
     owner = getattr(function, "__self__", None)
     adapter = owner if isinstance(owner, Adapter) else None
+    default_cache = adapter.cache if adapter is not None else "never"
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
     if type(step.replay_safe) is not bool or type(replay_safe) is not bool:
         raise ValueError("replay_safe must be a boolean")
@@ -451,8 +457,23 @@ def _call_operation(
         elif declaring_base[0] != base_dir:
             raise ValueError("A compiled callable cannot change its declaring directory")
         binding = resolve_call(raw, base_dir)
+        warnings: tuple[str, ...] = ()
+        if (step.cache or default_cache) == "reuse":
+            literals = {
+                name: value
+                for name, value in binding.arguments.items()
+                if name not in binding._tracked_file_inputs
+            }
+            warnings = untracked_file_warnings(
+                {**literals, **step.each},
+                cwd=base_dir if in_image else Path.cwd(),
+                dependencies=listed,
+            )
         return BoundParameters(
-            _Arguments.model_validate(raw.model_dump()), semantic(binding), binding.placement
+            _Arguments.model_validate(raw.model_dump()),
+            semantic(binding),
+            binding.placement,
+            warnings,
         )
 
     def bind_each(raw: BaseModel, values: object) -> list[tuple[JsonValue, BoundParameters]]:
@@ -523,7 +544,7 @@ def _call_operation(
                 kwargs[name] = [load_entry(name, port, input_kinds[name]) for port in found]
         if limits is not None:
             context = replace(context, limits=limits)
-        with task_context(context, binding):
+        with sibling_imports(planned.siblings), task_context(context, binding):
             returned = function(**kwargs)
             if isinstance(returned, Generator) and "return" in hints:
                 # Its code runs while something reads the values, and it is still part of the step.
@@ -564,7 +585,7 @@ def _call_operation(
         code_sha256=planned.code_sha256,
         environment_sha256=inventory.environment.sha256,
         replay_safe=replay_safe,
-        default_cache=adapter.cache if adapter is not None else "never",
+        default_cache=default_cache,
         trace=planned,
         bind_each=None if each is None else bind_each,
         bind_empty=bind_empty if part_lists else None,
@@ -750,6 +771,7 @@ class Pipeline:
         )
         values.register_value_contracts(registry.contracts)
         operations: dict[Step, Operation] = {}
+        siblings: list[SiblingImports] = []
         pending = list(steps)
         while pending:
             progressed = False
@@ -808,6 +830,10 @@ class Pipeline:
                         in_image=in_image,
                         diagnostics=diagnostics,
                     )
+                    if operation.trace is not None and (current := operation.trace.siblings):
+                        for other in siblings:
+                            current.check_other_step(other)
+                        siblings.append(current)
                     registry.register(operation)
                 operations[step] = operation
                 pending.remove(step)

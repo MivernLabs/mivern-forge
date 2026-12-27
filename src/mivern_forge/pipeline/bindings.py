@@ -20,6 +20,8 @@ class Preparation:
     packages: Sequence[str] = ()
     cache: Literal["reuse", "never"] | None = None
     replay_safe: bool = False
+    # The folder of the Python file that a YAML document names for the function.
+    _source_folder: Path | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         # A relative path starts at the current folder, as for a step.
@@ -36,6 +38,8 @@ class Resolve:
     packages: Sequence[str] = ()
     cache: Literal["reuse", "never"] | None = None
     replay_safe: bool = False
+    # The folder of the Python file that a YAML document names for the function.
+    _source_folder: Path | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         # A relative path starts at the current folder, as for a step.
