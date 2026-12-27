@@ -8,6 +8,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 - Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
 
+### Fixed
+
+- In rare cases, Ctrl-C could make `forge run` hang while a step with `compute` ran on this machine.
+
 ## [0.2.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.2, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
