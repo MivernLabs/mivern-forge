@@ -136,12 +136,13 @@ def _artifact_type(item: object) -> str | None:
     return "DataFrame" if any(value_kind(base) == "dataframe" for base in item.__mro__) else None
 
 
-def held_artifact(value: object) -> tuple[str, str] | None:
+def held_artifact(value: object, at: tuple[int, ...] = ()) -> tuple[str, str] | None:
     """Find a value inside a JSON result that needs an artifact of its own.
 
-    Return its place, which is empty for the result itself, and its type.
+    Return its place, which is empty for the result itself, and its type. ``at`` leads from the
+    result to ``value``.
     """
-    pending: list[tuple[tuple[object, ...], object]] = [((), value)]
+    pending: list[tuple[tuple[object, ...], object]] = [(at, value)]
     seen: set[int] = set()
     while pending:
         path, item = pending.pop()

@@ -6,7 +6,7 @@ import asyncio
 import dataclasses
 import functools
 import sys
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NewType, TypedDict
 
@@ -311,6 +311,10 @@ def _record() -> dict[str, object]:
     return {"x": 1}
 
 
+def _numbers() -> list[int]:
+    return [1, 2]
+
+
 def _between(source: Operation, annotation: object) -> Pipeline:
     def read(value: object) -> str:
         return type(value).__name__
@@ -324,6 +328,7 @@ def _between(source: Operation, annotation: object) -> Pipeline:
     ("source", "annotation", "message"),
     [
         (_model, str, "is a model, and its parameter has the type str"),
+        (_numbers, Iterator[int], "which Pydantic cannot make from JSON"),
         (_model, FileExport, "Annotate the parameter with ModelExport or Path"),
         (_saves_file, bytes, "is a file, and its parameter has the type bytes"),
         (_saves_file, DirectoryExport, "Annotate the parameter with FileExport or Path"),
@@ -536,6 +541,45 @@ def test_a_generator_with_an_annotation_is_checked_like_a_list(tmp_path: Path) -
     assert _run(sets, tmp_path / "sets") == [sorted("abcdefgh")]
     with pytest.raises(ValueError, match=r"has a FileExport at \[0\]"):
         _run(files, tmp_path / "files")
+
+
+def test_each_value_of_a_generator_is_written_before_the_next_one_is_made(tmp_path: Path) -> None:
+    def counts() -> Iterable[dict[str, int]]:
+        row = {"count": 0}
+        for count in range(3):
+            row["count"] = count
+            yield row
+
+    def anything() -> Iterable[Any]:
+        yield from counts()
+
+    def wrong_first() -> Iterable[int]:
+        yield "text"  # type: ignore[misc]  # Forge finds it
+        raise AssertionError("Forge read a value after a wrong one")
+
+    def has_folder() -> Iterable[bool]:
+        yield current_task_context().workdir.is_dir()
+
+    rows = [{"count": 0}, {"count": 1}, {"count": 2}]
+    assert _run(counts, tmp_path / "counts") == rows
+    assert _run(anything, tmp_path / "anything") == rows
+    assert _run(has_folder, tmp_path / "context") == [True]
+    with pytest.raises(ValueError, match="valid integer"):
+        _run(wrong_first, tmp_path / "wrong")
+
+
+def test_an_iterator_hides_no_export(tmp_path: Path) -> None:
+    def files() -> Iterable[Any]:
+        return iter([1, {"file": FileExport(_file())}])
+
+    def unknown() -> Iterable[Any]:
+        yield 1
+        yield {"value": object()}
+
+    with pytest.raises(ValueError, match=r"has a FileExport at \[1\].file"):
+        _run(files, tmp_path / "files")
+    with pytest.raises(ValueError, match=r"\[1\].value has the type object"):
+        _run(unknown, tmp_path / "unknown")
 
 
 _RECURSIVE = """

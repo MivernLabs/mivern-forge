@@ -89,7 +89,8 @@ def _with_parts(
     """Name each step, and each part by its value. A part can have another position in each run.
 
     Without ``ordered``, a name has the entries of each dictionary in sorted order, as in every run
-    of Forge 0.1. Parts that would then share a name keep their own order in it.
+    of Forge 0.1. Parts that would then share a name match no part of such a run, because it does
+    not say which of them it had.
     """
     for name, record in run.steps.items():
         if step is not None and step != name:
@@ -102,8 +103,10 @@ def _with_parts(
             shared = Counter(map(canonical_bytes, values.values()))
             for part in record.parts.records.values():
                 value, text = values[part.name], canonical_bytes(values[part.name])
-                if ordered or shared[text] > 1:
+                if ordered:
                     text = ordered_bytes(value)
+                elif shared[text] > 1:
+                    text = ordered_bytes(value) + b" in this order"
                 yield f"{name} {text.decode()}", part
 
 

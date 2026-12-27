@@ -79,6 +79,18 @@ def test_yaml_step_imports_sibling_at_runtime(tmp_path: Path, compute: bool) -> 
     assert json.loads((value / "payload" / "value.json").read_text()) == 37
 
 
+def test_the_code_of_a_generator_can_import_beside_its_file(tmp_path: Path) -> None:
+    files = {
+        "generator_helper.py": "NUMBER = 37\n",
+        "operations.py": "from collections.abc import Iterable\n\n\n"
+        "def read() -> Iterable[int]:\n    import generator_helper\n\n"
+        "    yield generator_helper.NUMBER\n",
+    }
+    _write(tmp_path, files)
+    path = _pipeline(tmp_path, {"read": {"operation": {"python": "./operations.py:read"}}})
+    assert load_pipeline(path).run(tmp_path / ".forge")["read"].value == [37]
+
+
 _NAMED_IMPORTS = {
     "statement": "from lane_helper import NUMBER\ndef read() -> int:\n    return NUMBER\n",
     "call": "from importlib import import_module as load\nhelper = load(name='lane_helper')\n"

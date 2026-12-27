@@ -151,13 +151,14 @@ def not_finite_message(value: JsonValue, label: str) -> str | None:
     )
 
 
-def not_json_message(value: object, *, annotated: bool) -> str:
+def not_json_message(value: object, *, annotated: bool, at: tuple[int, ...] = ()) -> str:
     """Say which part of the result of a step JSON cannot hold, and what to return instead.
 
     ``annotated`` says that Pydantic wrote the value by the return annotation of the function.
+    ``at`` leads from the result to ``value``.
     """
     path, item = _innermost(value, _pydantic_writes) if annotated else not_json(value)
-    subject, kind = place(path) or "The value", type(item).__name__
+    subject, kind = place((*at, *path)) or "The value", type(item).__name__
     if isinstance(item, Mapping):
         for key in item:
             if not isinstance(key, str):

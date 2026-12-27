@@ -59,6 +59,12 @@ def refuse_input_type(
                 f"parameter takes {shown}. Annotate the parameter with the type of the value, or "
                 "return that artifact from the earlier step"
             )
+        if not _has_schema(annotation):
+            raise ValueError(
+                f"{label} is a JSON value, and its parameter has the type {shown}, which Pydantic "
+                "cannot make from JSON. Annotate the parameter with the type of the value, such "
+                "as list[int]"
+            )
         return
     if _can_take("table" if checked and kind == "dataframe" else kind, annotation):
         return
@@ -82,12 +88,14 @@ def _can_take(kind: ValueKind, annotation: Any) -> bool:
         return kind in ("table", "dataframe")
     if value_kind(annotation) == "dataframe":
         return kind in ("table", "dataframe")
-    if not any(_arm_can_take(kind, arm) for arm in _arms(annotation)):
-        return False
+    return any(_arm_can_take(kind, arm) for arm in _arms(annotation)) and _has_schema(annotation)
+
+
+def _has_schema(annotation: Any) -> bool:
+    """Say whether Pydantic can check the type. It knows no DataFrame, also not in a union."""
     try:
         TypeAdapter(annotation)
     except PydanticSchemaGenerationError:
-        # Pydantic does not know a DataFrame, so it cannot check a type such as DataFrame | None.
         return False
     except Exception:  # noqa: BLE001 - the step reports any other problem of the annotation
         return True

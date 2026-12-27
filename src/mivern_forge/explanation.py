@@ -96,17 +96,26 @@ def _part_value(run: RunRecord, part: StepRecord) -> JsonValue:
     return parts.value(part.name)
 
 
-def _part_with_value(
-    run: RunRecord, step: str, value: JsonValue, *, ordered: bool
+def _equal_part(
+    run: RunRecord, part: StepRecord, previous: RunRecord, before_step: str
 ) -> StepRecord | None:
-    """Find the part with an equal value, which can be at another position in another run."""
-    parts = run.known_step(step).parts
+    """Find the part of ``previous`` with an equal value, which can be at another position.
+
+    Without the order of the entries, several parts can have one value. Then none is the equal one.
+    """
+    step = owning_step(part.name)
+    entries = run.plan_entry(step), previous.plan_entry(before_step)
+    ordered = all(keeps_order(entry or {}) for entry in entries)
     encode = ordered_bytes if ordered else canonical_bytes
-    key = encode(value)
-    for part in parts.records.values() if parts is not None else ():
-        if encode(_part_value(run, part)) == key:
-            return part
-    return None
+    key = encode(_part_value(run, part))
+
+    def equal_parts(record: RunRecord, name: str) -> list[StepRecord]:
+        parts = record.known_step(name).parts
+        found = parts.records.values() if parts is not None else ()
+        return [item for item in found if encode(_part_value(record, item)) == key]
+
+    found = equal_parts(previous, before_step)
+    return found[0] if len(found) == len(equal_parts(run, step)) == 1 else None
 
 
 def _saved_parts(run: RunRecord, step: str, part: StepRecord | None = None) -> dict[str, JsonValue]:
@@ -288,15 +297,7 @@ def compare_step(
     if chosen is not None:
         current = chosen
         if previous is not None:
-            before_part = _part_with_value(
-                previous,
-                before_step,
-                _part_value(run, chosen),
-                ordered=all(
-                    keeps_order(entry or {})
-                    for entry in (run.plan_entry(step), previous.plan_entry(before_step))
-                ),
-            )
+            before_part = _equal_part(run, chosen, previous, before_step)
             baseline = before_part
     parts = _saved_parts(run, step, chosen)
     previous_parts = None

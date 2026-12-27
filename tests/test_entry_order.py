@@ -360,7 +360,26 @@ def test_parts_that_differ_only_in_order_keep_their_own_names(files: ForgeProjec
     files.pipeline(parts={"operation": "names", "each": {"value": [BA, AB, {"c": 1}]}, **_SAFE})
     files.run("one")
     names = [name for name, _ in _with_parts(files.record("one"), ordered=False)]
-    assert names == ["parts", 'parts {"b":1,"a":2}', 'parts {"a":2,"b":1}', 'parts {"c":1}']
+    assert names == [
+        "parts",
+        'parts {"b":1,"a":2} in this order',
+        'parts {"a":2,"b":1} in this order',
+        'parts {"c":1}',
+    ]
+
+
+def test_two_parts_never_compare_with_one_part_of_a_run_without_an_order(
+    files: ForgeProject,
+) -> None:
+    for name, values in (("one", [BA]), ("two", [BA, AB])):
+        files.pipeline(parts={"operation": "names", "each": {"value": values}, **_SAFE})
+        files.run(name)
+    shown = files.forge("explain", "two", "parts", "--part", "0", "--against", "one")
+    assert "no part with this value" not in shown
+    _forget_order(files, "one")
+    for part in ("0", "1"):
+        shown = files.forge("explain", "two", "parts", "--part", part, "--against", "one")
+        assert "Run one has no part with this value to compare with" in shown
 
 
 def test_a_default_that_another_step_reorders_is_refused(tmp_path: Path) -> None:

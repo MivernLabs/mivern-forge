@@ -6,7 +6,7 @@ import copy
 import inspect
 import re
 import sys
-from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -212,10 +212,9 @@ def _json_argument(value: object, annotation: Any, label: str = "") -> JsonValue
     return json_value(typed, label)
 
 
-def _json_result(step: Step, value: object, annotation: Any) -> JsonValue:
-    """Write the result of a step, or say which part of it JSON cannot hold."""
-    label = f"The result of step {step.name}"
-    if (held := held_artifact(value)) is not None:
+def _refuse_artifact(label: str, value: object, *at: int) -> None:
+    """Refuse a JSON result that holds an artifact. ``at`` leads from the result to ``value``."""
+    if (held := held_artifact(value, at)) is not None:
         place, name = held
         raise ValueError(
             f"{label} has a {name} at {place}, and JSON would keep only its path. Return the "
@@ -224,17 +223,51 @@ def _json_result(step: Step, value: object, annotation: Any) -> JsonValue:
             else f"{label} is a {name}, and its function does not say so. Annotate the function "
             f"with {name} as its return type"
         )
+
+
+def _json_result(step: Step, value: object, annotation: Any) -> JsonValue:
+    """Write the result of a step, or say which part of it JSON cannot hold.
+
+    A generator runs its code here, so this belongs inside the context of the step.
+    """
+    label = f"The result of step {step.name}"
+    _refuse_artifact(label, value)
     typed = _typed_argument(value, annotation)
     if _is_empty_list(typed, annotation):
         return []
-    annotated = annotation not in (inspect.Signature.empty, Any, object)
+    encoded = typed
+    if annotation not in (inspect.Signature.empty, Any, object):
+        if isinstance(typed, Iterator):
+            # A generator can change an object that it gave before, so write each value at once.
+            encoded = [
+                _written_value(label, item, annotation, position)
+                for position, item in enumerate(typed)
+            ]
+        else:
+            if isinstance(value, Iterator):
+                _refuse_artifact(label, typed)
+            encoded = _written_value(label, typed, annotation)
     try:
-        return json_value(dump_json(typed, annotation) if annotated else typed)
-    except (ValidationError, PydanticSerializationError) as error:
-        problem = not_json_message(typed, annotated=annotated)
+        return json_value(encoded)
+    except ValidationError as error:
+        problem = not_json_message(encoded, annotated=False)
         raise ValueError(f"{label} cannot be saved. {problem}") from error
     except ValueError as error:
         raise ValueError(f"{label} cannot be saved. {error}") from error
+
+
+def _written_value(label: str, value: object, annotation: Any, *position: int) -> JsonValue:
+    """Write a result, or the value at one position of the iterator that ``annotation`` describes."""
+    try:
+        if not position:
+            return dump_json(value, annotation)
+        _refuse_artifact(label, value, *position)
+        written = dump_json(iter([value]), annotation)
+        assert isinstance(written, list)
+        return written[0]
+    except PydanticSerializationError as error:
+        problem = not_json_message(value, annotated=True, at=position)
+        raise ValueError(f"{label} cannot be saved. {problem}") from error
 
 
 def _refuse_async(step: Step, function: Callable[..., object]) -> None:
@@ -546,23 +579,20 @@ def _call_operation(
             context = replace(context, limits=limits)
         with sibling_imports(planned.siblings), task_context(context, binding):
             returned = function(**kwargs)
-            if isinstance(returned, Generator) and "return" in hints:
-                # Its code runs while something reads the values, and it is still part of the step.
-                returned = list(returned)
-        if inspect.iscoroutine(returned):
-            returned.close()
-            raise ValueError(
-                f"Step {step.name} returned a coroutine, so its code did not run. Call the async "
-                "function with asyncio.run"
+            if inspect.iscoroutine(returned):
+                returned.close()
+                raise ValueError(
+                    f"Step {step.name} returned a coroutine, so its code did not run. Call the "
+                    "async function with asyncio.run"
+                )
+            if context.node_rank:
+                return {}
+            annotation = hints.get("return", object)
+            returned = (
+                _json_result(step, returned, annotation)
+                if result_kind == "json"
+                else _typed_argument(returned, annotation)
             )
-        if context.node_rank:
-            return {}
-        annotation = hints.get("return", object)
-        returned = (
-            _json_result(step, returned, annotation)
-            if result_kind == "json"
-            else _typed_argument(returned, annotation)
-        )
         destination = context.workdir / "result"
         if result_kind == "evaluation":
             assert isinstance(returned, Evaluation)
