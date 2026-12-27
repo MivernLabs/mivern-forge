@@ -93,6 +93,7 @@ def test_a_profile_has_its_limits_and_defaults(tmp_path: Path) -> None:
         ("placement", "US", "placement: Write a mapping such as {region: US}"),
         ("placement", {"instance_type": "x"}, "placement.instance_type: Remove this unknown"),
         ("volume", "files", "volume: Remove this unknown field"),
+        ("secrets", ["wandb"], "secrets: Remove this field. A machine at Vast.ai belongs to"),
     ],
 )
 def test_a_wrong_field_says_what_to_write(

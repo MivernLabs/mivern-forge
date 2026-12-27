@@ -113,7 +113,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1933](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1933)).
+([runner.py, line 1935](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1935)).
 
 | Column | Meaning |
 | --- | --- |
@@ -304,7 +304,8 @@ column would make that insert fail.
   Forge accepts on the way stays accepted.
 - A failure never replaces an accepted result. The success event is part of the acceptance, so
   nothing can fail between the two.
-- State holds no credentials. The compute request names a profile's settings, never a token.
+- State holds no credentials. The compute request names a profile's settings, never a
+  token. For Modal Secrets it has the names in `secrets`, or no such field if there are none.
 
 ## Files of an attempt
 

@@ -183,7 +183,7 @@ def _advice(cause: BaseException, *, remote: bool, write: bool) -> str:
 
 def _sign_in(*, remote: bool) -> str:
     if remote:
-        return "remove compute from this step, because a remote worker has no Hub login"
+        return "remove compute from this step, because HubAdapter does not sign in there"
     return "sign in on this machine with an account that has access"
 
 

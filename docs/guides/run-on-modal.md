@@ -26,7 +26,7 @@ Every remote step runs inside a Linux amd64 container image that you supply. For
 - `python` and `pip` on `PATH` (Modal requires both).
 - An `ENTRYPOINT` that ends with `exec "$@"`, if one is set.
 
-For a private registry, name a Modal Secret in `registry_secret`. Forge uploads inputs from your machine and cannot read files already placed on a Volume as pipeline inputs.
+For a private registry, name a Modal Secret in `registry_secret`. Modal uses it only to pull the image, and the step does not get it. Forge uploads inputs from your machine and cannot read files already placed on a Volume as pipeline inputs.
 
 ## Write the pipeline and profile
 
@@ -130,7 +130,7 @@ Pressing Ctrl-C or closing your laptop stops local Forge (exit code 130), not th
 forge run train.yaml --workspace modal-runs --run-id first --resume --profile modal.yaml --allow-modal
 ```
 
-You can edit `placement.region` or `volume` before resuming because neither changes step identity. Already-running jobs keep their original settings. Keep the same Volume if the step has checkpoints, because Forge looks for them only on the Volume of the new attempt.
+You can edit `placement.region`, `volume` or `secrets` before resuming, because none of them changes step identity. Already-running jobs keep their original settings. Keep the same Volume if the step has checkpoints, because Forge looks for them only on the Volume of the new attempt.
 
 ## Stop a job with `forge cancel`
 
@@ -169,6 +169,78 @@ Remote outputs stay on the Modal Volume until fetched locally. You can read them
   ```bash
   forge get first model --workspace modal-runs --profile modal.yaml --allow-modal --to model
   ```
+
+## Give a step an API key or token
+
+A step on Modal can log to a tracker or read a gated model with a [Modal Secret](https://modal.com/docs/guide/secrets). Modal puts the variables of the Secret into the container. Forge reads the names of the variables and never a value. A [live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-secrets-run.md) covered this for steps on one machine. On several machines, it is tested against a stubbed Modal server only.
+
+Create the Secret once. With `-` as the value, the command asks for Enter and opens an editor, so the key does not end up in your shell history:
+
+```bash
+modal secret create wandb WANDB_API_KEY=-
+```
+
+If the profile has an `environment`, add `--env` with its name. Then name the Secret in `modal.yaml`:
+
+```yaml
+provider: modal
+volume: my-forge-files
+image: example.invalid/train@sha256:0000000000000000000000000000000000000000000000000000000000000000
+max_queue_time: 1h
+secrets: [wandb]
+```
+
+The step finds each variable in its environment. In this example, the `wandb` package reads `WANDB_API_KEY` itself, and it has to be in your image. The example is not tested live:
+
+```python
+def fit(values: list[float]) -> dict[str, float | str]:
+    import wandb
+
+    gpus = os.environ["CUDA_VISIBLE_DEVICES"] or "none"
+    precision = os.environ.get("FORGE_PRECISION") or "default"
+    mean = sum(values) / len(values)
+    with wandb.init(project="modal-step-train") as run:
+        run.log({"mean": mean})
+    return {"mean": mean, "gpus": gpus, "precision": precision}
+```
+
+The plan names the Secrets of each step on Modal. It does not look for them, because it stays offline:
+
+```bash
+forge plan train.yaml --profile modal.yaml
+```
+
+```text
+forge: model runs on Modal, with its files in Volume my-forge-files and with the Modal Secret wandb (1 h100 GPU)
+forge: Note for step model. A Modal preemption may end this step with replay-refused.
+forge: Forge uploads input values of model to the Volume, unless it is there
+forge: Forge downloads input model of summary from the Volume
+```
+
+`forge show` names the Secrets that an attempt got.
+
+### What step code can do with a value
+
+Step code can read every value, and so can each package that it imports. Forge does not look for the values in what a step writes. A value can end up in these places:
+
+- If the step prints it, it is in `log.txt` on the Volume and in the logs of the Modal app.
+- If the step raises an error with the value in its message, the message is in the log and in the state of your workspace.
+- If the step returns it or writes it into an output or a checkpoint, it is in those files. A workspace, and a release that you make from it, can then hold it.
+
+`forge release` finds only tokens with a [known prefix](https://docs.mivern.ai/forge/reference/limits#release-bundle-limits). Give the Secret a key with as few permissions as the step needs.
+
+### Rules for Secrets
+
+- Every step that runs with the profile gets all Secrets in the list, on every node.
+- Forge looks for each Secret before it uploads the inputs of a new attempt. If one does not exist, the run fails without an attempt, and the error shows the `modal secret create` command. Create the Secret and resume the run.
+- A Secret cannot set a variable that the worker needs, such as `PATH` or a name that starts with `FORGE_`, `MODAL_` or `PYTHON`. Forge refuses it before the upload. See [Variables from Modal Secrets](https://docs.mivern.ai/forge/reference/environment#variables-from-modal-secrets).
+- Forge checks a Secret once, before the upload. If someone edits the Secret after that, Forge does not stop the new variables, and a container that Modal restarts gets the new values.
+- Do not delete a Secret while a job uses it. If Modal has to restart the container, it cannot start, and Forge stops the job only at its deadline.
+- If two Secrets set the same variable, Forge does not check it. In the live run, the last Secret in the list won. Give each variable its own name.
+- The names do not decide reuse. A changed list or a new value repeats no finished step.
+- A job that already runs keeps the Secrets that it started with. A new attempt gets the list that the profile has at that time.
+- `HubAdapter` does not use a token from a Secret. See [Private or gated repositories](https://docs.mivern.ai/forge/guides/fetch-from-the-hub#private-or-gated-repositories).
+- Vast.ai profiles have no `secrets`, because the machine belongs to another person.
 
 ## Train on several machines
 

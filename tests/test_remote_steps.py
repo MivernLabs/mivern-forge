@@ -563,6 +563,53 @@ def test_g4_resume_in_another_region_and_volume(project: Project, forge: Forge) 
     assert project.value("use") == 3
 
 
+def test_g4_other_secrets_repeat_no_step(project: Project, forge: Forge) -> None:
+    """A new attempt gets the Secrets that the profile names when it starts."""
+
+    def names(run_id: str = "one", step: str = "fit") -> list[object]:
+        attempts = project.attempts(step, run_id)
+        return [(attempt.request or {}).get("secrets") for attempt in attempts]
+
+    consumer = {"compute": {"max_duration": 60}, "cache": "reuse"}
+    _gated(project, consumer, cache="reuse")
+    project.profile(secrets=["wandb"])
+    forge.run(code=1)
+    (project.shared / "ready").touch()
+    project.profile(secrets=["wandb", "huggingface"])
+    forge.retry(step="use")
+    assert names() == [["wandb"]]
+    assert names(step="use") == [["wandb"], ["wandb", "huggingface"]]
+    assert project.jobs() == 3
+
+    project.profile()
+    forge.run("two")
+    assert project.status("two") == "succeeded" and project.jobs() == 3
+
+
+@pytest.mark.parametrize("settings", [{}, {"secrets": []}])
+def test_request_without_secrets_saves_no_field(
+    project: Project, forge: Forge, settings: dict[str, object]
+) -> None:
+    project.pipeline(fit=remote("numbers"))
+    project.profile(**settings)
+    forge.run()
+    (attempt,) = project.attempts()
+    assert attempt.request is not None
+    assert "max_duration" in attempt.request and "secrets" not in attempt.request
+
+
+def test_g10_job_keeps_the_secrets_that_it_started_with(project: Project, forge: Forge) -> None:
+    project.pipeline(fit=waiting(project))
+    project.profile(secrets=["wandb"])
+    project.die(CALL_KIND)
+    project.profile(secrets=["other"])
+    project.go()
+    forge.resume()
+    (attempt,) = project.attempts()
+    assert attempt.status == "succeeded" and project.jobs() == 1
+    assert attempt.request is not None and attempt.request["secrets"] == ["wandb"]
+
+
 # G6. Job IDs are saved before Forge waits.
 
 
@@ -580,7 +627,11 @@ def test_g6_ids_saved_before_wait(project: Project, forge: Forge) -> None:
 # G7. An ambiguous submit is found or reported unresolved.
 
 
-def test_g7_lost_submit_response(project: Project, forge: Forge) -> None:
+def test_g7_lost_submit_response(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The job shows up only after its processes have started.
+    monkeypatch.setattr(remote_follow, "LOOKUP_SECONDS", 30)
     project.pipeline(fit=remote("numbers", replay_safe=True))
     project.provider.change(drop_submit="after-call")
     assert re.search(r"did not confirm the start of the job \(.*execution key \w+\)", forge.run())

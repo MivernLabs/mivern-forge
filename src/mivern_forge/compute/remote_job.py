@@ -28,7 +28,8 @@ from mivern_forge.compute.vast_client import saved_keys
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.identity_imports import ImportSources
 
-_TOKEN_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", SECRET_ACCESS_KEY_ENV)
+_HUB_VARIABLES = ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")
+_TOKEN_VARIABLES = (*_HUB_VARIABLES, SECRET_ACCESS_KEY_ENV)
 
 
 def build_remote_job(launch: StepLaunch, limits: AttemptLimits, *, workspace: Path) -> RemoteJob:
@@ -263,7 +264,13 @@ def _refuse_tokens(task: RemoteTask, contents: Mapping[str, bytes]) -> None:
         places = [place for place, text in texts if token in text]
         places += [name for name, content in contents.items() if token.encode() in content]
         if places:
-            raise ValueError(
+            message = (
                 f"{places[0]} holds the value of {origin}. Forge does not send a token to a "
                 "remote worker. Remove it from the step"
             )
+            if origin in _HUB_VARIABLES:
+                message += (
+                    ". A step on Modal can get a token from a Modal Secret, which you name in "
+                    "secrets of the profile"
+                )
+            raise ValueError(message)

@@ -789,6 +789,7 @@ def test_g13_job_holds_no_token_and_no_workspace_path(
 
     message = refused(f"Bearer {token}")
     assert "holds the value of HF_TOKEN" in message and token not in message
+    assert "from a Modal Secret, which you name in secrets of the profile" in message
     assert "holds a path in the workspace" in refused(str(project.workspace / "artifacts"))
     # A folder with a longer name is another folder.
     neighbor = project.step("look", inputs={"folder": f"{project.workspace}-old/x"})
