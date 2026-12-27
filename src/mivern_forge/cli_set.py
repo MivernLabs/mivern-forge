@@ -282,15 +282,11 @@ def format_set_text(overrides: Sequence[InputOverride]) -> str:
 def string_override_hint(
     step: str, input_name: str | None, annotation: object, overrides: Sequence[InputOverride]
 ) -> str | None:
-    """Explain how to quote a JSON scalar as text when the quoted text fits the parameter."""
+    """Explain how to quote a JSON value as text when the quoted text fits the parameter."""
     if input_name is None or annotation is None or not overrides:
         return None
     override = next((i for i in overrides if i.step == step and i.name == input_name), None)
-    if (
-        override is None
-        or not override.from_json
-        or isinstance(override.new_value, (str, list, dict))
-    ):
+    if override is None or not override.from_json or isinstance(override.new_value, str):
         return None
     from mivern_forge.pipeline.authoring import _json_argument
 
@@ -298,13 +294,13 @@ def string_override_hint(
         _json_argument(override.option.raw_value, annotation, input_name)
     except Exception:  # noqa: BLE001 - only show the hint when quoting would actually work
         return None
-    kind = (
-        "a boolean"
-        if isinstance(override.new_value, bool)
-        else "null"
-        if override.new_value is None
-        else "a number"
-    )
+    kinds: dict[type, str] = {
+        bool: "a boolean",
+        type(None): "null",
+        list: "a list",
+        dict: "an object",
+    }
+    kind = kinds.get(type(override.new_value), "a number")
     quoted = shlex.quote(f"{override.option.target}={_json_one_line(override.option.raw_value)}")
     return (
         f"--set read {clean_text(override.option.raw_value)} as {kind}. "

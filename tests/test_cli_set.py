@@ -215,6 +215,7 @@ def test_validation_and_suggestion_errors(
     ("field", "value", "expect_hint"),
     [
         ("name", "123", True),
+        ("name", "[1, 2]", True),
         ("union", "123", True),
         ("choice", "123", True),
         ("choice", "999", False),
