@@ -45,7 +45,7 @@ The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-
 - [Train on a local GPU](https://docs.mivern.ai/forge/guides/local-compute), [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) or [on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast), with the same pipeline file.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts, not three hours into it.
-- [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) and trust that both used the same benchmark.
+- [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) using verified benchmark scores.
 - [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) to the Hugging Face Hub with its sources, licenses and scores on the card.
 
 ## Where to go next

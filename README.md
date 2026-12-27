@@ -86,7 +86,7 @@ forge run core.yaml --workspace ./yaml-runs --run-id first
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Fetch models and datasets](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) from the Hugging Face Hub at a fixed commit.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts.
-- [Compare two runs](https://docs.mivern.ai/forge/guides/compare-runs) on the same benchmark.
+- [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) on the same benchmark.
 - [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) with its sources, licenses and scores on the card.
 
 ## Documentation

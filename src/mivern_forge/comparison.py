@@ -33,6 +33,7 @@ from mivern_forge.pipeline.evaluation import (
     validate_evaluation,
 )
 from mivern_forge.pipeline.parts import owning_step
+from mivern_forge.pipeline.planning import CarriedResult
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.suggestions import UnknownStep
@@ -119,6 +120,64 @@ def _keeps_order(run: RunRecord) -> bool:
     )
 
 
+def _read_step(
+    workspace: Path,
+    run_id: str,
+    name: str,
+    record: StepRecord,
+    *,
+    profile: ComputeProfile | None,
+    targets: Targets,
+    contracts: ContractRegistry,
+    profile_advice: str,
+) -> _Saved | None:
+    result = record.result
+    if result is None:
+        return None
+    outputs = [
+        (output, ref)
+        for output, ref in result.outputs.items()
+        if ref.contract == EVALUATION_PORT.contract
+    ]
+    if not outputs:
+        return None
+    label = f"step {name!r} in run {run_id!r}"
+    if len(outputs) != 1:
+        raise ValueError(f"The result of {label} has multiple evaluation outputs")
+    if result.invalid_at is not None:
+        raise ValueError(f"The evaluation of {label} is invalid: {result.invalid_reason}")
+
+    output, ref = outputs[0]
+    local = workspace / (result.store or "artifacts")
+    copied = result.location is not None and holds_copy(local, ref)
+    if result.location is None or copied:
+        store = FileArtifactStore(local, contracts)
+        root, manifest = store.read(copy_ref(ref) if copied else ref)
+        evaluation = read_evaluation(root)
+    else:
+        with TemporaryDirectory(prefix="forge-compare-") as folder:
+            store = FileArtifactStore(folder, contracts)
+            assert result.result_id is not None
+            # A reused result has no receipt of its own.
+            receipt = StateStore(workspace).receipt(result.result_id)
+            copy = copy_saved_output(
+                store,
+                result,
+                Receipt.model_validate_json(receipt),
+                output,
+                label=f"evaluation of {label}",
+                profile=profile,
+                targets=targets,
+                profile_advice=profile_advice,
+            )
+            root, manifest = store.read(copy)
+            evaluation = read_evaluation(root)
+    if manifest.producer.task_key != result.task_key:
+        raise ValueError(f"The evaluation of {label} has another producer")
+    fields = benchmark_fields(evaluation.evaluation.benchmark, manifest)
+    return _Saved(evaluation, manifest.producer.code_sha256, fields)
+
+
 def _read_run(
     run: RunRecord,
     step: str | None,
@@ -131,51 +190,18 @@ def _read_run(
 ) -> dict[str, _Saved]:
     found: dict[str, _Saved] = {}
     for name, record in _with_parts(run, step, ordered=ordered):
-        result = record.result
-        if result is None:
-            continue
-        outputs = [
-            (output, ref)
-            for output, ref in result.outputs.items()
-            if ref.contract == EVALUATION_PORT.contract
-        ]
-        if not outputs:
-            continue
-        label = f"step {name!r} in run {run.run_id!r}"
-        if len(outputs) != 1:
-            raise ValueError(f"The result of {label} has multiple evaluation outputs")
-        if result.invalid_at is not None:
-            raise ValueError(f"The evaluation of {label} is invalid: {result.invalid_reason}")
-
-        output, ref = outputs[0]
-        local = workspace / (result.store or "artifacts")
-        copied = result.location is not None and holds_copy(local, ref)
-        if result.location is None or copied:
-            store = FileArtifactStore(local, contracts)
-            root, manifest = store.read(copy_ref(ref) if copied else ref)
-            evaluation = read_evaluation(root)
-        else:
-            with TemporaryDirectory(prefix="forge-compare-") as folder:
-                store = FileArtifactStore(folder, contracts)
-                assert result.result_id is not None
-                # A reused result has no receipt of its own.
-                receipt = StateStore(workspace).receipt(result.result_id)
-                copy = copy_saved_output(
-                    store,
-                    result,
-                    Receipt.model_validate_json(receipt),
-                    output,
-                    label=f"evaluation of {label}",
-                    profile=profile,
-                    targets=targets,
-                    profile_advice=". One profile must match the evaluations of both runs",
-                )
-                root, manifest = store.read(copy)
-                evaluation = read_evaluation(root)
-        if manifest.producer.task_key != result.task_key:
-            raise ValueError(f"The evaluation of {label} has another producer")
-        fields = benchmark_fields(evaluation.evaluation.benchmark, manifest)
-        found[name] = _Saved(evaluation, manifest.producer.code_sha256, fields)
+        saved = _read_step(
+            workspace,
+            run.run_id,
+            name,
+            record,
+            profile=profile,
+            targets=targets,
+            contracts=contracts,
+            profile_advice=". One profile must match the evaluations of both runs",
+        )
+        if saved is not None:
+            found[name] = saved
     if not found:
         selection = "" if step is None else f" for step {step!r}"
         message = f"Run {run.run_id!r} has no evaluation{selection}"
@@ -199,27 +225,31 @@ def _compare_score(
     a: Score | None,
     b: Score | None,
     shared_reasons: tuple[str, ...],
+    *,
+    labels: tuple[str, str] = ("run A", "run B"),
 ) -> ScoreComparison:
     reasons = list(shared_reasons)
     difference: float | None = None
     better: Literal["a", "b", "tie"] | None = None
     if a is None or b is None:
-        reasons.append(f"Score missing in run {'A' if a is None else 'B'}")
+        reasons.append(f"Score missing in {labels[0] if a is None else labels[1]}")
     else:
         if a.metric != b.metric:
             reasons.append("Metric definitions differ")
         if (a.evaluated, a.expected) != (b.evaluated, b.expected):
             reasons.append(
-                f"Coverage counts differ (A {a.evaluated}/{a.expected}, B {b.evaluated}/{b.expected})"
+                f"Coverage counts differ ({labels[0].removeprefix('run ')} "
+                f"{a.evaluated}/{a.expected}, {labels[1].removeprefix('run ')} "
+                f"{b.evaluated}/{b.expected})"
             )
         elif a.evaluated < a.expected:
             reasons.append(
                 f"Coverage is partial ({a.evaluated}/{a.expected}) and the evaluated items may differ"
             )
         if a.value is None:
-            reasons.append(f"Score unmeasured in run A: {a.reason}")
+            reasons.append(f"Score unmeasured in {labels[0]}: {a.reason}")
         if b.value is None:
-            reasons.append(f"Score unmeasured in run B: {b.reason}")
+            reasons.append(f"Score unmeasured in {labels[1]}: {b.reason}")
         if not reasons and a.value is not None and b.value is not None:
             delta = b.value - a.value
             # Two finite values can lie further apart than a float can hold.
@@ -253,7 +283,7 @@ def _scores(saved: _Saved | None) -> dict[tuple[str, str], Score]:
     return {(score.metric.name, score.scope): score for score in saved.stored.evaluation.scores}
 
 
-def _compare_step(name: str, a: _Saved | None, b: _Saved | None) -> StepComparison:
+def _shared_reasons(a: _Saved | None, b: _Saved | None) -> tuple[str, ...]:
     reasons = []
     if a is not None and b is not None:
         if a.stored.benchmark_sha256 != b.stored.benchmark_sha256:
@@ -263,6 +293,11 @@ def _compare_step(name: str, a: _Saved | None, b: _Saved | None) -> StepComparis
         settings_a, settings_b = a.stored.evaluation.settings, b.stored.evaluation.settings
         if changed := _changed_settings(settings_a, settings_b):
             reasons.append(f"Protocol settings differ: {', '.join(changed)}")
+    return tuple(reasons)
+
+
+def _compare_step(name: str, a: _Saved | None, b: _Saved | None) -> StepComparison:
+    reasons = _shared_reasons(a, b)
     scores_a, scores_b = _scores(a), _scores(b)
     return StepComparison(
         step=name,
@@ -270,25 +305,33 @@ def _compare_step(name: str, a: _Saved | None, b: _Saved | None) -> StepComparis
         code_sha256_b=None if b is None else b.code_sha256,
         code_changed=a is not None and b is not None and a.code_sha256 != b.code_sha256,
         scores=tuple(
-            _compare_score(key, scores_a.get(key), scores_b.get(key), tuple(reasons))
+            _compare_score(key, scores_a.get(key), scores_b.get(key), reasons)
             for key in sorted(scores_a.keys() | scores_b.keys())
         ),
     )
 
 
-def _carried_steps(label: Literal["a", "b"], run: RunRecord) -> list[CarriedInto]:
-    return [
-        CarriedInto(run=label, step=step.name, run_id=carried.run_id, made_by_step=carried.step)
-        for step in run.steps_in_plan_order()
-        if (carried := run.carried(step.name)) is not None
-    ]
+def _carried_steps(run: RunRecord) -> Iterator[tuple[str, CarriedResult]]:
+    for step in run.steps_in_plan_order():
+        if (carried := run.carried(step.name)) is not None:
+            yield step.name, carried
+
+
+def _compare_carried(label: Literal["a", "b"], run: RunRecord) -> Iterator[CarriedInto]:
+    for step, carried in _carried_steps(run):
+        yield CarriedInto(run=label, step=step, run_id=carried.run_id, made_by_step=carried.step)
+
+
+def _evaluation_contracts() -> ContractRegistry:
+    contracts = ContractRegistry()
+    contracts.register(EVALUATION_PORT.contract, validate_evaluation)
+    return contracts
 
 
 def compare_runs(
     workspace: Path, a: RunRecord, b: RunRecord, *, step: str | None, profile: ComputeProfile | None
 ) -> RunComparison:
-    contracts = ContractRegistry()
-    contracts.register(EVALUATION_PORT.contract, validate_evaluation)
+    contracts = _evaluation_contracts()
     targets = Targets()
     ordered = _keeps_order(a) and _keeps_order(b)
     scores_a, scores_b = (
@@ -310,5 +353,5 @@ def compare_runs(
             _compare_step(name, scores_a.get(name), scores_b.get(name))
             for name in sorted(scores_a.keys() | scores_b.keys())
         ),
-        carried=(*_carried_steps("a", a), *_carried_steps("b", b)),
+        carried=(*_compare_carried("a", a), *_compare_carried("b", b)),
     )
