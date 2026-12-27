@@ -76,7 +76,7 @@ This section is Done. It records the behavior that the guarantees change or keep
 - A normal local step completes when the runner verifies its outputs and marks the task row
   `succeeded` in SQLite
   ([runner.py, lines 1478 to 1509](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1478-L1509),
-  [state.py, lines 1398 to 1449](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1398-L1449)).
+  [state.py, lines 1399 to 1450](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1399-L1450)).
 - The task key is a digest of the operation identity, the semantic parameters and the input
   artifact identities
   ([tasks.py, lines 36 to 50](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/tasks.py#L36-L50)).

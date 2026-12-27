@@ -11,7 +11,7 @@ import pytest
 import yaml
 from terminal_program import forge as terminal_forge
 
-from mivern_forge import Workspace
+from mivern_forge import Compute, Pipeline, Step, Workspace
 from mivern_forge.cli import main
 from mivern_forge.compute import remote_job
 from mivern_forge.compute.profile import load_profile
@@ -213,6 +213,15 @@ def test_other_ways_to_write_a_path_warn(
     assert warning.startswith(f"Input value has {text!r}, {_WARNING}")
 
 
+def test_a_workspace_path_through_a_link_is_refused(project: Project) -> None:
+    link = project.root / "link"
+    link.symlink_to(project.workspace)
+    project.write(str(link / "data.csv"))
+    for workspace in (link, project.workspace):
+        with pytest.raises(ValueError, match="holds a path in the workspace"):
+            _warnings(project, workspace)
+
+
 def test_a_project_that_is_its_own_workspace_gets_the_warning(project: Project) -> None:
     project.write("steps.py")
     assert len(_warnings(project, project.root)) == 1
@@ -222,6 +231,28 @@ def test_a_file_that_forge_sends_does_not_warn(project: Project) -> None:
     (project.root / "labels.csv").touch()
     project.write("labels.csv", code_dependencies=["./labels.csv"])
     assert _warnings(project) == ()
+
+
+def test_a_file_that_a_python_step_sends_does_not_warn(project: Project) -> None:
+    project.write("labels.csv")
+    labels = project.root / "labels.csv"
+    labels.touch()
+
+    def warnings(*sent: Path) -> tuple[str, ...]:
+        step = Step(
+            "fit",
+            make_local_result,
+            inputs={"path": "labels.csv"},
+            compute=Compute(max_duration="1m"),
+            code_dependencies=sent,
+        )
+        plan = Pipeline("python", [step], base_dir=project.root).plan(
+            project.workspace, profile=load_profile(project.profile)
+        )
+        return plan.steps[0].warnings
+
+    assert len(warnings()) == 1
+    assert not warnings(labels)
 
 
 def test_an_adapter_with_its_own_note_does_not_warn(project: Project) -> None:

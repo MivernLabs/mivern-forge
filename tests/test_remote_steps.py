@@ -334,8 +334,16 @@ def test_remote_path_check_preserves_the_reused_steps_file_warning(
     assert project.jobs() == 1
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "invalid_at='now', invalid_reason='corrupt'",
+        "reusable=0",
+        "run_id=NULL, step=NULL",  # A result from the first version of the state file.
+    ],
+)
 def test_a_waiting_step_can_keep_its_result_in_a_moved_workspace(
-    project: Project, forge: Forge
+    project: Project, forge: Forge, change: str
 ) -> None:
     moved = project.workspace.with_name("moved")
     with (project.root / "steps.py").open("a") as steps:
@@ -354,7 +362,7 @@ def test_a_waiting_step_can_keep_its_result_in_a_moved_workspace(
     forge.run("two")
     assert project.jobs() == 1
     with closing(sqlite3.connect(moved / "control.sqlite")) as db, db:
-        db.execute("UPDATE results SET invalid_at='now', invalid_reason='corrupt' WHERE step='fit'")
+        db.execute(f"UPDATE results SET {change} WHERE step='fit'")
     assert "holds a path in the workspace" in forge.run("three", code=1)
     assert {run.run_id for run in Workspace(moved).runs()} == {"one", "two"}
 
