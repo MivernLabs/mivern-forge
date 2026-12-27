@@ -100,7 +100,7 @@ In a script, add `--json`. Forge then prints one JSON line with the status and t
 
 ## Read the saved value
 
-Forge verifies the saved value before printing it.
+Forge verifies the saved result before printing it.
 
 ```bash
 forge get first doubled --workspace yaml-runs
@@ -114,7 +114,7 @@ forge get first doubled --workspace yaml-runs
 
 ## Try several values with `--set`
 
-Pass `--set STEP.inputs.NAME=VALUE` to run the same YAML file with another literal input value without editing the file. This loop runs `quickstart.yaml` with three values of `left`:
+Pass `--set STEP.inputs.NAME=VALUE` to replace a literal step input without editing the YAML file. This loop runs `quickstart.yaml` with three values of `left`:
 
 ```bash
 for left in 2 5 10; do
@@ -123,7 +123,7 @@ done
 forge runs --workspace yaml-runs
 ```
 
-Each value creates its own run in `yaml-runs` (`left-2` reuses the saved result of `first` if it is already in the workspace, while `left-5` and `left-10` run with the new inputs; timestamps vary):
+Each value starts its own run in `yaml-runs`. Run `left-2` reuses the saved result of `first` when it is already in the workspace, while `left-5` and `left-10` run with the new step inputs (timestamps vary):
 
 ```text
 RUN ID   PIPELINE    STATUS       UPDATED
@@ -132,7 +132,7 @@ left-5   quickstart  ✓ succeeded  today 03:55
 left-2   quickstart  ✓ succeeded  today 03:55
 ```
 
-Values are read as JSON (`0.01`, `1e-4`, `true`, `null`, `[1, 2]`, `{"a": 1}`), and plain text that is not JSON stays a string. A loop over `--set` starts one run per value. For a sweep inside a single run where downstream steps read all parts together, use [`each`](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file) instead.
+Forge reads each value as JSON (`0.01`, `1e-4`, `true`, `null`, `[1, 2]`, `{"a": 1}`) and keeps non-JSON text as a string. A loop over `--set` starts one run per value. For a sweep inside one run where downstream steps read all parts together, use [`each`](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file) instead.
 
 ## Next steps
 

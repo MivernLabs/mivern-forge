@@ -74,10 +74,11 @@ RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
 | `130` | Ctrl-C interrupted Forge. |
 
 - To read an evaluation that has no verified local copy, pass `--profile FILE` with `--allow-modal` for a Modal profile or `--allow-vast` for a Vast.ai profile. The command rents no machine.
-- One profile must match all evaluations that Forge needs to download, by Volume and environment on Modal, or by account, bucket, root and jurisdiction in R2. Forge cannot compare two evaluations in different storages without local copies, such as one on Modal and one in R2.
+- One profile must match all evaluations that Forge needs to download, by Volume and environment on Modal, or by account, bucket, root and jurisdiction in R2. Forge cannot compare or rank evaluations in different storages without local copies, such as one on Modal and one in R2.
 - Forge verifies evaluation artifacts before comparing them. It reads saved runs without loading pipeline code or changing run state.
 - Forge ranks scores against the reference only when their benchmark content and fields, protocol settings, metric definition, and coverage agree. Otherwise it prints every reason ranking was refused and still exits `0`.
-- For ranking, the reference is the first run or the first part with a measured, full-coverage score for the selected metric and scope. If you omit a metric or scope and several names match, Forge lists the choices and leaves the rows in input order.
-- If scores are available and an explicit `--metric`, `--scope` or `--step` matches none, Forge lists the available names and exits with code 1. If an evaluation could not be read and the metric or scope matches no verified score, Forge prints the table with the read failure and exits with code 1.
+- When ranking runs, the first run is the reference. When ranking parts of one run, the reference is the first part with a measured, full-coverage score for the selected metric and scope.
+- If you omit `--metric` or `--scope` and several names match, Forge lists the choices and keeps the rows in input order.
+- If verified scores exist and an explicit `--metric`, `--scope`, or `--step` matches none, Forge lists the available names and exits with code `1`. If an evaluation could not be read and the metric or scope matches no verified score, Forge prints the table with the read failure and exits with code `1`.
 - In a ranking, Forge prints carried steps and changes in evaluation code below the table. The JSON record includes carry sources and evaluation code digests.
 - See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) for the full list of ranking checks and Python access.

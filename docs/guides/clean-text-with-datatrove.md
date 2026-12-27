@@ -179,7 +179,7 @@ forge: 19:47:33 ✓ report  done      in 0.04s
 forge: 19:47:33 ✓ Run first succeeded in 10s, 2 steps done
 ```
 
-Read the `report` result from `.forge`:
+Read the saved result of `report` from `.forge`:
 
 ```bash
 forge get first report --json

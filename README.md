@@ -85,6 +85,7 @@ forge run core.yaml --workspace ./yaml-runs --run-id first
 - Train on a [local NVIDIA GPU](https://docs.mivern.ai/forge/guides/local-compute), [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) or [on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast), with the same pipeline file.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Fetch models and datasets](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) from the Hugging Face Hub at a fixed commit.
+- [Track local files](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) as verified artifacts so edits run dependent steps again.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts.
 - [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) on the same benchmark.
 - [Publish a model](https://docs.mivern.ai/forge/guides/post-train-and-publish) with its sources, licenses and scores on the card.

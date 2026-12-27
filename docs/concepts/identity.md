@@ -82,14 +82,14 @@ Some inputs sit outside static imports and package metadata. Tell Forge about th
 | --- | --- |
 | Dynamic imports (`import_module`, `exec`, `eval`, `runpy`) | List target files in `code_dependencies`. |
 | Helper scripts or config files opened by path | List them in `code_dependencies`. |
-| Data files passed as literal paths | Use [FilesAdapter](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs), use `PandasAdapter` for CSV and Parquet, or pass a digest from a [listing step](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file). |
+| Data files passed as literal paths | Use [`FilesAdapter`](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs), use `PandasAdapter` for CSV and Parquet, or pass a digest from a [listing step](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file). |
 | Mutable module globals or environment variables | Pass them in `inputs`. |
 | System libraries, GPU drivers, or edited site-packages | Pass versions or flags in `inputs`. |
 | Functions defined in a notebook cell or REPL | Move the function into a `.py` file. |
 
-When a reusable step receives a literal path to an existing file, `forge plan` warns that edits to the file do not change the result key. Read the file in an earlier `FilesAdapter` step and pass its result to the step. Forge then counts the file's name and bytes, or the relative names and bytes of the files in a folder. The absolute path and modification times stay out of the key.
+When a reusable step receives a literal path to an existing file, `forge plan` warns that edits to the file do not change the result key. Read the file in an earlier `FilesAdapter` step and pass its saved result to the step. Forge then hashes the tracked file's name and bytes, or the relative names and bytes of the tracked files in a folder, and leaves out the absolute path and modification times.
 
-If your step reads the file itself, pass a 64-character lowercase hexadecimal digest beside the path in the same mapping or in the step's inputs to silence the warning, and check that digest against the file in your step. Forge counts the digest as an input. Ordinary local steps open relative literal paths from the current working directory. `FilesAdapter` resolves relative paths from the pipeline's declaring directory.
+If your step reads the file itself, pass a 64-character lowercase hexadecimal digest beside the path in the same mapping or in the step inputs to silence the warning, and check that digest against the file in your step. Forge counts the digest as a step input. Ordinary local steps open relative literal paths from the current working directory. `FilesAdapter` resolves relative paths from the pipeline's declaring directory.
 
 Without `code_dependencies` on dynamic imports, Forge disables cross-run sharing and flags the line in `forge plan`. Reopening the same `run_id` still keeps its verified output. If a compute step opens an unlisted local source file at runtime, it warns and withholds the result from the shared cache.
 

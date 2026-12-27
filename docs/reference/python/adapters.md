@@ -26,9 +26,9 @@ raw = Step(
 | `read(path: str)` | `FileExport` | The file name and bytes. |
 | `read_folder(path: str)` | `DirectoryExport` | The relative names and bytes of the files in the folder. |
 
-Use a literal path. Relative paths start from `Pipeline.base_dir`, which defaults to the current working directory. Both methods default to `cache="reuse"` and `replay_safe=True`. Forge checks the digest while it copies the files during execution. If the file or folder changed after planning, start the run again.
+Pass a literal path. Relative paths resolve from `Pipeline.base_dir`, which defaults to the current working directory. Both methods default to `cache="reuse"` and `replay_safe=True`. Forge checks the digest while copying each tracked file during execution; if the file or folder changed after planning, the step fails. Undo the change, or start a new run. The plan holds the digest and not the path, so [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain) and rankings show a changed file as a changed digest.
 
-`ArtifactLimits` defaults to 512 MiB and up to 4,096 files in a folder. Both methods reject a symlink as the input path. A folder needs at least one regular file and cannot contain symlinks or special files. A later step can take the result as a verified `Path`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
+`ArtifactLimits` defaults to 512 MiB and 4,096 files per folder. Both methods reject a symlink as the input path. A folder needs at least one ordinary file and cannot contain symlinks or special files. A later step can take the saved result as a verified `Path`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
 
 ## Hub adapter
 

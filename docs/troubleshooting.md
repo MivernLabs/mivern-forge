@@ -112,7 +112,7 @@ forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
 forge: <place> holds the value of HF_TOKEN. Forge does not send a token to a remote worker. Remove it from the step. A step on Modal can get a token from a Modal Secret, which you name in secrets of the profile
 ```
 
-An input value in the pipeline or a bundled source file contains the value of `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or a saved Vast.ai API key, which Forge refuses to send to a remote worker. The last sentence of the message appears only for the two Hub tokens.
+A step input or a bundled source file contains the value of `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, `FORGE_R2_SECRET_ACCESS_KEY`, or a saved Vast.ai API key, which Forge refuses to send to a remote worker. The last sentence of the message appears only for the two Hub tokens.
 
 If step code on Modal needs a token, use a [Modal Secret](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token). Otherwise fetch private or gated Hub repositories in a local step without `compute`, remove the secret from step inputs or files, and run again. `forge plan` does not find this problem, because Forge looks for tokens when it prepares the job:
 
@@ -164,7 +164,7 @@ forge run pipeline.yaml --run-id <new-run-id> --profile modal.yaml --allow-modal
 forge: Modal Secret '<name>' does not exist in the default environment. Create it with 'modal secret create <name> VARIABLE=-', which opens an editor for the value, or remove the name from secrets in the profile
 ```
 
-The profile names a Secret in `secrets` that is not in its Modal environment. Forge uploaded nothing for the step and started no attempt, so the step needs no approval. Create the Secret with the variable that your step reads, then resume the run in its workspace:
+The profile lists a Modal Secret in `secrets` that does not exist in its Modal environment. Forge uploaded nothing for the step and started no attempt, so the step needs no approval. Create the Modal Secret with the variable your step reads, then resume the run in its workspace:
 
 ```bash
 modal secret create <name> <VARIABLE>=-
@@ -223,7 +223,7 @@ git -C <package-dir> ls-files --cached --others --exclude-standard | wc -l
 forge: Run ID already belongs to a different semantic plan; use a new run ID
 ```
 
-The compiled plan (code, inputs, parameters, dependencies, or compute settings) changed since this run ID was registered (`forge retry` prints `The pipeline changed since run <id> started`). Inspect what changed with `forge plan`, revert the edit to continue the existing run, or pick a new run ID:
+The compiled plan (code, inputs, parameters, dependencies, compute settings or the Forge version) changed since this run ID was registered (`forge retry` prints `The pipeline changed since run <id> started`). After a Forge upgrade, start a new run. You can keep a finished step with [`--carry`](https://docs.mivern.ai/forge/guides/carry-a-result). Otherwise, inspect what changed with `forge plan`, revert the edit to continue the existing run, or pick a new run ID:
 
 ```bash
 forge plan pipeline.yaml --workspace .forge
@@ -271,10 +271,10 @@ forge retry <run> <step>
 ## `The code of step <step> changed after planning`
 
 ```text
-forge: Step <step> failed. ValueError: The code of step <step> changed after planning. Start the run again
+forge: Step <step> failed. ValueError: The code of step <step> changed after planning. Undo the change, or start a new run
 ```
 
-A tracked source file (or an installed package for a compute step) changed between planning and execution, so Forge stopped instead of mixing two revisions in one run. Finish editing your code and start a new run:
+A tracked source file (or an installed package for a compute step) changed between planning and execution, so Forge stopped instead of mixing two revisions in one run. Undo the edit and use `forge retry`, or finish editing and start a new run:
 
 ```bash
 forge run pipeline.yaml --run-id <new-run-id>
@@ -314,7 +314,7 @@ forge run pipeline.yaml --workspace <new-dir>
 ValueError: Use path/ref for an application-owned artifact contract
 ```
 
-You accessed `.value` on an artifact whose contract has no built-in Python decoder. In Python, read the verified directory from `.path` or inspect its metadata via `.ref`. Use [`forge get`](https://docs.mivern.ai/forge/reference/cli/get) to copy the verified payload into a new folder.
+You accessed `.value` on an artifact whose contract has no built-in Python decoder. In Python, read the verified directory from `.path` or inspect its metadata via `.ref`. Use [`forge get`](https://docs.mivern.ai/forge/reference/cli/get) to copy the verified saved result into a new folder:
 
 ```bash
 forge get <run> <step> --to output

@@ -187,7 +187,7 @@ If you run `python publish.py --empty`, the script stops with `ValueError: Model
 
 ## Track local inputs
 
-Use `files.read` to bring an existing local file into the pipeline. In the `pass-files-between-steps` example folder, `read_files.yaml` reads `predictions.jsonl` and passes a verified `Path` to `group_by_label`.
+Use `files.read` to turn an existing local file into a tracked file. In the `pass-files-between-steps` example folder, `read_files.yaml` reads `predictions.jsonl` and passes a verified `Path` to `group_by_label`.
 
 [`examples/how-to/pass-files-between-steps/read_files.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/read_files.yaml)
 ```yaml
@@ -224,7 +224,7 @@ forge: 09:29:21Z ✓ Run unchanged succeeded in 0.01s, 3 steps reused
 forge: 09:29:21Z ✓ Run edited succeeded in 0.05s, 3 steps done
 ```
 
-Use `files.read_folder` to track a whole folder. Forge hashes its relative file names and contents during planning. The read step checks the digest as it copies the files and keeps the artifact bytes in the workspace. A later step can read the verified artifact in this process, in a local compute process, or on Modal or Vast.ai. Leave `compute` off the read step to copy files from the Forge machine.
+Use `files.read_folder` to track a whole folder. Forge hashes the relative names and bytes of the tracked files during planning. The read step checks the digest as it copies each tracked file and stores the saved result in the workspace. A later step can read that saved result in this process, in a local compute process, or on Modal or Vast.ai. Leave `compute` off the read step so Forge copies files from your machine.
 
 If the input folder contains the workspace, pass a subfolder or move the workspace outside the input folder with `--workspace` (`workspace` in Python).
 
