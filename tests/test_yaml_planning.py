@@ -602,10 +602,12 @@ def test_only_the_file_reference_to_a_function_has_the_folder(tmp_path: Path) ->
         "./project/alias.py:read",
         "./project/operations.py:read",
     ]
-    _pipeline(
-        tmp_path,
-        {f"step{n}": {"operation": {"python": item}} for n, item in enumerate(references)},
-    )
+    steps: dict[str, object] = {
+        f"step{n}": {"operation": {"python": item}, "needs": [f"step{n - 1}"] if n else []}
+        for n, item in enumerate(references)
+    }
+    # Steps of one process share loaded modules, so the step that has the file runs last.
+    _pipeline(tmp_path, steps)
     assert _values(tmp_path).startswith("[37, 37, 99]")
 
 

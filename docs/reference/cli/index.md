@@ -21,7 +21,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Runnin
 | [`forge status`](https://docs.mivern.ai/forge/reference/cli/status) | Print the current status of a saved run and each of its steps. |
 | [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs) | Read saved run events or follow captured output from a compute step. |
 | [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain) | Explain why a step ran or reused a saved result. |
-| [`forge compare`](https://docs.mivern.ai/forge/reference/cli/compare) | Verify and compare evaluation scores across two saved runs. |
+| [`forge compare`](https://docs.mivern.ai/forge/reference/cli/compare) | Compare two saved runs or rank evaluation scores across runs or parts. |
 | [`forge release`](https://docs.mivern.ai/forge/reference/cli/release) | Build a checked local release bundle for a model or dataset. |
 | [`forge releases`](https://docs.mivern.ai/forge/reference/cli/releases) | Verify and list saved release bundles and their Hub publish receipts. |
 | [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish) | Preview a release against a Hugging Face Hub repository and upload it after confirmation. |

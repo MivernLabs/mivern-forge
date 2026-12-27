@@ -33,6 +33,7 @@ from mivern_forge.pipeline.state import (
     state_version,
 )
 from mivern_forge.pipeline.state_schema import _made_by
+from mivern_forge.ranking import RunRanking, rank_runs
 from mivern_forge.suggestions import UnknownRun, UnknownStep
 
 if TYPE_CHECKING:
@@ -628,6 +629,32 @@ class Workspace:
 
         a, b = self._read_runs(query)
         return compare_runs(folder, a, b, step=step, profile=loaded)
+
+    def rank(
+        self,
+        *run_ids: str,
+        step: str | None = None,
+        metric: str | None = None,
+        scope: str | None = None,
+        profile: str | Path | None = None,
+        allow_modal: bool = False,
+        allow_vast: bool = False,
+    ) -> RunRanking:
+        """Rank verified evaluations from several runs or the parts of one run."""
+        if not run_ids:
+            raise ValueError("Ranking needs at least one saved run ID")
+        loaded = allowed_profile(
+            profile, "Reading an evaluation", allow_modal=allow_modal, allow_vast=allow_vast
+        )
+        folder = self._state.workspace
+
+        def query(
+            db: sqlite3.Connection, projection: str, active: str | None
+        ) -> tuple[RunRecord, ...]:
+            return tuple(_run_record(db, projection, active, folder, run_id) for run_id in run_ids)
+
+        runs = self._read_runs(query)
+        return rank_runs(folder, runs, step=step, metric=metric, scope=scope, profile=loaded)
 
     def release(
         self,

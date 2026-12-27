@@ -717,3 +717,15 @@ def test_compare_evaluations_of_two_runs(example: Callable[[str], Path]) -> None
     assert compared.code == 0, compared
     guide = EXAMPLES.parent / "docs" / "guides" / "compare-runs.md"
     assert f"```text\n{compared.out.decode()}```" in guide.read_text(encoding="utf-8")
+
+
+def test_rank_evaluations_of_one_sweep(example: Callable[[str], Path]) -> None:
+    folder = example("how-to/compare-evaluations")
+    run(folder, sys.executable, "compare.py", "sweep", "6", "5", "4", "7")
+    ranked = forge(
+        folder / ".forge", "compare", "sweep", "--step", "evaluate", "--metric", "accuracy"
+    )
+    assert ranked.code == 0, ranked
+    for page in ("guides/compare-runs.md", "reference/cli/compare.md"):
+        guide = EXAMPLES.parent / "docs" / page
+        assert f"```text\n{ranked.out.decode()}```" in guide.read_text(encoding="utf-8")

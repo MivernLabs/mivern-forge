@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from mivern_forge.pruning import PrunePreview
     from mivern_forge.pruning_delete import PruneReport
     from mivern_forge.publishing import PublishPreview, PublishReceipt
+    from mivern_forge.ranking import RankedEntry, RankingCarry, RunRanking
     from mivern_forge.release import ReleaseBundle
     from mivern_forge.workspace import Workspace
 
@@ -41,10 +42,13 @@ __all__ = [
     "PruneReport",
     "PublishPreview",
     "PublishReceipt",
+    "RankedEntry",
+    "RankingCarry",
     "ReleaseBundle",
     "ReplayRefused",
     "Resolve",
     "RunComparison",
+    "RunRanking",
     "Score",
     "ScoreComparison",
     "Step",
@@ -77,10 +81,13 @@ _EXPORT_MODULES = {
     "PruneReport": "mivern_forge.pruning_delete",
     "PublishPreview": "mivern_forge.publishing",
     "PublishReceipt": "mivern_forge.publishing",
+    "RankedEntry": "mivern_forge.ranking",
+    "RankingCarry": "mivern_forge.ranking",
     "ReleaseBundle": "mivern_forge.release",
     "ReplayRefused": "mivern_forge.pipeline.runner",
     "Resolve": "mivern_forge.pipeline.bindings",
     "RunComparison": "mivern_forge.comparison",
+    "RunRanking": "mivern_forge.ranking",
     "Score": "mivern_forge.evaluation",
     "ScoreComparison": "mivern_forge.comparison",
     "Step": "mivern_forge.pipeline.authoring",

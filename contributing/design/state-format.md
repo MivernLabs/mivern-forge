@@ -267,13 +267,15 @@ One row per run, written when the run is registered.
 | Column | Meaning |
 | --- | --- |
 | `run_id`, `pipeline` | The run and its pipeline's name. |
-| `source_json` | The full paths of the pipeline file and the profile file. Empty for a pipeline written in Python. |
+| `source_json` | The full paths of the pipeline file and the profile file, and `set` as one shell string when the run started with `--set`. Empty for a pipeline written in Python. |
 | `details_json` | The readable provenance ([provenance.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/provenance.py)). It has the package list with origins, the files of each callable step with their code digests, and the lockfile. |
 
 `forge retry <run> <step>` and a resume need the pipeline, and state holds only its digests.
-Forge loads the files named in `source_json` and plans again. If the plan key differs, it stops
-and says that the pipeline changed. Without `source_json`, the user passes the file, or retries
-from the Python program that defines the pipeline.
+Forge loads the files named in `source_json`, applies any saved `set` options on `forge retry`, and
+plans again. If the plan key differs, it stops and says that the pipeline changed (or on
+`forge run --resume`, shows the saved `--set` options when they differ from the given ones).
+Without `source_json`, the user passes the file, or retries from the Python program that defines
+the pipeline.
 
 Provider, region and file location are not part of the plan key (G4), so a changed profile can
 pass that check. An attempt that exists keeps its saved request. A new attempt uses the profile as
@@ -659,8 +661,11 @@ print(record.steps["train"].result.outputs)
 - They do not ask providers. A remote step shows its last observed status and the time of it.
 - In version 1, `run_details` can be missing. The pipeline's name is then `None`.
 
-`forge compare` and `Workspace.compare` read both runs in one snapshot and
-verify the evaluation files with the artifact store. An evaluation on a provider
+`forge compare`, `Workspace.compare` and `Workspace.rank` read the selected runs in one
+snapshot and verify the evaluation files with the artifact store. Ranking reads literal inputs
+from the saved plan and item values from the saved part list. It uses the same score comparability
+checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
+and the CLI exits with code 1 after printing the other rows. An evaluation on a provider
 without a verified copy on this machine needs an explicit profile and
 authorization. Forge then downloads it to a temporary folder. This is Done for a
 Modal Volume and for an R2 bucket
