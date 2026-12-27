@@ -6,8 +6,9 @@ Each different value has a hidden step in the run, with its own attempts and its
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from pydantic import JsonValue
 
@@ -40,6 +41,40 @@ def part_position(name: str) -> int:
 def belongs_to(name: str, step: str) -> bool:
     """Say whether ``name`` is this step or part, or a part of this step."""
     return step in (name, owning_step(name))
+
+
+def part_reference(reference: str, position: int) -> str:
+    """Refer to the result of one part, where ``reference`` names the output of its step."""
+    step, slash, output = reference.removeprefix("step://").partition("/")
+    return f"step://{part_name(step, position)}{slash}{output}"
+
+
+def linked_inputs(steps: Mapping[str, Any], name: str) -> dict[str, str]:
+    """Return the parameter of ``each`` that takes the results of another step with ``each``.
+
+    ``steps`` has the entries of a plan. Part 3 of the step then reads the result of part 3 of the
+    other one. A list, or a reference to a step that returns one list, links no parts.
+    """
+    each = steps[name].get("each") or {}
+    return {
+        parameter: value
+        for parameter, value in each.items()
+        if isinstance(value, str)
+        and steps[value.removeprefix("step://").partition("/")[0]].get("each")
+    }
+
+
+def first_list(steps: Mapping[str, Any], name: str) -> tuple[str, str, JsonValue]:
+    """Return the step and the parameter that have the list of a step with ``each``.
+
+    A step that is linked to the parts of another one has the list of that one. The last item is
+    the list, or the reference to the step that returns it.
+    """
+    while linked := linked_inputs(steps, name):
+        (reference,) = linked.values()
+        name = reference.removeprefix("step://").partition("/")[0]
+    ((parameter, values),) = steps[name]["each"].items()
+    return name, parameter, values
 
 
 def refuse_part_name(name: str) -> None:

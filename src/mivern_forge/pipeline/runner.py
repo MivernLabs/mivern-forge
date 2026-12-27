@@ -98,16 +98,19 @@ from mivern_forge.pipeline.part_steps import (
     PartGroup,
     failure_message,
     gather_step,
+    link_parts,
     list_identity,
     plan_parts,
     with_part_inputs,
 )
 from mivern_forge.pipeline.parts import (
+    PartList,
     belongs_to,
     choose_part,
     equal_part_note,
     is_part,
     owning_step,
+    part_name,
     part_position,
     refuse_part_name,
 )
@@ -1208,7 +1211,8 @@ class LocalRunner:
                 continue
             if isinstance(result, CorruptInput) and is_part(step):
                 self._fail_step_with_parts(run_id, owning_step(step), result)
-                return  # Another part can only have met the same input.
+                # Another part met the same input, or a bad one of its own that Forge marked too.
+                return
             self._report_failure(result, StepFailure(step, run_id, worker=True))
 
     def _report_failure(self, error: BaseException, failure: StepFailure) -> None:
@@ -2364,26 +2368,40 @@ class LocalRunner:
         step: PlannedStep,
         inputs: Mapping[str, ArtifactRef],
         outputs: Mapping[str, Mapping[str, ArtifactRef]],
+        lists: Mapping[str, PartList],
         check: Callable[[], None],
         *,
         again: Collection[str],
     ) -> PartGroup:
         """Read the list of a step with ``each``, and save it before the first part starts.
 
-        ``again`` has the failed parts that can start again by themselves.
+        ``lists`` has the lists of the steps with ``each`` before this one. A step that takes the
+        results of one of them has the same list. ``again`` has the failed parts that can start
+        again by themselves.
         """
         assert step.spec.each is not None
-        (values,) = step.spec.each.values()
+        ((name, values),) = step.spec.each.items()
         listed: ArtifactRef | None = None
         found: object = values
+        linked: dict[str, dict[str, ArtifactRef]] = {}
         if isinstance(values, str):
             producer, port = step_reference(values)
             listed = outputs[producer][port]
-            source = _InputSource(listed, producer, self.state.task(run_id, producer))
-            path, _ = self._read_input(run_id, self._fetch_input(run_id, source, check))
-            found = load_value(path, "json")
-        parts, steps = plan_parts(step, found)
-        keys = {name: part.task_key(inputs) for name, part in steps.items()}
+        if listed is not None and producer in lists:
+            parts = lists[producer]
+            steps = link_parts(step, parts)
+            for position in parts.positions:
+                made = outputs[part_name(producer, position)][port]
+                linked[part_name(step.name, position)] = {name: made}
+        else:
+            if listed is not None:
+                source = _InputSource(listed, producer, self.state.task(run_id, producer))
+                path, _ = self._read_input(run_id, self._fetch_input(run_id, source, check))
+                found = load_value(path, "json")
+            parts, steps = plan_parts(step, found)
+        keys = {
+            name: part.task_key({**inputs, **linked.get(name, {})}) for name, part in steps.items()
+        }
         made_by = None if listed is None else list_identity(listed)
         self.state.open_parts(run_id, step.name, parts, keys, source=made_by)
         failed = self.state.failed_parts(run_id, step.name).keys() - set(again)
@@ -2496,11 +2514,13 @@ class LocalRunner:
             """Say whether the other jobs go on, because their work is paid."""
             return self._target is not None and isinstance(error, (UnsettledStep, ProviderRefused))
 
-        def open_parts(step: PlannedStep, inputs: dict[str, ArtifactRef]) -> PartGroup:
+        def open_parts(
+            step: PlannedStep, inputs: dict[str, ArtifactRef], lists: Mapping[str, PartList]
+        ) -> PartGroup:
             try:
                 self._check_cancelled(run_id, check_worker_cancelled)
                 return self._open_parts(
-                    run_id, step, inputs, outputs, check_worker_cancelled, again=failures
+                    run_id, step, inputs, outputs, lists, check_worker_cancelled, again=failures
                 )
             except BaseException as error:
                 if stays_open(error):
@@ -2620,7 +2640,7 @@ class LocalRunner:
                     step = with_part_inputs(planned, lists)
                     inputs = inputs_for(step)
                     if step.spec.each is not None:
-                        opening[executor.submit(open_parts, step, inputs)] = step
+                        opening[executor.submit(open_parts, step, inputs, lists)] = step
                         pending.remove(planned)
                         continue
                     task_key = step.result_key(inputs)

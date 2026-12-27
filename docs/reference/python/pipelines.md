@@ -271,7 +271,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
-| `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list. Allowed only for callable steps with `replay_safe=True`. A step that reads the output receives a list with one result for each value, in the same order. |
+| `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list or has `each` itself. After a step with `each`, each part gets the result of the same part of that step. Allowed only for callable steps with `replay_safe=True`. A step that reads the output receives a list with one result for each value, in the same order. |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
 Forge keeps dictionary entry order in `inputs` and `each`, counts that order for reuse, and sorts `set` and `frozenset` values.

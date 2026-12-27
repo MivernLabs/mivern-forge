@@ -78,6 +78,41 @@ def _evaluate_order(data: Path, setting: dict[str, int]) -> Evaluation:
     return _evaluate(data, next(iter(setting.values())), ["a"])
 
 
+def _train(rate: int) -> FileExport:
+    return _benchmark(str(rate))
+
+
+def _evaluate_model(data: Path, model: Path) -> Evaluation:
+    return _evaluate(data, int(model.read_text()), ["a"])
+
+
+def test_a_chained_evaluation_shows_the_value_that_the_user_wrote(tmp_path: Path) -> None:
+    def run(run_id: str, rates: list[int]) -> None:
+        data = Step("data", _benchmark, {"content": "shared"})
+        train = Step("train", _train, each={"rate": rates}, replay_safe=True)
+        evaluate = Step(
+            "evaluate",
+            _evaluate_model,
+            {"data": data.output},
+            each={"model": train.output},
+            replay_safe=True,
+        )
+        Pipeline("rank", [data, train, evaluate]).run(tmp_path, run_id=run_id)
+
+    run("sweep", [4, 1, 3])
+    run("again", [3, 5])
+    ranking = Workspace(tmp_path).rank("sweep")
+    assert [(row.part, row.inputs) for row in ranking.entries] == [
+        (1, {"train.rate": 1}),
+        (2, {"train.rate": 3}),
+        (0, {"train.rate": 4}),
+    ]
+    comparison = Workspace(tmp_path).compare("sweep", "again", step="evaluate")
+    differences = {step.step: step.scores[0].difference for step in comparison.steps}
+    assert differences["evaluate 3"] == 0
+    assert set(differences) == {f"evaluate {rate}" for rate in (1, 3, 4, 5)}
+
+
 def test_each_inputs_with_different_dictionary_order_stay_visible(tmp_path: Path) -> None:
     data = Step("data", _benchmark, {"content": "shared"})
     evaluate = Step(

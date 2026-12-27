@@ -214,7 +214,7 @@ def test_an_adapter_without_its_own_bind_takes_each(tmp_path: Path) -> None:
         ),
         (
             lambda c: Step("r", clean, each={"file": c}, replay_safe=True),
-            "takes the output of step clean, which has each too",
+            "Input file of step r is a file, and its parameter has the type str",
         ),
     ],
 )

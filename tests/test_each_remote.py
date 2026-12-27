@@ -47,6 +47,10 @@ def part(name: str, folder: str) -> str:
     return name.upper()
 
 
+def again(name: str, folder: str) -> str:
+    return part(f"{name}-again", folder)
+
+
 def joined(parts: list[str]) -> str:
     return ",".join(parts)
 
@@ -456,6 +460,70 @@ def test_a_damaged_copy_of_a_part_is_written_again(project: Project, forge: Forg
     forge.resume()
     assert project.value("report") == "A,B"
     assert _causes(project) == {"clean:0": OK, "clean:1": OK}
+
+
+def _second(project: Project, *, at: bool) -> dict[str, Any]:
+    """Return a step that reads the result of one part of ``clean`` in each of its own parts."""
+    chained = {"each": {"name": "step://clean/result"}}
+    return _clean(project, "", at=at, operation="again", **chained)
+
+
+@pytest.mark.parametrize(("first", "then"), [(True, True), (True, False), (False, True)])
+def test_a_chain_at_the_provider_and_here(
+    project: Project, forge: Forge, first: bool, then: bool
+) -> None:
+    project.pipeline(
+        concurrency=2,
+        clean=_clean(project, "aba", at=first),
+        second=_second(project, at=then),
+        report={**JOINED, "inputs": {"parts": "step://second/result"}},
+    )
+    forge.run()
+    assert project.value("report") == "A-AGAIN,B-AGAIN,A-AGAIN"
+    assert project.jobs() == 2 * (first + then)
+    assert _causes(project) == dict.fromkeys(["clean:0", "clean:1", "second:0", "second:1"], OK)
+    # Forge moves a result only if the next step runs somewhere else. The report runs here.
+    here = project.workspace / "artifacts/copies"
+    assert len(list(here.iterdir())) == 2
+    there = project.provider.root / "volume/copies"
+    assert (len(list(there.iterdir())) if there.exists() else 0) == (0 if first else 2)
+    forge.resume()
+    assert project.jobs() == 2 * (first + then)
+
+
+def test_a_chained_part_finds_a_damaged_result_there(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "abc"), second=_second(project, at=True))
+    bad = project.shared / "B-again.bad"
+    bad.touch()
+    assert "1 of 3 parts of step second failed" in forge.run(code=1)
+    bad.unlink()
+    _payload(project, "clean:1").write_text('"X"')
+    shown = forge.resume(code=1)  # Only the worker could see it.
+    assert "Step second failed. Input name comes from step clean:1." in shown
+    forge.resume()
+    assert project.status() == "succeeded"
+    failed = [("first", "failed"), ("resume", "failed"), ("resume", "succeeded")]
+    assert _causes(project) == {
+        "clean:0": OK,
+        "clean:1": [*OK, ("resume", "succeeded")],
+        "clean:2": OK,
+        "second:0": OK,
+        "second:1": failed,
+        "second:2": OK,
+    }
+
+
+def test_a_killed_process_leaves_the_jobs_of_a_chain(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=2, clean=_clean(project, "ab"), second=_second(project, at=True))
+    held = [project.shared / f"{name}-again.hold" for name in "AB"]
+    for path in held:
+        path.touch()
+    _kill_after(project, 4)
+    for path in held:
+        path.unlink()
+    forge.resume()
+    assert project.status() == "succeeded" and project.jobs() == 4
+    assert _causes(project) == dict.fromkeys(["clean:0", "clean:1", "second:0", "second:1"], OK)
 
 
 def test_a_retry_repeats_only_the_parts_without_a_result(project: Project, forge: Forge) -> None:

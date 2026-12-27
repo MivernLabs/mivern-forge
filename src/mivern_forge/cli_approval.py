@@ -9,7 +9,7 @@ from pathlib import Path
 from mivern_forge.cli_help import given_approvals
 from mivern_forge.compute.profile import ComputeProfile, load_profile
 from mivern_forge.compute.provider_rules import MODAL_RULES, require_provider_rules
-from mivern_forge.pipeline.parts import PartList
+from mivern_forge.pipeline.parts import PartList, first_list
 from mivern_forge.pipeline.planning import CompiledPlan
 
 
@@ -60,9 +60,10 @@ def cost_lines(plan: CompiledPlan, carried: Collection[str] = ()) -> Iterator[st
         if step.compute is None or step.carried is not None or step.name in carried:
             continue
         values: int | None = 1
-        for source in (step.spec.each or {}).values():
+        if step.spec.each is not None:
+            _, _, source = first_list(plan.snapshot["steps"], step.name)
             # Equal values share one machine.
-            values = None if isinstance(source, str) else len(PartList.of(source).positions)
+            values = len(PartList.of(source).positions) if isinstance(source, list) else None
         if values == 0:
             continue
         found = True
