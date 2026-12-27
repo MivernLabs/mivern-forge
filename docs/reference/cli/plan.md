@@ -79,6 +79,8 @@ The JSON output gains a `reuse_preview` object (other fields omitted here):
 
 When you pass `--workspace DIR`, Forge checks existing results in `DIR` without creating the folder, running steps, or marking saved results invalid. Each entry under `reuse_preview` has `status` (`reuses`, `runs`, `depends`, or `carries`), `reason`, `task_key`, `upstream`, `problems`, and `warnings`. This field is outside the compiled plan and does not change `plan_key`.
 
+Without `--workspace`, Forge includes a top-level `warnings` object when a step has warnings. It maps step names to messages and sits outside the compiled plan.
+
 With `--carry`, stderr shows the source run, changes, file verification status and a command to
 confirm the carry. The JSON marks every carried step, including steps that made its inputs, with
 `status: "carries"` and the original result key. The JSON `plan_key` and `run_id` describe the
@@ -107,5 +109,5 @@ confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 - `--profile FILE` works offline with no Modal login, no Vast.ai or R2 keys, and no approval flag. Forge prints on stderr where each compute step runs and which inputs it will upload or download. For a Vast.ai profile, stderr also prints each step's maximum cost and the per-GB transfer limit.
 - Without `--profile`, Forge checks every local compute request against the current machine. If the machine lacks requested GPUs, CPU, memory, or disk, `forge plan` exits `1` and lists each missing requirement on stderr.
 - For a step with `each`, Forge prints on stderr how many times the step runs. If the list comes from an earlier step, Forge names that step, because the number is known only in the run. The reuse preview does not look for results of single parts.
-- Code-tracing problems and warnings print on stderr whether or not you pass `--workspace`.
+- Code-tracing problems and warnings print on stderr whether or not you pass `--workspace`. Warnings include literal paths to files whose contents Forge cannot track for reuse.
 - `forge plan` has no `--run-id` option. Use [`forge run`](https://docs.mivern.ai/forge/reference/cli/run) to start or resume a named run.

@@ -91,7 +91,9 @@ class PandasAdapter(DatasetAdapter):
         source = source.absolute()
         content = _read_source(source, self.max_source_bytes)
         return CallBinding(
-            {"path": str(source)}, _source_semantic(method.removeprefix("read_"), content)
+            {"path": str(source)},
+            _source_semantic(method.removeprefix("read_"), content),
+            _tracked_file_inputs=frozenset({"path"}),
         )
 
     def _verified_source(self, path: str, format_name: str) -> bytes:

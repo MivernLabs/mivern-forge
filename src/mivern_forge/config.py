@@ -14,7 +14,6 @@ import importlib.util
 import json
 import re
 import sys
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import CodeType, ModuleType
@@ -30,7 +29,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from yaml.nodes import MappingNode
+from yaml.nodes import MappingNode, Node
 
 from mivern_forge.adapters.base import TrainingAdapter
 from mivern_forge.adapters.training.request import TrainingRequest
@@ -44,10 +43,9 @@ from mivern_forge.pipeline.diagnostics import RunDiagnostics
 from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.identity_code import DECLARED_MODULES
 from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory
+from mivern_forge.pipeline.identity_imports import IMPORT_LOCK, StepImports, step_import_path
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
 from mivern_forge.pipeline.planning import PipelineSpec, step_reference
-
-_IMPORT_LOCK = threading.RLock()
 
 
 class _SourceLoader(importlib.machinery.SourceFileLoader):
@@ -131,7 +129,7 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         raise ValueError(f"Cannot import Python source: {path}")
     module = importlib.util.module_from_spec(spec)
     sources = _declared_modules(dependencies, path.parent, base_dir)
-    with _IMPORT_LOCK:
+    with IMPORT_LOCK, step_import_path(StepImports(path.parent, {})):
         original_path = sys.path.copy()
         original_finders = sys.meta_path.copy()
         previous_module = sys.modules.get(module_name)
@@ -146,7 +144,6 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
         }
         sys.modules[module_name] = module
         try:
-            sys.path.insert(0, str(path.parent))
             sys.meta_path.insert(0, _DeclaredSourceFinder(sources, content, declared))
             loader.exec_module(module)
             for source, data in content.items():
@@ -168,6 +165,15 @@ def _import_source(path: Path, base_dir: Path, dependencies: Sequence[Path]) -> 
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
+    def construct_object(self, node: Node, deep: bool = False) -> object:
+        if node.tag == "tag:yaml.org,2002:timestamp":
+            mark = node.start_mark
+            raise ValueError(
+                f"{mark.name}:{mark.line + 1}:{mark.column + 1} has a YAML date or timestamp. "
+                "Quote the value to pass it as text"
+            )
+        return super().construct_object(node, deep=deep)
+
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[object, object]:
         if not isinstance(node, MappingNode):
             raise ValueError("Expected a YAML mapping")
@@ -357,7 +363,7 @@ class _PythonReferences:
             else:
                 if "/" in target or "\\" in target:
                     raise ValueError(f"Local Python references must name a .py file: {reference}")
-                with _IMPORT_LOCK:
+                with IMPORT_LOCK:
                     module = importlib.import_module(target)
             value: object = module
             for name in attributes:
@@ -588,15 +594,17 @@ def load_pipeline(path: str | Path) -> Pipeline:
 
     This schema is separate from legacy ``mivern.pipeline/v1`` specifications.
     Installed modules are imported only when explicitly named; no discovery or
-    dependency installation occurs. Local modules should import sibling helpers
-    at module scope. Declared Python ``code_dependencies`` imported there use
-    fresh source bytes; undeclared imports retain normal Python caching.
+    dependency installation occurs. Step bodies can import sibling helpers.
+    Declared Python ``code_dependencies`` imported at module scope use fresh source bytes.
     """
     path = Path(path).resolve()
     try:
-        raw: object = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+        with path.open(encoding="utf-8") as stream:
+            raw: object = yaml.load(stream, Loader=_UniqueKeyLoader)
     except yaml.YAMLError as error:
         raise ValueError(f"Invalid Forge pipeline YAML: {error}") from error
+    if raw is None:
+        raise ValueError(f"{path} has an empty pipeline document. Add a pipeline mapping")
     return load_pipeline_document(raw, base_dir=path.parent, _source={"pipeline": str(path)})
 
 
@@ -672,6 +680,15 @@ def load_pipeline_document(
             limits=step.limits,
             compute=step.compute,
         )
+        reference = None
+        if isinstance(step.operation, _PythonSpec):
+            reference = step.operation.python
+        elif adapter := spec.adapters.get(step.operation.rpartition(".")[0]):
+            reference = adapter.python
+        if reference is not None:
+            target = reference.rpartition(":")[0]
+            if target.endswith(".py"):
+                steps[name]._source_file = (base_dir / target).resolve()
     inputs = _InputReferences(steps, adapters, registry, references)
     for name, step in spec.steps.items():
         unknown = set(step.needs) - steps.keys()

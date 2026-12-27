@@ -348,6 +348,7 @@ def lower_steps(originals: Sequence[Step], inventory: SourceInventory) -> tuple[
         return source, checked.output
 
     for original, step in clones.items():
+        step._source_file = original._source_file
         if original.each:
             _check_each(original)
             step.each = {name: reference(value) for name, value in original.each.items()}

@@ -5,11 +5,111 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from types import ModuleType
 
 from mivern_forge.pipeline.identity_environment import SourceInventory, module_file
+
+IMPORT_LOCK = RLock()
+
+
+def import_conflict(
+    name: str, expected: Path, other: Path | str, *, separate: bool, at_top: bool = False
+) -> ValueError:
+    advice = "Rename one helper"
+    if at_top:
+        advice += " or list each helper in the code_dependencies of its own step"
+    if separate:
+        advice += " or use a compute block to run the step in its own process"
+    return ValueError(
+        f"Module {name!r} would load from {other} but the step needs {expected}. {advice}"
+    )
+
+
+def _source_in_folder(name: str, folder: Path) -> Path | None:
+    search: Sequence[str] | None = [str(folder)]
+    spec = None
+    for part in name.split("."):
+        if search is None:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(part, search)
+        if spec is None:
+            return None
+        search = spec.submodule_search_locations
+    if spec is None or spec.origin is None:
+        return None
+    return Path(spec.origin).resolve()
+
+
+@dataclass(frozen=True)
+class StepImports:
+    folder: Path
+    modules: Mapping[str, Path]
+
+    def check_folder(self, other: StepImports, *, concurrent: bool) -> None:
+        for name, expected in self.modules.items():
+            found = other.modules.get(name)
+            if (
+                found is None
+                and concurrent
+                and self.folder != other.folder
+                and name not in sys.modules
+            ):
+                found = _source_in_folder(name, other.folder)
+            if found is not None and found != expected:
+                raise import_conflict(name, expected, found, separate=True)
+
+    def check_loaded(self) -> None:
+        for name, expected in self.modules.items():
+            loaded = sys.modules.get(name)
+            if loaded is None:
+                continue
+            found = vars(loaded).get("__file__", "a module without a source file")
+            if not isinstance(found, str) or Path(found).resolve() != expected:
+                raise import_conflict(name, expected, str(found), separate=False)
+
+
+_running_imports: dict[Path, tuple[str | None, list[StepImports]]] = {}
+
+
+@contextmanager
+def step_import_path(imports: StepImports | None) -> Iterator[None]:
+    """Put a YAML source folder first until its last running step returns."""
+    if imports is None:
+        yield
+        return
+    folder = imports.folder
+    with IMPORT_LOCK:
+        imports.check_loaded()
+        for _, running in _running_imports.values():
+            for other in running:
+                imports.check_folder(other, concurrent=True)
+                other.check_folder(imports, concurrent=True)
+        if folder not in _running_imports:
+            directory = str(folder)
+            if sys.path and sys.path[0] == directory:
+                _running_imports[folder] = (None, [])
+            else:
+                sys.path.insert(0, directory)
+                _running_imports[folder] = (directory, [])
+        entry, running = _running_imports[folder]
+        running.append(imports)
+    try:
+        yield
+    finally:
+        with IMPORT_LOCK:
+            running.remove(imports)
+            if not running:
+                del _running_imports[folder]
+                if entry is not None:
+                    for index, item in enumerate(sys.path):
+                        if item is entry:
+                            del sys.path[index]
+                            break
 
 
 class ImportSources:
@@ -25,10 +125,15 @@ class ImportSources:
         *,
         loaded: bool,
         in_image: bool = False,
+        declared: Mapping[str, ModuleType] | None = None,
+        prefer_home: bool = False,
     ) -> None:
         self.inventory = inventory
         self.in_image = in_image
+        self.prefer_home = prefer_home
         self.modules: Mapping[str, ModuleType] = inventory.modules if loaded else {}
+        if declared:
+            self.modules = {**self.modules, **declared}
         # Python does not search the folder of a module that it imported from a package.
         packaged = (
             loaded
@@ -107,7 +212,7 @@ class ImportSources:
         if self.file(name) is None and self.inventory.is_user_source(path):
             return "could not read Python source for"
         # The worker checks that each module comes from the file that Forge sent.
-        if not self.in_image and self._has_search_conflict(name):
+        if not self.in_image and not self.prefer_home and self._has_search_conflict(name):
             return "found conflicting import locations for"
         return None
 

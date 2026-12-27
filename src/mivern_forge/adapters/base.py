@@ -25,6 +25,7 @@ class CallBinding:
     arguments: dict[str, JsonValue]
     semantic: dict[str, JsonValue]
     placement: dict[str, JsonValue] = field(default_factory=dict)
+    _tracked_file_inputs: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

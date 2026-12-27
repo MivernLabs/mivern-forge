@@ -4,6 +4,12 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Fixed
+
+- Planning warns when a reusable step receives a literal file path without a digest or a tracked binding.
+- YAML steps can import sibling helpers inside functions in the Forge process and in a local compute worker. Planning reports conflicting module names before execution.
+- YAML pipeline errors identify empty documents and show where to quote a date or timestamp.
+
 ## [0.1.1] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.0, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
