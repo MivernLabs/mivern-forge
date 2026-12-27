@@ -146,7 +146,11 @@ class UnknownLocationKind(RuntimeError):
 
 def _modal_placement(profile: ModalProfile, devices: str) -> str:
     environment = f" of environment {profile.environment}" if profile.environment else ""
-    return f"on Modal, with its files in Volume {profile.volume}{environment} ({devices})"
+    secrets = ""
+    if profile.secrets:
+        noun = "Secret" if len(profile.secrets) == 1 else "Secrets"
+        secrets = f" and with the Modal {noun} {', '.join(profile.secrets)}"
+    return f"on Modal, with its files in Volume {profile.volume}{environment}{secrets} ({devices})"
 
 
 def _modal_notes(request: ComputeRequest, replay_safe: bool) -> tuple[str, ...]:
@@ -206,6 +210,9 @@ MODAL_RULES = ProviderRules(
     plan_notes=_modal_notes,
     open_target=_open_modal,
     storage_fields=_volume_fields,
+    field_advice={
+        "secrets": "Write a list of Modal Secret names, each once, such as [wandb, huggingface]"
+    },
 )
 
 

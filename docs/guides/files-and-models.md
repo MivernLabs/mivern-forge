@@ -185,6 +185,51 @@ Calling `context.log(...)` records a log message for `forge logs`. In a step wit
 
 If you run `python publish.py --empty`, the script stops with `ValueError: Model export is empty`. The failed attempt saves no new artifact, and any earlier saved artifact in `model-runs` stays intact.
 
+## Track local inputs
+
+Use `files.read` to bring an existing local file into the pipeline. In the `pass-files-between-steps` example folder, `read_files.yaml` reads `predictions.jsonl` and passes a verified `Path` to `group_by_label`.
+
+[`examples/how-to/pass-files-between-steps/read_files.yaml`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/how-to/pass-files-between-steps/read_files.yaml)
+```yaml
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: read-files
+adapters: {files: {type: files}}
+steps:
+  predictions:
+    operation: files.read
+    inputs: {path: predictions.jsonl}
+  groups:
+    operation: {python: ./pass_files.py:group_by_label}
+    inputs: {predictions: step://predictions/result}
+    cache: reuse
+  counts:
+    operation: {python: ./pass_files.py:count_rows}
+    inputs: {groups: step://groups/result}
+    cache: reuse
+```
+
+```bash
+forge run read_files.yaml --workspace tracked-runs --run-id tracked
+forge run read_files.yaml --workspace tracked-runs --run-id unchanged
+printf '%s\n' '{"id": 3, "label": 1}' >> predictions.jsonl
+forge run read_files.yaml --workspace tracked-runs --run-id edited
+```
+
+Summary lines from the three runs:
+
+```text
+forge: 09:29:20Z ✓ Run tracked succeeded in 0.06s, 3 steps done
+forge: 09:29:21Z ✓ Run unchanged succeeded in 0.01s, 3 steps reused
+forge: 09:29:21Z ✓ Run edited succeeded in 0.05s, 3 steps done
+```
+
+Use `files.read_folder` to track a whole folder. Forge hashes its relative file names and contents during planning. The read step checks the digest as it copies the files and keeps the artifact bytes in the workspace. A later step can read the verified artifact in this process, in a local compute process, or on Modal or Vast.ai. Leave `compute` off the read step to copy files from the Forge machine.
+
+If the input folder contains the workspace, pass a subfolder or move the workspace outside the input folder with `--workspace` (`workspace` in Python).
+
+The same export limits apply during planning and copying. To raise them, set `limits` on the read step in YAML or pass `ArtifactLimits` to `Step` in Python. For large datasets, see [pinned Parquet shards](https://docs.mivern.ai/forge/guides/bind-a-dataset) and [fetching from the Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub).
+
 ## Rules for file exports
 
 | Export type | Return value | Downstream type | Default cap |

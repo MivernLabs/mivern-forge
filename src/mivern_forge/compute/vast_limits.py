@@ -37,6 +37,9 @@ FIELD_ADVICE: Mapping[str, str] = {
     "datacenter": "Write true or false",
     "min_cuda": "Write a version such as 12.4",
     "preemptible": "Write false or omit this field. Forge does not use interruptible instances",
+    # A field that only another provider has.
+    "secrets": "Remove this field. A machine at Vast.ai belongs to another person, who could read "
+    "the values of the secrets",
 }
 
 

@@ -197,6 +197,8 @@ class _Exporter:
         implementation = (type(owner).__module__, type(owner).__name__)
         if implementation == ("mivern_forge.adapters.hub", "HubAdapter"):
             declaration: dict[str, JsonValue] = {"type": "hub"}
+        elif implementation == ("mivern_forge.adapters.files", "FilesAdapter"):
+            declaration = {"type": "files"}
         elif implementation == ("mivern_forge.adapters.datasets.pandas", "PandasAdapter"):
             declaration = {
                 "type": "pandas",

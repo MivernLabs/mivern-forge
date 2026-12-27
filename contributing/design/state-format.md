@@ -113,7 +113,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1933](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1933)).
+([runner.py, line 1935](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1935)).
 
 | Column | Meaning |
 | --- | --- |
@@ -267,13 +267,15 @@ One row per run, written when the run is registered.
 | Column | Meaning |
 | --- | --- |
 | `run_id`, `pipeline` | The run and its pipeline's name. |
-| `source_json` | The full paths of the pipeline file and the profile file. Empty for a pipeline written in Python. |
+| `source_json` | The full paths of the pipeline file and the profile file, and `set` as one shell string when the run started with `--set`. Empty for a pipeline written in Python. |
 | `details_json` | The readable provenance ([provenance.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/provenance.py)). It has the package list with origins, the files of each callable step with their code digests, and the lockfile. |
 
 `forge retry <run> <step>` and a resume need the pipeline, and state holds only its digests.
-Forge loads the files named in `source_json` and plans again. If the plan key differs, it stops
-and says that the pipeline changed. Without `source_json`, the user passes the file, or retries
-from the Python program that defines the pipeline.
+Forge loads the files named in `source_json`, applies any saved `set` options on `forge retry`, and
+plans again. If the plan key differs, it stops and says that the pipeline changed (or on
+`forge run --resume`, shows the saved `--set` options when they differ from the given ones).
+Without `source_json`, the user passes the file, or retries from the Python program that defines
+the pipeline.
 
 Provider, region and file location are not part of the plan key (G4), so a changed profile can
 pass that check. An attempt that exists keeps its saved request. A new attempt uses the profile as
@@ -302,7 +304,8 @@ column would make that insert fail.
   Forge accepts on the way stays accepted.
 - A failure never replaces an accepted result. The success event is part of the acceptance, so
   nothing can fail between the two.
-- State holds no credentials. The compute request names a profile's settings, never a token.
+- State holds no credentials. The compute request names a profile's settings, never a
+  token. For Modal Secrets it has the names in `secrets`, or no such field if there are none.
 
 ## Files of an attempt
 
@@ -329,7 +332,7 @@ In the workspace, the wrapper writes each record under a temporary name, flushes
 
 A step without a compute request keeps today's layout, `attempts/<attempt id>/<output>/`, and
 writes no receipt. Its manifests are the proof that Forge checks, as today
-([storage.py, lines 163 to 218](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py#L163-L218)).
+([storage.py, lines 175 to 235](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py#L175-L235)).
 
 `log.txt` is saved on a best effort. It never counts as proof, and a missing log fails nothing.
 
@@ -635,6 +638,7 @@ print(record.steps["train"].result.outputs)
 | `Workspace(path)` | A reader. It fails if the folder has no state, and creates nothing. | All |
 | `runs(limit=50, before=None, pipeline=None, status=None)` | Run summaries, last registered first. `before` takes the last run ID of the previous page. | `forge runs` |
 | `run(run_id)` | One run with its plan, its details and every step. Each step has its result and all its attempts. | `forge show`, `forge status`, `forge explain` |
+| `result(run_id, step, *, output=None, part=None, profile=None, allow_modal=False, allow_vast=False)` | A verified `ArtifactValue` or `PartsValue` for an accepted result. | `forge get` |
 | `reusable(result_key)` | The recorded result that a new run would try to reuse, or `None`. The preview and runner use the same query, then check the files. | `forge plan --workspace` |
 | `logs(run_id, step=None, after=0, limit=100)` | Events in order. `after` takes the last sequence number seen, and 0 starts at the beginning. For a step with a compute request, the attempt record gives the path of `log.txt`. | `forge logs`, `forge explain` |
 
@@ -651,19 +655,24 @@ print(record.steps["train"].result.outputs)
   SQLite restore the last committed state. If another Forge process holds the lock, the reader tries
   its read-only open once more. If that fails too, the error says that recovery is pending and that
   the user can try again. Without write access, the error says that recovery needs it.
-- They read records, not files. Checking a file's digest stays with the artifact store.
+- Catalog queries read records. `Workspace.result` asks the artifact store to verify the selected files.
 - A part is not a step of the run in these records. `StepRecord.parts` has the values and the
   parts of a step with `each`, and `RunRecord.part` returns the part at a position of the list. `forge status`
   and `forge show` print counts, and name only the parts that started and have no valid result.
 - They do not ask providers. A remote step shows its last observed status and the time of it.
 - In version 1, `run_details` can be missing. The pipeline's name is then `None`.
 
-`forge compare` and `Workspace.compare` read both runs in one snapshot and
-verify the evaluation files with the artifact store. An evaluation on a provider
+`forge compare`, `Workspace.compare` and `Workspace.rank` read the selected runs in one
+snapshot and verify the evaluation files with the artifact store. Ranking reads literal inputs
+from the saved plan and item values from the saved part list. It uses the same score comparability
+checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
+and the CLI exits with code 1 after printing the other rows. An evaluation on a provider
 without a verified copy on this machine needs an explicit profile and
 authorization. Forge then downloads it to a temporary folder. This is Done for a
 Modal Volume and for an R2 bucket
 ([test_vast_files.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_vast_files.py)).
+
+`forge get` and `Workspace.result` use the run record's accepted result and the store's digest checks. For an uncached remote output they use the same receipt and storage checks as compare and release, then keep the verified local copy under `artifacts/copies/`. This read changes no saved run records. The CLI checks output kinds from the run record before opening files. It stages exports beside the destination, checks that the destination is still unused, then renames the staged output into place.
 
 ### Status that is worked out when reading
 

@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
 from math import floor
@@ -58,6 +59,20 @@ _LOG_POLL_SECONDS = 2.0
 _LOG_RETRY_SECONDS = 30.0
 _LOG_OVERLAP = timedelta(seconds=30)
 _BOOTSTRAP_LOCK = Lock()
+# The variables that Forge, Modal and Python itself need in a container. Modal applies a Secret
+# before the worker starts, so the worker could not undo a replaced value. No Secret may set them.
+_WORKER_PREFIXES = ("FORGE_", "MODAL_", "PYTHON")
+_WORKER_VARIABLES = frozenset(
+    {
+        "CUDA_VISIBLE_DEVICES",
+        "HOME",
+        "LD_LIBRARY_PATH",
+        "LD_PRELOAD",
+        "NVIDIA_DRIVER_CAPABILITIES",
+        "NVIDIA_VISIBLE_DEVICES",
+        "PATH",
+    }
+)
 
 
 def _lost_connection() -> tuple[type[Exception], ...]:
@@ -438,6 +453,50 @@ def _stage_job(job: RemoteJob, folder: Path) -> Path:
     return entrypoint
 
 
+def _check_secrets(names: Sequence[str], environment: str | None) -> None:
+    """Find each Secret and check its variables, before Forge uploads or starts anything.
+
+    Modal answers with the names of the variables, and never with a value.
+    """
+    import modal
+    from modal.exception import InvalidError, NotFoundError
+
+    for name in names:
+        try:
+            with _provider_call():
+                secret = modal.Secret.from_name(name, environment_name=environment).hydrate()
+                # The SDK has no public call for the names. It keeps those of the answer above.
+                variables = secret._get_keys()
+        except NotFoundError as error:
+            place = "the default environment"
+            option = ""
+            if environment is not None:
+                place, option = f"the environment {environment!r}", f" --env {environment}"
+            raise ValueError(
+                f"Modal Secret {name!r} does not exist in {place}. Create it with "
+                f"'modal secret create {name} VARIABLE=-{option}', which opens an editor for the "
+                "value, or remove the name from secrets in the profile"
+            ) from error
+        except InvalidError as error:
+            raise ValueError(f"Modal refused the Secret {name!r}. {error}") from error
+        if not variables:
+            raise ValueError(
+                f"Modal shows no variables in the Secret {name!r}. Add one, or remove the name "
+                "from secrets in the profile"
+            )
+        reserved = sorted(
+            variable
+            for variable in variables
+            if variable in _WORKER_VARIABLES or variable.startswith(_WORKER_PREFIXES)
+        )
+        if reserved:
+            raise ValueError(
+                f"Modal Secret {name!r} sets {', '.join(reserved)}, which the worker needs for "
+                "itself. Use another name for the variable, or remove the Secret from secrets in "
+                "the profile"
+            )
+
+
 class ModalProvider:
     """Submit and recover a single Modal app and function call per attempt."""
 
@@ -473,6 +532,9 @@ class ModalProvider:
             if secret_name is None
             else modal.Secret.from_name(secret_name, environment_name=environment)
         )
+        secrets = [
+            modal.Secret.from_name(name, environment_name=environment) for name in request.secrets
+        ]
         app = modal.App(f"{_APP_PREFIX}{job.execution_key}", include_source=False)
         with TemporaryDirectory(prefix="forge-modal-") as scratch:
             folder = Path(scratch)
@@ -496,6 +558,7 @@ class ModalProvider:
                 try:
                     function = app.function(
                         image=image,
+                        secrets=secrets,
                         gpu=modal_gpu(request),
                         cpu=request.cpu,
                         memory=request.memory,
@@ -682,4 +745,9 @@ def _open_modal(profile: ModalProfile) -> RemoteTarget:
             "Steps on Modal need the modal package. Install mivern-forge[modal]"
         ) from error
     provider = ModalProvider(profile)
-    return RemoteTarget(provider, provider.files, FINISH_MARGIN_SECONDS)
+    return RemoteTarget(
+        provider,
+        provider.files,
+        FINISH_MARGIN_SECONDS,
+        check_start=partial(_check_secrets, profile.secrets, profile.environment),
+    )

@@ -182,6 +182,7 @@ def check_modal_request(request: ComputeRequest, profile: ModalProfile) -> Reque
             "placement": placement,
             "preemptible": profile.preemptible,
             "max_queue_time": profile.max_queue_time,
+            "secrets": profile.secrets,
         }
     )
     return RequestCheck(

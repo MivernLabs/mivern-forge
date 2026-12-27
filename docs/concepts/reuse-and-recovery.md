@@ -8,7 +8,7 @@ Sharing a finished result and repeating a failed step carry different risks. A `
 | Operation | Default `cache` | Default `replay_safe` |
 | --- | --- | --- |
 | Plain Python function | `never` | `False` |
-| `HubAdapter` | `reuse` | `True` |
+| `FilesAdapter` and `HubAdapter` | `reuse` | `True` |
 | `PandasAdapter` and `ParquetAdapter` | `reuse` | `True` |
 | `SentenceTransformersAdapter` | `never` | `False` |
 | Generated dataset describe and validate steps | `reuse` | `True` |

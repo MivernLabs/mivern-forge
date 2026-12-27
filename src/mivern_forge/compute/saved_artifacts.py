@@ -17,11 +17,17 @@ from mivern_forge.compute.remote import RemoteTarget
 from mivern_forge.compute.remote_follow import same_storage
 from mivern_forge.compute.targets import Targets
 from mivern_forge.pipeline.artifacts import ArtifactRef
-from mivern_forge.pipeline.state import Location
+from mivern_forge.pipeline.state import Location, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 
 if TYPE_CHECKING:
     from mivern_forge.workspace import ResultRecord
+
+
+def saved_receipt(state: StateStore, result: ResultRecord, *, label: str) -> Receipt:
+    if result.result_id is None:
+        raise ValueError(f"Missing remote result ID for {label}")
+    return Receipt.model_validate_json(state.receipt(result.result_id))
 
 
 def saved_receipt_output(

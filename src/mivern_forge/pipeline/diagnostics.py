@@ -22,6 +22,7 @@ class StepFailure:
     run_id: str | None = None
     worker: bool = False
     input: str | None = None
+    annotation: object = None
 
 
 @dataclass(frozen=True)

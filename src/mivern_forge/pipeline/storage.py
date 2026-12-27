@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO, Literal
@@ -68,19 +68,31 @@ def preflight_publication(
     return sizes
 
 
-def _read_pinned(stream: BinaryIO, size: int, writer: BinaryIO | None = None) -> str:
+class PayloadChanged(ValueError):
+    """A payload no longer has the type or size expected by its reader."""
+
+
+def _read_pinned(
+    stream: BinaryIO,
+    size: int,
+    writer: BinaryIO | None = None,
+    *,
+    check: Callable[[], None] | None = None,
+) -> str:
     checksum = hashlib.sha256()
     remaining = size
     while remaining:
+        if check is not None:
+            check()
         chunk = stream.read(min(remaining, 1024 * 1024))
         if not chunk:
-            raise ValueError("Artifact payload shrank during publication")
+            raise PayloadChanged("Artifact payload shrank during publication")
         checksum.update(chunk)
         if writer is not None:
             writer.write(chunk)
         remaining -= len(chunk)
     if stream.read(1):
-        raise ValueError("Artifact payload grew during publication")
+        raise PayloadChanged("Artifact payload grew during publication")
     return checksum.hexdigest()
 
 
@@ -89,7 +101,7 @@ def _ordinary_reader(path: Path) -> Iterator[BinaryIO]:
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as reader:
         if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
-            raise ValueError("Artifact requires ordinary payload files")
+            raise PayloadChanged("Artifact requires ordinary payload files")
         yield reader
 
 
@@ -161,6 +173,13 @@ class FileArtifactStore:
         return directory
 
     @staticmethod
+    def _payload_root(directory: Path) -> Path:
+        root = directory / "payload"
+        if root.is_symlink():
+            raise ValueError("Artifact payload directory is a symlink")
+        return root
+
+    @staticmethod
     def _payload(root: Path, path: str) -> Path:
         relative_path(path)
         target = root / path
@@ -186,9 +205,7 @@ class FileArtifactStore:
         self._reload()
         try:
             directory, manifest = self._read_manifest(ref)
-            payload_root = directory / "payload"
-            if payload_root.is_symlink():
-                raise ValueError("Artifact payload directory is a symlink")
+            payload_root = self._payload_root(directory)
             for item in manifest.payloads:
                 target = self._payload(payload_root, item.path)
                 if file_digest(target) != (item.sha256, item.size_bytes):

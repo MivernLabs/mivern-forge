@@ -6,7 +6,7 @@ description: Validate a YAML pipeline, print its compiled plan JSON and preview 
 Validate a `mivern.forge/v1` YAML pipeline, print its compiled plan as JSON, and optionally preview which steps can reuse saved results without running any step.
 
 ```bash
-forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--allow-modal] [--allow-vast]
+forge plan <pipeline> [--workspace DIR] [--set STEP.inputs.NAME=VALUE] [--carry STEP=RUN] [--profile FILE] [--allow-modal] [--allow-vast]
 ```
 
 ## Arguments and options
@@ -15,6 +15,7 @@ forge plan <pipeline> [--workspace DIR] [--carry STEP=RUN] [--profile FILE] [--a
 | --- | --- |
 | `<pipeline>` | Path to a `mivern.forge/v1` YAML pipeline file. |
 | `--workspace DIR` | Preview reuse against saved results in `DIR`. Omit to print only the compiled plan. |
+| `--set STEP.inputs.NAME=VALUE` | Replace a literal input that `STEP` declares in YAML with another value. Repeat to change more than one input. |
 | `--carry STEP=RUN` | Preview taking a finished step from a saved run. Requires `--workspace`. Repeat to name more than one step. |
 | `--profile FILE` | YAML compute profile that places steps with a compute request on a provider. |
 | `--allow-modal` | Optional with a Modal profile. |
@@ -75,6 +76,31 @@ The JSON output gains a `reuse_preview` object (other fields omitted here):
 }
 ```
 
+Override a literal input without editing the YAML file:
+
+```bash
+forge plan quickstart.yaml --set sum.inputs.left=10
+```
+
+Stderr lists each changed input with its old and new value:
+
+```text
+forge: Set sum.inputs.left  2 to 10
+```
+
+The JSON output adds a top-level `set` object (other fields omitted here):
+
+```json
+{
+  "set": {
+    "sum.inputs.left": {
+      "new": 10,
+      "old": 2
+    }
+  }
+}
+```
+
 ## Local reuse preview
 
 When you pass `--workspace DIR`, Forge checks existing results in `DIR` without creating the folder, running steps, or marking saved results invalid. Each entry under `reuse_preview` has `status` (`reuses`, `runs`, `depends`, or `carries`), `reason`, `task_key`, `upstream`, `problems`, and `warnings`. This field is outside the compiled plan and does not change `plan_key`.
@@ -106,8 +132,9 @@ confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 `forge plan` exits `0` when the pipeline and all compute requests are valid, `1` on validation, import, or compute-check errors, `2` on CLI usage errors, and `130` on Ctrl-C.
 
 - If you pass an approval flag, Forge exits `1` when `--profile` is missing or names another provider.
-- `--profile FILE` works offline with no Modal login, no Vast.ai or R2 keys, and no approval flag. Forge prints on stderr where each compute step runs and which inputs it will upload or download. For a Vast.ai profile, stderr also prints each step's maximum cost and the per-GB transfer limit.
+- `--profile FILE` works offline with no Modal login, no Vast.ai or R2 keys, and no approval flag. Forge prints on stderr where each compute step runs and which inputs it will upload or download. For a Modal profile with `secrets`, it also names the Modal Secrets of each step. For a Vast.ai profile, stderr also prints each step's maximum cost and the per-GB transfer limit.
 - Without `--profile`, Forge checks every local compute request against the current machine. If the machine lacks requested GPUs, CPU, memory, or disk, `forge plan` exits `1` and lists each missing requirement on stderr.
 - For a step with `each`, Forge prints on stderr how many times the step runs. If the list comes from an earlier step, Forge names that step, because the number is known only in the run. The reuse preview does not look for results of single parts.
-- Forge prints code-tracing problems and warnings on stderr with or without `--workspace`, including warnings for literal file paths whose contents Forge cannot track for reuse.
+- Forge prints code-tracing problems and warnings on stderr with or without `--workspace`. If Forge warns about a literal file path, read the file with [FilesAdapter](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) and pass the result to the step.
+- `--set STEP.inputs.NAME=VALUE` replaces only an existing literal input of a step before validation. Forge parses `VALUE` as JSON and falls back to plain text when it is not JSON, refuses `NaN` and `Infinity`, and refuses references (`step://`), dataset bindings, `each`, `cache`, `compute`, adapters, and duplicate targets. When `--set` is used, stderr prints the old and new values and the JSON output includes a top-level `set` object outside `plan_key` that keeps dictionary entry order. Without `--set`, the `set` field is omitted.
 - `forge plan` has no `--run-id` option. Use [`forge run`](https://docs.mivern.ai/forge/reference/cli/run) to start or resume a named run.

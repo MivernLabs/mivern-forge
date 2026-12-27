@@ -5,14 +5,24 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import Field, FiniteFloat, ValidationError, field_validator
+from pydantic import AfterValidator, Field, FiniteFloat, ValidationError, field_validator
 
 from mivern_forge.compute.images import PinnedImage
 from mivern_forge.compute.r2_objects import R2Bucket
 from mivern_forge.compute.records import ComputeRecord, Duration, Placement
 
 _ModalName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
-_ModalObjectName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+
+
+def _object_name(value: str) -> str:
+    if re.fullmatch(r"ap-[A-Za-z0-9]{22}", value):
+        raise ValueError("Write a Modal object name that does not conflict with an App ID")
+    return value
+
+
+_ModalObjectName = Annotated[
+    str, Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$"), AfterValidator(_object_name)
+]
 
 
 class ModalPlacement(Placement, extra="forbid"):
@@ -25,6 +35,8 @@ class ModalProfile(ComputeRecord, extra="forbid"):
     environment: _ModalName | None = None
     image: PinnedImage | None = None
     registry_secret: _ModalObjectName | None = None
+    # Modal puts the variables of these Secrets into the containers of every step of the profile.
+    secrets: tuple[_ModalObjectName, ...] = Field(default=(), strict=False)
     placement: ModalPlacement | None = None
     preemptible: bool = True
     max_queue_time: Duration = 3600.0
@@ -36,11 +48,11 @@ class ModalProfile(ComputeRecord, extra="forbid"):
             raise ValueError("Write an environment name. Modal keeps the en- prefix for its IDs")
         return value
 
-    @field_validator("volume", "registry_secret")
+    @field_validator("secrets")
     @classmethod
-    def object_name(cls, value: str | None) -> str | None:
-        if value is not None and re.fullmatch(r"ap-[A-Za-z0-9]{22}", value):
-            raise ValueError("Write a Modal object name that does not conflict with an App ID")
+    def secrets_are_different(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("Write each Modal Secret once")
         return value
 
 
@@ -100,12 +112,12 @@ def load_profile(path: str | Path) -> ComputeProfile:
         for detail in error.errors(include_url=False, include_input=False):
             field = ".".join(map(str, detail["loc"])) or "profile"
             message = detail["msg"]
-            if detail["type"] == "extra_forbidden":
-                message = "Remove this unknown field"
-            elif field == "provider":
+            if field == "provider":
                 message = f"Write {' or '.join(PROVIDER_NAMES)}"
             elif field in rules.field_advice:
                 message = rules.field_advice[field]
+            elif detail["type"] == "extra_forbidden":
+                message = "Remove this unknown field"
             elif detail["type"] == "value_error":
                 message = message.removeprefix("Value error, ")
             elif detail["type"] == "string_pattern_mismatch":

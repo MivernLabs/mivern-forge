@@ -290,6 +290,8 @@ class RemoteTarget:
     provider_ends_jobs: bool = True
     # Ends jobs of this workspace that should not run any more, and returns what a person has to know.
     clean_up: Callable[[AttemptEnded], Iterable[str]] | None = None
+    # Raises if a new attempt cannot start. Forge calls it before it uploads anything for one.
+    check_start: Callable[[], None] | None = None
 
     @cached_property
     def location(self) -> Location:

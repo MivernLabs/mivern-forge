@@ -103,9 +103,11 @@ Specify exactly one of `type` or `python`.
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `type` | `str \| null` | `null` | Built-in adapter name: `"hub"`, `"pandas"`, `"parquet"` or `"sentence_transformers"`. Mutually exclusive with `python`. |
+| `type` | `str \| null` | `null` | Built-in adapter name: `"files"`, `"hub"`, `"pandas"`, `"parquet"` or `"sentence_transformers"`. Mutually exclusive with `python`. |
 | `python` | `str \| null` | `null` | Nonempty Python factory reference. Mutually exclusive with `type`. |
 | `config` | `dict[str, JsonValue]` | `{}` | Keyword arguments passed to the adapter constructor or factory. Invalid keyword arguments raise `ValueError`. |
+
+Declare `adapters: {files: {type: files}}` to use `files.read` for one file or `files.read_folder` for a folder. Both methods take `inputs: {path: ...}` with a literal path relative to the YAML file or an absolute path. They use the step's `limits` to bound reads and exports. Connect the result with `step://<name>/result`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
 
 ## `steps.<name>` fields
 
@@ -124,6 +126,8 @@ Specify exactly one of `type` or `python`.
 | `compute` | `Compute \| null` | `null` | Compute request run in a separate local process, or on Modal or Vast.ai when a profile is supplied. `compute: {}` runs in a separate local CPU process; `null` runs inside the Forge process. |
 
 PyYAML follows YAML 1.1. In an untyped mapping, it reads `1e-5` as text, `1.0e-5` as a number, `12:30:00` as `45000` and `010` as `8`. Quote dates, timestamps and any value you want to keep as text.
+
+To replace an existing literal entry under `steps.<name>.inputs` from the command line without editing the file, pass `--set STEP.inputs.NAME=VALUE` (repeatable) to [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan) or [`forge run`](https://docs.mivern.ai/forge/reference/cli/run). Forge reads `VALUE` as JSON (`0.01`, `1e-4`, `true`, `null`, `[1, 2]`, `{"a": 1}`) and treats non-JSON text as a string. Quote numbers as JSON (for example `--set 'step.inputs.version="123"'`) when the step parameter expects a string. `NaN`, `Infinity`, `step://` references, dataset bindings, training requests, `each`, `cache`, `compute`, and adapters cannot be changed with `--set`. Literal file or dataset paths keep the same relative resolution and file-tracking warnings as in the YAML file, and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) applies the options saved with the run automatically.
 
 ### `steps.<name>.limits`
 
@@ -279,6 +283,7 @@ max_queue_time: 1h
 | `environment` | `str \| null` | `null` | Modal environment name matching `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}` (cannot start with `en-`). |
 | `image` | `str \| null` | `null` | Linux amd64 container image pinned with `@sha256:` and 64 lowercase hex digits. Required in either the profile or `steps.<name>.compute.image`. |
 | `registry_secret` | `str \| null` | `null` | Modal Secret name matching `[A-Za-z0-9_.-]{1,64}` (cannot match an `ap-` App ID). |
+| `secrets` | `list[str]` | `[]` | Names of Modal Secrets in the profile's environment, each once, with the same name rule as `registry_secret`. Modal gives their variables to every step that runs with the profile. The names do not affect reuse. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token). |
 | `placement` | `object \| null` | `null` | Optional mapping with `region` (one of `us`, `us-east`, `us-central`, `us-south`, `us-west`, `eu`, `eu-west`, `eu-north`, `eu-south`, `ap`, `ap-northeast`, `ap-southeast`, `ap-south`, `jp`, `kr`, `au`, `in`, `uk`, `ca`, `me`, `sa`, `af`, `mx`) and optional `provider` (`"modal"` or `null`). `instance_type` must be omitted for Modal. |
 | `preemptible` | `bool` | `true` | Must be `true` for Modal GPU steps. |
 | `max_queue_time` | `int \| float \| str` | `3600.0` (`1h`) | Positive seconds or duration text. `max_queue_time + max_duration + 30s` must stay below `7d`. |
@@ -332,5 +337,7 @@ preemptible: false
 | `bucket` | `str` | Required | Bucket name of 3 to 63 lowercase letters, digits and hyphens, starting and ending with a letter or digit. |
 | `root` | `str` | `""` | Optional folder path inside the bucket, with no leading `/`, `.` or `..` segments. |
 | `jurisdiction` | `str` | `"default"` | Cloudflare R2 jurisdiction, one of `"default"`, `"eu"`, `"us"` or `"fedramp"`. |
+
+A Vast.ai profile has no `secrets` field. The machine belongs to another person, who could read the values.
 
 See [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast) to configure keys, check costs and run a profile.

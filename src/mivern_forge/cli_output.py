@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 
 from pydantic import JsonValue
@@ -10,9 +11,11 @@ from pydantic import JsonValue
 from mivern_forge.cli_logs import write_log_commands
 from mivern_forge.comparison import RunComparison, ScoreComparison
 from mivern_forge.compute.provider_rules import find_location_rules
+from mivern_forge.pipeline.artifacts import ordered_bytes
 from mivern_forge.pipeline.parts import shown_value, step_names
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.publishing import PublishRecord
+from mivern_forge.ranking import RankedEntry, RunRanking
 from mivern_forge.release import ReleaseBundle, show_release_value
 from mivern_forge.terminal import (
     BOLD,
@@ -92,6 +95,32 @@ def _where(
     return f"{where}, CPU" if gpus == 0 else where
 
 
+def _made(step: StepRecord) -> AttemptRecord | None:
+    """Return the attempt that made the result, or the last one of a step without a result.
+
+    A step can take the result of another run after its own attempt failed.
+    """
+    last = step.attempts[-1] if step.attempts else None
+    return last if last and (step.status != "succeeded" or last.status == "succeeded") else None
+
+
+def step_secret_names(step: StepRecord) -> str:
+    """Name the Modal Secrets that a step or its parts got, each once."""
+    # The attempt of a step with parts only collects their results.
+    sources = (step,) if step.parts is None else step.parts.records.values()
+    return secret_names(*(made for source in sources if (made := _made(source))))
+
+
+def secret_names(*attempts: AttemptRecord) -> str:
+    """Name the Modal Secrets that attempts got, each once. Forge knows no more about them."""
+    names: dict[str, None] = {}
+    for attempt in attempts:
+        found = (attempt.request or {}).get("secrets")
+        if isinstance(found, list):
+            names.update(dict.fromkeys(map(str, found)))
+    return ", ".join(names)
+
+
 def parts_summary(step: StepRecord) -> str:
     """Count the parts of a step with ``each`` by status. Any other step has none."""
     if step.parts is None:
@@ -164,8 +193,7 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     for step in steps:
         # The attempt of a step with parts only collects their results.
         last = step.attempts[-1] if step.attempts and step.parts is None else None
-        # A step can take the result of another run after its own attempt failed.
-        made = last if last and (step.status != "succeeded" or last.status == "succeeded") else None
+        made = _made(step) if step.parts is None else None
         elapsed = duration(made.created_at, made.ended_at) if made else ""
         rows.append(
             (
@@ -183,6 +211,8 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
             terminal.paragraph(f"carried from run {carried.run_id}", indent="    ")
         if summary := parts_summary(steps[index]):
             terminal.paragraph(summary, indent="    ")
+        if secrets := step_secret_names(steps[index]):
+            terminal.paragraph(f"Modal Secrets  {secrets}", indent="    ")
 
     terminal.table(
         ("STEP", "STATUS", "TIME", "WHERE", "LAST ATTEMPT", "TRIES"),
@@ -266,6 +296,8 @@ def _show_attempt(
     if attempt.location and attempt.location != shared:
         location = clean_text(store_label(attempt.location))
         terminal.write("    " + terminal.paint(f"Files  {location}", DIM))
+    if secrets := secret_names(attempt):
+        terminal.write("    " + terminal.paint(clean_text(f"Modal Secrets  {secrets}"), DIM))
     # The process group and port of a local attempt matter only to Forge.
     for entry in (attempt.provider_ids or ()) if attempt.location else ():
         identifier = clean_text(f"{entry['kind']}  {entry['id']}")
@@ -334,6 +366,88 @@ def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
             indent="  ",
             after_row=show_reasons,
         )
+
+
+def _ranking_input_column(
+    entries: Sequence[RankedEntry], name: str, *, interactive: bool
+) -> list[Cell]:
+    values: list[tuple[str, str]] = []
+    originals: dict[str, set[str]] = defaultdict(set)
+    for entry in entries:
+        if name not in entry.inputs:
+            values.append(("-", "-"))
+            continue
+        value = entry.inputs[name]
+        full = ordered_bytes(value).decode()
+        short = shown_value(value, end=14) if interactive else full
+        values.append((full, short))
+        originals[short].add(full)
+    return [Cell(full if len(originals.get(short, ())) > 1 else short) for full, short in values]
+
+
+def show_ranking(terminal: Terminal, ranking: RunRanking) -> None:
+    if not terminal.interactive and terminal.color:
+        terminal = Terminal(terminal.stream, color=False)
+    parts = len(ranking.run_ids) == 1
+    if ranking.step is not None:
+        terminal.paragraph(ranking.step, style=BOLD)
+    if not parts:
+        terminal.paragraph(f"Baseline: {ranking.run_ids[0]}")
+    elif ranking.reference_part is not None:
+        terminal.paragraph(f"Reference part: {ranking.reference_part}")
+    for notice in ranking.notices:
+        terminal.paragraph(notice)
+
+    inputs = sorted({name for entry in ranking.entries for name in entry.inputs})
+    selected = (ranking.metric, ranking.scope)
+    keys = {(score.metric.name, score.scope) for entry in ranking.entries for score in entry.scores}
+    scores = sorted(keys, key=lambda key: (key != selected, key))
+    headers = ["RANK", "PART" if parts else "RUN", *inputs]
+    headers.extend(f"{metric} ({scope})" for metric, scope in scores)
+    optional = {index: 1 + index for index in range(3 + len(inputs), len(headers))}
+
+    input_columns = [
+        _ranking_input_column(ranking.entries, name, interactive=terminal.interactive)
+        for name in inputs
+    ]
+    rows = []
+    for index, entry in enumerate(ranking.entries):
+        label = str(entry.part) if entry.part is not None else entry.run_id
+        row = [Cell(str(entry.rank) if entry.rank is not None else "-"), Cell(label)]
+        row.extend(column[index] for column in input_columns)
+        values = {(score.metric.name, score.scope): score.value for score in entry.scores}
+        for key in scores:
+            value = values.get(key)
+            text = "missing"
+            if key in values:
+                text = (
+                    "unmeasured"
+                    if value is None
+                    else _score(value)
+                    if terminal.interactive
+                    else str(value)
+                )
+            row.append(Cell(text))
+        rows.append(row)
+
+    def show_reasons(index: int) -> None:
+        for reason in ranking.entries[index].reasons:
+            terminal.paragraph(reason, indent="  ")
+
+    terminal.table(
+        headers,
+        rows,
+        optional=optional,
+        after_row=show_reasons,
+        fit=terminal.interactive,
+        stack_optional=True,
+    )
+    for item in ranking.carried:
+        terminal.paragraph(f"{item.run_id} took {item.step} from run {item.source_run_id}")
+    for entry in ranking.entries:
+        if entry.code_changed:
+            label = f"part {entry.part}" if entry.part is not None else entry.run_id
+            terminal.paragraph(f"Step code differs for {label} ({entry.code_sha256})")
 
 
 def show_releases(

@@ -512,6 +512,69 @@ def test_compare_and_release_read_verified_files(lab: Lab, monkeypatch: pytest.M
     lab.forge(*release)
 
 
+@pytest.mark.parametrize("storage", ["modal", "r2"])
+def test_get_copies_remote_model(lab: Lab, tmp_path: Path, storage: str) -> None:
+    lab.evaluate("one")
+    if storage == "r2":
+        lab.move_to_r2()
+    command = ("get", "one", "model", "--to", str(tmp_path / "model"), "--json")
+    approval = "--allow-vast" if storage == "r2" else "--allow-modal"
+    assert f"--profile FILE {approval}" in lab.forge(*command, code=1)
+    get = lab.in_r2 if storage == "r2" else lab.on_modal
+    saved = json.loads(get(*command))
+    model = tmp_path / "model"
+    assert saved["path"] == str(model)
+    assert (model / "weights.bin").read_text() == "weights from R2"
+    local = Workspace(lab.project.workspace).result("one", "model")
+    assert local.ref.artifact_id == saved["artifact_id"]
+    assert (local.path / "weights.bin").read_text() == "weights from R2"
+
+
+def test_get_refuses_remote_exports_before_download(
+    lab: Lab, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab.evaluate("one")
+    source = lab.project.root / "steps.py"
+    source.write_text(
+        source.read_text()
+        + """
+def numbers() -> list[int]:
+    return [2, 2]
+
+def piece(n: int) -> ModelExport:
+    return model()
+"""
+    )
+    lab.project.pipeline(
+        "parts",
+        values={"operation": "numbers"},
+        div=remote("piece", each={"n": "step://values/result"}, replay_safe=True),
+    )
+    lab.forge_without_workspace(lab.project.command("parts", name="parts"), 0)
+    downloads: list[str] = []
+    download = FakeFiles.download
+
+    def count_download(files: FakeFiles, path: str, target: Path) -> None:
+        downloads.append(path)
+        download(files, path, target)
+
+    monkeypatch.setattr(FakeFiles, "download", count_download)
+    for command in (lab.forge, lab.on_modal):
+        assert "model" in command("get", "one", "model", code=1)
+        assert "Use --to" in command("get", "one", "model", code=1)
+        evaluation = command("get", "one", "evaluate", code=1)
+        assert "evaluation" in evaluation and "Use --to" in evaluation
+        assert "a evaluation" not in evaluation
+        assert "--part N" in command("get", "parts", "div", "--to", str(tmp_path / "whole"), code=1)
+        assert downloads == []
+
+    with pytest.raises(ValueError, match="part 1 of step 'div'") as error:
+        Workspace(lab.project.workspace).result("parts", "div", part=1)
+    assert "allow_modal" in str(error.value)
+    lab.on_modal("get", "parts", "div", "--part", "1", "--to", str(tmp_path / "piece"))
+    assert len(downloads) == 1
+
+
 def test_damaged_objects(lab: Lab) -> None:
     lab.evaluate("one")
     lab.move_to_r2()

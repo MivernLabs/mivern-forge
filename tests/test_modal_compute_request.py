@@ -1,5 +1,6 @@
 """Offline planning for individual compute steps on Modal."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,23 @@ def test_profile_loads_strict_frozen_settings(tmp_path: Path) -> None:
     path.write_text(f"provider: modal\nvolume: train-files\nregistry_secret: ap-{'a' * 22}\n")
     with pytest.raises(ValueError, match="registry_secret: .*conflict with an App ID"):
         load_profile(path)
+
+    path.write_text("provider: modal\nvolume: train-files\nsecrets: [wandb, huggingface]\n")
+    profile = load_profile(path)
+    assert isinstance(profile, ModalProfile) and profile.secrets == ("wandb", "huggingface")
+    advice = "secrets: Write a list of Modal Secret names, each once"
+    for written, message in {
+        "wandb": advice,
+        "": advice,
+        "{wandb: 1}": advice,
+        "[wandb, wandb]": advice,
+        "[1]": "secrets.0: ",
+        "[my secret]": "secrets.0: Write the Modal name",
+        f"[ap-{'a' * 22}]": "secrets.0: Write a Modal object name that does not conflict",
+    }.items():
+        path.write_text(f"provider: modal\nvolume: train-files\nsecrets: {written}\n")
+        with pytest.raises(ValueError, match=re.escape(message)):
+            load_profile(path)
 
     for name in ("en-main", ".main"):
         path.write_text(f"provider: modal\nvolume: train-files\nenvironment: {name}\n")
@@ -260,6 +278,7 @@ def test_g4_placement_does_not_change_result_key(tmp_path: Path) -> None:
     base = Compute(gpus=1, device_type="h100", precision="bf16", max_duration="1h")
     found = key(base, east)
     assert found == key(base, west)
+    assert found == key(base, east.model_copy(update={"secrets": ("wandb",)}))
     mirror = "registry.other.example/worker@sha256:" + "a" * 64
     assert found == key(base.model_copy(update={"image": mirror}), east)
     changes = {"gpus": 2, "device_type": "h200", "precision": "fp16", "image": _OTHER_IMAGE}
