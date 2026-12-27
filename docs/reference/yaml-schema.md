@@ -107,7 +107,7 @@ Specify exactly one of `type` or `python`.
 | `python` | `str \| null` | `null` | Nonempty Python factory reference. Mutually exclusive with `type`. |
 | `config` | `dict[str, JsonValue]` | `{}` | Keyword arguments passed to the adapter constructor or factory. Invalid keyword arguments raise `ValueError`. |
 
-Declare `adapters: {files: {type: files}}` to use `files.read` for one file or `files.read_folder` for a folder. Both methods take `inputs: {path: ...}` with a literal path relative to the YAML file or an absolute path. They use the step's `limits` to bound reads and exports. Connect the result with `step://<name>/result`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
+Declare `adapters: {files: {type: files}}` to track one file with `files.read` or a folder with `files.read_folder`. Both take `inputs: {path: ...}` with an absolute path or a path relative to the YAML file, apply the step's `limits` during planning and copying, and pass the saved result through `step://<name>/result`. See [Track local inputs](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs).
 
 ## `steps.<name>` fields
 
@@ -127,7 +127,7 @@ Declare `adapters: {files: {type: files}}` to use `files.read` for one file or `
 
 PyYAML follows YAML 1.1. In an untyped mapping, it reads `1e-5` as text, `1.0e-5` as a number, `12:30:00` as `45000` and `010` as `8`. Quote dates, timestamps and any value you want to keep as text.
 
-To replace an existing literal entry under `steps.<name>.inputs` from the command line without editing the file, pass `--set STEP.inputs.NAME=VALUE` (repeatable) to [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan) or [`forge run`](https://docs.mivern.ai/forge/reference/cli/run). Forge reads `VALUE` as JSON (`0.01`, `1e-4`, `true`, `null`, `[1, 2]`, `{"a": 1}`) and treats non-JSON text as a string. Quote numbers as JSON (for example `--set 'step.inputs.version="123"'`) when the step parameter expects a string. `NaN`, `Infinity`, `step://` references, dataset bindings, training requests, `each`, `cache`, `compute`, and adapters cannot be changed with `--set`. Literal file or dataset paths keep the same relative resolution and file-tracking warnings as in the YAML file, and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) applies the options saved with the run automatically.
+To replace an existing literal step input under `steps.<name>.inputs` without editing the file, pass repeatable `--set STEP.inputs.NAME=VALUE` to [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan) or [`forge run`](https://docs.mivern.ai/forge/reference/cli/run). `--set` cannot change `step://` references, dataset bindings, training requests, `each`, `cache`, `compute`, or adapters. Paths passed with `--set` keep the same relative resolution and file-tracking warnings as in YAML. See [`forge plan`](https://docs.mivern.ai/forge/reference/cli/plan#exit-codes-and-option-rules) for value parsing and [`forge run`](https://docs.mivern.ai/forge/reference/cli/run#exit-codes-and-option-rules) for resume and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry) rules.
 
 ### `steps.<name>.limits`
 

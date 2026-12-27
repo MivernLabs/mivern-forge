@@ -37,7 +37,7 @@ Forge sets these variables inside every local compute step process and every Mod
 
 | Variable | Owner | Effect |
 | --- | --- | --- |
-| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal or Vast.ai job if an input value in the pipeline or a bundled code file contains the value of either variable, and `HubAdapter` runs with `token=False` on remote workers, also if a Modal Secret sets `HF_TOKEN` there. |
+| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal or Vast.ai job if a step input or a bundled code file contains the value of either variable, and `HubAdapter` runs with `token=False` on remote workers even when a Modal Secret sets `HF_TOKEN`. |
 | `HF_HOME` | Hub SDK | Local Hugging Face Hub cache directory used by `HubAdapter`. |
 | `HF_ENDPOINT` | Hub SDK | Custom Hugging Face Hub base URL. |
 | `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Hub and Transformers SDKs | Set either to `1` for offline mode. A new fetch then fails, because it needs the file list from the Hub. Forge can still reuse a fetch that is saved in the workspace. |
@@ -48,12 +48,12 @@ Forge sets these variables inside every local compute step process and every Mod
 
 ## Variables from Modal Secrets
 
-A step on Modal also gets the variables of the Modal Secrets that `secrets` in the profile names. Forge never reads their values. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token).
+A Modal step receives the variables of every Modal Secret listed in `secrets` of the profile. Forge never reads their values. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token).
 
-Forge checks each Secret once, before it uploads the inputs of a new attempt. If someone edits the Secret after that, Forge does not stop the new variables. The check refuses a Secret with one of these variables, because the worker needs them:
+Forge checks each Modal Secret once before uploading inputs for a new attempt and does not recheck later edits. Forge refuses a Modal Secret that sets any variable the worker needs:
 
-- Every name that starts with `FORGE_`, `MODAL_` or `PYTHON`, such as `PYTHONPATH` and `PYTHONHASHSEED`.
-- `CUDA_VISIBLE_DEVICES`, `HOME`, `LD_LIBRARY_PATH`, `LD_PRELOAD`, `NVIDIA_DRIVER_CAPABILITIES`, `NVIDIA_VISIBLE_DEVICES` and `PATH`.
+- Any name starting with `FORGE_`, `MODAL_`, or `PYTHON`, such as `PYTHONPATH` and `PYTHONHASHSEED`.
+- `CUDA_VISIBLE_DEVICES`, `HOME`, `LD_LIBRARY_PATH`, `LD_PRELOAD`, `NVIDIA_DRIVER_CAPABILITIES`, `NVIDIA_VISIBLE_DEVICES`, and `PATH`.
 
 ## Variables that Forge removes
 

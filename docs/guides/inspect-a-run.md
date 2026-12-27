@@ -115,7 +115,7 @@ print(run.status, summary.status)
 
 ## Open a saved output
 
-Use `forge get` on the workspace from the CLI example.
+Use `forge get` to read a saved result from the CLI example workspace:
 
 ```bash
 forge get first summary --workspace cli-runs --json
@@ -125,7 +125,7 @@ forge get first summary --workspace cli-runs --json
 {"rows": 3}
 ```
 
-Use [`forge get --to PATH`](https://docs.mivern.ai/forge/reference/cli/get) to copy an output to a new path. From Python, call `Workspace("cli-runs").result("first", "summary")` and read its `.value` or `.path`. Both ways check the saved files before you use them.
+Use [`forge get --to PATH`](https://docs.mivern.ai/forge/reference/cli/get) to copy a saved result to a new path. From Python, call `Workspace("cli-runs").result("first", "summary")` and read its `.value` or `.path`. Forge verifies the saved files in both cases.
 
 ## Explain why a step ran
 

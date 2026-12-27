@@ -37,7 +37,7 @@ url = "https://download.pytorch.org/whl/cu118"
 explicit = true
 ```
 
-With uv and Python 3.11 installed, check that your project and lock agree before building.
+With uv and Python 3.11 installed, check that `pyproject.toml` and `uv.lock` agree before building:
 
 ```bash
 uv lock --check --python 3.11
@@ -125,14 +125,14 @@ docker tag forge-gpu:cu118 "$image:cu118"
 docker push "$image:cu118"
 ```
 
-Copy the `sha256:...` value after `digest:` on the last line of the push output. This is the manifest digest of the image you pushed. [Docker image push](https://docs.docker.com/reference/cli/docker/image/push/)
+Copy the `sha256:...` manifest digest after `digest:` on the last line of the push output (see [Docker image push](https://docs.docker.com/reference/cli/docker/image/push/)):
 
 ```text
 cu118: digest: sha256:003dcf0b9c315232a4504d399977214e81edca8634ffb547be4e01cb8ab58a8e size: 1884
 ```
 
-- For Modal, set `registry_secret` in the profile to the name of a Modal Secret in the selected environment. For a registry that accepts username and password authentication, use `REGISTRY_USERNAME` and `REGISTRY_PASSWORD` in that Secret. [Modal registry authentication](https://modal.com/docs/reference/modal.Image#from_registry)
-- Use a registry with anonymous pull access for Vast.ai. Forge sends the image reference, and Vast.ai requires the separate `image_login` field to pull a private image. [Vast.ai private images](https://docs.vast.ai/api-reference/creating-instances-with-api#using-private-docker-images)
+- For a private registry on Modal, set `registry_secret` in the profile to the name of a Modal Secret in the selected environment. For username and password authentication, set `REGISTRY_USERNAME` and `REGISTRY_PASSWORD` in that Modal Secret (see [Modal registry authentication](https://modal.com/docs/reference/modal.Image#from_registry)).
+- For Vast.ai, use a registry with anonymous pull access. Forge sends the image reference, and Vast.ai requires the separate `image_login` field to pull a private image (see [Vast.ai private images](https://docs.vast.ai/api-reference/creating-instances-with-api#using-private-docker-images)).
 
 In your Modal or Vast.ai profile, set `image` to the repository name followed by `@` and the digest. Replace the example repository and digest with the ones from your push.
 
@@ -150,14 +150,14 @@ forge plan train.yaml --profile modal.yaml
 forge: model runs on Modal, with its files in Volume my-forge-files (1 h100 GPU)
 ```
 
-Use `forge plan train.yaml --profile vast.yaml` in the Vast.ai example folder. Planning checks the pipeline and profile locally. The provider pulls the image when it needs to start a remote worker.
+Use `forge plan train.yaml --profile vast.yaml` in the Vast.ai example folder. Forge checks the pipeline and profile locally during planning, and the provider pulls the image when it starts a remote worker.
 
 ```text
 forge: model runs on Vast.ai, with its files in R2 bucket my-forge-files/training (1 rtx-3090 GPU)
 ```
 
-See the provider guides for the rest of each profile and how to start a run. [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal), [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast)
+See [Run a step on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) and [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast) for the rest of each profile and how to start a run.
 
 ## Update a package
 
-Change its constraint in `pyproject.toml` if needed, then run `uv lock --upgrade-package <package>`. Rebuild, check and push the image, and put the new digest in the profile. Each new digest changes the result key of every step that uses the image, so those steps run again. If you already saved a run with the old plan, use a new run ID.
+Change the package constraint in `pyproject.toml` if needed, then run `uv lock --upgrade-package <package>`. Rebuild, check and push the image, and put the new digest in the profile. Each new digest changes the result key of every step that uses the image, so those steps run again. If you already saved a run with the old plan, use a new run ID.

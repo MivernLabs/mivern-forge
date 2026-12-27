@@ -17,7 +17,7 @@ Run Forge from the command line with `forge` or `python -m mivern_forge`. Runnin
 | [`forge cancel`](https://docs.mivern.ai/forge/reference/cli/cancel) | Request cancellation of a run and wait until active work stops. |
 | [`forge runs`](https://docs.mivern.ai/forge/reference/cli/runs) | List saved runs in a workspace, newest first. |
 | [`forge show`](https://docs.mivern.ai/forge/reference/cli/show) | Inspect one saved run, its steps, attempts, and outputs. |
-| [`forge get`](https://docs.mivern.ai/forge/reference/cli/get) | Read or copy a verified result from a saved run. |
+| [`forge get`](https://docs.mivern.ai/forge/reference/cli/get) | Read or copy a verified saved result. |
 | [`forge status`](https://docs.mivern.ai/forge/reference/cli/status) | Print the current status of a saved run and each of its steps. |
 | [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs) | Read saved run events or follow captured output from a compute step. |
 | [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain) | Explain why a step ran or reused a saved result. |

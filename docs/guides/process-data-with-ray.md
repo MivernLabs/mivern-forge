@@ -121,7 +121,7 @@ forge run summarize.yaml --run-id second
 
 The plan places `summarize` in its own local process. The first run creates a directory artifact containing `by-site.parquet`. Forge records a hash for that file. The second run verifies and reuses the artifact. Changing either of the two shards changes the step's identity.
 
-Copy the verified result from the first run into a new folder, then read the Parquet file.
+Copy the verified saved result from the first run into a new folder, then read the Parquet file:
 
 ```bash
 forge get first summarize --to totals

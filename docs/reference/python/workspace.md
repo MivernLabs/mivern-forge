@@ -71,7 +71,7 @@ Workspace.result(
 ) -> ArtifactValue
 ```
 
-`result` verifies the saved artifact without loading the pipeline. Use `output` to choose a named output if the step has several. Use `part` to choose a position in the list of a step with `each`, starting at 0. Omit it to receive the existing `PartsValue`, with the parts in list order.
+`Workspace.result` verifies the saved result without loading the pipeline. Pass `output` to choose a named output when a step has several. Pass `part` for a zero-based position of a step with `each`, or omit `part` to get a `PartsValue` with the parts in list order.
 
 ```python
 from mivern_forge import Workspace
@@ -83,9 +83,9 @@ print(Workspace("cli-runs").result("first", "summary").value)
 {'rows': 3}
 ```
 
-The [`ArtifactValue`](https://docs.mivern.ai/forge/reference/python/pipelines#stepresult-and-artifactvalue) exposes the artifact reference through `.ref`, the verified payload folder through `.path` and a supported decoded value through `.value`. For an application-owned contract, use `.path` to read the payload. Forge raises `ValueError` if you ask for `.value` without a built-in decoder.
+The [`ArtifactValue`](https://docs.mivern.ai/forge/reference/python/pipelines#stepresult-and-artifactvalue) exposes the artifact reference on `.ref`, the verified payload folder on `.path`, and a decoded value on `.value`. For an application-owned contract, read the payload from `.path`; Forge raises `ValueError` on `.value` when no built-in decoder applies.
 
-Pass `profile` and the matching `allow_modal=True` or `allow_vast=True` only when reading a result that has to be downloaded from its Modal Volume or R2 bucket. Forge keeps a verified local copy in the workspace for future reads. A result marked invalid raises `ValueError` with its saved reason.
+Pass `profile` with `allow_modal=True` or `allow_vast=True` only when downloading an uncached saved result from a Modal Volume or R2 bucket. Forge stores a verified local copy in the workspace for later reads. If a saved result is marked invalid, `Workspace.result` raises `ValueError` with its saved reason.
 
 ### Catalog record types
 
@@ -376,14 +376,16 @@ Workspace.rank(
 ) -> RunRanking
 ```
 
-If you omit `step`, Forge uses the only evaluation step of the baseline run, or looks across the supplied runs if the baseline has none. If you pass one run ID, Forge looks for an evaluation step with `each`. Choose `step` when several match. With one run, Forge uses the first part with a measured, full-coverage score as its reference.
+If you omit `step`, Forge selects the only evaluation step of the baseline run, or looks across the supplied runs when the baseline has none. With one run ID, Forge looks for an evaluation step with `each` and uses the first part with a measured, full-coverage score as the reference. Pass `step` when several steps match.
 
-Set `metric` or `scope` to choose among the available scores. When an omitted field has several possible names, `notices` lists them and the rows keep their original order. Forge applies the same checks as `Workspace.compare`. Missing evaluations, incompatible scores and failed parts have a reason and no rank. An evaluation Forge could not read or verify has `read_failed=True`. An unknown run ID, an invalid step or profile selection, or a metric or scope that matches none of the verified scores raises `ValueError`. If an evaluation read failed and the metric or scope matches no verified score, the record includes the read failure and the selection notice.
+Pass `metric` or `scope` to select a score. If you omit either and several names match, `notices` lists the choices and `entries` keeps input order. Forge applies the same compatibility checks as `Workspace.compare`. Missing evaluations, incompatible scores, and failed parts receive a reason and `rank=None`, and an unreadable or unverified evaluation sets `read_failed=True`.
+
+`Workspace.rank` raises `ValueError` for an unknown run ID, an invalid step or profile selection, or a metric or scope that matches no verified score. If an evaluation read failed and the metric or scope matches no verified score, `Workspace.rank` returns the record with the read failure and the selection notice instead of raising.
 
 | Type | Public fields |
 | --- | --- |
 | `RunRanking` | `run_ids` in the order supplied, `step`, `metric`, `scope`, `reference_part` (zero-based position, or `None`), `entries` (tuple of `RankedEntry`), `notices` (tuple of strings), `carried` (tuple of `RankingCarry`). |
-| `RankedEntry` | `run_id`, `part` (zero-based position, or `None` for a run), `rank` (starts at 1, `None` if unranked), `inputs` (differing values keyed by `step.input`), `scores` (tuple of verified `Score` records), `reasons` (tuple of strings), `read_failed`, `code_sha256`, `code_changed` (relative to the reference). |
+| `RankedEntry` | `run_id`, `part` (zero-based position, or `None` for a run), `rank` (starts at 1, `None` if unranked), `inputs` (differing step inputs keyed by `step.input`), `scores` (tuple of verified `Score` records), `reasons` (tuple of strings), `read_failed`, `code_sha256`, `code_changed` (relative to the reference). |
 | `RankingCarry` | `run_id`, `step`, `source_run_id`, `source_step`. |
 
 From the example folder in [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs#rank-a-sweep), run:
