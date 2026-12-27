@@ -33,11 +33,13 @@ from mivern_forge.cli_output import (
     gpu_label,
     parts_summary,
     release_text,
+    secret_names,
     show_comparison,
     show_releases,
     show_run,
     show_runs,
     show_status,
+    step_secret_names,
 )
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
@@ -157,6 +159,8 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
         write(f"  {step.name}  {step.status}")
         if summary := parts_summary(step):
             write(f"    {summary}")
+        if secrets := step_secret_names(step):
+            write(f"    Modal Secrets  {secrets}")
         if (carried := run.carried(step.name)) is not None:
             write(f"    carried from run {carried.run_id}")
         if step.result:
@@ -184,6 +188,8 @@ def _show_attempt_details(
     write(f"    {attempt.attempt_id}  {attempt.status}{kind}")
     if attempt.location:
         write(f"      runs at {attempt.adapter}, files in {describe_location(attempt.location)}")
+        if secrets := secret_names(attempt):
+            write(f"      Modal Secrets  {secrets}")
         for entry in attempt.provider_ids or ():
             write(f"      {entry['kind']}  {entry['id']}")
         if attempt.observed:

@@ -37,7 +37,7 @@ Forge sets these variables inside every local compute step process and every Mod
 
 | Variable | Owner | Effect |
 | --- | --- | --- |
-| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal or Vast.ai job if an input value in the pipeline or a bundled code file contains the value of either variable, and `HubAdapter` runs with `token=False` on remote workers. |
+| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | Hub SDK, checked by Forge | Local authentication token for Hub fetches and `forge publish`. Forge refuses to submit a Modal or Vast.ai job if an input value in the pipeline or a bundled code file contains the value of either variable, and `HubAdapter` runs with `token=False` on remote workers, also if a Modal Secret sets `HF_TOKEN` there. |
 | `HF_HOME` | Hub SDK | Local Hugging Face Hub cache directory used by `HubAdapter`. |
 | `HF_ENDPOINT` | Hub SDK | Custom Hugging Face Hub base URL. |
 | `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` | Hub and Transformers SDKs | Set either to `1` for offline mode. A new fetch then fails, because it needs the file list from the Hub. Forge can still reuse a fetch that is saved in the workspace. |
@@ -45,6 +45,17 @@ Forge sets these variables inside every local compute step process and every Mod
 | `MODAL_CONFIG_PATH` | Modal SDK | Selects the Modal configuration file on the local machine. Inside Modal containers, Forge strips all `MODAL_*` variables from the step environment before running step code. |
 | `VAST_API_KEY` | Read by Forge | Vast.ai API key on the local machine (needs `misc`, `instance_read` and `instance_write` permissions). When unset or empty, Forge reads `$XDG_CONFIG_HOME/vastai/vast_api_key` (default `~/.config/vastai/vast_api_key`) and then `~/.vast_api_key`. Never sent to rented machines, and Forge refuses to submit a job if an input value or a bundled code file contains a saved Vast.ai key. |
 | `FORGE_R2_ACCESS_KEY_ID`, `FORGE_R2_SECRET_ACCESS_KEY` | Read by Forge | Cloudflare R2 API token credentials (`Object Read & Write` for the profile's bucket) used on the local machine to upload, download and sign temporary per-attempt credentials for Vast.ai workers. Forge refuses to submit a job if an input value or a bundled code file contains `FORGE_R2_SECRET_ACCESS_KEY`, and ignores `AWS_*` variables and AWS config files when talking to R2 (standard `HTTPS_PROXY`, `NO_PROXY` and `REQUESTS_CA_BUNDLE` still apply). |
+
+## Variables from Modal Secrets
+
+A step on Modal also gets the variables of the Modal Secrets that `secrets` in the profile names. Forge never reads their values. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token).
+
+Forge checks each Secret once, before it uploads the inputs of a new attempt. If someone edits the Secret after that, Forge does not stop the new variables. The check refuses a Secret with one of these variables, because the worker needs them:
+
+- Every name that starts with `FORGE_`, `MODAL_` or `PYTHON`, such as `PYTHONPATH` and `PYTHONHASHSEED`.
+- `CUDA_VISIBLE_DEVICES`, `HOME`, `LD_LIBRARY_PATH`, `LD_PRELOAD`, `NVIDIA_DRIVER_CAPABILITIES`, `NVIDIA_VISIBLE_DEVICES` and `PATH`.
+
+## Variables that Forge removes
 
 Inside Vast.ai containers, the supervisor strips `CONTAINER_API_KEY`, `FORGE_JOB` and `FORGE_VAST_URL` from the environment before starting the worker and step code.
 

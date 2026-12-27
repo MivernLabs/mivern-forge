@@ -142,6 +142,8 @@ class ComputeRequest(ComputeRecord):
     max_duration: Duration | None = None
     inputs: dict[str, ArtifactRef] = Field(default_factory=dict)
     resume_checkpoint: CheckpointRef | None = None
+    # The names of the Modal Secrets whose variables the step gets. Forge never has a value.
+    secrets: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
 
     @property
     def world_size(self) -> int:

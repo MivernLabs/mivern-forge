@@ -89,7 +89,9 @@ For datasets fetched with `hub.fetch_dataset`, annotate the downstream parameter
 
 Keep Hub tokens on your laptop. Leave `compute` off the fetch step so it runs locally using your Hub login or `HF_TOKEN`.
 
-If a later step runs on Modal, Forge uploads the verified local files to your Modal Volume. A fetch step that runs on Modal itself sends no token and reads public repositories only.
+If a later step runs on Modal, Forge uploads the verified local files to your Modal Volume. A fetch step that runs on Modal itself sends no token and reads public repositories only. That stays so if a [Modal Secret](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token) sets `HF_TOKEN` in the container.
+
+Your own step code on Modal can use that `HF_TOKEN`, for example with `huggingface_hub` or `transformers`. Forge then does not check or record what the step downloads, so pin the full commit in your code.
 
 ## Disk space and problems
 

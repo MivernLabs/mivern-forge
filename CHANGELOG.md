@@ -6,6 +6,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.1, each cached step runs once more. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
 
+### Added
+
+- A Modal profile can name Modal Secrets in `secrets`, such as `secrets: [wandb, huggingface]`. Modal puts their variables into the container of every step that runs with the profile, so a step can log to a tracker or read a gated model. Forge never reads a value. `forge plan` and `forge show` name the Secrets. Forge checks each Secret once, before it uploads the inputs of a new attempt. It then refuses a Secret that does not exist, has no variables or sets a variable that the worker needs, such as `PATH`. It does not stop a later edit of the Secret. The names do not affect reuse. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token).
+
 ### Fixed
 
 - A run no longer succeeds after it saved only the path of an exported file, folder or model. Forge refuses return annotations such as `ModelExport | None`, `list[ModelExport]` and `TableExport | None` in the plan. If a function without such an annotation returns an export, or a dictionary or dataclass that holds one, the step fails and names the place.

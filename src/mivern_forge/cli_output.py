@@ -92,6 +92,32 @@ def _where(
     return f"{where}, CPU" if gpus == 0 else where
 
 
+def _made(step: StepRecord) -> AttemptRecord | None:
+    """Return the attempt that made the result, or the last one of a step without a result.
+
+    A step can take the result of another run after its own attempt failed.
+    """
+    last = step.attempts[-1] if step.attempts else None
+    return last if last and (step.status != "succeeded" or last.status == "succeeded") else None
+
+
+def step_secret_names(step: StepRecord) -> str:
+    """Name the Modal Secrets that a step or its parts got, each once."""
+    # The attempt of a step with parts only collects their results.
+    sources = (step,) if step.parts is None else step.parts.records.values()
+    return secret_names(*(made for source in sources if (made := _made(source))))
+
+
+def secret_names(*attempts: AttemptRecord) -> str:
+    """Name the Modal Secrets that attempts got, each once. Forge knows no more about them."""
+    names: dict[str, None] = {}
+    for attempt in attempts:
+        found = (attempt.request or {}).get("secrets")
+        if isinstance(found, list):
+            names.update(dict.fromkeys(map(str, found)))
+    return ", ".join(names)
+
+
 def parts_summary(step: StepRecord) -> str:
     """Count the parts of a step with ``each`` by status. Any other step has none."""
     if step.parts is None:
@@ -164,8 +190,7 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     for step in steps:
         # The attempt of a step with parts only collects their results.
         last = step.attempts[-1] if step.attempts and step.parts is None else None
-        # A step can take the result of another run after its own attempt failed.
-        made = last if last and (step.status != "succeeded" or last.status == "succeeded") else None
+        made = _made(step) if step.parts is None else None
         elapsed = duration(made.created_at, made.ended_at) if made else ""
         rows.append(
             (
@@ -183,6 +208,8 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
             terminal.paragraph(f"carried from run {carried.run_id}", indent="    ")
         if summary := parts_summary(steps[index]):
             terminal.paragraph(summary, indent="    ")
+        if secrets := step_secret_names(steps[index]):
+            terminal.paragraph(f"Modal Secrets  {secrets}", indent="    ")
 
     terminal.table(
         ("STEP", "STATUS", "TIME", "WHERE", "LAST ATTEMPT", "TRIES"),
@@ -266,6 +293,8 @@ def _show_attempt(
     if attempt.location and attempt.location != shared:
         location = clean_text(store_label(attempt.location))
         terminal.write("    " + terminal.paint(f"Files  {location}", DIM))
+    if secrets := secret_names(attempt):
+        terminal.write("    " + terminal.paint(clean_text(f"Modal Secrets  {secrets}"), DIM))
     # The process group and port of a local attempt matter only to Forge.
     for entry in (attempt.provider_ids or ()) if attempt.location else ():
         identifier = clean_text(f"{entry['kind']}  {entry['id']}")

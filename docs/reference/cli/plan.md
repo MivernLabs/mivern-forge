@@ -106,7 +106,7 @@ confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 `forge plan` exits `0` when the pipeline and all compute requests are valid, `1` on validation, import, or compute-check errors, `2` on CLI usage errors, and `130` on Ctrl-C.
 
 - If you pass an approval flag, Forge exits `1` when the profile is missing or names a different provider.
-- `--profile FILE` works offline with no Modal login, no Vast.ai or R2 keys, and no approval flag. Forge prints on stderr where each compute step runs and which inputs it will upload or download. For a Vast.ai profile, stderr also prints each step's maximum cost and the per-GB transfer limit.
+- `--profile FILE` works offline with no Modal login, no Vast.ai or R2 keys, and no approval flag. Forge prints on stderr where each compute step runs and which inputs it will upload or download. For a Modal profile with `secrets`, it also names the Modal Secrets of each step. For a Vast.ai profile, stderr also prints each step's maximum cost and the per-GB transfer limit.
 - Without `--profile`, Forge checks every local compute request against the current machine. If the machine lacks requested GPUs, CPU, memory, or disk, `forge plan` exits `1` and lists each missing requirement on stderr.
 - For a step with `each`, Forge prints on stderr how many times the step runs. If the list comes from an earlier step, Forge names that step, because the number is known only in the run. The reuse preview does not look for results of single parts.
 - Code-tracing problems and warnings print on stderr whether or not you pass `--workspace`. Warnings include literal paths to files whose contents Forge cannot track for reuse.

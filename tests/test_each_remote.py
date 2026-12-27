@@ -214,6 +214,31 @@ def test_a_failed_part_lets_the_other_jobs_go_on(project: Project, forge: Forge)
     assert project.jobs() == 4
 
 
+def test_show_names_the_secrets_of_the_parts(project: Project, forge: Forge) -> None:
+    def shown(run_id: str) -> list[list[str]]:
+        """Return the names that each view of a run without open parts has below the step."""
+        screen = StringIO()
+        show_run(Terminal(screen), Workspace(project.workspace).run(run_id), workspace="runs")
+        command = ("show", run_id, "--workspace", str(project.workspace))
+        views = [screen.getvalue(), forge(*command), forge(*command, "--all")]
+        return [re.findall("^    Modal Secrets  (.*)$", view, re.MULTILINE) for view in views]
+
+    project.pipeline(clean=_clean(project, "ab", cache="reuse"))
+    _mark(project, "bad", "ab")
+    project.profile(secrets=["old"])
+    forge.run(code=1)
+    _mark(project, "bad", "ab", there=False)
+    project.profile(secrets=["wandb", "huggingface"])
+    forge.run("two")
+    assert shown("two") == [["wandb, huggingface"]] * 3
+
+    # The parts of the first run take the results of the second. Their failed attempts made none.
+    jobs = project.jobs()
+    forge.resume()
+    assert project.jobs() == jobs == 4
+    assert shown("one") == [[]] * 3
+
+
 @pytest.mark.parametrize("resume", [True, False])
 def test_jobs_of_a_killed_process_end_and_count(
     project: Project, forge: Forge, resume: bool

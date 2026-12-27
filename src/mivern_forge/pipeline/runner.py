@@ -1763,6 +1763,8 @@ class LocalRunner:
             self._check_cancelled(run_id, check_cancelled)
 
         answered(lambda: target.location, check)
+        if target.check_start is not None:
+            answered(target.check_start, check)
         inputs = {
             name: self._upload_input(run_id, source, target, check)
             for name, source in sources.items()

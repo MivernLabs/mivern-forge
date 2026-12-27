@@ -279,6 +279,7 @@ max_queue_time: 1h
 | `environment` | `str \| null` | `null` | Modal environment name matching `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}` (cannot start with `en-`). |
 | `image` | `str \| null` | `null` | Linux amd64 container image pinned with `@sha256:` and 64 lowercase hex digits. Required in either the profile or `steps.<name>.compute.image`. |
 | `registry_secret` | `str \| null` | `null` | Modal Secret name matching `[A-Za-z0-9_.-]{1,64}` (cannot match an `ap-` App ID). |
+| `secrets` | `list[str]` | `[]` | Names of Modal Secrets in the profile's environment, each once, with the same name rule as `registry_secret`. Modal gives their variables to every step that runs with the profile. The names do not affect reuse. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token). |
 | `placement` | `object \| null` | `null` | Optional mapping with `region` (one of `us`, `us-east`, `us-central`, `us-south`, `us-west`, `eu`, `eu-west`, `eu-north`, `eu-south`, `ap`, `ap-northeast`, `ap-southeast`, `ap-south`, `jp`, `kr`, `au`, `in`, `uk`, `ca`, `me`, `sa`, `af`, `mx`) and optional `provider` (`"modal"` or `null`). `instance_type` must be omitted for Modal. |
 | `preemptible` | `bool` | `true` | Must be `true` for Modal GPU steps. |
 | `max_queue_time` | `int \| float \| str` | `3600.0` (`1h`) | Positive seconds or duration text. `max_queue_time + max_duration + 30s` must stay below `7d`. |
@@ -330,5 +331,7 @@ preemptible: false
 | `bucket` | `str` | Required | Bucket name of 3 to 63 lowercase letters, digits and hyphens, starting and ending with a letter or digit. |
 | `root` | `str` | `""` | Optional folder path inside the bucket, with no leading `/`, `.` or `..` segments. |
 | `jurisdiction` | `str` | `"default"` | Cloudflare R2 jurisdiction, one of `"default"`, `"eu"`, `"us"` or `"fedramp"`. |
+
+A Vast.ai profile has no `secrets` field. The machine belongs to another person, who could read the values.
 
 See [Run a step on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast) to configure keys, check costs and run a profile.

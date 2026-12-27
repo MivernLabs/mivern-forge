@@ -30,6 +30,7 @@ from test_remote_worker import IMAGE, Project
 from mivern_forge.cli import main
 from mivern_forge.cli_logs import write_log_commands
 from mivern_forge.cli_output import show_run
+from mivern_forge.compute import copies
 from mivern_forge.compute.modal import (
     APP_KIND,
     CALL_KIND,
@@ -48,6 +49,7 @@ from mivern_forge.compute.remote import (
     StartMarkers,
     WorkerFiles,
 )
+from mivern_forge.compute.targets import open_profile
 from mivern_forge.pipeline.state import Location, StateStore, controller_lock
 from mivern_forge.terminal import Terminal
 from mivern_forge.workspace import Workspace
@@ -1110,6 +1112,10 @@ class Server:
         self._worker = worker
         self._job: RemoteJob | None = None
         self.lose_answer = False
+        # The variables of each Secret. Only a container of the function gets their values.
+        self.secrets: dict[str, dict[str, str]] = {
+            "registry": {"REGISTRY_PASSWORD": "synthetic", "REGISTRY_USERNAME": "synthetic"}
+        }
         self.created: list[api.Function] = []
         submit = ModalProvider.submit
 
@@ -1136,14 +1142,17 @@ class Server:
     def _volume_call(call: Callable[..., object]) -> Callable[..., object]:
         return lambda volume, *args, **options: call(*args, **options)
 
-    @staticmethod
-    def _secret(request: api.SecretGetOrCreateRequest) -> api.SecretGetOrCreateResponse:
+    def _secret(self, request: api.SecretGetOrCreateRequest) -> api.SecretGetOrCreateResponse:
+        from modal.exception import NotFoundError
         from modal_proto import api_pb2 as a
 
-        assert request.deployment_name == "registry"
-        keys = ["REGISTRY_PASSWORD", "REGISTRY_USERNAME"]
+        assert request.environment_name == "training"
+        assert not request.object_creation_type and not request.env_dict
+        name = request.deployment_name
+        if name not in self.secrets:
+            raise NotFoundError("there is no such thing")
         return a.SecretGetOrCreateResponse(
-            secret_id="st-registry", metadata=a.SecretMetadata(name="registry", keys=keys)
+            secret_id=f"st-{name}", metadata=a.SecretMetadata(name=name, keys=self.secrets[name])
         )
 
     def _create(self, request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
@@ -1158,6 +1167,10 @@ class Server:
         if self.lose_answer:
             # A receipt settles the step without a lookup, so it has to come after the lookup.
             self._worker.change(hold_upload="receipt.json")
+        variables = json.loads((self._worker.root / "control.json").read_text())["environment"]
+        for secret_id in self.created[-1].secret_ids:
+            variables |= self.secrets[secret_id.removeprefix("st-")]
+        self._worker.change(environment=variables)
         self._worker.submit(self._job, lambda kind, value: None, print)
         self._transport.containers = 1
         if self.lose_answer:
@@ -1237,6 +1250,177 @@ def test_run_sends_a_step_to_two_modal_nodes(
     folder = Path(runs.result("fit").outputs["result"].path).parents[1]
     path = f"{folder}/nodes/1/log.txt"
     assert f"forge: The log of node 1 is in the Modal Volume at {path}.\n" in logs
+
+
+_TRACKED = """
+
+def tracked() -> list[int]:
+    print("tracking with a key of", len(os.environ["WANDB_API_KEY"]), "characters")
+    return [len(os.environ["WANDB_API_KEY"]), len(os.environ["HF_TOKEN"])]
+"""
+
+
+@pytest.mark.parametrize("nodes", [1, 2])
+def test_step_gets_the_secrets_and_forge_saves_only_their_names(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    nodes: int,
+) -> None:
+    server = Server(transport, runs.provider, monkeypatch)
+    values = {"WANDB_API_KEY": "synthetic-tracker-value", "HF_TOKEN": "synthetic-hub-value"}
+    server.secrets["wandb"] = {"WANDB_API_KEY": values["WANDB_API_KEY"]}
+    server.secrets["huggingface"] = {"HF_TOKEN": values["HF_TOKEN"]}
+    runs.provider.gpus(*["A10"] * 4)
+    runs.profile(volume="files", environment="training", secrets=["wandb", "huggingface"])
+    steps = runs.root / "steps.py"
+    steps.write_text(steps.read_text() + _TRACKED)
+    compute = {"nodes": nodes, "gpus": 4, "device_type": "a10", "max_duration": 60}
+    runs.pipeline(fit={"operation": "tracked", "compute": compute})
+    forge = Forge(runs, capsys)
+    profile = ("--profile", str(runs.root / "profile.yaml"))
+    named = "of environment training and with the Modal Secrets wandb, huggingface ("
+    assert named in forge("plan", str(runs.root / "x.yaml"), *profile)
+    assert "SecretGetOrCreate" not in transport.events
+
+    # Every node has to return, so the step succeeds only if each of them got the variables.
+    output = forge.run()
+    assert runs.value("fit") == [len(value) for value in values.values()]
+    (function,) = server.created
+    assert list(function.secret_ids) == ["st-wandb", "st-huggingface"]
+    assert function._experimental_group_size == (nodes if nodes > 1 else 0)
+    assert transport.events.index("SecretGetOrCreate") < transport.events.index("AppCreate")
+
+    workspace = ("--workspace", str(runs.workspace))
+    shown = forge("show", "one", "--all", *workspace)
+    assert "Modal Secrets  wandb, huggingface" in shown
+    screen = StringIO()
+    show_run(Terminal(screen), Workspace(runs.workspace).run("one"), workspace="runs")
+    assert "    Modal Secrets  wandb, huggingface\n" in screen.getvalue()
+    places = [runs.workspace, runs.provider.root / "volume", runs.provider.root / "jobs"]
+    saved = [path for place in places for path in place.rglob("*") if path.is_file()]
+    assert any(b"tracking with a key" in path.read_bytes() for path in saved)
+    for value in values.values():
+        assert value not in output + shown
+        assert not [path for path in saved if value.encode() in path.read_bytes()]
+
+
+_REFUSED = {
+    "missing": (
+        None,
+        "Modal Secret 'wandb' does not exist in the environment 'training'. Create it with "
+        "'modal secret create wandb VARIABLE=- --env training'",
+    ),
+    "empty": ({}, "Modal shows no variables in the Secret 'wandb'"),
+    "reserved": ({"PATH": "synthetic"}, "Modal Secret 'wandb' sets PATH, which the worker needs"),
+}
+
+
+@pytest.mark.parametrize("again", ["resume", "retry"])
+@pytest.mark.parametrize("problem", _REFUSED)
+def test_refused_secret_stops_before_the_first_upload(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    problem: str,
+    again: str,
+) -> None:
+    server = Server(transport, runs.provider, monkeypatch)
+    variables, message = _REFUSED[problem]
+    if variables is not None:
+        server.secrets["wandb"] = variables
+    runs.profile(volume="files", environment="training", secrets=["wandb"])
+    runs.pipeline(data=NUMBERS, fit=remote("total", **VALUES, replay_safe=True))
+    forge = Forge(runs, capsys)
+    assert message in forge.run(code=1)
+    assert (runs.status(), runs.causes()) == ("failed", [])
+    assert transport.events == ["VolumeGetOrCreate", "SecretGetOrCreate"]
+    assert not _volume_files(runs)
+
+    server.secrets["wandb"] = {"WANDB_API_KEY": "synthetic"}
+    forge.resume() if again == "resume" else forge.retry()
+    assert runs.value("fit") == 3 and runs.jobs() == 1
+
+
+def _volume_files(runs: Runs) -> list[Path]:
+    return [path for path in (runs.provider.root / "volume").rglob("*") if path.is_file()]
+
+
+@pytest.mark.parametrize(
+    "variable",
+    ["FORGE_PRECISION", "MODAL_TOKEN_ID", "PATH", "PYTHONPATH", "PYTHONHASHSEED", "LD_PRELOAD"],
+)
+def test_secret_cannot_replace_a_variable_of_the_worker(
+    transport: Transport, variable: str
+) -> None:
+    from modal_proto import api_pb2 as a
+
+    metadata = a.SecretMetadata(name="wandb", keys=["WANDB_API_KEY", variable])
+    transport.bind(
+        "SecretGetOrCreate",
+        lambda request: a.SecretGetOrCreateResponse(secret_id="st-wandb", metadata=metadata),
+    )
+    target = open_profile(PROFILE.model_copy(update={"secrets": ("wandb",)}))
+    assert target.check_start is not None
+    with pytest.raises(ValueError, match=f"Modal Secret 'wandb' sets {variable}, which"):
+        target.check_start()
+
+
+def test_secret_lookup_without_an_answer_starts_no_attempt(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from modal.exception import ConnectionError as Lost
+
+    def lost(request: object) -> None:
+        raise Lost("no answer")
+
+    Server(transport, runs.provider, monkeypatch)
+    transport.bind("SecretGetOrCreate", lost)
+    monkeypatch.setattr(copies, "RETRY_WAITS", (0.0, 0.0))
+    runs.profile(volume="files", environment="training", secrets=["wandb"])
+    runs.pipeline(data=NUMBERS, fit=remote("total", **VALUES, replay_safe=True))
+    assert "The provider does not answer" in Forge(runs, capsys).run(code=1)
+    assert (runs.status(), runs.causes()) == ("failed", [])
+    assert transport.events == ["VolumeGetOrCreate", *["SecretGetOrCreate"] * 3]
+    assert not _volume_files(runs)
+
+
+@pytest.mark.parametrize("concurrency", [1, 2])
+def test_ctrl_c_during_the_secret_lookup_leaves_no_attempt(
+    transport: Transport,
+    runs: Runs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    concurrency: int,
+) -> None:
+    from modal.exception import ConnectionError as Lost
+
+    server = Server(transport, runs.provider, monkeypatch)
+    server.secrets["wandb"] = {"WANDB_API_KEY": "synthetic"}
+    answer = transport.stub.SecretGetOrCreate
+
+    async def interrupted(request: object, **options: object) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.sleep(1)
+        raise Lost("no answer")
+
+    transport.stub.SecretGetOrCreate = interrupted
+    runs.profile(volume="files", environment="training", secrets=["wandb"])
+    fit = remote("total", **VALUES, replay_safe=True)
+    runs.pipeline(concurrency=concurrency, data=NUMBERS, fit=fit)
+    forge = Forge(runs, capsys)
+    shown = forge.run(code=130)
+    assert "go on without Forge" not in shown
+    assert runs.causes() == [] and not _volume_files(runs)
+
+    transport.stub.SecretGetOrCreate = answer
+    forge.resume()
+    assert runs.value("fit") == 3 and runs.causes() == [("first", "succeeded")]
 
 
 @pytest.fixture
