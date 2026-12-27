@@ -9,6 +9,11 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 - `forge plan` and `forge run` now find local paths in the inputs of Modal and Vast.ai steps before any step starts. Forge refuses a path inside the workspace, and warns about another file or folder of your machine. Before, the step failed at the provider or after the steps before it had run. See [Troubleshooting](https://docs.mivern.ai/forge/troubleshooting#is-a-path-on-this-machine).
 - Guides and examples for LoRA fine-tuning with TRL, learning-rate sweeps, logging with Trackio or Weights & Biases, and running Forge from Jupyter notebooks.
 
+### Fixed
+
+- In rare cases, Ctrl-C could make `forge run` hang while a step with `compute` ran on this machine.
+- After a damaged input got a new value, `forge get --part` could still print the old value of a part if Ctrl-C stopped the resume. That part now has no result until it has run again.
+
 ## [0.2.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.1.2, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).

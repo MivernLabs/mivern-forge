@@ -19,7 +19,7 @@ import yaml
 from each_steps import clean, length, listed, report, saved_list
 from forge_number_fixture import fixture_registry, unexpected_execution
 
-from mivern_forge import Compute, Pipeline, Step
+from mivern_forge import Compute, Pipeline, Step, Workspace
 from mivern_forge.adapters.base import (
     Adapter,
     CallBinding,
@@ -612,6 +612,33 @@ def test_a_resume_makes_only_the_damaged_part_again(
     result = pipeline.run(tmp_path, run_id="r", resume=True)
     assert result["report"].value == ["a en", "b en", "c en"]
     assert _made(tmp_path) == made + Counter(["clean:1"])
+
+
+def label(text: str, n: int, stop: str) -> str:
+    if Path(stop).exists():
+        raise KeyboardInterrupt
+    return f"{text}-{n}"
+
+
+def test_a_part_has_no_value_from_an_input_that_changed(tmp_path: Path) -> None:
+    source, stop, runs = tmp_path / "source", tmp_path / "stop", tmp_path / "runs"
+    source.write_text("old", encoding="utf-8")
+    base = Step("base", read, inputs={"file": str(source)}, replay_safe=True)
+    inputs = {"text": base.output, "stop": str(stop)}
+    work = Step("work", label, inputs=inputs, each={"n": [1, 2]}, replay_safe=True)
+    pipeline = Pipeline("labels", [base, work])
+    pipeline.run(runs, run_id="r")
+    _damage(runs, "r", "base")
+    source.write_text("new", encoding="utf-8")
+    stop.touch()
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.run(runs, run_id="r", resume=True)
+    workspace = Workspace(runs)
+    for part in (0, 1):
+        with pytest.raises(ValueError, match=f"part {part} of step 'work'"):
+            workspace.result("r", "work", part=part)
+    stop.unlink()
+    assert pipeline.run(runs, run_id="r", resume=True)["work"].value == ["new-1", "new-2"]
 
 
 def damage(workspace: str) -> int:
