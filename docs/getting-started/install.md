@@ -1,9 +1,9 @@
 ---
 title: Install Forge
-description: Install Mivern Forge 0.1.1 from PyPI with uv, add optional extras and verify the forge CLI.
+description: Install Mivern Forge 0.1.2 from PyPI with uv, add optional extras and verify the forge CLI.
 ---
 
-Install Mivern Forge 0.1.1 into your project's virtual environment from PyPI. The base package needs Python 3.11 or later on macOS or Linux and depends only on Pydantic and PyYAML. Python 3.11 to 3.14 are tested.
+Install Mivern Forge 0.1.2 into your project's virtual environment from PyPI. The base package needs Python 3.11 or later on macOS or Linux and depends only on Pydantic and PyYAML. Python 3.11 to 3.14 are tested.
 
 Forge does not support native Windows because local run control uses POSIX file locks. See [Limits](https://docs.mivern.ai/forge/reference/limits) for platform bounds.
 
@@ -32,7 +32,7 @@ forge --version
 forge --help
 ```
 
-`forge --version` prints `forge 0.1.1` and exits with status `0`. `forge --help` prints the command groups (output shortened):
+`forge --version` prints `forge 0.1.2` and exits with status `0`. `forge --help` prints the command groups (output shortened):
 
 ```text
 Usage  forge <command> [options]
