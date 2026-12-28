@@ -20,10 +20,6 @@ Forge's version is part of what decides reuse. After the upgrade from 0.3.0, eac
 
 - When a run fails before a step starts, `forge show` now names the `forge logs` command that prints the reason.
 
-### Fixed
-
-- When a run fails before a step starts, `forge show` now names the `forge logs` command that prints the reason.
-
 ## [0.3.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.2.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
