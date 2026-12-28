@@ -32,7 +32,10 @@ from mivern_forge.compute.remote import (
     ProviderUnavailable,
     RemoteTarget,
 )
+from mivern_forge.datasets import TableExport
+from mivern_forge.datasets import table as table_format
 from mivern_forge.pipeline.artifacts import ArtifactDraft, ContractRegistry, Producer
+from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.storage import FileArtifactStore
 
 pytest.importorskip("boto3")
@@ -675,6 +678,41 @@ def test_an_artifact_makes_the_round_trip(r2: R2StandIn, tmp_path: Path) -> None
     )
     with pytest.raises(ValueError, match="digest"):
         fetch_copy(files, tmp_path / "third", copy, manifest, lambda: None)
+
+
+def test_table_above_default_limit_makes_the_round_trip(
+    r2: R2StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+
+    root = tmp_path.resolve()
+    source = root / "source"
+    source.mkdir()
+    pq.write_table(pa.table({"id": [0, 1]}), source / "0000.parquet")
+    monkeypatch.setattr(table_format, "MAX_TABLE_BYTES", 1)
+    contracts = ContractRegistry()
+    contracts.register(table_format.TABLE_CONTRACT, table_format.validate_table)
+    draft = table_format.dump_table(
+        TableExport(source), root / "table", root, limits=ArtifactLimits(max_bytes=1024**2)
+    )
+    producer = Producer(
+        operation="example.table@1",
+        code_sha256="1" * 64,
+        environment_sha256="2" * 64,
+        task_key="3" * 64,
+    )
+    store = FileArtifactStore(root / "store", contracts)
+    ref = store.publish(draft, root / "table", producer, (), "first", "table")
+    folder, manifest = store.read(ref)
+    files = location()
+    remote = upload_copy(files, folder, ref, manifest, lambda: None)
+    assert f"training/{remote.path}/payload/table.json" in r2.objects
+
+    returned = FileArtifactStore(root / "returned", contracts)
+    copy = fetch_copy(files, returned.root, remote, manifest, lambda: None)
+    payload, _ = returned.read(copy)
+    assert table_format.open_table(payload).describe().rows == 2
 
 
 def test_saved_location_has_no_secret(r2: R2StandIn) -> None:

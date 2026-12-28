@@ -27,6 +27,7 @@ from pydantic import (
     Field,
     JsonValue,
     ValidationError,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -285,6 +286,11 @@ class _StepSpec(_StrictSpec):
     limits: ArtifactLimits | None = Field(default=None, exclude_if=lambda value: value is None)
     compute: Compute | None = Field(default=None, exclude_if=lambda value: value is None)
     each: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_serializer("limits")
+    def export_limits(self, limits: ArtifactLimits | None) -> dict[str, int] | None:
+        # The return kind supplies defaults when a new process rebuilds the step.
+        return None if limits is None else dict(limits.model_dump(exclude_unset=True))
 
 
 class _PipelineSpec(_StrictSpec):

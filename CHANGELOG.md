@@ -4,6 +4,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Set `ArtifactLimits` on a `TableExport` step to publish sharded Parquet tables above the default 8 GiB or 4,096 files. For pinned sources, raise `ParquetAdapter`'s constructor limits. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
+
 ## [0.3.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.2.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).

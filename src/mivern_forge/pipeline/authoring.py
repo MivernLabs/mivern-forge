@@ -28,7 +28,7 @@ from mivern_forge.adapters.base import (
 from mivern_forge.adapters.files import FilesAdapter
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
-from mivern_forge.datasets.table import DatasetInput
+from mivern_forge.datasets.table import DatasetInput, table_limits
 from mivern_forge.evaluation import Evaluation
 from mivern_forge.pipeline import values
 from mivern_forge.pipeline.artifacts import (
@@ -363,7 +363,7 @@ def _call_operation(
         raise ValueError("limits must be an ArtifactLimits value")
     if limits is not None and result_kind not in LIMITED_KINDS:
         raise ValueError(
-            f"Step {step.name} sets limits, which apply only to file, directory and model outputs"
+            f"Step {step.name} sets limits. Use limits with file, directory, model or table outputs"
         )
     auxiliary = set(step._dataset_checks.values())
     lists = {
@@ -432,6 +432,11 @@ def _call_operation(
     state = callable_state(function, inventory)
     owner = getattr(function, "__self__", None)
     adapter = owner if isinstance(owner, Adapter) else None
+    if adapter is not None and result_kind == "table":
+        from mivern_forge.adapters.datasets.parquet import ParquetAdapter
+
+        if isinstance(adapter, ParquetAdapter):
+            limits = adapter._publication_limits(limits)
     default_cache = adapter.cache if adapter is not None else "never"
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
     if type(step.replay_safe) is not bool or type(replay_safe) is not bool:
@@ -592,7 +597,9 @@ def _call_operation(
                     context.inputs.__contains__, (entry_port(name, i) for i in count())
                 )
                 kwargs[name] = [load_entry(name, port, input_kinds[name]) for port in found]
-        if limits is not None:
+        if result_kind == "table":
+            context = replace(context, limits=table_limits(limits))
+        elif limits is not None:
             context = replace(context, limits=limits)
         with sibling_imports(planned.siblings), task_context(context, binding):
             returned = function(**kwargs)

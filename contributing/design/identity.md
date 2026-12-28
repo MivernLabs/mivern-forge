@@ -380,6 +380,12 @@ the file or directory through the ordinary artifact verification path. See
 [`FilesAdapter`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/adapters/files.py)
 and [its tests](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_files_adapter.py).
 
+### Sharded Parquet tables
+
+`Step.limits` controls `TableExport` publication. It includes the generated `table.json` in the byte and entry counts. Omitted fields keep the table defaults, so declarations preserve which fields the author set. These limits stay outside the plan and task keys. The `ParquetAdapter` constructor settings remain part of the source binding identity. See [the table codec](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/datasets/table.py) and [the declaration exporter](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/declarations.py).
+
+A reader verifies the closed inventory and manifest digests without applying the producer's publication caps again. The descriptor and footer retain their 1 MiB bounds. Both the workspace and a worker use the ordinary artifact store and table codec. See [the store](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py) and [the local regression test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_forge_table_dataset.py).
+
 ### Files sent to a worker
 
 This section is Done
