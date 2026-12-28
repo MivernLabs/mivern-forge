@@ -16,7 +16,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, field_validator
 
 from mivern_forge.adapters.base import CallBinding, DatasetAdapter, current_task_context
-from mivern_forge.datasets.table import DatasetInput, TableExport
+from mivern_forge.datasets.table import MAX_TABLE_METADATA_BYTES, DatasetInput, TableExport
+from mivern_forge.pipeline.files import ArtifactLimits
 
 MAX_SOURCE_BYTES = 8 * 1024**3
 MAX_SHARDS = 4095
@@ -105,10 +106,10 @@ class ParquetAdapter(DatasetAdapter):
     def __init__(
         self, max_source_bytes: int = MAX_SOURCE_BYTES, max_shards: int = MAX_SHARDS
     ) -> None:
-        if type(max_source_bytes) is not int or not 0 < max_source_bytes <= MAX_SOURCE_BYTES:
-            raise ValueError(f"max_source_bytes must be between 1 and {MAX_SOURCE_BYTES}")
-        if type(max_shards) is not int or not 0 < max_shards <= MAX_SHARDS:
-            raise ValueError(f"max_shards must be between 1 and {MAX_SHARDS}")
+        if type(max_source_bytes) is not int or max_source_bytes <= 0:
+            raise ValueError("max_source_bytes must be a positive integer")
+        if type(max_shards) is not int or max_shards <= 0:
+            raise ValueError("max_shards must be a positive integer")
         self.max_source_bytes = max_source_bytes
         self.max_shards = max_shards
 
@@ -119,10 +120,24 @@ class ParquetAdapter(DatasetAdapter):
     def configuration(self) -> dict[str, JsonValue]:
         return {"max_source_bytes": self.max_source_bytes, "max_shards": self.max_shards}
 
+    def _publication_limits(self, step_limits: ArtifactLimits | None) -> ArtifactLimits:
+        """Make room for the sources that the constructor allows, unless the step says otherwise."""
+        limits: dict[str, int] = {}
+        if self.max_source_bytes > MAX_SOURCE_BYTES:
+            limits["max_bytes"] = self.max_source_bytes + MAX_TABLE_METADATA_BYTES
+        if self.max_shards > MAX_SHARDS:
+            limits["max_files"] = self.max_shards + 1
+        if step_limits is not None:
+            limits.update(step_limits.model_dump(exclude_unset=True))
+        return ArtifactLimits(**limits)
+
     def _checked_sources(self, files: object, base_dir: Path) -> list[SourceShard]:
         sources = _SOURCES.validate_python(files, strict=True)
         if not sources or len(sources) > self.max_shards:
-            raise ValueError("Parquet shard count exceeds the configured allowance or is empty")
+            raise ValueError(
+                "Parquet shard count exceeds the configured allowance or is empty. "
+                "Supply shards or raise max_shards"
+            )
         checked = [
             SourceShard(
                 path=_canonical_path(item.path, base_dir),
@@ -134,7 +149,9 @@ class ParquetAdapter(DatasetAdapter):
         if len({item.path for item in checked}) != len(checked):
             raise ValueError("Parquet sources must have distinct canonical paths")
         if sum(item.size_bytes for item in checked) > self.max_source_bytes:
-            raise ValueError("Parquet source bytes exceed the configured allowance")
+            raise ValueError(
+                "Parquet source bytes exceed the configured allowance. Raise max_source_bytes"
+            )
         return checked
 
     def _semantics(self, sources: list[SourceShard]) -> dict[str, JsonValue]:

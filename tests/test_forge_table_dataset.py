@@ -11,6 +11,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from mivern_forge import ArtifactLimits, Pipeline, Step, Workspace
+from mivern_forge.adapters.base import current_task_context
+from mivern_forge.cli import main
 from mivern_forge.datasets import DatasetInput, TableExport
 from mivern_forge.datasets.table import (
     TABLE_CONTRACT,
@@ -19,7 +22,9 @@ from mivern_forge.datasets.table import (
     validate_table,
 )
 from mivern_forge.pipeline.artifacts import ContractRegistry, Producer, canonical_bytes
+from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
+from mivern_forge.release import verify_bundle_payload
 
 
 def _export(root: Path, *, rows: int = 5, shards: int = 2) -> tuple[Path, Path]:
@@ -182,15 +187,92 @@ def test_table_inventory_and_metadata_admission_are_bounded(
     if bound == "files":
         monkeypatch.setattr(table_format, "MAX_TABLE_FILES", 1)
     elif bound == "entries":
-        monkeypatch.setattr(table_format, "MAX_TABLE_ENTRIES", 1)
+        monkeypatch.setattr(table_format, "MAX_TABLE_FILES", 3)
+        for index in range(4):
+            (source / f"empty-{index}").mkdir()
     elif bound == "bytes":
         monkeypatch.setattr(table_format, "MAX_TABLE_BYTES", 1)
     else:
         monkeypatch.setattr(table_format, "MAX_TABLE_METADATA_BYTES", 1)
-    with pytest.raises(ValueError, match="allowance"):
+    with pytest.raises(
+        ValueError, match="filesystem entry allowance" if bound == "entries" else "allowance"
+    ):
         dump_table(TableExport(source), work / "dataset", work)
     assert source.is_dir()
     assert not (work / "dataset").exists()
+
+
+def make_table() -> TableExport:
+    _, source = _export(current_task_context().workdir)
+    return TableExport(source)
+
+
+def count_table_rows(table: DatasetInput) -> int:
+    return sum(batch.num_rows for batch in table.scan(batch_size=2))
+
+
+def test_table_limits_are_publication_only_across_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import mivern_forge.datasets.table as table_format
+
+    workspace = tmp_path / "forge"
+    wide = Step("table", make_table, limits=ArtifactLimits(max_bytes=12 * 1024**3), cache="reuse")
+    tight = Step("table", make_table, limits=ArtifactLimits(max_bytes=1), cache="reuse")
+    producer = Pipeline("produce-table", [wide], base_dir=tmp_path)
+    lowered = Pipeline("produce-table", [tight], base_dir=tmp_path)
+    monkeypatch.setattr(table_format, "MAX_TABLE_BYTES", 1)
+    assert producer.plan(workspace).key == lowered.plan(workspace).key
+    first = producer.run(workspace, run_id="first", prune_work=True)
+    resumed = lowered.run(workspace, run_id="first", resume=True, prune_work=True)
+    reused = lowered.run(workspace, run_id="reused")
+    saved = Workspace(workspace).result("first", "table")
+    assert first[wide].ref == resumed[tight].ref == reused[tight].ref == saved.ref
+    assert isinstance(dataset := saved.value, DatasetInput)
+    assert dataset.describe().rows == 10
+    consumer = Step("count", count_table_rows, inputs={"table": saved.ref})
+    assert (
+        Pipeline("count-table", [consumer], base_dir=tmp_path).run(workspace)[consumer].value == 10
+    )
+    capsys.readouterr()
+    target = tmp_path / "table-copy"
+    assert main(["get", "first", "table", "--workspace", str(workspace), "--to", str(target)]) == 0
+    assert open_table(target).describe().rows == 10
+    capsys.readouterr()
+    assert (
+        main(["explain", "reused", "table", "--workspace", str(workspace), "--against", "first"])
+        == 0
+    )
+    assert "Forge reused a verified saved result" in capsys.readouterr().out
+    card = tmp_path / "card.md"
+    card.write_text("---\nlicense: apache-2.0\n---\n# Sample table\n", encoding="utf-8")
+    catalog = Workspace(workspace)
+    release = catalog.release("reused", dataset="table", card=card)
+    assert len(release.body.payload) == 3
+    assert verify_bundle_payload(catalog, StateStore(workspace), release) == saved.path
+
+
+def test_table_limit_defaults_apply_only_to_unset_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mivern_forge.datasets.table as table_format
+
+    work, source = _export(tmp_path)
+    destination = work / "dataset"
+    monkeypatch.setattr(table_format, "MAX_TABLE_BYTES", 1)
+    with pytest.raises(ValueError, match="payload allowance"):
+        dump_table(TableExport(source), destination, work, limits=ArtifactLimits(max_files=3))
+    monkeypatch.setattr(table_format, "MAX_TABLE_FILES", 2)
+    with pytest.raises(ValueError, match="including table.json"):
+        dump_table(TableExport(source), destination, work, limits=ArtifactLimits(max_bytes=4096))
+    draft = dump_table(
+        TableExport(source),
+        destination,
+        work,
+        limits=ArtifactLimits(max_bytes=4096, max_files=3),
+    )
+    assert len(draft.files) == 3
+    assert open_table(destination).describe().shards == 2
 
 
 def test_export_root_and_destination_are_private_and_fresh(tmp_path: Path) -> None:
