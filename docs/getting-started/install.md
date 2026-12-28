@@ -58,7 +58,7 @@ Forge loads optional adapters lazily. Install only the extras your pipelines use
 | `hub` | `huggingface_hub >=2.1,<3`, `httpx2 >=2,<3` | `HubAdapter` for [fetching pinned Hub files](https://docs.mivern.ai/forge/guides/fetch-from-the-hub) and [`forge publish`](https://docs.mivern.ai/forge/reference/cli/publish). |
 | `pandas` | `pandas >=3,<4`, `pyarrow >=24,<25` | `PandasAdapter`, `ParquetAdapter`, DataFrame artifacts, and sharded table artifacts (`TableExport`, `DatasetInput`). |
 | `sentence-transformers` | Everything in `pandas`, plus `sentence-transformers >=5.6,<6`, `datasets >=5,<6`, `accelerate >=1.14,<2` | `SentenceTransformersAdapter` (`train`, `fine_tune`), `TrainingRequest`, and native model-directory checks. |
-| `modal` | `modal ==1.7.0` | Per-step Modal execution with an existing version 2 Volume. |
+| `modal` | `modal ==1.7.0`, `packaging >=26.1` | Per-step Modal execution and [images built from a uv lock file](https://docs.mivern.ai/forge/guides/build-a-modal-image). Use an existing version 2 Volume. |
 | `vast` | `boto3 >=1.36,<2` | Per-step Vast.ai execution with a Cloudflare R2 bucket. |
 
 Install one extra from your active environment:

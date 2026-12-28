@@ -9,6 +9,8 @@ Inspect one saved run in a workspace, showing its pipeline, step statuses, attem
 forge show <run> [--workspace DIR] [--json] [--all]
 ```
 
+Attempts that ran in a locked Modal image include its `modal-image` ID.
+
 ## Arguments and options
 
 | Argument or option | Description |

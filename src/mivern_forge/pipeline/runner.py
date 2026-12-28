@@ -31,6 +31,7 @@ from mivern_forge.compute.copies import (
 )
 from mivern_forge.compute.inventory import GPU
 from mivern_forge.compute.local import LiveProcessesError
+from mivern_forge.compute.modal_image import ModalImageBuilds
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.provider_rules import (
     UnknownLocationKind,
@@ -43,6 +44,7 @@ from mivern_forge.compute.records import (
     CheckpointRef,
     CheckpointSource,
     Receipt,
+    write_atomic,
 )
 from mivern_forge.compute.recovery import Recovery
 from mivern_forge.compute.remote import (
@@ -356,6 +358,7 @@ class LocalRunner:
         self._targets = Targets()
         # Where the steps with a compute request run, if the plan has a profile.
         self._target: RemoteTarget | None = None
+        self._image_builds = ModalImageBuilds()
         self._infrastructure_retries = MAX_INFRASTRUCTURE_RETRIES
         # The step that owns each result key of a carried result, in the run of the plan.
         self._carried_keys: dict[str, str] = {}
@@ -1844,6 +1847,27 @@ class LocalRunner:
         answered(lambda: target.location, check)
         if target.check_start is not None:
             answered(target.check_start, check)
+        image_id = None
+        if (image := step.compute.locked_image) is not None:
+            assert target.build_image is not None
+            log_path = (
+                self.workspace / "images" / f"{image.identity.key.removeprefix('locked:')}.log"
+            )
+            waiting = False
+
+            def observe(starting: bool) -> None:
+                nonlocal waiting
+                waiting = True
+                event = "image-building" if starting else "image-waiting"
+                self.state.event(run_id, step.name, event, str(log_path))
+
+            try:
+                image_id = self._image_builds.get(
+                    image, target.build_image, log_path, check, observe=observe
+                )
+            finally:
+                if waiting:
+                    self.state.event(run_id, step.name, "image-wait-ended")
         inputs = {
             name: self._upload_input(run_id, source, target, check)
             for name, source in sources.items()
@@ -1866,6 +1890,8 @@ class LocalRunner:
             datetime.now(UTC), launch.request, finish_margin=target.finish_margin
         )
         job = build_remote_job(launch, limits, workspace=self.workspace)
+        if image_id is not None:
+            job = replace(job, image_id=image_id)
         check()  # A request can arrive during the uploads.
         self._start_attempt(
             run_id,
@@ -2322,6 +2348,13 @@ class LocalRunner:
             for result in self.state.held_results(run_id):
                 if result.location.remote:
                     require_location_rules(result.location.kind)
+            for step in plan.steps:
+                if step.compute is not None and (image := step.compute.locked_image) is not None:
+                    folder = self.workspace / "images"
+                    folder.mkdir(exist_ok=True)
+                    path = folder / f"{step.operation.environment_sha256}.json"
+                    write_atomic(path, image.identity.model_dump_json().encode())
+            self._image_builds = ModalImageBuilds()
             self._carried_keys = carried_keys(plan, self.state)
             self.state.begin_run(run_id, resume=resume, retries=self._infrastructure_retries)
             outputs: dict[str, dict[str, ArtifactRef]] = {}

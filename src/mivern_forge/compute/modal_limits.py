@@ -1,5 +1,6 @@
 """Resolve and check a Modal compute request before contacting the provider."""
 
+from mivern_forge.compute.images import LockedImage
 from mivern_forge.compute.inventory import RequestCheck, supports_precision
 from mivern_forge.compute.profile import ModalProfile
 from mivern_forge.compute.records import ComputeRequest, Device
@@ -138,6 +139,8 @@ def check_modal_request(request: ComputeRequest, profile: ModalProfile) -> Reque
     image = request.image if request.image is not None else profile.image
     if image is None:
         reasons.append(("image", "Write a digest-pinned image in the step or profile"))
+    elif isinstance(image, LockedImage):
+        reasons.append(("image", "Plan the locked Modal image before submitting the step"))
     placement = profile.placement
     if placement is not None:
         if placement.provider not in (None, "modal"):

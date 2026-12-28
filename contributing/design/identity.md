@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 343 to 655](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L343-L655)). The
+([authoring.py, lines 344 to 656](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L344-L656)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -102,12 +102,12 @@ shows what version 2 puts in each part.
   389](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/lowering.py#L389)).
 - An input identity is that of the verified artifact. Forge knows it once the producer is done, so
   it forms the result key when the step is ready to run, as today ([planning.py,
-  lines 144 to 150](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L144-L150)).
+  lines 148 to 154](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L148-L154)).
 
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 456 to 511](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L456-L511)). A plan that has only registered
+lines 496 to 553](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L496-L553)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Order of entries
@@ -498,12 +498,14 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L464))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L504))
+
+On Modal, a locked image uses `locked:` followed by the SHA-256 of the pinned base digest, Python patch version, build uv version and sorted wheel names, versions and hashes. Forge saves the list under `images/<environment_sha256>.json`. Matching locked identities promise the same base and wheel bytes. Registry images keep their digest identity and cross-provider reuse.
 
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
 other packages out of that key.
-([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L138),
+([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L139),
 [test_modal_compute_request.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_modal_compute_request.py))
 
 ## Moving from version 1

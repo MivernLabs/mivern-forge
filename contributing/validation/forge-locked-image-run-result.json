@@ -1,0 +1,52 @@
+{
+  "completed_on": "2026-12-28",
+  "forge_version": "0.4.0.dev0",
+  "modal_sdk": "1.7.0",
+  "uv_in_image": "0.11.25",
+  "cases": {
+    "cpu_step": {
+      "status": "succeeded",
+      "python": "3.12.13",
+      "result": 6,
+      "second_run": "reused",
+      "second_run_image_requests": 0
+    },
+    "comment_and_development_dependency": {
+      "statuses": ["reused", "reused"],
+      "image_requests": 0
+    },
+    "three_parts": {
+      "status": "succeeded",
+      "python": "3.14.6",
+      "parts_that_requested_the_image": 1,
+      "parts_that_waited": 2,
+      "image_wait_seconds": 13
+    },
+    "wrong_wheel_hash": {
+      "status": "failed",
+      "attempts_of_the_step": 0,
+      "seconds_until_the_build_failed": 11
+    },
+    "killed_during_the_gpu_build": {
+      "attempts_of_the_killed_run": 0,
+      "answer_after_the_kill": "terminated due to external shut-down",
+      "resume_status": "succeeded",
+      "resume_image_wait_seconds": 67,
+      "attempts_after_the_resume": 1
+    },
+    "gpu_step": {
+      "status": "succeeded",
+      "python": "3.11.15",
+      "torch": "2.7.1+cu118",
+      "device": "Tesla T4"
+    }
+  },
+  "billed_usd_all_tries": {
+    "image_builds": 0.006,
+    "steps": 0.005
+  },
+  "left_over": {
+    "running_apps": 0,
+    "volume": "deleted"
+  }
+}

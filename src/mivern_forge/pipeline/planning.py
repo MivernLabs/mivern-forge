@@ -10,13 +10,15 @@ from typing import Any, Literal
 import yaml
 from pydantic import Field, JsonValue, PrivateAttr, field_validator
 
+from mivern_forge.compute.images import LockedImage
 from mivern_forge.compute.inventory import RequestCheck, check_request, probe_machine
-from mivern_forge.compute.profile import ComputeProfile
+from mivern_forge.compute.locked_image import LockedBuild, resolve_locked_image
+from mivern_forge.compute.profile import ComputeProfile, ModalProfile
 from mivern_forge.compute.provider_rules import ProviderRules, require_provider_rules
 from mivern_forge.compute.records import ComputeRequest, Device, StepSource
 from mivern_forge.pipeline.artifacts import NAME, SHA256, ArtifactRef, Record, digest
 from mivern_forge.pipeline.entry_order import ORDER, entry_order
-from mivern_forge.pipeline.identity_environment import SourceInventory
+from mivern_forge.pipeline.identity_environment import SourceInventory, _git_root
 from mivern_forge.pipeline.identity_keys import compute_identity
 from mivern_forge.pipeline.operations import BoundParameters, Operation, OperationRegistry
 from mivern_forge.pipeline.storage import FileArtifactStore
@@ -29,6 +31,7 @@ class ComputeSource:
     step: StepSource
     # Whether the step calls a training adapter, with any of its methods.
     training_adapter: bool = False
+    locked_image: LockedImage | None = None
 
 
 class StepSpec(Record):
@@ -104,6 +107,7 @@ class PlannedCompute:
     source: StepSource
     base_dir: Path
     target: Literal["local", "modal", "vast"] = "local"
+    locked_image: LockedBuild | None = None
 
     @property
     def device(self) -> Device:
@@ -346,12 +350,46 @@ def _plan_compute(
 
     planned: dict[str, PlannedCompute] = {}
     problems: list[str] = []
+    locked_builds: dict[LockedImage, LockedBuild | ValueError] = {}
     for name, source in sources.items():
+        request = source.request
+        locked = source.locked_image
+        profile_image = locked is None and request.image is None
+        if (
+            profile_image
+            and isinstance(profile, ModalProfile)
+            and isinstance(profile.image, LockedImage)
+        ):
+            locked = profile.image
+        build = None
+        if locked is not None:
+            label = "profile.image" if profile_image else f"{name}  image"
+            if not isinstance(profile, ModalProfile):
+                advice = (
+                    "remove the step image for local compute"
+                    if profile is None
+                    else ("use a digest-pinned registry image for Vast.ai")
+                )
+                problems.append(f"  {label}: Use a Modal profile or {advice}")
+                continue
+            if locked not in locked_builds:
+                try:
+                    locked_builds[locked] = resolve_locked_image(
+                        locked, base_dir, repository=_git_root(base_dir)
+                    )
+                except ValueError as error:
+                    locked_builds[locked] = error
+            outcome = locked_builds[locked]
+            if isinstance(outcome, ValueError):
+                problems.append(f"  {label}: {outcome}")
+                continue
+            build = outcome
+            request = request.model_copy(update={"image": build.identity.key})
         if profile is None:
-            check = check_request(source.request, folder, probe=lambda _: machine)
+            check = check_request(request, folder, probe=lambda _: machine)
         else:
             assert rules is not None
-            check = rules.check_request(source.request, profile)
+            check = rules.check_request(request, profile)
         reasons = check.reasons
         if source.request.nodes > 1 and (reason := _one_node_reason(source, operations[name])):
             others = (item for item in reasons if item[0] != "nodes")
@@ -363,7 +401,9 @@ def _plan_compute(
                 shown = "gpus" if setting == "gpus_per_node" else setting
                 problems.append(f"  {step}{shown}: {reason}")
         else:
-            planned[name] = PlannedCompute(check.request, check, source.step, base_dir, target)
+            planned[name] = PlannedCompute(
+                check.request, check, source.step, base_dir, target, build
+            )
     if problems:
         label = "This machine" if rules is None else rules.label
         raise ValueError(
@@ -472,6 +512,8 @@ def compile_pipeline_spec(
             )
             assert rules is not None
             notes = rules.plan_notes(compute.request, operation.replay_safe)
+            if compute.locked_image is not None:
+                notes = (*notes, *compute.locked_image.notes)
             if bound.placement:
                 notes = (
                     *notes,

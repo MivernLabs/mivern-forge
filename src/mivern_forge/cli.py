@@ -87,6 +87,7 @@ from mivern_forge.pipeline.parts import (
     equal_part_note,
     first_list,
     linked_inputs,
+    owning_step,
     part_name,
     part_position,
     shown_value,
@@ -769,17 +770,22 @@ def _inspect(arguments: argparse.Namespace, output: Terminal) -> None:
             result = run.model_dump(mode="json")
         else:
             steps = {name: step.status for name, step in run.steps.items()}
+            waiting = workspace._state.waiting_for_images(run.run_id)
+            waiting_steps = {owning_step(name) for name in waiting}
             if not arguments.json and output.interactive:
-                show_status(output, run)
+                show_status(output, run, waiting_for_images=waiting_steps)
                 return
             if not arguments.json:
                 print(f"{run.run_id}  {run.status}")
                 for name, step in run.steps.items():
-                    print(f"  {name}  {step.status}")
+                    message = "  waiting for Modal image" if name in waiting_steps else ""
+                    print(f"  {name}  {step.status}{message}")
                     if counts := parts_summary(step):
                         print(f"    {counts}")
                 return
             result = {"run_id": run.run_id, "status": run.status, "steps": steps}
+            if waiting:
+                result["waiting_for_image"] = list(waiting)
             parts = {
                 name: step.parts.counts()
                 for name, step in run.steps.items()

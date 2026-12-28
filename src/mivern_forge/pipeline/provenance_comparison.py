@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from pydantic import JsonValue
 
+from mivern_forge.compute.locked_image import ImageIdentity
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes
 from mivern_forge.pipeline.provenance import ProvenanceDetails
 
@@ -139,13 +140,38 @@ def compare_provenance(
     step: str,
     changed: tuple[str, ...],
     traced: bool = True,
+    images: tuple[ImageIdentity | None, ImageIdentity | None] = (None, None),
 ) -> ProvenanceChanges:
     files = packages = python = system = None
     if "code_sha256" in changed:
         files = _detail_changes(
             _files(before, before_step, code=traced), _files(after, step, code=traced)
         )
-    if "environment_sha256" in changed:
+    if "environment_sha256" in changed and any(image is not None for image in images):
+        a, b = images
+        if a is not None and b is not None:
+            before_wheels = {wheel.name: wheel for wheel in a.wheels}
+            after_wheels = {wheel.name: wheel for wheel in b.wheels}
+            wheel_changes: list[DetailChange] = []
+            for name in sorted(before_wheels.keys() | after_wheels.keys()):
+                old, new = before_wheels.get(name), after_wheels.get(name)
+                if old == new:
+                    continue
+                if old is not None and new is not None and old.version == new.version:
+                    wheel_changes.append(
+                        DetailChange(name=f"{name} wheel", before=old.sha256, after=new.sha256)
+                    )
+                else:
+                    wheel_changes.append(
+                        DetailChange(
+                            name=name,
+                            before=old.version if old else None,
+                            after=new.version if new else None,
+                        )
+                    )
+            packages = tuple(wheel_changes)
+            python = _label_change("Python", a.python, b.python)
+    elif "environment_sha256" in changed:
         packages = _detail_changes(
             _packages(before, origins=traced), _packages(after, origins=traced)
         )

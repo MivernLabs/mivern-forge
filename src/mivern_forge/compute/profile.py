@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import AfterValidator, Field, FiniteFloat, ValidationError, field_validator
 
-from mivern_forge.compute.images import PinnedImage
+from mivern_forge.compute.images import ImageSpec, LockedImage, PinnedImage
 from mivern_forge.compute.r2_objects import R2Bucket
 from mivern_forge.compute.records import ComputeRecord, Duration, Placement
 
@@ -33,7 +33,7 @@ class ModalProfile(ComputeRecord, extra="forbid"):
     provider: Literal["modal"]
     volume: _ModalObjectName
     environment: _ModalName | None = None
-    image: PinnedImage | None = None
+    image: ImageSpec | None = None
     registry_secret: _ModalObjectName | None = None
     # Modal puts the variables of these Secrets into the containers of every step of the profile.
     secrets: tuple[_ModalObjectName, ...] = Field(default=(), strict=False)
@@ -84,6 +84,15 @@ class VastProfile(ComputeRecord, extra="forbid"):
     min_cuda: FiniteFloat | None = Field(default=None, gt=0)
     preemptible: Literal[False] = False
 
+    @field_validator("image", mode="before")
+    @classmethod
+    def registry_image_only(cls, value: object) -> object:
+        if isinstance(value, (dict, LockedImage)):
+            raise ValueError(
+                "Use a digest-pinned registry image for Vast.ai or use a Modal profile"
+            )
+        return value
+
 
 ComputeProfile = ModalProfile | VastProfile
 
@@ -127,4 +136,9 @@ def load_profile(path: str | Path) -> ComputeProfile:
             problems.append(f"  {field}: {message}")
         label = f"{rules.label} profile" if known else "profile"
         raise ValueError(f"{path}: invalid {label}\n" + "\n".join(problems)) from error
+    if isinstance(profile, ModalProfile) and isinstance(profile.image, LockedImage):
+        image = profile.image.model_copy(
+            update={"project": str(path.resolve().parent / profile.image.project)}
+        )
+        return profile.model_copy(update={"image": image})
     return profile

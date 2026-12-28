@@ -6,6 +6,7 @@ if TYPE_CHECKING:
     from mivern_forge.adapters.base import Adapter, ModelExport, current_task_context
     from mivern_forge.comparison import RunComparison, ScoreComparison, StepComparison
     from mivern_forge.compute.checkpoints import complete_checkpoint
+    from mivern_forge.compute.images import LockedImage
     from mivern_forge.compute.profile import load_profile
     from mivern_forge.compute.records import Compute
     from mivern_forge.evaluation import Evaluation, Metric, Score
@@ -41,6 +42,7 @@ __all__ = [
     "DirectoryExport",
     "Evaluation",
     "FileExport",
+    "LockedImage",
     "Metric",
     "ModelExport",
     "Pipeline",
@@ -82,6 +84,7 @@ _EXPORT_MODULES = {
     "DirectoryExport": "mivern_forge.pipeline.files",
     "Evaluation": "mivern_forge.evaluation",
     "FileExport": "mivern_forge.pipeline.files",
+    "LockedImage": "mivern_forge.compute.images",
     "Metric": "mivern_forge.evaluation",
     "ModelExport": "mivern_forge.adapters.base",
     "Pipeline": "mivern_forge.pipeline.authoring",

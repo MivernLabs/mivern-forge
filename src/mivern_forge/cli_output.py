@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shlex
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from pydantic import JsonValue
 
@@ -145,11 +145,15 @@ def carried_parts_text(carried: CarriedPartsRecord | None) -> str:
     return f"{counted(carried.taken, 'part')} carried from run {carried.run_id}"
 
 
-def show_status(terminal: Terminal, run: RunRecord) -> None:
+def show_status(
+    terminal: Terminal, run: RunRecord, *, waiting_for_images: Collection[str] = ()
+) -> None:
     _run_heading(terminal, run)
     steps = run.steps_in_plan_order()
 
     def show_parts(index: int) -> None:
+        if steps[index].name in waiting_for_images:
+            terminal.paragraph("waiting for Modal image", indent="    ")
         if summary := parts_summary(steps[index]):
             terminal.paragraph(summary, indent="    ")
 

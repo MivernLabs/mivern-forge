@@ -2233,3 +2233,84 @@ def test_ctrl_c_during_a_log_request_ends_the_view(
     captured = capsys.readouterr()
     assert f"The step goes on. → forge cancel run --workspace {tmp_path} stops it" in captured.err
     assert Workspace(tmp_path).run("run").steps["train"].status == "running"
+
+
+def test_build_locked_image_with_modal_sdk(transport: Transport) -> None:
+    from modal_proto import api_pb2 as a
+
+    from mivern_forge.compute.locked_image import UV_IMAGE
+    from mivern_forge.compute.modal_image import _build
+
+    _bind_submission(transport)
+    commands: list[str] = []
+
+    def create_app(request: api.AppCreateRequest) -> api.AppCreateResponse:
+        assert request.description == "forge-image-build"
+        assert request.environment_name == "training"
+        assert request.app_state == a.APP_STATE_EPHEMERAL
+        return a.AppCreateResponse(app_id=APP)
+
+    def create_image(request: api.ImageGetOrCreateRequest) -> api.ImageGetOrCreateResponse:
+        commands.extend(request.image.dockerfile_commands)
+        assert not request.image.secret_ids
+        return a.ImageGetOrCreateResponse(
+            image_id="im-built",
+            result=a.GenericResult(status=a.GenericResult.GENERIC_STATUS_SUCCESS),
+        )
+
+    async def no_output(request: object, **kwargs: object) -> AsyncIterator[object]:
+        yield a.TaskLogsBatch(app_done=True)
+
+    transport.bind("AppCreate", create_app)
+    transport.bind("AppPublish", lambda request: a.AppPublishResponse())
+    transport.bind("ImageGetOrCreate", create_image)
+    transport.stub.AppGetLogs = SimpleNamespace(unary_stream=no_output)
+    base = f"python:3.12.13-slim-bookworm@sha256:{'a' * 64}"
+    assert _build(base, 'lock-version = "1.0"\ncreated-by = "test"\n', "training") == "im-built"
+    assert f"FROM {base}" in commands
+    assert f"COPY --from={UV_IMAGE} /uv /usr/local/bin/uv" in commands
+    # The live builder refused "uv:<version>@sha256:...", a tag beside a digest.
+    assert re.fullmatch(r"ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}", UV_IMAGE)
+    assert "COPY pylock.toml /opt/forge/pylock.toml" in commands
+    assert (
+        "RUN uv pip install --system --reinstall --no-deps --only-binary :all: "
+        "--compile-bytecode -r /opt/forge/pylock.toml"
+    ) in commands
+    assert transport.mounted == {"/pylock.toml"}
+    assert not any("Function" in event for event in transport.events)
+
+
+def test_submit_uses_the_prebuilt_image(transport: Transport, project: Project) -> None:
+    from modal_proto import api_pb2 as a
+
+    from mivern_forge.compute.modal_image import IMAGE_KIND
+
+    _bind_submission(transport)
+    image_id = "im-prebuilt"
+
+    def from_id(request: api.ImageFromIdRequest) -> api.ImageFromIdResponse:
+        assert request.image_id == image_id
+        return a.ImageFromIdResponse(image_id=image_id)
+
+    def define(request: api.FunctionCreateRequest) -> api.FunctionCreateResponse:
+        assert request.function.image_id == image_id
+        return _created(request.function)
+
+    transport.bind("ImageFromId", from_id)
+    transport.bind("FunctionCreate", define)
+    transport.bind(
+        "FunctionMap",
+        lambda request: a.FunctionMapResponse(
+            function_call_id=CALL, pipelined_inputs=[a.FunctionPutInputsResponseItem()]
+        ),
+    )
+    job = _job(project)
+    job = replace(
+        job,
+        request=job.request.model_copy(update={"image": "locked:" + "a" * 64}),
+        image_id=image_id,
+    )
+    ids: dict[str, str] = {}
+    ModalProvider(PROFILE).submit(job, ids.__setitem__, print)
+    assert ids == {APP_KIND: APP, IMAGE_KIND: image_id, CALL_KIND: CALL}
+    assert "ImageGetOrCreate" not in transport.events
