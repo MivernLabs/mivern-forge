@@ -46,6 +46,7 @@ class BoundParameters:
     # Where the adapter finds its files on this machine. It is no part of the identity.
     placement: dict[str, Any] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
+    tracked_file_path: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

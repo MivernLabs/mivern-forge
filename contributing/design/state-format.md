@@ -51,7 +51,7 @@ This section is Done.
   ([state.py, lines 141 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L141-L146)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 460](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L460)), so state cannot
+  ([planning.py, line 475](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L475)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -100,7 +100,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 835 to 861](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L835-L861)). Forge marks
+([runner.py, lines 836 to 862](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L836-L862)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -113,7 +113,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1973](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1973)).
+([runner.py, line 1991](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1991)).
 
 | Column | Meaning |
 | --- | --- |
@@ -182,7 +182,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 772 to 782](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L772-L782)). Each local store
+([runner.py, lines 773 to 783](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L773-L783)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -278,10 +278,11 @@ One row per run, written when the run is registered.
 | Column | Meaning |
 | --- | --- |
 | `run_id`, `pipeline` | The run and its pipeline's name. |
-| `source_json` | The full paths of the pipeline file and the profile file, and `set` as one shell string when the run started with `--set`. Empty for a pipeline written in Python. |
+| `source_json` | The full paths of the pipeline and profile files, and `set` as one shell string when the run started with `--set`. Each `tracked-file:<step>` entry stores the original path from that step's FilesAdapter or PandasAdapter call, including on a pipeline written in Python. |
 | `details_json` | The readable provenance ([provenance.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/provenance.py)). It has the package list with origins, the files of each callable step with their code digests, and the lockfile. |
 
-`forge retry <run> <step>` and a resume need the pipeline, and state holds only its digests.
+`forge retry <run> <step>` and a resume need the pipeline definition. The stored paths describe the
+run for inspection.
 Forge loads the files named in `source_json`, applies any saved `set` options on `forge retry`, and
 plans again. If the plan key differs, it stops and says that the pipeline changed (or on
 `forge run --resume`, shows the saved `--set` options when they differ from the given ones).
@@ -675,8 +676,9 @@ print(record.steps["train"].result.outputs)
 
 `forge compare`, `Workspace.compare` and `Workspace.rank` read the selected runs in one
 snapshot and verify the evaluation files with the artifact store. Ranking reads literal inputs
-from the saved plan and item values from the saved part list. It uses the same score comparability
-checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
+from the saved plan and item values from the saved part list. It displays tracked-file paths from
+`source_json` and uses plan digests to decide which tracked inputs differ. It uses the same score
+comparability checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
 and the CLI exits with code 1 after printing the other rows. An evaluation on a provider
 without a verified copy on this machine needs an explicit profile and
 authorization. Forge then downloads it to a temporary folder. This is Done for a

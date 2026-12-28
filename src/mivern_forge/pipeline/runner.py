@@ -148,6 +148,7 @@ from mivern_forge.pipeline.verification import (
 )
 from mivern_forge.pruning_delete import prune_finished_work
 from mivern_forge.suggestions import UnknownStep
+from mivern_forge.tracked_files import TRACKED_FILE_PREFIX
 from mivern_forge.workspace_paths import RUN_ID
 
 _P = ParamSpec("_P")
@@ -2259,7 +2260,14 @@ class LocalRunner:
                 plan.snapshot,
                 [step.name for step in plan.steps],
                 pipeline=pipeline,
-                source=source,
+                source={
+                    **(source or {}),
+                    **{
+                        TRACKED_FILE_PREFIX + step.name: path
+                        for step in plan.steps
+                        if (path := step.parameters.tracked_file_path) is not None
+                    },
+                },
                 details=details,
             )
             status = self.state.status(run_id)

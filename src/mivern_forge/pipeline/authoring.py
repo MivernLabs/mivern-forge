@@ -523,11 +523,14 @@ def _call_operation(
                 cwd=base_dir if in_image else Path.cwd(),
                 dependencies=listed,
             )
+        supplied = _Arguments.model_validate(raw.model_dump())
+        path = supplied.arguments.get("path") if "path" in binding._tracked_file_inputs else None
         return BoundParameters(
-            _Arguments.model_validate(raw.model_dump()),
+            supplied,
             semantic(binding),
             binding.placement,
             warnings,
+            tracked_file_path=path if isinstance(path, str) else None,
         )
 
     def bind_each(raw: BaseModel, values: object) -> list[tuple[JsonValue, BoundParameters]]:
