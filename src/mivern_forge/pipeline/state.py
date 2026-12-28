@@ -1122,6 +1122,20 @@ class StateStore:
         with self.connection(write=True) as db:
             _add_event(db, run_id, step, event, detail, attempt_id)
 
+    def waiting_for_images(self, run_id: str) -> tuple[str, ...]:
+        if active_run_id(self.workspace) != run_id:
+            return ()
+        with self.connection() as db:
+            rows = db.execute(
+                """SELECT step, event FROM events WHERE run_id=? AND step IS NOT NULL
+                   AND event IN ('image-building', 'image-waiting', 'image-wait-ended') AND sequence > (
+                       SELECT MAX(sequence) FROM events WHERE run_id=? AND event='run-started'
+                   ) ORDER BY sequence""",
+                (run_id, run_id),
+            )
+            waiting = dict(rows)
+        return tuple(sorted(step for step, event in waiting.items() if event != "image-wait-ended"))
+
     def logs(self, run_id: str, limit: int = 100) -> list[dict[str, Any]]:
         self.status(run_id)
         if not 1 <= limit <= 10000:

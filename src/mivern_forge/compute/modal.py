@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
+from mivern_forge.compute.modal_image import IMAGE_KIND, build_in_process
 from mivern_forge.compute.modal_limits import (
     FINISH_MARGIN_SECONDS,
     check_modal_request,
@@ -529,7 +530,7 @@ class ModalProvider:
         secret_name = self._profile.registry_secret
         secret = (
             None
-            if secret_name is None
+            if secret_name is None or job.image_id is not None
             else modal.Secret.from_name(secret_name, environment_name=environment)
         )
         secrets = [
@@ -539,10 +540,14 @@ class ModalProvider:
         with TemporaryDirectory(prefix="forge-modal-") as scratch:
             folder = Path(scratch)
             entrypoint = _stage_job(job, folder)
-            image = (
-                modal.Image.from_registry(request.image, secret=secret)
-                .add_local_dir(folder / "job", _JOB_FOLDER, ignore=[])
-                .add_local_file(entrypoint, f"/root/{entrypoint.name}")
+            if job.image_id is not None:
+                base = modal.Image.from_id(job.image_id)
+            else:
+                if request.image.startswith("locked:"):
+                    raise ValueError("Build the locked Modal image before submitting the step")
+                base = modal.Image.from_registry(request.image, secret=secret)
+            image = base.add_local_dir(folder / "job", _JOB_FOLDER, ignore=[]).add_local_file(
+                entrypoint, f"/root/{entrypoint.name}"
             )
             spec = spec_from_file_location(entrypoint.stem, entrypoint)
             assert spec is not None and spec.loader is not None
@@ -587,6 +592,8 @@ class ModalProvider:
                     try:
                         assert app.app_id is not None
                         save_id(APP_KIND, app.app_id)
+                        if job.image_id is not None:
+                            save_id(IMAGE_KIND, job.image_id)
                         call = function.spawn(
                             job.task, volume.object_id, environment, f"{_JOB_FOLDER}/{FORGE_FOLDER}"
                         )
@@ -750,4 +757,5 @@ def _open_modal(profile: ModalProfile) -> RemoteTarget:
         provider.files,
         FINISH_MARGIN_SECONDS,
         check_start=partial(_check_secrets, profile.secrets, profile.environment),
+        build_image=partial(build_in_process, environment=profile.environment),
     )

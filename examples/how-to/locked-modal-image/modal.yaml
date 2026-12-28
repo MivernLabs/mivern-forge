@@ -1,0 +1,3 @@
+provider: modal
+volume: forge-files
+image: {project: ., python: "3.12"}

@@ -84,6 +84,7 @@ class RunProgress:
         self._parts: dict[str, _Parts] = {}
         # The steps with a part that ran in this invocation, also as a job of an earlier process.
         self._ran_parts: set[str] = set()
+        self._image_waits: set[str] = set()
 
     def close(self) -> None:
         """Print the end of the run, and no line after it."""
@@ -150,6 +151,7 @@ class RunProgress:
         name = clean_text(event.run_id)
         if event.event == "run-started":
             self._end = None
+            self._image_waits.clear()
             self._started_at = event.time
             self._step_width = max((width(clean_text(step)) for step in event.steps), default=0)
             count = len(event.steps)
@@ -194,6 +196,12 @@ class RunProgress:
 
     def _step_line(self, event: RunEvent) -> None:
         assert event.step is not None
+        if event.event in {"image-building", "image-waiting"}:
+            step = owning_step(event.step)
+            if step not in self._image_waits:
+                self._image_waits.add(step)
+                self._write_step(event, step, "running", "waiting for its Modal image")
+            return
         if is_part(event.step) and event.event not in _PART_EVENTS:
             self._count_part(event)
             return

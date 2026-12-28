@@ -11,3 +11,4 @@ statement says whether it is done, planned or proposed.
   worker writes when it finishes, and the calls that read saved runs.
 - [Identity version 2](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md) defines when a step runs again and when Forge reuses a
   saved result.
+- [Locked Modal images](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/locked-modal-images.md) describes how to update the base and uv pins and verify the image build.

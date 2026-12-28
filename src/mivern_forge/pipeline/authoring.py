@@ -26,6 +26,7 @@ from mivern_forge.adapters.base import (
     task_context,
 )
 from mivern_forge.adapters.files import FilesAdapter
+from mivern_forge.compute.images import LockedImage
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
 from mivern_forge.datasets.table import DatasetInput, table_limits
@@ -807,6 +808,9 @@ class Pipeline:
                 step.compute.request(),
                 step_source(self, step, lowered[step.name], spec.steps[step.name].params),
                 isinstance(getattr(step.operation, "__self__", None), TrainingAdapter),
+                locked_image=step.compute.image
+                if isinstance(step.compute.image, LockedImage)
+                else None,
             )
             for step in self.steps
             if step.compute is not None

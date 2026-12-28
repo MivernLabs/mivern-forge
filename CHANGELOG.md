@@ -6,6 +6,7 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ### Added
 
+- Build a Modal image from a uv project directly from a profile or step. Forge plans with pinned Linux wheels and builds the image only when an approved run needs it. See [Build a Modal image from a uv lock file](https://docs.mivern.ai/forge/guides/build-a-modal-image).
 - Set `max_failed_parts` (`1` through `10,000`, default `10`) on a step with `each` in Python (`Step(..., max_failed_parts=...)`) or YAML to choose how many different failed parts stop the step. Changing `max_failed_parts` does not change plan keys, result keys or default run IDs, so you can raise it and continue the same run with `--resume` or `forge retry`. When more than `10` parts fail, the error points to `forge show <run>` to list every failed part with its value and error. See [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail).
 - Set `ArtifactLimits` on a `TableExport` step to publish sharded Parquet tables above the default 8 GiB or 4,096 files. For pinned sources, raise `ParquetAdapter`'s constructor limits. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
 - See the saved paths of tracked files and folders in `forge compare` and `forge explain`. Forge uses the content digest to identify each input.

@@ -51,7 +51,7 @@ This section is Done.
   ([state.py, lines 141 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L141-L146)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 475](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L475)), so state cannot
+  ([planning.py, line 517](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L517)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -100,7 +100,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 836 to 862](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L836-L862)). Forge marks
+([runner.py, lines 839 to 865](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L839-L865)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -113,7 +113,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1991](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1991)).
+([runner.py, line 2017](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L2017)).
 
 | Column | Meaning |
 | --- | --- |
@@ -124,7 +124,7 @@ input.
 | `location_id` | Where its files go. |
 | `request_json` | The whole compute request, including the fields that stay out of the result key, in `settle_seconds` how long Forge waits for late files, in `reusable` whether other runs may take the result, and in `replaced` which results of the run it replaces because their store is not available. It holds what a later Forge process needs to follow the job and to accept its receipt without the pipeline file. A `resume_checkpoint` in it is a [checkpoint reference](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#checkpoint-reference). |
 | `start_by`, `deadline` | The time limits fixed at submit (G11). |
-| `provider_ids_json` | A list of entries with a kind, such as `modal-call`, an ID and a time. An entry never changes once saved (G6). The local adapter saves its process group ID, GPU numbers and port here before step code runs. |
+| `provider_ids_json` | A list of entries with a kind, such as `modal-call` or `modal-image`, an ID and a time. An entry never changes once saved (G6). The local adapter saves its process group ID, GPU numbers and port here before step code runs. |
 | `observed_json` | The last provider status, as a contract status, and when Forge read it. For display only. |
 | `outcome_class` | The class of a failed attempt, under [Retry classes](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#retry-classes). Forge sets it even when the worker left no record. |
 | `outcome_json` | The worker's outcome record, if there is one. |
@@ -182,7 +182,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 773 to 783](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L773-L783)). Each local store
+([runner.py, lines 776 to 786](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L776-L786)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -303,7 +303,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 1139 to 1149](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1139-L1149)).
+  ([state.py, lines 1153 to 1163](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1153-L1163)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
@@ -382,7 +382,7 @@ version of itself. The start marker has no digest, because the provider either a
 | `api_version` | `mivern.receipt/v1`. |
 | `run_id`, `step`, `result_key`, `execution_key`, `generation` | Which attempt and which start wrote it. |
 | `outputs` | An object with one entry per declared output, under the output's name. Each has `ref`, today's `ArtifactRef`, and `manifest`, the content of its `artifact.json`. |
-| `code_sha256`, `image` | The code digest from the request, and the image digest if there is one. The wrapper writes the code digest only after each source file matched the SHA-256 in the request. |
+| `code_sha256`, `image` | The code digest from the request and, when the step uses an image, the registry digest or `locked:` image key. The wrapper writes the code digest only after each source file matched the SHA-256 in the request. |
 | `untraced_files` | Optional. The user's own source files that the step loaded and that its code digest does not cover ([Code](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#what-forge-cannot-see)). |
 | `device` | Device type, device count and world size that the step really had. |
 | `resumed_from` | The [checkpoint reference](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#checkpoint-reference) it started from, or nothing. |

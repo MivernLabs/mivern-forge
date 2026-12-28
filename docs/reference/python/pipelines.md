@@ -389,7 +389,7 @@ Compute(
     memory: int | None = None,
     local_disk: int | None = None,
     max_duration: float | str | None = None,
-    image: str | None = None,
+    image: str | LockedImage | None = None,
 ) -> Compute
 ```
 
@@ -403,10 +403,33 @@ Compute(
 | `memory` | `int \| None` | `None` | Positive memory size in MiB. Checked as a lower limit locally and sent to the provider with a profile. |
 | `local_disk` | `int \| None` | `None` | Positive free disk space in GiB. Checked as a lower limit locally and sent to the provider with a profile (defaults to `32` GiB on Vast.ai). |
 | `max_duration` | `float \| str \| None` | `None` | Positive wall-clock limit in seconds or text such as `"30m"` or `"4h"`. Required for Modal (`> 30s`) and Vast.ai (`> 5m`) steps. Waiting for GPUs does not count against it. |
-| `image` | `str \| None` | `None` | Digest-pinned container image (`@sha256:` plus 64 lowercase hex digits) that overrides the profile image. Requires a profile. |
+| `image` | `str \| LockedImage \| None` | `None` | Digest-pinned registry image or a `LockedImage` on Modal. Overrides the profile image and requires a profile. |
 | Returns | `Compute` | | Frozen compute request passed to `Step(..., compute=...)`. |
 
-Unknown fields, wrong types, invalid duration text and unpinned images raise Pydantic `ValidationError`. Unsupported device, resource or profile combinations raise `ValueError` during planning. See [Compute requests](https://docs.mivern.ai/forge/reference/limits#compute-requests).
+Unknown fields, wrong types, invalid duration text and unpinned registry images raise Pydantic `ValidationError`. Unsupported device, resource or profile combinations raise `ValueError` during planning. See [Compute requests](https://docs.mivern.ai/forge/reference/limits#compute-requests).
+
+## `LockedImage`
+
+Import `LockedImage` from `mivern_forge`. Pass it to `Compute(image=...)` for a Modal step.
+
+```python
+LockedImage(
+    *,
+    project: str,
+    python: Literal["3.11", "3.12", "3.13", "3.14"],
+    extras: tuple[str, ...] = (),
+    groups: tuple[str, ...] = (),
+) -> LockedImage
+```
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `project` | `str` | Required | uv project directory. A relative path uses the pipeline's base directory. |
+| `python` | `Literal["3.11", "3.12", "3.13", "3.14"]` | Required | Python minor version of the pinned Linux image. |
+| `extras` | `tuple[str, ...]` | `()` | Named optional dependencies to include. |
+| `groups` | `tuple[str, ...]` | `()` | Named dependency groups to include. Forge installs no dependency groups by default. |
+
+See [Build a Modal image from a uv lock file](https://docs.mivern.ai/forge/guides/build-a-modal-image).
 
 ## Checkpoints of a step
 
