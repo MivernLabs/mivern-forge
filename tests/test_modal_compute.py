@@ -2269,6 +2269,8 @@ def test_build_locked_image_with_modal_sdk(transport: Transport) -> None:
     assert _build(base, 'lock-version = "1.0"\ncreated-by = "test"\n', "training") == "im-built"
     assert f"FROM {base}" in commands
     assert f"COPY --from={UV_IMAGE} /uv /usr/local/bin/uv" in commands
+    # The live builder refused "uv:<version>@sha256:...", a tag beside a digest.
+    assert re.fullmatch(r"ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}", UV_IMAGE)
     assert "COPY pylock.toml /opt/forge/pylock.toml" in commands
     assert (
         "RUN uv pip install --system --reinstall --no-deps --only-binary :all: "

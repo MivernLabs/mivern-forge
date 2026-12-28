@@ -351,6 +351,15 @@ def test_private_index_diagnostic_requires_an_authentication_error(
     assert ("public indexes" in modal_image._failure(log)) is private
 
 
+def test_build_failure_gives_advice_only_for_its_cause(tmp_path: Path) -> None:
+    log = tmp_path / "build.log"
+    log.write_text("No space left on device\nNo space left on device\n")
+    first, *lines = modal_image._failure(log).splitlines()
+    assert "hash" not in first and lines == ["No space left on device"]
+    log.write_text("Hash mismatch for pydantic\n")
+    assert "A wheel does not match its hash" in modal_image._failure(log)
+
+
 def test_packages_in_explain(
     project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -110,21 +110,23 @@ def _process(request: bytes, log_path: Path, deadline: float, check: Check) -> d
 
 def _failure(log: Path, image_id: str = "") -> str:
     lines: deque[str] = deque(maxlen=10)
-    unauthorized = False
+    unauthorized = mismatch = False
     with log.open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
-            if line := line.strip():
+            # Modal can print a line of the build twice.
+            if (line := line.strip()) and line not in lines:
                 unauthorized |= bool(
                     re.search(r"\b401\s+(?:Client Error:\s*)?Unauthorized\b", line, re.IGNORECASE)
                 )
+                mismatch |= "hash mismatch" in line.lower()
                 lines.append(line)
     message = f"Modal could not build the locked image. See {log}"
     if re.fullmatch(_IMAGE_ID, image_id):
         message += f" or run modal image logs {image_id}"
     if unauthorized:
         message += ". Locked images use public indexes. Use a digest-pinned registry image for private packages"
-    else:
-        message += ". Check the wheel URLs and hashes in uv.lock"
+    elif mismatch:
+        message += ". A wheel does not match its hash in uv.lock. Run uv lock in the project"
     return "\n".join((message, *lines))
 
 

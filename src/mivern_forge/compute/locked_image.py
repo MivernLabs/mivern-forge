@@ -24,9 +24,9 @@ _BASES = {
     "3.14": ("3.14.6", "ff83a535339812dd72e69c93b3c48ddf7c85a324d6330af5797c82a255dbeef4"),
 }
 UV_VERSION = "0.11.25"
+# Modal's builder refuses a tag beside the digest in COPY --from. This is the image of UV_VERSION.
 UV_IMAGE = (
-    f"ghcr.io/astral-sh/uv:{UV_VERSION}@sha256:"
-    "bb38f0ebd7d5d42c60d46a72cc8dbf2ed66c7263212f3b94a8ddfe2b60f7f8ca"
+    "ghcr.io/astral-sh/uv@sha256:bb38f0ebd7d5d42c60d46a72cc8dbf2ed66c7263212f3b94a8ddfe2b60f7f8ca"
 )
 _REGISTRY_ADVICE = "Use a digest-pinned registry image or lock a public Linux wheel"
 
