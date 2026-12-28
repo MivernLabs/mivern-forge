@@ -50,7 +50,7 @@ Forge never pickles Python objects. It picks a codec from your step's return typ
 | JSON value | `value.json` (max 1 MiB) | Decoded Python value |
 | `Evaluation` | `evaluation.json` (max 1 MiB) | `Evaluation` |
 | `pandas.DataFrame` | `data.parquet` | `DataFrame` or `DatasetInput` |
-| `TableExport` | `table.json` and Parquet shards | `DatasetInput` |
+| `TableExport` | `table.json` and Parquet shards (default 4,096 files, 8 GiB) | `DatasetInput` |
 | `FileExport` | One file (default 512 MiB) | Verified `Path` or `FileExport` |
 | `DirectoryExport` | Folder tree (default 4,096 files, 512 MiB) | Verified `Path` or `DirectoryExport` |
 | `ModelExport` | Model folder (default 4,096 files, 512 MiB) | Verified `Path` or `ModelExport` |

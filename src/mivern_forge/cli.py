@@ -42,6 +42,8 @@ from mivern_forge.cli_output import (
     show_runs,
     show_status,
     step_secret_names,
+    tracked_file_change_line,
+    tracked_file_label,
 )
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
@@ -72,6 +74,7 @@ from mivern_forge.pipeline.diagnostics import (
 from mivern_forge.pipeline.entry_order import without_order
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
+from mivern_forge.pipeline.part_steps import SHOWN_FAILED_PARTS
 from mivern_forge.pipeline.parts import (
     PartList,
     equal_part_note,
@@ -111,6 +114,7 @@ from mivern_forge.secret_rules import shown_paths
 from mivern_forge.suggestions import UnknownInput, UnknownRun, UnknownStep, suggest
 from mivern_forge.terminal import CYAN, RED, Terminal
 from mivern_forge.text import clean_text
+from mivern_forge.tracked_files import TRACKED_FILE_PREFIX, changed_tracked_files
 from mivern_forge.workspace import AttemptRecord, RunRecord, Workspace
 
 
@@ -165,7 +169,10 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
     write(f"Plan key  {run.plan_key}")
     write(f"Updated   {stamp(run.updated_at)}")
     for kind, path in (run.source or {}).items():
-        write(f"{kind.title()}  {path}")
+        if kind.startswith(TRACKED_FILE_PREFIX):
+            write(f"Tracked file {kind.removeprefix(TRACKED_FILE_PREFIX)}  {clean_text(path)}")
+        else:
+            write(f"{kind.title()}  {path}")
     details = read_provenance(run.details)
     if details is not None:
         _show_provenance(details, write, full_ids=interactive)
@@ -243,6 +250,18 @@ def _show_explanation(record: StepExplanation) -> None:
         print(f"  Reason: {clean_text(record.carried.reason)}")
     for note in (*record.problems, *record.warnings):
         print(f"  {note}")
+    if record.previous_parts is not None:
+        changes = changed_tracked_files(record.previous_tracked_files, record.tracked_files)
+    else:
+        changes = ()
+    shown = {change.step for change in changes}
+    for step, tracked in record.tracked_files.items():
+        if step not in shown and tracked.path is not None:
+            print(f"Tracked file {step}  {tracked_file_label(tracked)}")
+    if changes:
+        print(f"Tracked files changed since run {record.against}")
+        for change in changes:
+            print(f"  {tracked_file_change_line(change)}")
     if record.against is None:
         print("There is no earlier run to compare with.")
         return
@@ -276,21 +295,38 @@ def _show_explanation(record: StepExplanation) -> None:
         if record.carried is None:  # Forge does not run a carried step.
             versions += " Every Python function or adapter step runs once more after that change."
         print(versions)
-    print(f"Changed since run {record.against}:")
     before, after = without_order(record.previous_parts or {}), without_order(record.parts)
     details = ProvenanceChanges(record.source_files, record.packages, record.python, record.system)
+    sections: dict[str, list[str]] = {}
     for part in record.changed_parts:
-        print(f"  {part}")
+        lines: list[str]
         if part in {"code_sha256", "environment_sha256"}:
-            lines, explained = provenance_lines(part, details)
+            provenance, explained = provenance_lines(part, details)
+            lines = [clean_text(line) if has_carry else line for line in provenance]
+        else:
+            lines, explained = [], False
+        if not explained:
+            lines.extend(
+                line
+                for line in _changed_values(before.get(part), after.get(part))
+                if not (
+                    part == "params"
+                    and record.step in shown
+                    and line.startswith(("binding.sha256  ", "binding.source."))
+                )
+            )
+            lines.extend(
+                f"{name}  has the same entries in another order"
+                for name in record.reordered.get(part, ())
+            )
+        if lines or part != "params" or record.step not in shown:
+            sections[part] = lines
+    if sections:
+        print(f"Changed since run {record.against}:")
+        for part, lines in sections.items():
+            print(f"  {part}")
             for line in lines:
-                print(f"    {clean_text(line) if has_carry else line}")
-            if explained:
-                continue
-        for line in _changed_values(before.get(part), after.get(part)):
-            print(f"    {line}")
-        for name in record.reordered.get(part, ()):
-            print(f"    {name}  has the same entries in another order")
+                print(f"    {line}")
 
 
 def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
@@ -390,6 +426,10 @@ def _show_comparison(comparison: RunComparison) -> None:
     print(f"A = {comparison.run_a}, B = {comparison.run_b}")
     for item in comparison.carried:
         print(f"{item.run.upper()} took {item.step} from run {item.run_id}")
+    if comparison.tracked_files:
+        print("Tracked files from A to B")
+        for tracked in comparison.tracked_files:
+            print(f"  {tracked_file_change_line(tracked)}")
     for step in comparison.steps:
         print(step.step)
         if step.code_changed:
@@ -1318,10 +1358,11 @@ def _show_step_errors(
                     steps = "1 step" if len(pending) == 1 else f"{len(pending)} steps"
                     errors.write(clean_text(f"  {steps} did not start: {', '.join(pending)}"))
             step = run.steps.get(info.step) if run is not None else None
-            shown, only_part = step, None
+            shown, only_part, failed_parts = step, None, 0
             if step is not None and step.parts is not None:
                 unfinished = step.parts.unfinished()
                 failed = [part for part in unfinished if part.status == "failed"]
+                failed_parts = len(failed)
                 shown = failed[0] if failed else step
                 if failed and len(unfinished) == 1:
                     only_part = part_position(failed[0].name)
@@ -1348,6 +1389,8 @@ def _show_step_errors(
                         approval_flag=rules.provider.approval_flag if rules else None,
                     ),
                 )
+                if failed_parts > SHOWN_FAILED_PARTS:
+                    _error_command(errors, shlex.join(["forge", "show", info.run_id, *options]))
             else:
                 _error_command(errors, shlex.join(["forge", "show", info.run_id, *options]))
             if (

@@ -1293,3 +1293,47 @@ def test_interrupt_leaves_a_publish_that_goes_on(site: Site) -> None:
 def test_preview_record_round_trips(site: Site) -> None:
     preview = site.workspace.preview_publish(site.release("one").id, to=_REPO)
     assert PublishPreview.model_validate_json(preview.model_dump_json()).code == preview.code
+
+
+def test_publish_excludes_the_tracked_source_path(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # This client can reach only the loopback stand-in installed by site.
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    source = site.root / "private-training-path" / "rows.txt"
+    source.parent.mkdir()
+    source.write_text("synthetic input")
+    steps = site.root / "tracked_steps.py"
+    steps.write_text(
+        "from pathlib import Path\n"
+        "from mivern_forge import ModelExport, current_task_context\n"
+        "def model(data: Path) -> ModelExport:\n"
+        "    root = current_task_context().workdir / 'model'\n"
+        "    root.mkdir()\n"
+        "    (root / 'weights.bin').write_bytes(data.read_bytes())\n"
+        "    return ModelExport(root)\n"
+    )
+    pipeline = site.root / "tracked.yaml"
+    pipeline.write_text(
+        "apiVersion: mivern.forge/v1\nkind: Pipeline\nname: tracked-release\n"
+        "adapters: {files: {type: files}}\nsteps:\n"
+        f"  data: {{operation: files.read, inputs: {{path: '{source}'}}}}\n"
+        "  train:\n    operation: {python: './tracked_steps.py:model'}\n"
+        "    inputs: {data: step://data/result}\n"
+    )
+    ran = site.forge("run", str(pipeline), "--run-id", "tracked")
+    assert ran.code == 0, ran
+    assert str(source) in json.dumps(site.workspace.run("tracked").source)
+
+    card = site.root / "tracked-card.md"
+    card.write_text("---\nlicense: mit\n---\n# Synthetic model\n")
+    bundle = site.workspace.release("tracked", model="train", card=card)
+    release = site.path / "releases" / bundle.id
+    for name in ("release.json", "README.md"):
+        assert b"private-training-path" not in (release / name).read_bytes()
+    for finding in bundle.body.findings:
+        site.workspace.override_finding(bundle.id, finding.id, to=_REPO, reason="Synthetic input")
+    sent = site.confirm(bundle)
+    assert sent.code == 0, sent
+    assert all(b"private-training-path" not in data for data in site.repository.files.values())
+    assert all(b"private-training-path" not in data for data in site.hub.storage.values())

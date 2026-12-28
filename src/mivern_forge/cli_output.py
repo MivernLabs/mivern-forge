@@ -28,6 +28,7 @@ from mivern_forge.terminal import (
     duration,
 )
 from mivern_forge.text import clean_text, visible_text
+from mivern_forge.tracked_files import TrackedFile, TrackedFileChange
 from mivern_forge.workspace import AttemptRecord, RunRecord, RunSummary, StepRecord
 
 # The states of an attempt that has not ended.
@@ -315,10 +316,32 @@ def _score(value: float) -> str:
     return text if len(text) <= 8 else f"{value:.6g}"
 
 
+def tracked_file_label(file: TrackedFile | None, *, length: int = 12) -> str:
+    if file is None:
+        return "(absent)"
+    digest = file.sha256[:length]
+    return f"{clean_text(file.path)} ({digest})" if file.path is not None else digest
+
+
+def tracked_file_change_line(change: TrackedFileChange) -> str:
+    before, after = change.before, change.after
+    length = 12
+    if before is not None and after is not None and before.sha256[:12] == after.sha256[:12]:
+        length = 64
+    return (
+        f"{change.step}  {tracked_file_label(before, length=length)} to "
+        f"{tracked_file_label(after, length=length)}"
+    )
+
+
 def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
     for item in comparison.carried:
         run = comparison.run_a if item.run == "a" else comparison.run_b
         terminal.paragraph(f"{run} took {item.step} from run {item.run_id}")
+    if comparison.tracked_files:
+        terminal.paragraph(f"Tracked files from {comparison.run_a} to {comparison.run_b}")
+        for change in comparison.tracked_files:
+            terminal.write(f"  {tracked_file_change_line(change)}")
     for step in comparison.steps:
         terminal.paragraph(step.step, style=BOLD)
         if step.code_changed:
@@ -377,13 +400,30 @@ def _ranking_input_column(
 ) -> list[Cell]:
     values: list[tuple[str, str]] = []
     originals: dict[str, set[str]] = defaultdict(set)
+    files = [entry.tracked_files[name] for entry in entries if name in entry.tracked_files]
+    pins: dict[str, set[str]] = defaultdict(set)
+    for tracked in files:
+        if tracked.path is not None:
+            pins[clean_text(tracked.path)].add(tracked.sha256)
+    old_run = any(file.path is None for file in files)
     for entry in entries:
-        if name not in entry.inputs:
+        file = entry.tracked_files.get(name)
+        if file is not None:
+            path = None if file.path is None else clean_text(file.path)
+            full = tracked_file_label(file, length=64)
+            if path is None or old_run or len(pins[path]) > 1:
+                short = tracked_file_label(file)
+            else:
+                full = short = path
+                if interactive and len(path) > 31:
+                    short = f"{path[:14]}...{path[-14:]}"
+        elif name not in entry.inputs:
             values.append(("-", "-"))
             continue
-        value = entry.inputs[name]
-        full = ordered_bytes(value).decode()
-        short = shown_value(value, end=14) if interactive else full
+        else:
+            value = entry.inputs[name]
+            full = ordered_bytes(value).decode()
+            short = shown_value(value, end=14) if interactive else full
         values.append((full, short))
         originals[short].add(full)
     return [Cell(full if len(originals.get(short, ())) > 1 else short) for full, short in values]
@@ -399,14 +439,27 @@ def show_ranking(terminal: Terminal, ranking: RunRanking) -> None:
         terminal.paragraph(f"Baseline: {ranking.run_ids[0]}")
     elif ranking.reference_part is not None:
         terminal.paragraph(f"Reference part: {ranking.reference_part}")
+    # The parts of one run read the same tracked files, so a column would repeat one value.
+    if parts and ranking.entries:
+        for name, file in ranking.entries[0].tracked_files.items():
+            if file.path is not None:
+                terminal.write(f"Tracked file {name.rsplit('.', 1)[0]}  {clean_text(file.path)}")
     for notice in ranking.notices:
         terminal.paragraph(notice)
 
-    inputs = sorted({name for entry in ranking.entries for name in entry.inputs})
+    tracked = (
+        set() if parts else {name for entry in ranking.entries for name in entry.tracked_files}
+    )
+    inputs = sorted(tracked.union(*(entry.inputs for entry in ranking.entries)))
     selected = (ranking.metric, ranking.scope)
     keys = {(score.metric.name, score.scope) for entry in ranking.entries for score in entry.scores}
     scores = sorted(keys, key=lambda key: (key != selected, key))
-    headers = ["RANK", "PART" if parts else "RUN", *inputs]
+    labels = [name.rsplit(".", 1)[0] + ".path" if name in tracked else name for name in inputs]
+    headers = ["RANK", "PART" if parts else "RUN"]
+    headers.extend(
+        label if labels.count(label) == 1 else name
+        for name, label in zip(inputs, labels, strict=True)
+    )
     headers.extend(f"{metric} ({scope})" for metric, scope in scores)
     optional = {index: 1 + index for index in range(3 + len(inputs), len(headers))}
 

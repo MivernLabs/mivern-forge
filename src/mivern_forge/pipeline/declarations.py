@@ -354,12 +354,14 @@ class _Exporter:
         }
         if step.each:
             entry["each"] = {name: self._value(value) for name, value in step.each.items()}
+        if step.max_failed_parts is not None:
+            entry["max_failed_parts"] = step.max_failed_parts
         if step.params:
             entry["params"] = _object(step.params)
         if step.limits is not None:
             if not isinstance(step.limits, ArtifactLimits):
                 raise ValueError("limits must be an ArtifactLimits value")
-            entry["limits"] = step.limits.model_dump(mode="json")
+            entry["limits"] = step.limits.model_dump(mode="json", exclude_unset=True)
         if step.compute is not None:
             entry["compute"] = step.compute.model_dump(
                 mode="json",
@@ -467,7 +469,7 @@ def step_source(
     else:
         exporter = _StepExporter(pipeline, registry_reference=None)
         entry, adapters = (
-            exporter.step(replace(step, inputs={}, needs=(), each={})),
+            exporter.step(replace(step, inputs={}, needs=(), each={}, max_failed_parts=None)),
             exporter.adapters,
         )
         document = {"apiVersion": "mivern.forge/v1", "kind": "Pipeline", "name": pipeline.name}

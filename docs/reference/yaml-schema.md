@@ -116,13 +116,14 @@ Declare `adapters: {files: {type: files}}` to track one file with `files.read` o
 | `operation` | `str \| {python: str}` | Required | `adapterAlias.publicMethod`, a registered operation name or `{python: "<ref>"}` with a nonempty Python reference. An existing adapter alias takes precedence over registry lookup. |
 | `inputs` | `dict[str, JsonValue]` | `{}` | Map of argument or port names to literals, step references, lists of step references or special input shapes below. Registered operations accept only single artifact references (`step://...` or `{artifact: ...}`); pass their settings in `params`. |
 | `each` | `dict[str, list \| str]` | `null` | Runs the step once for each value of a list. Maps one argument name to a list, or to a `step://` reference for an earlier step that returns a list or uses `each`. After another `each` step, each part receives the matching part's saved result. Requires a callable step with `replay_safe: true`. A downstream step receives a list with one result per value in the same order. |
+| `max_failed_parts` | `int \| null` | `null` | Maximum number of different failed parts (`1` through `10,000`, default `10` when unset) before Forge starts no more parts and stops running ones. Rejected on steps without `each`. Does not change plan keys or result keys, so raising it allows `--resume` or `forge retry` on the same run. On Modal and Vast.ai each failed part has cost money, so a high limit can cost more. |
 | `needs` | `list[str]` | `[]` | Upstream step names that must finish first without passing data. Forward references are allowed; unknown names and cycles fail. |
 | `params` | `dict[str, JsonValue] \| null` | `null` | Allowed only for registered operations (including `{}`). Validated against the operation's parameter model. |
 | `cache` | `str \| null` | `null` | `"reuse"`, `"never"` or `null` (inherits the operation default). |
 | `replay_safe` | `bool` | `false` | Permits automatic replay for callable steps. An adapter method whose own default is `true` stays `true` even when this field is `false`. |
 | `code_dependencies` | `list[str]` | `[]` | File paths resolved relative to the YAML file that count as whole files toward callable code identity. See [Identity](https://docs.mivern.ai/forge/concepts/identity). |
 | `packages` | `list[str]` | `[]` | Distribution names that a callable step needs. Forge checks them while planning. It does not check them for a remote step, so the container image must have them. Every installed distribution counts toward environment identity. |
-| `limits` | `Limits \| null` | `null` | Publication limits for a callable returning `FileExport`, `DirectoryExport` or `ModelExport`. Rejected on other steps. |
+| `limits` | `Limits \| null` | `null` | Publication limits for a callable returning `FileExport`, `DirectoryExport`, `ModelExport` or `TableExport`. Rejected on other steps. |
 | `compute` | `Compute \| null` | `null` | Compute request run in a separate local process, or on Modal or Vast.ai when a profile is supplied. `compute: {}` runs in a separate local CPU process; `null` runs inside the Forge process. |
 
 PyYAML follows YAML 1.1. In an untyped mapping, it reads `1e-5` as text, `1.0e-5` as a number, `12:30:00` as `45000` and `010` as `8`. Quote dates, timestamps and any value you want to keep as text.
@@ -133,8 +134,8 @@ To replace an existing literal step input under `steps.<name>.inputs` without ed
 
 | Field | Type | Default | Allowed values and rules |
 | --- | --- | --- | --- |
-| `max_bytes` | `int` | `536870912` (512 MiB) | Positive integer byte cap. Plain integers only; suffixes such as `2GiB` are rejected. |
-| `max_files` | `int` | `4096` | Positive integer file cap. Directories and models allow up to twice this many filesystem entries. |
+| `max_bytes` | `int` | `536870912` (512 MiB), or `8589934592` (8 GiB) for a table | Positive integer byte cap. Use plain integers without a suffix such as `2GiB`. |
+| `max_files` | `int` | `4096` | Positive integer file cap. Directories, models and tables allow up to twice this many filesystem entries. For tables, include `table.json` in both limits. |
 
 Limits do not change the plan key. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
 

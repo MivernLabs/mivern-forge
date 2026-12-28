@@ -54,6 +54,7 @@ class PipelineSpec(Record):
     steps: dict[str, StepSpec] = Field(min_length=1)
     _source: Mapping[str, str] | None = PrivateAttr(default=None)
     _compute: Mapping[str, ComputeSource] = PrivateAttr(default_factory=dict)
+    _max_failed_parts: Mapping[str, int] = PrivateAttr(default_factory=dict)
 
     @field_validator("steps")
     @classmethod
@@ -141,6 +142,8 @@ class PlannedStep:
     notes: tuple[str, ...] = ()
     carried: CarriedResult | None = None
     remote_warnings: tuple[str, ...] = ()
+    # How many parts of a step with ``each`` may fail. Like the limits, it is in no key.
+    max_failed_parts: int | None = None
 
     def task_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
         return semantic_task_key(
@@ -391,6 +394,7 @@ def compile_pipeline_spec(
 ) -> CompiledPlan:
     """Compile an in-memory specification, resolving parameters against its declaring base."""
     sources = spec._compute
+    max_failed_parts = spec._max_failed_parts
     spec = PipelineSpec.model_validate(spec.model_dump(mode="python"))
     base_dir = Path(base_dir).resolve()
     operations = {name: registry.require(step.operation) for name, step in spec.steps.items()}
@@ -477,7 +481,18 @@ def compile_pipeline_spec(
                     "The image must have them at the same path.",
                 )
         needs = tuple(sorted(dependencies[name]))
-        steps.append(PlannedStep(name, step, operation, bound, needs, compute=compute, notes=notes))
+        steps.append(
+            PlannedStep(
+                name,
+                step,
+                operation,
+                bound,
+                needs,
+                compute=compute,
+                notes=notes,
+                max_failed_parts=max_failed_parts.get(name),
+            )
+        )
         snapshots[name] = {
             "operation": operation.identity(),
             "params": bound.semantic,
