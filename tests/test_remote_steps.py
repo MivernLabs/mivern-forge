@@ -392,6 +392,34 @@ def test_resume_follows_an_existing_job_before_checking_new_jobs(
     assert project.jobs() == 1
 
 
+def test_resume_recovers_a_write_that_a_killed_forge_left(project: Project, forge: Forge) -> None:
+    (project.shared / "ready").touch()
+    project.pipeline(
+        fit={
+            "operation": "gate",
+            "inputs": {"value": 2, "folder": str(project.shared)},
+            "compute": {"max_duration": "1m"},
+        },
+    )
+    forge.run()
+    killed = (
+        "import os, signal, sqlite3, sys\n"
+        "db = sqlite3.connect(sys.argv[1])\n"
+        "db.execute('PRAGMA cache_size=2')\n"
+        "db.execute('BEGIN IMMEDIATE')\n"
+        "db.execute('UPDATE runs SET plan_json=?', ('x' * 100_000,))\n"
+        "os.kill(os.getpid(), signal.SIGKILL)\n"
+    )
+    control = project.workspace / "control.sqlite"
+    subprocess.run([sys.executable, "-c", killed, str(control)], timeout=20, check=False)
+    journal = control.with_name("control.sqlite-journal")
+    assert journal.exists()
+
+    forge.resume()
+    assert not journal.exists()
+    assert project.value("fit") == 2
+
+
 def test_retry_checks_remote_paths_only_when_building_the_job(
     project: Project, forge: Forge
 ) -> None:

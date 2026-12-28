@@ -2243,6 +2243,10 @@ class LocalRunner:
         assert pipeline is not None  # Local compilation always names the pipeline.
         if self._diagnostics is not None and self._diagnostics.on_plan is not None:
             shown = plan
+            if resume:
+                # This reads before the run holds the workspace. A killed process can have left
+                # a write that SQLite must roll back first.
+                self.state.read_snapshot(lambda db: db.execute("SELECT 1 FROM runs").fetchone())
             if resume and self.state.has_run(run_id):
                 shown = with_saved_choice(plan, self.state.saved_plan(run_id))
                 if any(step.carried_parts for step in shown.steps):
