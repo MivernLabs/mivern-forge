@@ -815,9 +815,15 @@ def test_a_preview_names_parts_that_can_still_run(project: Project, forge: Forge
     shown, _ = _carry(forge)
     assert "1 of 2 values take a result, and 1 run" in shown
     assert (
-        "1 part of run one may still run at the provider, and this run would start the same work "
-        f"again. Run forge cancel one --workspace {project.workspace} first"
+        "  These values may still run at the provider in run one, and this run would start the "
+        'same work again:\n    "b"\n'
+        f"  Run forge cancel one --workspace {project.workspace} first\n"
     ) in shown
+    # The new run does not repeat the work of a value that its list does not have.
+    project.pipeline(clean=_clean(project, "ac"))
+    shown, _ = _carry(forge)
+    assert "may still run" not in shown and "forge cancel" not in shown
+    project.pipeline(clean=_clean(project, "ab"))
     _mark(project, "hold", "b", there=False)
     forge.cancel()
     shown, _ = _carry(forge)

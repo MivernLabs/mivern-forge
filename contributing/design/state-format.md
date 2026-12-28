@@ -111,7 +111,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 840 to 866](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L840-L866)). Forge marks
+([runner.py, lines 844 to 870](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L844-L870)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -124,7 +124,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 2010](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L2010)).
+([runner.py, line 2014](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L2014)).
 
 | Column | Meaning |
 | --- | --- |
@@ -194,7 +194,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 777 to 787](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L777-L787)). Each local store
+([runner.py, lines 781 to 791](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L781-L791)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -316,7 +316,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 1178 to 1188](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1178-L1188)).
+  ([state.py, lines 1179 to 1189](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1179-L1189)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock

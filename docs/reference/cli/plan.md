@@ -121,7 +121,7 @@ otherwise `status: "depends"` with the reason `carried_parts`. Both have a null 
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer, and lineage. |
-| `unchecked_remote_result` | The saved result lives at a provider, which planning does not contact. The run verifies it. Missing files fail a carry and can make ordinary reuse run the step again. |
+| `unchecked_remote_result` | The saved result lives at a provider, which planning does not contact. The run checks that its files are there with their sizes. Missing files fail a carry and can make ordinary reuse run the step again. |
 | `verified_carried_result` | Forge verified the local files of the result selected with `--carry`. |
 | `carried_parts` | Some parts of the step can take a result selected with `--carry`, and the others run. |
 | `equal_step` | Another step in the same plan has the same key and shares its result. |

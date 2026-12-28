@@ -81,6 +81,7 @@ from mivern_forge.pipeline.carry import (
     confirm_carry,
     match_parts,
     refuse_equal_step,
+    with_known_counts,
     with_saved_choice,
 )
 from mivern_forge.pipeline.checkpoint_publication import (
@@ -302,6 +303,12 @@ def _producer(reference: object) -> str | None:
 
 def _failure_message(directory: Path, message: str) -> str:
     return f"{message.rstrip('.')}. The step printed to {directory / 'log.txt'}"
+
+
+def _nothing_to_retry(run_id: str, step: str) -> ValueError:
+    return ValueError(
+        f"Step {step} already has a result in run {run_id}, so there is nothing to retry"
+    )
 
 
 def _with_dependencies(plan: CompiledPlan, name: str) -> tuple[PlannedStep, ...]:
@@ -581,10 +588,7 @@ class LocalRunner:
             for name in self._step_and_parts(run_id, approved):
                 self._check_remote_content(run_id, name)
         if self._has_results(run_id, approved, unchecked):
-            raise ValueError(
-                f"Step {approved} already has a result in run {run_id}, so there is nothing to "
-                "retry"
-            )
+            raise _nothing_to_retry(run_id, approved)
         if retry.checkpoint is not None:
             self._check_chosen(retry.checkpoint)
         return approved
@@ -2215,6 +2219,13 @@ class LocalRunner:
             shown = plan
             if resume and self.state.has_run(run_id):
                 shown = with_saved_choice(plan, self.state.saved_plan(run_id))
+                if any(step.carried_parts for step in shown.steps):
+                    # The run refuses another plan below, so that one needs no counts.
+                    with contextlib.suppress(PlanChanged):
+                        self.state.check_plan(run_id, shown.key)
+                        shown = with_known_counts(
+                            shown, self.state, run_id, open_store=self.open_store
+                        )
             self._diagnostics.on_plan(shown)
         self._target = None if plan.profile is None else self._targets.open(plan.profile)
         self._infrastructure_retries = (
@@ -2831,7 +2842,13 @@ class LocalRunner:
                         continue
                     groups[name] = group
                     outputs.update(group.taken)
-                    ready = {approved} if approved in group.left else group.left
+                    if approved is not None and approved in group.taken:
+                        # The retry began before the run had matched the list with the results.
+                        nothing = _nothing_to_retry(run_id, approved)
+                        stop_with(nothing)
+                        raise nothing
+                    # If the approved part has failed already, the others still wait for a later call.
+                    ready = group.left & {approved} if approved in group.steps else group.left
                     pending += [part for name, part in group.steps.items() if name in ready]
                     go_on(group)
                 for future in [future for future in active if future.done()]:

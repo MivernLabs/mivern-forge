@@ -140,7 +140,7 @@ def parts_summary(step: StepRecord) -> str:
 
 def carried_parts_text(carried: CarriedPartsRecord | None) -> str:
     """Say how many parts of a step with ``each`` have a carried result, if some do."""
-    if carried is None or not carried.taken:
+    if carried is None:
         return ""
     return f"{counted(carried.taken, 'part')} carried from run {carried.run_id}"
 

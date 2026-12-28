@@ -281,7 +281,8 @@ def _show_explanation(record: StepExplanation) -> None:
         return
     same_key = record.task_key is not None and record.task_key == record.previous_task_key
     if record.carried is not None and record.decision == "carried":
-        print(f"It keeps the result key that it got in run {record.carried.run_id}.")
+        made_in = chosen.made_in if chosen is not None else None
+        print(f"It keeps the result key that it got in run {made_in or record.carried.run_id}.")
     if record.previous_carried is not None:
         print(
             f"The result in run {record.against} was carried from run "

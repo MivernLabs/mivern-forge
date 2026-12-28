@@ -230,17 +230,18 @@ class RunRecord(RunSummary):
         return _CARRIED_PARTS.validate_python(choice or [])
 
     def carried_parts(self, step: str) -> CarriedPartsRecord | None:
-        """Count the parts with a carried result. A step whose parts all run has None."""
+        """Count the parts with a carried result, or return None if no part has one."""
         choice = self._parts_choice(step)
-        if not choice:
-            return None
         parts = self.steps[step].parts
         chosen = {key for item in choice for key in item.results}
         results = [part.result for part in parts.at_positions()] if parts is not None else []
+        taken = sum(result is not None and result.task_key in chosen for result in results)
+        if not taken:
+            return None
         return CarriedPartsRecord(
             run_id=choice[0].run_id,
             reason=choice[0].reason,
-            taken=sum(result is not None and result.task_key in chosen for result in results),
+            taken=taken,
             values=len(results),
         )
 

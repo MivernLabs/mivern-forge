@@ -145,15 +145,16 @@ a step with `each` can take. `read_by`, `problems`, `warnings` and `files` mean 
 | `step`, `run_id` | `str` | The step, and the run that you named. |
 | `saved_parts` | `int` | The length of the list in that run. |
 | `taken` | `int` | How many values take a result. If the new list is not known yet, how many of the saved parts can be taken. |
-| `values` | `int \| None` | The length of the new list, or `None` if a step still has to make it. |
+| `values` | `int \| None` | The length of the new list. `None` if a step still has to make it, or if the list is at a provider. |
 | `parts_to_run` | `int \| None` | How many different values run, or `None` if the new list is not known. |
 | `list_from` | `str \| None` | The step that makes the list, or `None` for a list in the pipeline. |
 | `damaged` | `tuple[str, ...]` | One line for each part that the preview leaves out because its files failed a check. It names at most 10. |
-| `may_still_run` | `int` | How many parts of the earlier run have a provider job without a known end. |
+| `may_still_run` | `int` | How many parts of the earlier run have a provider job without a known end. If the new list is known, only parts with a value in it count. |
 | `groups` | `tuple[CarriedGroup, ...]` | The results, grouped by the code and environment that made them. |
 | `planned_key` | `str` | Identifies the step in the new plan without its list. |
 
-`results` holds the attempt of each result, and the JSON leaves it out.
+`results` holds the attempt of each result, and `running_values` the values that `may_still_run`
+counts. The JSON leaves out both.
 
 A `CarriedGroup` has the number of `parts`, the number of `runs` that made them, and the newest of
 those runs as `run_id`. `first_accepted_at` and `last_accepted_at` give the time span. `changed`,

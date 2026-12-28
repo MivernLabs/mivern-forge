@@ -659,7 +659,7 @@ def test_a_reader_brings_its_parts_and_their_list_along(tmp_path: Path) -> None:
     pipeline = _corpus("a", cache="reuse")
     pipeline.run(tmp_path, run_id="r")
     plan, runner = pipeline._compile_local_plan(tmp_path)
-    preview = preview_carry(plan, runner.state, {"report": "r"})
+    preview = preview_carry(plan, runner.state, {"report": "r"}, open_store=runner.open_store)
     assert [(step.step, step.read_by) for step in preview.steps] == [
         ("files", "clean"),
         ("report", None),

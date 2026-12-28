@@ -1046,7 +1046,8 @@ class StateStore:
                     f"Run {run_id} started step {step} with another list of {len(saved.values)} "
                     f"values, and the list now has {len(parts.values)}. The list of a run does not "
                     'change. Use a new run ID. With cache="reuse", it takes the result of every '
-                    "part that this run already made"
+                    "part that this run already made, but it takes a carried result only if you "
+                    "carry the step again"
                 )
             db.execute(
                 "UPDATE part_lists SET source_json=:source "

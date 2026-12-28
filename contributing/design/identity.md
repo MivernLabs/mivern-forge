@@ -167,7 +167,8 @@ entry points are Done ([test_carry_entry.py](https://github.com/MivernLabs/miver
   plan without a carry keeps both. A resume or a retry reads the choice from the saved plan.
 - `forge plan --carry` and `Pipeline.preview_carry` show the result's origin and changes. A
   preview verifies local files and reports provider files as unchecked. A confirmed run verifies
-  the files when it takes the result. A carried provider step submits no job.
+  local files when it takes the result. For provider files it checks the manifest and the sizes
+  then, and whoever reads a file checks its digest. A carried provider step submits no job.
 - The choice holds for one run. Other runs do not find the result under the new key.
 - A step with `each` carries its parts one by one. This is Done
   ([test_carry_each.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry_each.py),
@@ -176,14 +177,20 @@ entry points are Done ([test_carry_entry.py](https://github.com/MivernLabs/miver
   - A part takes the result whose key it would have with the earlier `code_sha256` and
     `environment_sha256`. The key covers the value, the order of its entries and the inputs, so the
     position in the list does not count. The keys of Forge 0.1 do not cover the order.
-  - The step that makes the list runs again, unless the user carries it too. A carried step that
-    read all results needs the same list and every part. The step that made the list then comes along.
+  - The step that makes the list runs again, unless the user carries it too, also from another run.
+    The preview then reads the list from the carried artifact, if that is on this machine. A
+    carried step that read all results needs the same list and every part. The step that made the
+    list then comes along.
   - The plan holds the choice as
     [`carried_parts`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#runs). The
     confirmation code stands for these results and for the planned key of the step without its
     list. It does not stand for the number of parts that run.
-  - Forge checks all carried parts and takes them in one transaction before another part starts. If
-    a list has values and none of them matches, Forge starts no part.
+  - Forge checks all carried parts and takes them in one transaction before another part starts. A
+    changed provider file that kept its size passes this check, like any result there, so new parts
+    can run before a reader finds it. If a list has values and none of them matches, Forge starts no
+    part. An empty list finishes without parts.
+  - A resume counts the parts that run from the saved choice and the list, so its costs leave out
+    the carried ones too. `forge retry` refuses a part as soon as the part takes a carried result.
   - A preview leaves out a part whose files are damaged and names it. That part runs. A plain step
     with a damaged file is still refused, and so is a preview that cannot read the store.
 - The keys of later steps hold the ID of the artifact that they read, so they name the old result.

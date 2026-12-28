@@ -257,13 +257,20 @@ def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collectio
         rest=". forge show lists all of them with value and error",
     )
     saved = sum(name in done for name in names)
-    changed = (
-        "After a change of the list, use a new run ID, and it takes these results too. After a "
-        "change of the step's code, every part runs again unless you carry these results"
-        if group.step.reusable
-        else "After a change of the code or the list, use a new run ID, and every part runs again, "
-        "because the step does not reuse results of other runs"
-    )
+    if group.taken:  # Another run finds no carried result by its key, also with the same code.
+        changed = (
+            "After a change of the code or the list, use a new run ID and carry these results again"
+        )
+    elif group.step.reusable:
+        changed = (
+            "After a change of the list, use a new run ID, and it takes these results too. After a "
+            "change of the step's code, every part runs again unless you carry these results"
+        )
+    else:
+        changed = (
+            "After a change of the code or the list, use a new run ID. The step does not reuse "
+            "results of other runs, so every part runs again unless you carry these results"
+        )
     raise_limit = (
         f" Raise max_failed_parts on step {group.step.name} to let more parts finish."
         if stopped

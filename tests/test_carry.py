@@ -466,7 +466,7 @@ def test_carry_refuses_results_with_older_keys(tmp_path: Path) -> None:
     plan = runner.plan(FIXTURES / "pipeline.json")
     for _ in range(2):
         with pytest.raises(ValueError, match="An older Forge made run executed"):
-            preview_carry(plan, runner.state, {"number": "executed"})
+            preview_carry(plan, runner.state, {"number": "executed"}, open_store=runner.open_store)
         runner.state.initialize()
 
 

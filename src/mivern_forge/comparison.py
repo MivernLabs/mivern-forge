@@ -333,7 +333,7 @@ def _carried_steps(run: RunRecord) -> Iterator[_Carry]:
     for step in run.steps_in_plan_order():
         if (carried := run.carried(step.name)) is not None:
             yield _Carry(step.name, carried.run_id, carried.step)
-        elif (parts := run.carried_parts(step.name)) is not None and parts.taken:
+        elif (parts := run.carried_parts(step.name)) is not None:
             yield _Carry(step.name, parts.run_id, step.name, parts.taken, parts.values)
 
 

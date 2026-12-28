@@ -116,6 +116,15 @@ def _part_value(run: RunRecord, part: StepRecord) -> JsonValue:
     return parts.value(part.name)
 
 
+def _maker(run: RunRecord, choice: CarriedResult) -> StepRecord | None:
+    """Find the step or part of a run that made a carried result."""
+    for step in run.steps.values():
+        for record in (step, *(step.parts.records.values() if step.parts is not None else ())):
+            if any(attempt.attempt_id == choice.attempt_id for attempt in record.attempts):
+                return record
+    return None
+
+
 def _equal_part(
     run: RunRecord, part: StepRecord, previous: RunRecord, before_step: str
 ) -> StepRecord | None:
@@ -297,7 +306,7 @@ def _parts_execution(
     reused = sum(not part.attempts and part.result is not None for part in values)
     count = counted(len(values), "part")
     decision: Decision = "ran"
-    if carried is not None and carried.taken:
+    if carried is not None:
         were = "was" if carried.taken == 1 else "were"
         done = [f"{carried.taken:,} {were} carried from run {carried.run_id}"]
         if ran:
@@ -337,14 +346,20 @@ def compare_step(
     chosen = None if part is None else run.part(step, part)
     choice = run.carry_choice(current.name if chosen is None else chosen.name)
     carried_parts = run.carried_parts(step) if chosen is None else None
-    made_it = choice is not None and previous is not None and previous.run_id == choice.run_id
-    before_step = owning_step(choice.step) if choice is not None and made_it else step
+    # The user can name a run that took the result of a part from an older one.
+    maker = None if choice is None or previous is None else _maker(previous, choice)
+    made_it = maker is not None or (
+        choice is not None and previous is not None and previous.run_id == choice.run_id
+    )
+    before_step = step
+    if choice is not None and made_it:
+        before_step = owning_step(choice.step if maker is None else maker.name)
     baseline = previous.known_step(before_step) if previous is not None else None
     before_part = None
     if chosen is not None:
         current = chosen
         if previous is not None:
-            before_part = _equal_part(run, chosen, previous, before_step)
+            before_part = maker or _equal_part(run, chosen, previous, before_step)
             baseline = before_part
     parts = _saved_parts(run, step, chosen)
     previous_parts = None
@@ -468,15 +483,17 @@ def explain_step(
 ) -> StepExplanation:
     """Compare a step with the run ``against``.
 
-    The default is the run that a carried result comes from, or else the run before this one.
-    ``part`` chooses one part of a step with ``each`` by its position in the list.
+    The default is the run that made a carried result, or else the run before this one. For a step
+    whose parts were carried, it is the run that the user named, because several runs can have made
+    them. ``part`` chooses one part of a step with ``each`` by its position in the list.
     """
     run = workspace.run(run_id)
     chosen = run.known_step(step) if part is None else run.part(step, part)
     ran = _part_that_ran(chosen)
     choice = run.carry_choice(chosen.name) or run.carried_parts(step)
+    made_in = None if chosen.result is None else workspace._made_in(chosen.result)
     if against is None and choice is not None:
-        against = choice.run_id
+        against = made_in if part is not None and made_in is not None else choice.run_id
     previous = (
         workspace.run(against) if against is not None else _previous_run(workspace, run, step)
     )
@@ -484,7 +501,6 @@ def explain_step(
     explanation = compare_step(run, step, previous, events=events, part=part)
     if explanation.part is None or chosen.result is None:
         return explanation
-    made_in = workspace._made_in(chosen.result)
     return explanation.model_copy(
         update={"part": explanation.part.model_copy(update={"made_in": made_in})}
     )

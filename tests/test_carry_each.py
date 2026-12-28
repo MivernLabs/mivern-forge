@@ -19,6 +19,7 @@ from mivern_forge.cli import main
 from mivern_forge.config import load_pipeline
 from mivern_forge.explanation import explain_step
 from mivern_forge.pipeline import authoring, identity_code
+from mivern_forge.pipeline.carry import with_known_counts, with_saved_choice
 from mivern_forge.pipeline.state import PlanChanged, StateStore
 
 REASON = "Only the message changed"
@@ -282,7 +283,60 @@ def test_an_empty_source_list_has_nothing_to_carry(project: Project) -> None:
         project.preview(clean="first")
 
 
-def test_no_matching_value_starts_no_part(project: Project) -> None:
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_known_empty_list_finishes(project: Project, listed: bool) -> None:
+    """The list is empty in the pipeline or in the carried result of ``files``."""
+    project.write_list()
+    project.cleaning(**CHAIN)
+    project.run("empty")
+    project.write_list("a")
+    project.run("first")
+    project.edit(" v1", " v2")
+    if not listed:
+        project.cleaning([], **CHAIN)
+    carry = {"tokenize": "first", **({"files": "empty"} if listed else {})}
+    preview = project.preview(**carry)
+    assert [(item.step, item.values, item.parts_to_run) for item in preview.parts] == [
+        ("clean", 0, 0),
+        ("tokenize", 0, 0),
+    ]
+    text = _text(preview)
+    assert text.count("  The list is empty now, so no part runs\n") == 2
+    assert project.carry("second", **carry)["count"].value == []
+    assert project.run("second", resume=True)["count"].value == []
+
+
+def test_the_list_of_a_carried_step_is_known(project: Project) -> None:
+    project.write_list("a", "d")
+    project.cleaning()
+    project.run("other")
+    project.write_list("a", "b", "c")
+    project.run("first")
+    project.started()
+    project.edit(" v1", " v2")
+    carry = {"files": "other", "clean": "first"}
+    preview = project.preview(**carry)
+    (parts,) = preview.parts
+    assert (parts.taken, parts.values, parts.parts_to_run) == (1, 2, 1)
+    assert "1 of 2 values take a result, and 1 run" in _text(preview)
+    assert project.carry("second", **carry)["clean"].value == [*_v1("a"), *_v2("d")]
+    assert project.started() == ["d"]
+
+
+def test_a_damaged_list_of_a_carried_step_is_refused(project: Project) -> None:
+    project.write_list("a", "d")
+    project.cleaning()
+    project.run("other")
+    project.write_list("a", "b")
+    project.run("first")
+    project.damage("other", "files")
+    with pytest.raises(ValueError, match="Step files cannot be carried from run other"):
+        project.preview(files="other", clean="first")
+
+
+def test_no_matching_value_starts_no_part(
+    project: Project, capsys: pytest.CaptureFixture[str]
+) -> None:
     project.write_list("a", "b")
     project.cleaning()
     project.run("first")
@@ -291,7 +345,9 @@ def test_no_matching_value_starts_no_part(project: Project) -> None:
     with pytest.raises(ValueError, match=r"No value of step clean .* so Forge started no part"):
         project.carry("second", clean="first")
     assert project.started() == []
-    assert Workspace(project.workspace).run("second").status == "failed"
+    run = Workspace(project.workspace).run("second")
+    assert run.status == "failed" and run.carried_parts("clean") is None
+    assert "Reason:" not in _forge(project, capsys, "explain", "second", "clean")
 
 
 def test_a_step_that_read_the_whole_list_brings_all_of_it(project: Project) -> None:
@@ -329,6 +385,25 @@ def test_a_reader_of_the_whole_list_needs_every_part(
         project.damage("first", "clean:1")
     project.cleaning(values, **COUNT)
     expected = f"but {problem}. Carry step clean instead, and let count run"
+    with pytest.raises(ValueError, match=re.escape(expected)):
+        project.preview(count="first")
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_refused_reader_of_a_chain_is_the_one_that_read_the_list(
+    project: Project, damaged: bool
+) -> None:
+    project.cleaning(["a", "b"], **CHAIN)
+    project.run("first")
+    if damaged:
+        project.damage("first", "clean:1")
+    else:
+        project.cleaning(["a", "c"], **CHAIN)
+    problem = "1 of 2 cannot" if damaged else "its list is different now"
+    expected = (
+        "Step count read the results of all parts of step tokenize in run first, so all of them "
+        f"have to come too, but {problem}. Carry step tokenize instead, and let count run"
+    )
     with pytest.raises(ValueError, match=re.escape(expected)):
         project.preview(count="first")
 
@@ -487,6 +562,39 @@ def test_an_interrupted_run_keeps_its_parts_and_a_resume_its_choice(project: Pro
     assert project.started() == []
 
 
+@pytest.mark.parametrize("listed", ["pipeline", "carried", "saved", "unknown"])
+def test_a_resume_knows_how_many_parts_run(
+    project: Project, monkeypatch: pytest.MonkeyPatch, listed: str
+) -> None:
+    project.write_list("a", "d")
+    project.cleaning(**CHAIN)
+    project.run("other")
+    project.write_list("a", "b")
+    project.run("first")
+    project.edit(" v1", " v2")
+    carry = {"tokenize": "first", **({"files": "other"} if listed == "carried" else {})}
+    if listed == "pipeline":
+        project.cleaning(["a", "a", "d"], **CHAIN)
+    project.write_list("a", "d")
+
+    def interrupt(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    # The run stops before it saves its list, or right after that.
+    name = "accept_carried_parts" if listed == "saved" else "open_parts"
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(StateStore, name, interrupt)
+        project.carry("second", **carry)
+    pipeline = load_pipeline(project.root / "pipeline.json")
+    plan, runner = pipeline._compile_local_plan(project.workspace)
+    saved = with_saved_choice(plan, runner.state.saved_plan("second"))
+    counted = with_known_counts(saved, runner.state, "second", open_store=runner.open_store)
+    counts = {step.name: step.parts_to_run for step in counted.steps if step.carried_parts}
+    # The run saved the list of clean, and tokenize has the same one.
+    assert counts == dict.fromkeys(["clean", "tokenize"], None if listed == "unknown" else 1)
+    assert counted.key == saved.key
+
+
 def test_a_part_that_is_damaged_before_the_preview_runs(project: Project) -> None:
     project.write_list("a", "b", "c")
     project.cleaning()
@@ -619,10 +727,35 @@ def test_show_and_explain_name_the_carried_parts(
     part = _forge(project, capsys, "explain", "third", "clean", "--part", "0")
     assert "The result was carried from run second." in part
     assert "The result comes from run first." in part
-    assert "The result in run second was carried from run first" in part
+    # The comparison is with the attempt that made the result, whatever run the user named.
+    assert "It keeps the result key that it got in run first." in part
+    assert "Changed since run first:\n  code_sha256\n" in part
+    named = _forge(project, capsys, *"explain third clean --part 0 --against second".split())
+    assert "The result in run second was carried from run first" in named
     assert "The step has 1 part. 1 was carried from run second." in _forge(
         project, capsys, "explain", "third", "clean"
     )
+
+
+def test_a_second_carry_compares_with_the_code_that_made_the_result(
+    project: Project, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The code changed before the second run, and the third one has the code of the second."""
+    whole = {"tokenize": _step("tokenize", inputs={"text": "x"}, replay_safe=True)}
+    project.cleaning(["a", "b"], **whole)
+    project.run("first")
+    project.edit(" v1", " v2")
+    project.edit("token1", "token2")
+    project.cleaning(["b"], **whole)
+    project.carry("second", clean="first", tokenize="first")
+    project.cleaning(["c", "b"], **whole)
+    project.carry("third", clean="second", tokenize="second")
+    part = _forge(project, capsys, "explain", "third", "clean", "--part", "1")
+    assert "The result was carried from run second." in part
+    assert "Changed since run first:\n  code_sha256\n" in part
+    step = _forge(project, capsys, "explain", "third", "tokenize")
+    assert "The result was carried from run first." in step
+    assert "Changed since run first:\n  code_sha256\n" in step
 
 
 def test_a_retry_does_not_repeat_a_carried_part(
@@ -643,6 +776,108 @@ def test_a_retry_does_not_repeat_a_carried_part(
     assert project.started() == []
     assert main(retry) == 0
     assert project.started() == ["b"]
+
+
+@pytest.mark.parametrize("concurrency", [1, 4])
+def test_a_retry_before_the_parts_take_their_results(
+    project: Project,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    concurrency: int,
+) -> None:
+    """A run can stop after it saved the list and before it took the carried results."""
+    project.concurrency = concurrency
+    project.cleaning(["a"])
+    project.run("first")
+    project.edit(" v1", " v2")
+    project.cleaning(["a", "b", "c"])
+    project.started()
+
+    def interrupt(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(StateStore, "accept_carried_parts", interrupt)
+        project.carry("second", clean="first")
+    retry = ["retry", "second", "clean", "--workspace", str(project.workspace), "--part"]
+    for _ in range(2):  # The first call also takes the carried results.
+        assert main([*retry, "0"]) == 1
+        assert "clean:0 already has a result in run second" in capsys.readouterr().err
+        assert project.started() == []
+    assert main([*retry, "1"]) == 0
+    assert sorted(map(str, project.started())) == ["b", "c"]
+
+
+def test_a_retry_of_a_damaged_carried_part_starts_no_part(
+    project: Project, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project.cleaning(["a", "b"])
+    project.run("first")
+    project.edit(" v1", " v2")
+    project.cleaning(["a", "b", "c"])
+    (project.root / "c.bad").touch()
+    with pytest.raises(ValueError, match="c is bad"):
+        project.carry("second", clean="first")
+    (project.root / "c.bad").unlink()
+    project.damage("first", "clean:0")
+    project.started()
+    retry = ["retry", "second", "clean", "--workspace", str(project.workspace), "--part", "0"]
+    for _ in range(2):
+        assert main(retry) == 1
+        shown = capsys.readouterr().err
+        assert "cannot use 1 of the 2 results of step clean carried from run first" in shown
+        assert 'Part 0, "a". ' in shown
+    assert project.started() == []
+
+
+def test_old_failures_do_not_count_in_the_new_run(project: Project) -> None:
+    def clean(*names: str) -> None:
+        folder = {"folder": str(project.root)}
+        step = _step("clean", inputs=folder, each={"file": list(names)}, replay_safe=True)
+        project.pipeline(clean={**step, "max_failed_parts": 2})
+
+    clean("a", "b", "c", "d")
+    for name in "bc":
+        (project.root / f"{name}.bad").touch()
+    with pytest.raises(ValueError, match="Forge stops a step after 2 different ones"):
+        project.run("first")
+    assert project.started() == ["a", "b", "c"]
+    project.edit(" v1", " v2")
+    (project.root / "b.bad").unlink()
+    with pytest.raises(ValueError, match="1 of 4 parts of step clean failed[.]"):
+        project.carry("second", clean="first")
+    assert project.started() == ["b", "c", "d"]
+    (project.root / "c.bad").unlink()
+    result = project.run("second", resume=True)
+    assert result["clean"].value == [*_v1("a"), *_v2("b", "c", "d")]
+
+
+@pytest.mark.parametrize("cache", ["reuse", "never"])
+def test_a_failed_step_says_how_to_keep_its_results(project: Project, cache: str) -> None:
+    def clean(*names: str) -> None:
+        folder = {"folder": str(project.root)}
+        each = {"file": list(names)}
+        project.pipeline(
+            clean=_step("clean", inputs=folder, each=each, replay_safe=True, cache=cache)
+        )
+
+    (project.root / "b.bad").touch()
+    clean("a", "b")
+    with pytest.raises(ValueError, match="b is bad") as failed:
+        project.run("first")
+    assert "every part runs again unless you carry these results" in str(failed.value)
+    project.edit(" v1", " v2")
+    with pytest.raises(ValueError, match="b is bad") as failed:
+        project.carry("second", clean="first")
+    assert str(failed.value).endswith(
+        "After a change of the code or the list, use a new run ID and carry these results again."
+    )
+    # The advice is true. The carried result comes along only with another carry.
+    project.edit(" v2", " v3")
+    (project.root / "b.bad").unlink()
+    clean("a", "b", "c")
+    result = project.carry("third", clean="second")
+    assert result["clean"].value == ['"a" v1', '"b" v3', '"c" v3']
 
 
 def test_comparison_and_ranking_say_that_parts_were_carried(

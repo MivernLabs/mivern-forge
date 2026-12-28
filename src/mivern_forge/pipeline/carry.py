@@ -9,6 +9,7 @@ finish. The list can be known only in the run, so the run finds the result of ea
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shlex
 from collections import Counter
@@ -18,7 +19,13 @@ from typing import Any, Literal
 
 from pydantic import Field, JsonValue
 
-from mivern_forge.pipeline.artifacts import ArtifactRef, Record, canonical_bytes, digest
+from mivern_forge.pipeline.artifacts import (
+    ArtifactRef,
+    Record,
+    canonical_bytes,
+    digest,
+    ordered_bytes,
+)
 from mivern_forge.pipeline.entry_order import keeps_order, reordered, without_order
 from mivern_forge.pipeline.part_steps import (
     link_parts,
@@ -30,10 +37,12 @@ from mivern_forge.pipeline.part_steps import (
 from mivern_forge.pipeline.parts import (
     PartList,
     first_list,
+    is_part,
     linked_inputs,
     owning_step,
     part_name,
     part_position,
+    shown_value,
 )
 from mivern_forge.pipeline.planning import (
     CarriedParts,
@@ -46,13 +55,16 @@ from mivern_forge.pipeline.planning import (
 from mivern_forge.pipeline.provenance_comparison import short_value
 from mivern_forge.pipeline.state import MadeResult, StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore, failure_reason
+from mivern_forge.pipeline.values import load_value
 from mivern_forge.pipeline.verification import verify_task_outputs
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.text import clean_text, counted, visible_text
 
 _CODE_LENGTH = 12
-# How many untraced files the preview names for a group of parts.
+# How many untraced files the preview names for a group of parts, and how many values that may
+# still run.
 _SHOWN_FILES = 10
+_SHOWN_VALUES = 10
 # What the user judges, because it can change a result without a change of the settings.
 _JUDGED = {"operation.code_sha256", "operation.environment_sha256"}
 # Fields of a plan entry that say only when a step runs. They have no effect on its result.
@@ -133,7 +145,8 @@ class CarriedStepParts(Record):
     list_from: str | None
     # The parts whose files failed a check of this preview, each with its value and the problem.
     damaged: tuple[str, ...]
-    # How many parts of the run have an attempt at a provider that has not ended.
+    # How many parts of the run have an attempt at a provider that has not ended. If Forge knows
+    # the new list, this counts only the values in it, because no other work can repeat.
     may_still_run: int
     groups: tuple[CarriedGroup, ...]
     files: FileCheck
@@ -141,6 +154,8 @@ class CarriedStepParts(Record):
     warnings: tuple[str, ...] = ()
     # One entry for each group. The JSON leaves it out, because it names every result.
     results: tuple[EarlierResults, ...] = Field(exclude=True)
+    # The value of each part that ``may_still_run`` counts. The JSON leaves it out too.
+    running_values: tuple[JsonValue, ...] = Field(default=(), exclude=True)
 
 
 class CarryPreview(Record):
@@ -220,6 +235,9 @@ def _parts_lines(
     if item.read_by is not None:
         title += f", because {item.read_by} read them"
     yield clean_text(title)
+    if item.values == 0:
+        yield "  The list is empty now, so no part runs"
+        return
     if item.values is None or item.parts_to_run is None:
         line = (
             f"  {item.taken:,} of its {counted(item.saved_parts, 'part')} have a result that this"
@@ -241,11 +259,18 @@ def _parts_lines(
         for line in item.damaged:
             yield f"    {clean_text(line)}"
     if item.may_still_run:
+        again = "this run would start the same work again"
+        if item.values is None:
+            again += " if its list has them"
         yield clean_text(
-            f"  {counted(item.may_still_run, 'part')} of run {item.run_id} may still run at the "
-            "provider, and this run would start the same work again. Run "
-            f"{shlex.join(['forge', 'cancel', item.run_id, *options])} first"
+            f"  These values may still run at the provider in run {item.run_id}, and {again}:"
         )
+        for value in item.running_values[:_SHOWN_VALUES]:
+            yield clean_text(f"    {shown_value(value)}")
+        if len(item.running_values) > _SHOWN_VALUES:
+            yield f"    And {len(item.running_values) - _SHOWN_VALUES:,} more"
+        command = shlex.join(["forge", "cancel", item.run_id, *options])
+        yield clean_text(f"  Run {command} first")
     for group in item.groups:
         line = f"{counted(group.parts, 'part')} made in run {group.run_id}"
         if group.runs > 1:
@@ -299,8 +324,9 @@ class _PartsSource:
     # The list of the step in that run, and what names the artifact that had it.
     values: PartList
     list_source: dict[str, JsonValue] | None
-    # The step that read all results, if one comes along. Then all of them have to come.
-    whole_for: str | None
+    # A carried step that read all parts of a step, with the name of that step. All results have
+    # to come then. In a chain it is a later step that was read.
+    whole_for: tuple[str, str] | None
 
 
 def preview_carry(
@@ -308,11 +334,12 @@ def preview_carry(
     state: StateStore,
     steps: Mapping[str, str],
     *,
-    open_store: Callable[[str | None], FileArtifactStore] | None = None,
+    open_store: Callable[[str | None], FileArtifactStore],
+    check_files: bool = True,
 ) -> CarryPreview:
     """Find the results to carry and say what changed. Raise ValueError if one does not fit.
 
-    With ``open_store``, also check every digest of the files in local stores. This changes no
+    With ``check_files``, also check every digest of the files in local stores. This changes no
     state and starts nothing.
     """
     sources, parts_sources = _find_sources(plan, state, steps)
@@ -331,7 +358,9 @@ def preview_carry(
                 lists=lists,
                 chosen=parts,
                 outputs=outputs,
+                made_by={name: item.made for name, item in sources.items()},
                 open_store=open_store,
+                check_files=check_files,
             )
         elif step.name in sources or (
             step.spec.each is None and _producers(step) <= sources.keys()
@@ -348,7 +377,7 @@ def preview_carry(
         made = source.made
         trace = step.operation.trace
         files: FileCheck = "not_checked"
-        if open_store is not None:
+        if check_files:
             try:
                 files = _check_files(open_store, *planned[step.name], made)
             except ValueError as error:
@@ -405,6 +434,58 @@ def match_parts(
     return found
 
 
+def _known_values(
+    step: PlannedStep,
+    made_by: Mapping[str, MadeResult],
+    open_store: Callable[[str | None], FileArtifactStore],
+) -> object:
+    """Return the list of a step with ``each`` if the pipeline or a carried result has it, or None.
+
+    A list at a provider stays unknown, because nothing asks the provider before the run.
+    """
+    assert step.spec.each is not None
+    (values,) = step.spec.each.values()
+    if not isinstance(values, str):
+        return values
+    producer, port = step_reference(values)
+    made = made_by.get(producer)
+    if made is None or made.result.location.remote:
+        return None
+    path, _ = open_store(made.result.location.identity).read(_outputs(made)[port])
+    return load_value(path, "json")
+
+
+def _open_list(
+    plan: CompiledPlan,
+    step: PlannedStep,
+    values: object,
+    *,
+    lists: Mapping[str, PartList],
+    outputs: Mapping[str, Mapping[str, ArtifactRef]],
+) -> tuple[PartList, dict[str, PlannedStep], dict[str, dict[str, ArtifactRef]]]:
+    """Return the list of a step with ``each``, its parts, and what each part reads.
+
+    A step that takes the results of another one has the list of that one, and not ``values``. A
+    part that reads something new has no inputs here.
+    """
+    assert step.spec.each is not None
+    (parameter,) = step.spec.each
+    shared = _resolve_inputs(step, outputs)
+    linked = linked_inputs(plan.snapshot["steps"], step.name)
+    if not linked:
+        parts, steps = plan_parts(step, values)
+        return parts, steps, dict.fromkeys(steps, shared)
+    producer, port = step_reference(linked[parameter])
+    parts = lists[producer]
+    steps = link_parts(step, parts)
+    inputs = {
+        name: {**shared, parameter: read[port]}
+        for name in steps
+        if (read := outputs.get(part_name(producer, part_position(name)))) is not None
+    }
+    return parts, steps, inputs
+
+
 def _choose_parts(
     plan: CompiledPlan,
     state: StateStore,
@@ -414,40 +495,39 @@ def _choose_parts(
     lists: dict[str, PartList],
     chosen: Mapping[str, CarriedStepParts],
     outputs: dict[str, dict[str, ArtifactRef]],
-    open_store: Callable[[str | None], FileArtifactStore] | None,
+    made_by: Mapping[str, MadeResult],
+    open_store: Callable[[str | None], FileArtifactStore],
+    check_files: bool,
 ) -> CarriedStepParts:
     """Choose a result for each part, and add the list and the results to the given mappings.
 
     If the list is not known before the run, this chooses for the list of the source run.
     """
     assert step.spec.each is not None
-    ((parameter, values),) = step.spec.each.items()
-    shared = _resolve_inputs(step, outputs)
-    linked = linked_inputs(plan.snapshot["steps"], step.name)
-    if linked:
-        producer, port = step_reference(linked[parameter])
-        parts, known = lists[producer], chosen[producer].values is not None
-        steps = link_parts(step, parts)
-        inputs = {
-            name: {**shared, parameter: read[port]}
-            for name in steps
-            if (read := outputs.get(part_name(producer, part_position(name)))) is not None
-        }
-    else:
+    (reference,) = step.spec.each.values()
+    producer, port = step_reference(reference) if isinstance(reference, str) else ("", "")
+    listed = outputs.get(producer, {}).get(port)
+    values: object = list(source.values.values)
+    if linked_inputs(plan.snapshot["steps"], step.name):
+        known = chosen[producer].values is not None
+    elif listed is not None and list_identity(listed) == source.list_source:
         known = True
-        if isinstance(values, str):
-            producer, port = step_reference(values)
-            listed = outputs.get(producer, {}).get(port)
-            known = listed is not None and list_identity(listed) == source.list_source
-            values = list(source.values.values)
-        parts, steps = plan_parts(step, values)
-        inputs = dict.fromkeys(steps, shared)
+    else:
+        try:
+            found_values = _known_values(step, made_by, open_store)
+        except ValueError as error:
+            raise ValueError(
+                f"Step {producer} cannot be carried from run {made_by[producer].run_id}. {error}"
+            ) from error
+        known = found_values is not None
+        values = found_values if known else values
+    parts, steps, inputs = _open_list(plan, step, values, lists=lists, outputs=outputs)
 
     results = {made.attempt_id: made for made in source.made}
     found = match_parts(_by_code(source.made), steps, inputs)
     files: FileCheck = "not_checked"
     damaged: dict[str, str] = {}
-    if open_store is not None:
+    if check_files:
         files = "verified"
         for name, attempt in found.items():
             made = results[attempt]
@@ -471,28 +551,35 @@ def _choose_parts(
     names = parts.names(step.name)
     taken = sum(name in found for name in names)
     if source.whole_for is not None:
-        _refuse_part_of_list(step.name, source, parts, len(names) - taken)
-    elif not found:
+        _refuse_part_of_list(source, parts, len(names) - taken)
+    elif not found and (steps or not known):
         raise ValueError(
             f"Run {source.run_id} has no result that a part of step {step.name} can take. Start "
             "the run without this carry"
         )
     trace = step.operation.trace
     _, _, listed_by = first_list(plan.snapshot["steps"], step.name)
-    running = {
-        attempt.step
+    positions = {
+        part_position(attempt.step)
         for attempt in state.open_attempts("remote")
         if attempt.run_id == source.run_id
         and owning_step(attempt.step) == step.name
+        and is_part(attempt.step)
         and attempt.ended_at is None
     }
+    listed_now = {ordered_bytes(value) for value in parts.values}
+    running = tuple(
+        value
+        for value in (source.values.values[position] for position in sorted(positions))
+        if not known or ordered_bytes(value) in listed_now
+    )
     by_code = _by_code([results[attempt] for attempt in found.values()])
     counts = Counter(found[name] for name in names if name in found)
     return CarriedStepParts(
         step=step.name,
         read_by=source.read_by,
         run_id=source.run_id,
-        planned_key=step.task_key(shared),
+        planned_key=step.task_key(_resolve_inputs(step, outputs)),
         saved_parts=len(source.values.values),
         taken=taken,
         values=len(names) if known else None,
@@ -508,6 +595,7 @@ def _choose_parts(
         problems=() if trace is None else trace.no_reuse,
         warnings=() if trace is None else trace.warnings,
         results=tuple(by_code),
+        running_values=running,
     )
 
 
@@ -547,7 +635,7 @@ def _describe_group(
     )
 
 
-def _refuse_part_of_list(step: str, source: _PartsSource, parts: PartList, missing: int) -> None:
+def _refuse_part_of_list(source: _PartsSource, parts: PartList, missing: int) -> None:
     """Refuse the carry of a step that read a whole list, unless the whole list comes along."""
     if parts.encoded != source.values.encoded:
         problem = "its list is different now"
@@ -555,10 +643,12 @@ def _refuse_part_of_list(step: str, source: _PartsSource, parts: PartList, missi
         problem = f"{missing:,} of {len(parts.values):,} cannot"
     else:
         return
+    assert source.whole_for is not None
+    reader, read = source.whole_for
     raise ValueError(
-        f"Step {source.whole_for} read the results of all parts of step {step} in run "
-        f"{source.run_id}, so all of them have to come too, but {problem}. Carry step {step} "
-        f"instead, and let {source.whole_for} run"
+        f"Step {reader} read the results of all parts of step {read} in run {source.run_id}, so "
+        f"all of them have to come too, but {problem}. Carry step {read} instead, and let "
+        f"{reader} run"
     )
 
 
@@ -577,7 +667,7 @@ def confirm_carry(
             preview,
         )
     # The run checks the files right before it takes them, so a confirmed start reads them once.
-    preview = preview_carry(plan, state, request.steps)
+    preview = preview_carry(plan, state, request.steps, open_store=open_store, check_files=False)
     if request.confirm != preview.code:
         # Only a look at the files shows the damaged parts, which the preview leaves out.
         preview = preview_carry(plan, state, request.steps, open_store=open_store)
@@ -670,6 +760,58 @@ def with_saved_choice(plan: CompiledPlan, saved: Mapping[str, Any]) -> CompiledP
     )
 
 
+def with_known_counts(
+    plan: CompiledPlan,
+    state: StateStore,
+    run_id: str,
+    *,
+    open_store: Callable[[str | None], FileArtifactStore],
+) -> CompiledPlan:
+    """Count the parts without a carried result, for a resume with the saved choice in ``plan``.
+
+    A list that the run did not reach yet can be in the pipeline or in a carried result. Without
+    one the count stays unknown.
+    """
+    made_by = {
+        step.name: state.made_result(step.carried.attempt_id)
+        for step in plan.steps
+        if step.carried is not None
+    }
+    outputs = {name: _outputs(made) for name, made in made_by.items()}
+    lists: dict[str, PartList] = {}
+    counts: dict[str, int] = {}
+    for planned in plan.steps:
+        if not planned.carried_parts:
+            continue
+        linked = linked_inputs(plan.snapshot["steps"], planned.name).values()
+        read = _producers(planned) | {step_reference(value)[0] for value in linked}
+        if not read <= outputs.keys() | lists.keys():
+            continue
+        values: object = None
+        if not linked:
+            saved, _ = state.saved_list(run_id, planned.name)
+            # The run reads the file again and reports what is wrong with it.
+            with contextlib.suppress(ValueError):
+                values = (
+                    _known_values(planned, made_by, open_store)
+                    if saved is None
+                    else list(saved.values)
+                )
+            if values is None:
+                continue
+        step = with_part_inputs(planned, lists)
+        parts, steps, inputs = _open_list(plan, step, values, lists=lists, outputs=outputs)
+        found = match_parts(planned.carried_parts, steps, inputs)
+        made = state.made_results(found.values())
+        outputs.update({name: _outputs(made[attempt]) for name, attempt in found.items()})
+        lists[planned.name] = parts
+        counts[planned.name] = len(steps) - len(found)
+    return replace(
+        plan,
+        steps=tuple(replace(step, parts_to_run=counts.get(step.name)) for step in plan.steps),
+    )
+
+
 def carried_keys(plan: CompiledPlan, state: StateStore) -> dict[str, str]:
     """Return the carried step that owns each result key which no other step of a run may have.
 
@@ -733,13 +875,14 @@ def _find_sources(
     wanted: dict[str, dict[str, str | None]] = {name: {run: None} for name, run in steps.items()}
     sources: dict[str, _Source] = {}
     parts: dict[str, _PartsSource] = {}
-    whole: dict[str, str] = {}
+    # Each step whose whole list a carried step needs, with that step and what it read.
+    whole: dict[str, tuple[str, str]] = {}
     for step in reversed(plan.steps):  # A step comes after everything that it reads.
         if step.name not in wanted:
             continue
         runs = wanted[step.name]
         read = _producers(step)
-        whole |= dict.fromkeys(read, step.name)
+        whole |= {producer: (step.name, producer) for producer in read}
         if step.spec.each is None:
             sources[step.name] = _find_source(plan, state, step.name, runs)
         else:
@@ -750,9 +893,10 @@ def _find_sources(
             for value in step.spec.each.values():
                 # Without all parts, the step that makes the list can run again.
                 if isinstance(value, str) and (linked or step.name in whole):
-                    read.add(step_reference(value)[0])
-            if step.name in whole:
-                whole |= dict.fromkeys(read, step.name)
+                    producer = step_reference(value)[0]
+                    read.add(producer)
+                    if step.name in whole:
+                        whole[producer] = whole[step.name]
         for producer in read:
             for run_id in runs:
                 wanted.setdefault(producer, {}).setdefault(run_id, step.name)
@@ -808,7 +952,7 @@ def _find_parts(
     step: str,
     runs: Mapping[str, str | None],
     *,
-    whole_for: str | None,
+    whole_for: tuple[str, str] | None,
 ) -> _PartsSource:
     run_id, attempts = _find_attempts(plan, state, step, runs)
     made = tuple(state.made_results(attempts.values()).values())

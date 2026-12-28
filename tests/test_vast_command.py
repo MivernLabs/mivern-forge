@@ -259,13 +259,13 @@ def test_the_cost_leaves_out_carried_parts(
     _, asked = account.forge("run", *options, *confirm, code=1)
     assert f"fit rents a machine for {count}" in asked and "Add --allow-vast" in asked
     assert account.vast.requests == []
-    if known:
-        # A resume reads the choice from the saved plan before it asks.
-        account.vast.offers = []
-        account.forge("run", *options, *confirm, "--allow-vast", code=1)
-        resume = (*options[:3], "--run-id", "two", "--resume")
-        _, asked = account.forge("run", *resume, code=1)
-        assert "each value of its list without a carried result" in asked
+    # A resume reads the choice from the saved plan, and the list from the run if it has one.
+    account.vast.offers = []
+    account.forge("run", *options, *confirm, "--allow-vast", code=1)
+    resume = (*options[:3], "--run-id", "two", "--resume")
+    _, asked = account.forge("run", *resume, code=1)
+    count = "each of its 3 values without a carried result, for at most $0.45 together"
+    assert f"fit rents a machine for {count}" in asked
 
 
 @pytest.mark.parametrize("options", [(), ("--allow-modal",)])

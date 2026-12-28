@@ -107,7 +107,8 @@ SET = Argument(
 )
 CARRY = Argument(
     "--carry",
-    "Take a finished step from a saved run. Can be repeated",
+    "Take a finished step, or the finished parts of a step with each, from a saved run. Can be "
+    "repeated",
     "STEP=RUN",
     action="append",
     value="carry",
