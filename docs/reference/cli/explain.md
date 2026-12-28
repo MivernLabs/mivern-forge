@@ -9,7 +9,7 @@ Explain why a step ran or reused a saved result by comparing its task key and re
 forge explain <run> <step> [--workspace DIR] [--json] [--part N] [--against RUN]
 ```
 
-For two runs with locked Modal images, environment changes show the package versions and wheel hashes that changed.
+For two runs with [locked Modal images](https://docs.mivern.ai/forge/guides/build-a-modal-image), Forge lists the package versions and wheel hashes that changed.
 
 ## Arguments and options
 
@@ -20,7 +20,7 @@ For two runs with locked Modal images, environment changes show the package vers
 | `--workspace DIR` | Folder with the saved run state. |
 | `--json` | Print the full explanation record, including every part of both task keys. |
 | `--part N` | Explain only one part of a step with `each`. `N` is its position in the list, from `0`. |
-| `--against RUN` | Earlier run ID to compare against. Defaults to the run that made the result for a carried step or a carried part, the run you named with `--carry` for a step whose parts were carried, or the newest earlier run of the same pipeline containing `<step>`. |
+| `--against RUN` | Earlier run ID to compare against. Defaults to the run that made the saved result for a carried step or part, the run named with `--carry` for a step whose parts were carried, or the newest earlier run of the same pipeline containing `<step>`. |
 
 The default for `--workspace` is `.forge`.
 
@@ -72,7 +72,7 @@ The result comes from run one.
 The result key is the same as in run one.
 ```
 
-Explain a change to a file tracked by a step named `data`:
+Explain a change to a tracked file from a step named `data`:
 
 ~~~bash
 forge explain candidate data --against baseline --workspace runs
@@ -94,7 +94,7 @@ Tracked files changed since run baseline
 | `2` | CLI usage error. |
 | `130` | Ctrl-C interrupted Forge. |
 
-- Text output lists changed parts of the task key and paths of tracked files used by the step. A changed file shows both saved paths alongside their short digests. An older run supplies only a digest.
+- Text output lists changed parts of the task key and the saved paths of tracked files used by the step. A changed tracked file shows both paths with short digests, or only a digest for an older run.
 - Pass `--json` to see `parts`, `previous_parts`, `changed_parts`, `decision`, `reason`, `source_files`, `packages`, `python`, `system`, `problems`, `warnings`, `identity_version`, and `previous_identity_version`. The `tracked_files` and `previous_tracked_files` fields map step names to records with `path` and `sha256`.
 - When a changed value has the same entries in a different order, Forge notes the reorder. With `--json`, `reordered` lists those names under `params` or `each`.
 - When `code_sha256` or `environment_sha256` changes, Forge uses saved provenance to list the changed source files, packages, Python version, or system. If provenance was not recorded for both runs, Forge says so.
@@ -103,6 +103,7 @@ Tracked files changed since run baseline
 - Without `--part`, the reason for a step with `each` says how many parts ran in the run and how many reused a saved result.
 - `--part N` compares the part with the part that has the same value in the earlier run, even at another position. If that run has no such value, Forge says so. `--json` then has a `part` object with `position`, `first`, `value` and `made_in`. `first` is the position of the first equal value, whose part stands for all of them. `made_in` is the run that made the result.
 - When a part reads a part's saved result from an earlier step with `each`, Forge shows the value from the first list and lists a changed upstream result under `upstream` and `upstream_artifacts`.
-- A carried step reports `decision: "carried"`, prints the saved reason, and compares against the run that made the result by default. In `--json`, `carried` and `previous_carried` appear when either compared run carried the step.
-- For a step with `each` whose parts were carried, the reason counts the parts that were carried and the parts that ran. In `--json`, `carried_parts` has `run_id`, `reason`, `taken` and `values`, which is the length of the list. If no part took a carried result, Forge leaves out the reason and `carried_parts`. With `--part N`, a carried part has the same lines and fields as a carried step. If the run you named took the result from an older run, `against` is that older run.
+- A carried step reports `decision: "carried"`, prints the saved reason, and compares against the run that made the saved result by default. In `--json`, `carried` and `previous_carried` appear when either compared run carried the step.
+- For a step with `each` whose parts were carried, `reason` counts carried and newly run parts, and `--json` adds `carried_parts` (`run_id`, `reason`, `taken` and list length `values`). When no part took a carried result, Forge omits the reason and `carried_parts`.
+- With `--part N`, a carried part prints the same lines and JSON fields as a carried step. When the run named in `--carry` took that saved result from an older run, `against` names that older run.
 - See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what goes into a task key.

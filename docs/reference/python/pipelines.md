@@ -122,9 +122,8 @@ saved plan.
 ### `CarryPreview` and `CarriedStep`
 
 Import both types from `mivern_forge`. Print a `CarryPreview` to see the proposed carry and its
-confirmation `code: str`. Its `steps: tuple[CarriedStep, ...]` lists results in plan order. Its
-`parts: tuple[CarriedStepParts, ...]` lists the steps with `each`, and the JSON leaves it out if it is
-empty.
+confirmation `code: str`. Its `steps: tuple[CarriedStep, ...]` lists saved results in plan order. Its
+`parts: tuple[CarriedStepParts, ...]` lists the steps with `each`, and JSON omits it when empty.
 
 Each `CarriedStep` gives the planned `step` and the original `run_id` and `made_by_step`.
 `accepted_at` gives the saved time when available. `read_by` names the downstream step that
@@ -136,29 +135,28 @@ could trace in the planned code. `files` is `"verified"` for local files or
 
 ### `CarriedStepParts` and `CarriedGroup`
 
-Import both types from `mivern_forge`. A `CarriedStepParts` describes the results that the parts of
-a step with `each` can take. `read_by`, `problems`, `warnings` and `files` mean the same as for a
-`CarriedStep`.
+Import both types from `mivern_forge`. A `CarriedStepParts` describes the saved results that the parts
+of a step with `each` can take. `read_by`, `problems`, `warnings` and `files` match `CarriedStep`.
 
 | Field of `CarriedStepParts` | Type | Meaning |
 | --- | --- | --- |
-| `step`, `run_id` | `str` | The step, and the run that you named. |
-| `saved_parts` | `int` | The length of the list in that run. |
-| `taken` | `int` | How many values take a result. If the new list is not known yet, how many of the saved parts can be taken. |
-| `values` | `int \| None` | The length of the new list. `None` if a step still has to make it, or if the list is at a provider. |
-| `parts_to_run` | `int \| None` | How many different values run, or `None` if the new list is not known. |
-| `list_from` | `str \| None` | The step that makes the list, or `None` for a list in the pipeline. |
-| `damaged` | `tuple[str, ...]` | One line for each part that the preview leaves out because its files failed a check. It names at most 10. |
-| `may_still_run` | `int` | How many parts of the earlier run have a provider job without a known end. If the new list is known, only parts with a value in it count. |
-| `groups` | `tuple[CarriedGroup, ...]` | The results, grouped by the code and environment that made them. |
-| `planned_key` | `str` | Identifies the step in the new plan without its list. |
+| `step`, `run_id` | `str` | Step name and the source run ID you named. |
+| `saved_parts` | `int` | Length of the list in the source run. |
+| `taken` | `int` | Number of values that take a saved result, or the number of reusable saved parts when the new list is unknown. |
+| `values` | `int \| None` | Length of the new list, or `None` when a step still has to make the list or the list is at a provider. |
+| `parts_to_run` | `int \| None` | Number of distinct values that will run, or `None` when the new list is unknown. |
+| `list_from` | `str \| None` | Step that makes the list, or `None` for a literal list in the pipeline. |
+| `damaged` | `tuple[str, ...]` | One line per part omitted because its local files failed verification (at most 10). |
+| `may_still_run` | `int` | Count of earlier parts with a provider job that has no recorded end. When the new list is known, Forge counts only values present in it. |
+| `groups` | `tuple[CarriedGroup, ...]` | Saved results grouped by the code and environment that made them. |
+| `planned_key` | `str` | Step key in the new plan without its list. |
 
-`results` holds the attempt of each result, and `running_values` the values that `may_still_run`
-counts. The JSON leaves out both.
+`results` holds the attempt of each saved result, and `running_values` holds the values counted by
+`may_still_run`. JSON omits both.
 
-A `CarriedGroup` has the number of `parts`, the number of `runs` that made them, and the newest of
-those runs as `run_id`. `first_accepted_at` and `last_accepted_at` give the time span. `changed`,
-`change_details` and `untraced_files` mean the same as for a `CarriedStep`.
+A `CarriedGroup` records the number of `parts`, the number of `runs` that made them, and the newest
+run as `run_id`. `first_accepted_at` and `last_accepted_at` give the time span, and `changed`,
+`change_details` and `untraced_files` match `CarriedStep`.
 
 `CarryNotConfirmed` is a `ValueError` with a `preview: CarryPreview` attribute. Its message
 includes the printable preview. Forge starts no steps before it raises the exception.
@@ -305,7 +303,7 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory, model or table output. Omitted fields use the output type's defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
 | `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list or uses `each`. After another `each` step, each part receives the matching part's saved result. Requires a callable step with `replay_safe=True`. A downstream step receives a list with one result per value in the same order. |
-| `max_failed_parts` | `int \| None` | `None` | Maximum number of different failed parts (`1` through `10,000`, default `10` when `None`) before Forge starts no more parts and stops running ones. Refused on steps without `each`. Does not change plan keys, result keys, or default run IDs, so raising it lets you resume or retry the same run. On Modal and Vast.ai each failed part has cost money, so a high limit can cost more. |
+| `max_failed_parts` | `int \| None` | `None` | Different failed parts (`1` through `10,000`, default `10`) that stop the step. Refused without `each`. Omitted from plan keys, result keys and default run IDs, so raising it lets you resume or retry the same run. See [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail). |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
 Forge keeps dictionary entry order in `inputs` and `each`, counts that order for reuse, and sorts `set` and `frozenset` values.
@@ -452,7 +450,7 @@ LockedImage(
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `project` | `str` | Required | uv project directory. A relative path uses the pipeline's base directory. |
+| `project` | `str` | Required | uv project directory. Forge resolves a relative path from the pipeline's base directory. |
 | `python` | `Literal["3.11", "3.12", "3.13", "3.14"]` | Required | Python minor version of the pinned Linux image. |
 | `extras` | `tuple[str, ...]` | `()` | Named optional dependencies to include. |
 | `groups` | `tuple[str, ...]` | `()` | Named dependency groups to include. Forge installs no dependency groups by default. |

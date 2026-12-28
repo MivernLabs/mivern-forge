@@ -178,7 +178,7 @@ ParquetAdapter(
 | `max_shards` | `int` | `4095` | Maximum shard count. Accepts any positive integer. The pin list must fit the step's 1 MiB JSON input allowance. |
 | Returns | `ParquetAdapter` | | Adapter exposing `dataset_type: type[DatasetInput]` and `read_shards`. |
 
-Raises `ValueError` for bounds that are not positive integers. With no step `limits`, constructor values above the defaults raise the corresponding table publication limit. Forge reserves up to 1 MiB for `table.json` when raising the byte limit and one extra file when raising the shard limit. A field that you set in step `limits` replaces the value from the constructor. The constructor still governs source pins.
+Raises `ValueError` for bounds that are not positive integers. Without step `limits`, constructor values above the defaults raise the table publication limit, adding 1 MiB for `table.json` to the byte limit and 1 file to the file limit. A field set in step `limits` overrides the constructor for publication, while the constructor still limits pinned sources.
 
 | Method | Signature | Behavior and errors |
 | --- | --- | --- |

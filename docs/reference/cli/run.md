@@ -19,7 +19,7 @@ forge run <pipeline> [--run-id ID] [--resume] [--workspace DIR] [--json] [--set 
 | `--workspace DIR` | Folder where Forge stores SQLite state, work folders, and local artifacts. |
 | `--json` | Print the run result as one JSON line on stdout even at a terminal. |
 | `--set STEP.inputs.NAME=VALUE` | Replace a literal step input declared in YAML. Repeat to change more than one step input. |
-| `--carry STEP=RUN` | Take a finished step and the steps that made its inputs from a saved run in this workspace. For a step with `each`, take the finished parts, also from a run that did not finish. Repeat to name more than one step. |
+| `--carry STEP=RUN` | Take a finished step and the steps that made its inputs from a saved run in this workspace. For a step with `each`, take the finished parts, including from a run that did not finish. Repeat to name more than one step. |
 | `--confirm CODE` | Accept the exact results shown in the carry preview. Requires `--carry` and a reason. |
 | `--reason TEXT` | Explain why the changes do not affect the carried results. Forge saves the reason with the new run. |
 | `--prune-work` | Delete each step's working copy once Forge checks its saved result. See [Save disk space during a run](https://docs.mivern.ai/forge/reference/cli/run#save-disk-space-during-a-run). |
@@ -35,9 +35,9 @@ Pass `--carry train=first` to preview carrying the result of `train` into a new 
 or stale code prints the preview and exits with status 1 before starting the run. To resume a
 carried run, pass its run ID and `--resume`. Forge reads the choice from the saved plan.
 
-For a step with `each`, Forge checks every carried part before the first other part starts. On this machine it checks the content of the files, and at a provider only that each file is there with its size. The progress line says how many parts took a result, such as `carried 3 of 4 parts from run first`. See [Keep the finished parts of a step with each](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each).
+For a step with `each`, Forge checks every carried part before starting any other part, checking file content locally and checking only that each file exists with its recorded size at a provider. The progress line reports the count, such as `carried 3 of 4 parts from run first`. See [Keep the finished parts of a step with each](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each).
 
-A carried Modal or Vast.ai step or part starts no job. The costs that Forge prints for a Vast.ai profile leave out carried parts. If Forge does not know the list yet, it prints the cost of one part. A resume uses the list that the run saved. A run with a profile still requires the matching `--allow-modal` or `--allow-vast` flag and checks that carried files at the provider are there with their sizes. A step that reads one checks its content.
+A carried Modal or Vast.ai step or part starts no job, and printed Vast.ai costs omit carried parts. When Forge does not know the list yet, it prints the cost of one part. On `--resume`, Forge uses the saved list. A run with a profile still requires `--allow-modal` or `--allow-vast` and checks that carried files at the provider exist with their recorded sizes, while a step that reads a file checks its content.
 
 ## Examples
 

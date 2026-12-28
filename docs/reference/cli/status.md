@@ -9,7 +9,7 @@ Print the current status of a saved run and each of its steps without loading pi
 forge status <run> [--workspace DIR] [--json]
 ```
 
-While an active run waits for a locked Modal image, the status output names the waiting steps. JSON includes their task names in `waiting_for_image`.
+While an active run waits for a [locked Modal image](https://docs.mivern.ai/forge/guides/build-a-modal-image), `forge status` names the waiting steps, and `--json` lists their task names in `waiting_for_image`.
 
 ## Arguments and options
 

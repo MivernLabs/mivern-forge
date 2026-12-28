@@ -9,7 +9,7 @@ Inspect one saved run in a workspace, showing its pipeline, step statuses, attem
 forge show <run> [--workspace DIR] [--json] [--all]
 ```
 
-Attempts that ran in a locked Modal image include its `modal-image` ID.
+Attempts that ran in a [locked Modal image](https://docs.mivern.ai/forge/guides/build-a-modal-image) include its `modal-image` ID.
 
 ## Arguments and options
 
@@ -82,5 +82,5 @@ Not recorded  git: not_a_git_repository
 - For a step with `each`, Forge counts the parts by status and expands only the parts that started and have no valid result. `--json` has every part under `steps.<step>.parts`.
 - For a step that used [Modal Secrets](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token), Forge prints the Modal Secret names under the step (or the names its parts received for `each`) and stores them in each attempt's `request.secrets` in `--json`. Forge never has values to show.
 - Carried steps show `carried from run <id>` under the step in both summary and `--all` output, with no attempts of their own. In `--json`, the saved plan records the carry choice and reason under `plan.steps.<step>.carried`.
-- A step with `each` whose parts were carried shows their number, such as `3 parts carried from run first`. In `--json`, `plan.steps.<step>.carried_parts` is a list with one record for each earlier code and environment. Each record has the run, the reason and the results.
+- A step with `each` whose parts were carried prints their count, such as `3 parts carried from run first`. In `--json`, `plan.steps.<step>.carried_parts` holds one record per earlier code and environment with the run, reason and saved results.
 - If a crash left a SQLite journal in `--workspace`, the first read needs write access to recover it. See [Inspect a run](https://docs.mivern.ai/forge/guides/inspect-a-run) for how interrupted runs appear.

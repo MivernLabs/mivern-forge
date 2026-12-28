@@ -184,7 +184,7 @@ forge: Step clean failed. 1 of 3 parts of step clean failed.
   Changed the code? Start a new run instead
 ```
 
-A failed part does not stop the others. By default, Forge stops the run after 10 different failed parts. To raise that number, see [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail). `corpus` starts only when every part has a verified result.
+A failed part does not stop the others. By default, Forge stops the step after 10 different failed parts. To change that number, see [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail). `corpus` starts only when every part has a verified saved result.
 
 Read the failed run with `forge show one` (or `forge status one` for counts only):
 
@@ -237,7 +237,7 @@ If a run failed without any change to your files or code, pass `--resume` with t
 
 ## Choose how many parts may fail
 
-By default, Forge stops a step after `10` different failed parts, even if good files are still waiting. To finish every good file in one run, set `max_failed_parts` next to `each`. It takes a number from `1` through `10,000`.
+By default, Forge stops a step after `10` different failed parts, even if good files are still waiting. To finish every good file in one run, set `max_failed_parts` next to `each`. It takes an integer from `1` through `10,000`.
 
 Set it higher than the number of failures you expect. With `max_failed_parts: 12`, the 12th failure stops the step, and files that have not finished yet stay undone.
 
@@ -256,7 +256,7 @@ The limit is not part of the plan or of any result key. If run `batch` stopped a
 forge run clean_files.yaml --run-id batch --resume
 ```
 
-Forge keeps the finished files, tries the failed ones again, and starts the rest.
+Forge keeps the saved results of the finished parts, runs the failed parts again, and starts the rest.
 
 The step still fails if any part failed, and later steps wait until every part succeeds. The error shows the first 10 failures. This excerpt is from a run with 12 empty files and 3 good ones:
 
@@ -462,10 +462,11 @@ These rules hold for such a chain:
 - `replay_safe` must be `true` (`replay_safe=True` in Python).
 - `concurrency` sets how many parts run at the same time, from `1` through `64`.
 - The list holds at most `10,000` values and at most `1` MiB of JSON.
-- A step stops after `10` different failed parts by default. Set `max_failed_parts` (from `1` through `10,000`) to change the limit for a step with `each`. Equal values count as one part. In a chain, each step has its own limit. Changing `max_failed_parts` does not change plan keys or result keys. On Modal and Vast.ai, each failed part has cost money, so a high limit can cost more.
+- Forge stops a step after `10` different failed parts by default. Equal values count as one part, and each step in a chain has its own limit.
+- Set `max_failed_parts` (`1` through `10,000`) to change that limit without changing plan or result keys. See [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail) for resume rules and Modal or Vast.ai costs.
 - Positions start at `0`, and equal values share the part at the first position. Dictionaries with the same entries in a different order count as different values.
 - The list never changes inside a run. After a changed file, start a new run ID.
-- After a change of the code or an upgrade of Forge, a new run repeats every part. If the change cannot alter the results, [carry the finished parts](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each) into the new run.
+- After a code edit or a Forge upgrade, a new run repeats every part. If the change cannot alter the saved results, [carry the finished parts](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each) into the new run.
 
 See [Limits](https://docs.mivern.ai/forge/reference/limits) and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for full field rules. For command options, see [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs), [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain), and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).
 
