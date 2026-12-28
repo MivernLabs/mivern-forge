@@ -4,6 +4,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+Forge's version is part of what decides reuse. After the upgrade from 0.3.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep finished results instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
 ### Added
 
 - Carry the finished parts of a step with `each` into a new run with `--carry`, for example after an upgrade of Forge or from a run that did not finish. Each part with a valid saved result keeps it, and new, failed or unfinished parts run. See [Keep the finished parts of a step with each](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each).
@@ -115,7 +119,8 @@ Mivern Forge runs machine-learning pipelines in Python or YAML on your machine o
 - Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
 
-[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.3.0...main
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.4.0...main
+[0.4.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...v0.1.2

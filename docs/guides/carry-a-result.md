@@ -161,13 +161,13 @@ forge: Carrying a result needs a confirmation. Nothing was started.
 Carry the parts of clean from run first
   3 of its 3 parts have a result that this run can take
   A value that has none of these results runs. Forge knows how many when files is done
-  3 parts made in run first, today 13:06
+  3 parts made in run first, today 15:03
     Changed since then:
       environment_sha256
-        mivern-forge  ["0.3.0 (69f11f0eb01e)"] to ["0.4.0.dev0 (73fa485609fc)"]
+        mivern-forge  ["0.3.0"] to ["0.4.0"]
   Files: verified
 To accept exactly this, run the command below. Replace TEXT with your reason.
-forge run .../clean_files.yaml --run-id second --carry clean=first --confirm 0b165493fd14 --reason TEXT
+forge run .../clean_files.yaml --run-id second --carry clean=first --confirm 6c027ba09e9a --reason TEXT
 ```
 
 Forge groups parts made by the same code and packages together, even when several earlier runs made them.
@@ -177,15 +177,15 @@ Because `files` runs again to find new files, the preview cannot say yet how man
 Run the printed command with your reason. Forge takes three saved results and cleans only the new file (timestamps vary):
 
 ```text
-forge: 13:06:14 Run second of pipeline clean-files, 3 steps
-forge: 13:06:14 · files   started   in this process
-forge: 13:06:14 ✓ files   done      in 0.01s
-forge: 13:06:14 · clean   running   4 parts
-forge: 13:06:14 ✓ clean   carried   3 of 4 parts from run first
-forge: 13:06:14 ✓ clean   done      4 parts in 0.04s
-forge: 13:06:14 · corpus  started   in this process
-forge: 13:06:14 ✓ corpus  done      in 0.01s
-forge: 13:06:14 ✓ Run second succeeded in 0.08s, 3 steps done
+forge: 15:03:34 Run second of pipeline clean-files, 3 steps
+forge: 15:03:34 · files   started   in this process
+forge: 15:03:34 ✓ files   done      in 0.01s
+forge: 15:03:34 · clean   running   4 parts
+forge: 15:03:34 ✓ clean   carried   3 of 4 parts from run first
+forge: 15:03:34 ✓ clean   done      4 parts in 0.03s
+forge: 15:03:34 · corpus  started   in this process
+forge: 15:03:34 ✓ corpus  done      in 0.01s
+forge: 15:03:34 ✓ Run second succeeded in 0.07s, 3 steps done
 ```
 
 `forge explain second clean` counts the parts, prints your reason and shows what changed:
@@ -196,11 +196,11 @@ The step has 4 parts. 3 were carried from run first and 1 ran in this run.
   Reason: Forge does not change the cleaning
 Changed since run first:
   environment_sha256
-    mivern-forge  ["0.3.0 (69f11f0eb01e)"] to ["0.4.0.dev0 (73fa485609fc)"]
+    mivern-forge  ["0.3.0"] to ["0.4.0"]
   upstream
-    files  6b4d8c6036a2 to bd95f967db89
+    files  26fa02b00d92 to cee5993c440e
   upstream_artifacts
-    file  04c1bb9fdfd9 to 8095468ebd24
+    file  6aa30eb001e8 to e1185b4556a0
 ```
 
 The last four lines show that `files` made a different list. Add `--part 0` to compare one part with the run that made its saved result.
