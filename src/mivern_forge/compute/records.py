@@ -26,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 
-from mivern_forge.compute.images import PinnedImage
+from mivern_forge.compute.images import ImageSpec, LockedImage
 from mivern_forge.pipeline.artifacts import (
     SHA256,
     ArtifactManifest,
@@ -157,7 +157,7 @@ class Compute(BaseModel):
     of them. ``cpu`` is in cores, ``memory`` is in MiB and ``local_disk`` is in GiB. Local
     planning checks them as lower limits on this machine, and a profile sends them to
     the provider. ``max_duration`` is a positive wall-clock limit in seconds or text
-    such as ``4h``. ``image`` pins a container image by digest and needs a profile.
+    such as ``4h``. ``image`` takes a registry digest or a locked project and needs a profile.
     Invalid values raise ``ValidationError``.
     """
 
@@ -171,7 +171,7 @@ class Compute(BaseModel):
     memory: int | None = Field(default=None, gt=0)
     local_disk: int | None = Field(default=None, gt=0)
     max_duration: float | str | None = None
-    image: PinnedImage | None = None
+    image: ImageSpec | None = None
 
     @field_validator("max_duration")
     @classmethod
@@ -180,7 +180,10 @@ class Compute(BaseModel):
         return value
 
     def request(self) -> ComputeRequest:
-        return ComputeRequest(gpus_per_node=self.gpus, **self.model_dump(exclude={"gpus"}))
+        settings = self.model_dump(exclude={"gpus"})
+        if isinstance(self.image, LockedImage):
+            settings.pop("image")
+        return ComputeRequest(gpus_per_node=self.gpus, **settings)
 
 
 class Device(ComputeRecord):

@@ -472,6 +472,8 @@ declared environment digest. The compiler uses this environment for both the pla
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
 [planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L420))
 
+On Modal, a locked image uses `locked:` followed by the SHA-256 of the pinned base digest, Python patch version, build uv version and sorted wheel names, versions and hashes. Forge saves the list under `images/<environment_sha256>.json`. Matching locked identities promise the same base and wheel bytes. Registry images keep their digest identity and cross-provider reuse.
+
 The step's image takes precedence over the Modal profile's default image. A registry mirror
 with the same digest gives the same result key. Forge leaves placement and the controller's
 other packages out of that key.

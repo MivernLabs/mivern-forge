@@ -1,0 +1,10 @@
+apiVersion: mivern.forge/v1
+kind: Pipeline
+name: locked-modal-image
+steps:
+  measure:
+    operation: {python: ./measure.py:measure}
+    inputs: {value: 3}
+    cache: reuse
+    replay_safe: true
+    compute: {cpu: 1, max_duration: 5m}

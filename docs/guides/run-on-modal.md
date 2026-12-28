@@ -19,7 +19,7 @@ modal volume create --version=2 my-forge-files
 
 Never delete and recreate a Volume under the same name while runs refer to it. Forge tracks the Volume ID and treats a recreated Volume as different storage.
 
-Every remote step runs inside a Linux `amd64` container image that you supply. [Build a GPU image from a lock file](https://docs.mivern.ai/forge/guides/build-a-gpu-image) shows how to make and check one. Forge ships itself and your step files with each job, so the image only needs:
+Every remote step runs in a Linux `amd64` image. For public wheels, [build the image on Modal from your uv project](https://docs.mivern.ai/forge/guides/build-a-modal-image). For custom system packages or a private index, [build and pin a registry image](https://docs.mivern.ai/forge/guides/build-a-gpu-image). Forge ships itself and your step files with each job. When you supply a registry image, it needs:
 
 - A digest pin (`@sha256:` plus 64 lowercase hex digits).
 - Python 3.11 or later, Pydantic, PyYAML, and your step's third-party packages.

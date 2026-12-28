@@ -9,6 +9,8 @@ Explain why a step ran or reused a saved result by comparing its task key and re
 forge explain <run> <step> [--workspace DIR] [--json] [--part N] [--against RUN]
 ```
 
+For two runs with locked Modal images, environment changes show the package versions and wheel hashes that changed.
+
 ## Arguments and options
 
 | Argument or option | Description |

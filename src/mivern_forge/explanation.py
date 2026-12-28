@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, JsonValue
 
+from mivern_forge.compute.locked_image import read_image_identity
 from mivern_forge.pipeline.artifacts import Record, canonical_bytes, ordered_bytes
 from mivern_forge.pipeline.entry_order import ORDER, keeps_order, reordered, without_order
 from mivern_forge.pipeline.parts import linked_inputs, owning_step, part_position
@@ -293,6 +295,7 @@ def compare_step(
     *,
     events: Iterable[LogRecord] = (),
     part: int | None = None,
+    workspace_path: Path | None = None,
 ) -> StepExplanation:
     """Compare saved records without consulting current code, packages or files.
 
@@ -330,6 +333,16 @@ def compare_step(
         changed = tuple(name for name in changed if name not in _INPUT_PARTS)
     provenance = ProvenanceChanges()
     if previous is not None and {"code_sha256", "environment_sha256"}.intersection(changed):
+        images = (
+            (None, None)
+            if workspace_path is None
+            else (
+                read_image_identity(
+                    workspace_path, str((previous_parts or {}).get("environment_sha256", ""))
+                ),
+                read_image_identity(workspace_path, str(parts.get("environment_sha256", ""))),
+            )
+        )
         # Version 1 keys cover whole files and have no package origins.
         provenance = compare_provenance(
             read_provenance(previous.details),
@@ -338,6 +351,7 @@ def compare_step(
             step=step,
             changed=changed,
             traced=1 not in {previous.identity_version, run.identity_version},
+            images=images,
         )
     step_events = [event for event in events if event.run_id == run.run_id]
     ran = _part_that_ran(current)
@@ -436,7 +450,9 @@ def explain_step(
         workspace.run(against) if against is not None else _previous_run(workspace, run, step)
     )
     events = _step_events(workspace, run_id, ran or chosen.name)
-    explanation = compare_step(run, step, previous, events=events, part=part)
+    explanation = compare_step(
+        run, step, previous, events=events, part=part, workspace_path=workspace._state.workspace
+    )
     if explanation.part is None or chosen.result is None:
         return explanation
     made_in = workspace._made_in(chosen.result)

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cached_property
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from pydantic import AwareDatetime, Field, FiniteFloat, JsonValue
 
@@ -24,6 +24,9 @@ from mivern_forge.compute.records import (
 from mivern_forge.pipeline.artifacts import ArtifactRef, Producer
 from mivern_forge.pipeline.operations import Port
 from mivern_forge.pipeline.state import Location
+
+if TYPE_CHECKING:
+    from mivern_forge.compute.modal_image import BuildImage
 
 # The folders of a job on the worker, below the folder that the provider chooses. The provider puts
 # FORGE_FOLDER first on the import path of the process that runs the wrapper.
@@ -142,6 +145,7 @@ class RemoteJob:
     request: ComputeRequest
     limits: AttemptLimits
     files: Mapping[str, bytes]
+    image_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -292,6 +296,7 @@ class RemoteTarget:
     clean_up: Callable[[AttemptEnded], Iterable[str]] | None = None
     # Raises if a new attempt cannot start. Forge calls it before it uploads anything for one.
     check_start: Callable[[], None] | None = None
+    build_image: BuildImage | None = None
 
     @cached_property
     def location(self) -> Location:

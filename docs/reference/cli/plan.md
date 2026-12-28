@@ -23,6 +23,8 @@ forge plan <pipeline> [--workspace DIR] [--set STEP.inputs.NAME=VALUE] [--carry 
 
 This command also accepts the [general options](https://docs.mivern.ai/forge/reference/cli#general-options).
 
+With a [locked Modal image](https://docs.mivern.ai/forge/guides/build-a-modal-image), Forge uses uv offline and reports the number of selected wheels.
+
 ## Examples
 
 Run from a copy of `examples/getting-started/` to compile the pipeline without touching any workspace:

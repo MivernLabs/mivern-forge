@@ -124,7 +124,7 @@ input.
 | `location_id` | Where its files go. |
 | `request_json` | The whole compute request, including the fields that stay out of the result key, in `settle_seconds` how long Forge waits for late files, in `reusable` whether other runs may take the result, and in `replaced` which results of the run it replaces because their store is not available. It holds what a later Forge process needs to follow the job and to accept its receipt without the pipeline file. A `resume_checkpoint` in it is a [checkpoint reference](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#checkpoint-reference). |
 | `start_by`, `deadline` | The time limits fixed at submit (G11). |
-| `provider_ids_json` | A list of entries with a kind, such as `modal-call`, an ID and a time. An entry never changes once saved (G6). The local adapter saves its process group ID, GPU numbers and port here before step code runs. |
+| `provider_ids_json` | A list of entries with a kind, such as `modal-call` or `modal-image`, an ID and a time. An entry never changes once saved (G6). The local adapter saves its process group ID, GPU numbers and port here before step code runs. |
 | `observed_json` | The last provider status, as a contract status, and when Forge read it. For display only. |
 | `outcome_class` | The class of a failed attempt, under [Retry classes](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#retry-classes). Forge sets it even when the worker left no record. |
 | `outcome_json` | The worker's outcome record, if there is one. |
@@ -381,7 +381,7 @@ version of itself. The start marker has no digest, because the provider either a
 | `api_version` | `mivern.receipt/v1`. |
 | `run_id`, `step`, `result_key`, `execution_key`, `generation` | Which attempt and which start wrote it. |
 | `outputs` | An object with one entry per declared output, under the output's name. Each has `ref`, today's `ArtifactRef`, and `manifest`, the content of its `artifact.json`. |
-| `code_sha256`, `image` | The code digest from the request, and the image digest if there is one. The wrapper writes the code digest only after each source file matched the SHA-256 in the request. |
+| `code_sha256`, `image` | The code digest from the request and, when the step uses an image, the registry digest or `locked:` image key. The wrapper writes the code digest only after each source file matched the SHA-256 in the request. |
 | `untraced_files` | Optional. The user's own source files that the step loaded and that its code digest does not cover ([Code](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#what-forge-cannot-see)). |
 | `device` | Device type, device count and world size that the step really had. |
 | `resumed_from` | The [checkpoint reference](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#checkpoint-reference) it started from, or nothing. |

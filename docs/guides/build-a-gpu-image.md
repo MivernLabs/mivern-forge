@@ -3,7 +3,7 @@ title: Build a GPU image from a lock file
 description: Build a Linux amd64 image with uv, check its CUDA packages without a GPU, and pin it in a Forge compute profile.
 ---
 
-A Modal or Vast.ai GPU step uses the packages in its container. Build the image from your `pyproject.toml` and `uv.lock`, check it on your laptop, then give Forge the registry digest.
+A Modal or Vast.ai GPU step uses the packages in its container. Build the image from your `pyproject.toml` and `uv.lock`, check it on your laptop, then give Forge the registry digest. On Modal, Forge can also [build an image directly from the lock file](https://docs.mivern.ai/forge/guides/build-a-modal-image) when the project uses public Linux wheels.
 
 ## Prepare the lock file
 

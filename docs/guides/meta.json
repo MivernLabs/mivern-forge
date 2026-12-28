@@ -8,6 +8,7 @@
     "local-compute",
     "checkpoints",
     "run-on-modal",
+    "build-a-modal-image",
     "run-on-vast",
     "build-a-gpu-image",
     "bind-a-dataset",

@@ -150,7 +150,7 @@ Limits do not change the plan key. See [Raise a limit](https://docs.mivern.ai/fo
 | `memory` | `int \| null` | `null` | Positive MiB value. Checked as a lower limit locally, forwarded to Modal (`128` to `344064` on Modal CPU-only steps), and used as a minimum on Vast.ai offers. |
 | `local_disk` | `int \| null` | `null` | Positive GiB value. Checked as a lower limit locally, forwarded to Modal (at most `3072` GiB), and allocated on Vast.ai (defaults to `32` GiB when omitted). |
 | `max_duration` | `int \| float \| str \| null` | `null` | Positive seconds or duration text (`<number>` plus `s`, `m`, `h` or `d`, such as `30m` or `4h`). Required for Modal (`> 30s`) and Vast.ai (`> 5m`) steps. Waiting for GPUs does not count against it. |
-| `image` | `str \| null` | `null` | Container image pinned with `@sha256:` and 64 lowercase hex digits. Overrides the profile image and requires a profile. |
+| `image` | `str \| mapping \| null` | `null` | Digest-pinned registry image or a locked image mapping on Modal. Overrides the profile image and requires a profile. |
 
 A registered operation with `compute` requires a top-level `registry`. See [Compute requests](https://docs.mivern.ai/forge/reference/limits#compute-requests).
 
@@ -281,7 +281,7 @@ max_queue_time: 1h
 | `provider` | `str` | Required | Literal `"modal"`. |
 | `volume` | `str` | Required | Existing version 2 Modal Volume name matching `[A-Za-z0-9_.-]{1,64}` (cannot match an `ap-` App ID). |
 | `environment` | `str \| null` | `null` | Modal environment name matching `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}` (cannot start with `en-`). |
-| `image` | `str \| null` | `null` | Linux amd64 container image pinned with `@sha256:` and 64 lowercase hex digits. Required in either the profile or `steps.<name>.compute.image`. |
+| `image` | `str \| mapping \| null` | `null` | Digest-pinned Linux amd64 registry image or a [locked image mapping](https://docs.mivern.ai/forge/guides/build-a-modal-image). Required in the profile or step. |
 | `registry_secret` | `str \| null` | `null` | Modal Secret name matching `[A-Za-z0-9_.-]{1,64}` (cannot match an `ap-` App ID). |
 | `secrets` | `list[str]` | `[]` | Names of Modal Secrets in the profile's environment, each once, with the same name rule as `registry_secret`. Modal gives their variables to every step that runs with the profile. The names do not affect reuse. See [Give a step an API key or token](https://docs.mivern.ai/forge/guides/run-on-modal#give-a-step-an-api-key-or-token). |
 | `placement` | `object \| null` | `null` | Optional mapping with `region` (one of `us`, `us-east`, `us-central`, `us-south`, `us-west`, `eu`, `eu-west`, `eu-north`, `eu-south`, `ap`, `ap-northeast`, `ap-southeast`, `ap-south`, `jp`, `kr`, `au`, `in`, `uk`, `ca`, `me`, `sa`, `af`, `mx`) and optional `provider` (`"modal"` or `null`). `instance_type` must be omitted for Modal. |
