@@ -176,7 +176,7 @@ forge: 01:41:57 · corpus  skipped   Forge did not start the step
 forge: 01:41:57 ✗ Run one failed in 0.08s, 1 step done
 forge: Step clean failed. 1 of 3 parts of step clean failed.
   Part 1, {"name":"b.txt","digest":"e3b0c44298fc1c14"}. ValueError: b.txt has no text
-2 parts have a saved result. Resume the run to start only the others. After a change of the list, use a new run ID, and it takes these results too. After a change of the step's code, every part runs again.
+2 parts have a saved result. Resume the run to start only the others. After a change of the list, use a new run ID, and it takes these results too. After a change of the step's code, every part runs again unless you carry these results.
   1 step has results
   1 step did not start: corpus
   → forge show one
@@ -266,7 +266,7 @@ forge: Step clean failed. 12 of 15 parts of step clean failed.
   ...
   Part 9, {"name":"bad-10.txt","digest":"e3b0c44298fc1c14"}. ValueError: bad-10.txt has no text
   And 2 more. forge show lists all of them with value and error
-3 parts have a saved result. Resume the run to start only the others. After a change of the list, use a new run ID, and it takes these results too. After a change of the step's code, every part runs again.
+3 parts have a saved result. Resume the run to start only the others. After a change of the list, use a new run ID, and it takes these results too. After a change of the step's code, every part runs again unless you carry these results.
 ```
 
 Run `forge show batch` to list every failed part with its value and error, or add `--json` for a script.
@@ -465,6 +465,7 @@ These rules hold for such a chain:
 - A step stops after `10` different failed parts by default. Set `max_failed_parts` (from `1` through `10,000`) to change the limit for a step with `each`. Equal values count as one part. In a chain, each step has its own limit. Changing `max_failed_parts` does not change plan keys or result keys. On Modal and Vast.ai, each failed part has cost money, so a high limit can cost more.
 - Positions start at `0`, and equal values share the part at the first position. Dictionaries with the same entries in a different order count as different values.
 - The list never changes inside a run. After a changed file, start a new run ID.
+- After a change of the code or an upgrade of Forge, a new run repeats every part. If the change cannot alter the results, [carry the finished parts](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each) into the new run.
 
 See [Limits](https://docs.mivern.ai/forge/reference/limits) and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for full field rules. For command options, see [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs), [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain), and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).
 
@@ -476,4 +477,3 @@ Skip `each` in these cases:
 - The parts need each other's results, such as whole-corpus deduplication. Use a data engine inside one step instead, as in [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove) or [Process data with Ray Data](https://docs.mivern.ai/forge/guides/process-data-with-ray).
 - A costly model has to stay loaded between parts. Each part runs the step function on its own.
 - You want to train on all parts as one table. Bind a sharded dataset instead, as in [Bind a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset).
-- You want to [carry the step's result](https://docs.mivern.ai/forge/guides/carry-a-result) into a new run with `--carry`.

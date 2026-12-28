@@ -36,17 +36,17 @@ This section is Done.
 - A step can have a compute request, `Compute` in Python or `compute` in YAML
   ([records.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/records.py)). Forge runs it through
   [local compute](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/compute-contract.md#local-compute) or through Modal. A separate Modal profile enables offline planning
-  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L387)).
+  ([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L427)).
 - A Modal compute profile places each requested step in a detached app with one
   function call. The adapter requests CPU, GPU, memory and disk according to the
   step and records the app ID and call ID as they arrive.
   [Modal submission](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L564-L600).
 - Forge uploads local inputs and uses a version 2 Modal Volume for the files of
   the steps it places there. The Volume can also hold outputs passed from one
-  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L981-L1001)
+  step to another. [Input placement](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L989-L1009)
   [Volume resolution](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L190-L207).
 - The worker image can be a digest-pinned registry reference
-  ([images.py, line 15](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L15)).
+  ([images.py, line 24](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/images.py#L24)).
 - A Modal step can use a locked image. Forge selects and hashes the Linux wheels before hosted work, then builds the image after checking step Secrets and before opening an attempt. A build shares its answer within the run and has an hour of its own. The job starts from the returned Modal image ID.
 - For Modal, Forge stages the job under `/forge-job` and the bootstrap under `/root`. The image
   supplies `python` and `pip` on `PATH`, Pydantic, PyYAML and the step's dependencies.
@@ -103,8 +103,8 @@ Planned by the authoring rule in issue #10. A step says what compute it needs. A
 file says where that compute comes from. With no profile, it comes from the machine that runs
 Forge. The same pipeline can then run locally, on Modal or through SkyPilot by changing only the
 profile. The step fields and Modal profile file are Done. Python planning accepts the profile
-through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L961) or
-[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L387). The
+through [`Pipeline.plan`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L968) or
+[`compile_pipeline_spec`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L427). The
 [profile loader](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/profile.py#L100) checks the YAML and rejects
 unknown fields. The `--profile` flag of `forge plan`, `forge run` and `forge retry` is Done
 ([cli.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/cli.py)). The SkyPilot profile is Planned.
@@ -276,7 +276,7 @@ consumer needs no provider call. See [the offline planning test](https://github.
 ## Device type
 
 The Modal planner's exact device mapping is Done
-([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L12)).
+([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L13)).
 `device_type` names the accelerator model. The trainer sees the
 model, and precision support differs between models, so the model is what Q3 calls
 trainer-visible. Forge keeps its own model vocabulary, and each adapter maps it to provider
@@ -297,9 +297,9 @@ names.
 
 ## Capability checks
 
-The offline Modal check is Done ([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L90)).
+The offline Modal check is Done ([modal_limits.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L91)).
 The compiler reports every failing step and field together
-([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L292)), and `forge plan` prints each note
+([planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L332)), and `forge plan` prints each note
 on a step. The adapter's Volume check is Done
 ([ModalVolume._open](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L190)). The SkyPilot checks are Planned.
 
@@ -329,7 +329,7 @@ Planned by the issue #10 defaults for an outer timeout, and by the project rule 
 cost settings. G11 states the promise. Modal planning uses a 30-second finish margin
 to leave time to publish final attempt records after step work. The planner applies it to
 both the function timeout and the marker lifetime
-([`FINISH_MARGIN_SECONDS`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L7),
+([`FINISH_MARGIN_SECONDS`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal_limits.py#L8),
 [Modal timeouts](https://modal.com/docs/guide/timeouts)). The upload of the outputs counts as part of
 `max_duration`, so a step with large files needs a longer one.
 
@@ -654,7 +654,7 @@ Done in the Modal adapter, tested with native SDK payloads offline and in a
 container of the function, before the wrapper starts. Forge passes on names only.
 
 For each new attempt, Forge asks Modal for each Secret once. It does so
-[before it uploads an input](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1825-L1826), beside the lookup of the Volume. In SDK 1.7.0,
+[before it uploads an input](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1848-L1849), beside the lookup of the Volume. In SDK 1.7.0,
 `Secret.from_name(...).hydrate()` sends `SecretGetOrCreate` without a creation type, and the answer
 has the Secret's ID and the names of its variables. It has no field for a value
 ([check](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/compute/modal.py#L457-L498)). The names come from `_get_keys`, which is private in the SDK. The SDK

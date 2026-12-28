@@ -64,6 +64,9 @@ def cost_lines(plan: CompiledPlan, carried: Collection[str] = ()) -> Iterator[st
             _, _, source = first_list(plan.snapshot["steps"], step.name)
             # Equal values share one machine.
             values = len(PartList.of(source).positions) if isinstance(source, list) else None
+        # A carry into an empty list has a count and no results.
+        if step.carried_parts or step.parts_to_run is not None:
+            values = step.parts_to_run
         if values == 0:
             continue
         found = True
@@ -73,6 +76,7 @@ def cost_lines(plan: CompiledPlan, carried: Collection[str] = ()) -> Iterator[st
             profile,
             tries=1 + (rules.infrastructure_retries if step.operation.replay_safe else 0),
             values=values,
+            carries=bool(step.carried_parts),
         )
     if found:
         yield costs.profile(profile)

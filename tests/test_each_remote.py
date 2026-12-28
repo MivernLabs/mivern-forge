@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from remote_fakes import APP_KIND, CALL_KIND, FakeFiles
-from test_remote_steps import Forge, Project, remote, until
+from test_remote_steps import IMAGE, Forge, Project, remote, until
 from test_remote_steps import forge as forge
 from test_remote_steps import project as plain_project  # noqa: F401 - a fixture
 
@@ -734,3 +734,111 @@ def test_cancel_ends_the_jobs_of_the_parts(project: Project, forge: Forge) -> No
     _mark(project, "hold", "abc", there=False)
     forge.resume()
     assert project.value("report") == "A,B,C"
+
+
+REASON = "The other image has the same packages"
+OTHER_IMAGE = IMAGE.replace("a" * 64, "b" * 64)
+
+
+def _carry(forge: Forge, run_id: str = "two", step: str = "clean") -> tuple[str, list[str]]:
+    """Preview a carry from run ``one``. Return its text and the options that confirm it."""
+    carry = ("--carry", f"{step}=one")
+    shown = forge.run(run_id, *carry, code=1)
+    found = re.search("--confirm ([0-9a-f]+)", shown)
+    assert found is not None, shown
+    return shown, [*carry, "--confirm", found[1], "--reason", REASON]
+
+
+def test_a_carried_part_starts_no_job(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "abc"), report=JOINED)
+    _mark(project, "bad", "b")
+    forge.run(code=1)
+    _mark(project, "bad", "b", there=False)
+    assert project.jobs() == 3
+    project.profile(image=OTHER_IMAGE)
+    project.pipeline(clean=_clean(project, "cadb"), report=JOINED)
+    shown, confirmed = _carry(forge)
+    assert "2 of 4 values take a result, and 2 run" in shown
+    assert "Files: at a provider, unchecked" in shown and "may still run" not in shown
+    planned = forge(
+        *("plan", str(project.root / "x.yaml"), "--workspace", str(project.workspace)),
+        *("--profile", str(project.root / "profile.yaml"), "--carry", "clean=one"),
+    )
+    assert "clean runs for 2 parts. The others take a carried result" in planned
+    assert '"reason": "carried_parts"' in planned
+    done = forge.run("two", *confirmed)
+    assert "clean   carried   2 of 4 parts from run one" in done
+    assert project.jobs() == 5
+    assert project.value("report", "two") == "C,A,D,B"
+    assert _causes(project, "two") == {"clean:2": OK, "clean:3": OK}
+    # A resume takes the choice from the saved plan.
+    forge.resume("two")
+    assert project.jobs() == 5
+
+
+def test_no_job_starts_before_every_carried_part_is_checked(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "ab"))
+    forge.run()
+    project.profile(image=OTHER_IMAGE)
+    project.pipeline(clean=_clean(project, "nab"))  # The new part comes first.
+    _, confirmed = _carry(forge)
+    _payload(project, "clean:1").write_text('"longer"')
+    shown = forge.run("two", *confirmed, code=1)
+    assert "cannot use 1 of the 2 results of step clean carried from run one" in shown
+    assert 'Part 2, "b".' in shown
+    assert project.jobs() == 2 and not _causes(project, "two")
+
+
+def test_the_reader_finds_a_change_of_a_carried_part_there(project: Project, forge: Forge) -> None:
+    """A file with the same size passes the first check, as for any result at a provider."""
+    project.pipeline(clean=_clean(project, "ab"))
+    forge.run()
+    project.profile(image=OTHER_IMAGE)
+    project.pipeline(clean=_clean(project, "ab"), report=JOINED)
+    _, confirmed = _carry(forge)
+    _payload(project, "clean:1").write_text('"X"')
+    assert "clean:1" in forge.run("two", *confirmed, code=1)
+    assert project.jobs() == 2
+    assert "carried from run one" in forge.run("two", "--resume", code=1)
+    assert project.jobs() == 2
+
+
+def test_a_preview_names_parts_that_can_still_run(project: Project, forge: Forge) -> None:
+    project.pipeline(concurrency=2, clean=_clean(project, "ab"))
+    _mark(project, "hold", "b")
+    with project.start(*project.command("one")) as process:
+        project.until_ran(2)
+        until(lambda: _causes(project) == {"clean:0": OK, "clean:1": [("first", "running")]})
+        process.kill()
+        process.communicate()
+    project.profile(image=OTHER_IMAGE)
+    shown, _ = _carry(forge)
+    assert "1 of 2 values take a result, and 1 run" in shown
+    assert (
+        "  These values may still run at the provider in run one, and this run would start the "
+        'same work again:\n    "b"\n'
+        f"  Run forge cancel one --workspace {project.workspace} first\n"
+    ) in shown
+    # The new run does not repeat the work of a value that its list does not have.
+    project.pipeline(clean=_clean(project, "ac"))
+    shown, _ = _carry(forge)
+    assert "may still run" not in shown and "forge cancel" not in shown
+    project.pipeline(clean=_clean(project, "ab"))
+    _mark(project, "hold", "b", there=False)
+    forge.cancel()
+    shown, _ = _carry(forge)
+    assert "may still run" not in shown
+
+
+def test_a_step_whose_parts_are_all_carried_is_done_once(project: Project, forge: Forge) -> None:
+    project.pipeline(clean=_clean(project, "ab"), report=JOINED)
+    forge.run()
+    project.profile(image=OTHER_IMAGE)
+    shown, confirmed = _carry(forge)
+    assert "These steps will not run." in shown
+    done = forge.run("two", *confirmed)
+    assert [line.split()[3:] for line in done.splitlines() if "✓ clean" in line] == [
+        "clean carried 2 of 2 parts from run one".split()
+    ]
+    assert "Run two succeeded" in done and ", 1 step carried and 1 done" in done
+    assert project.jobs() == 2

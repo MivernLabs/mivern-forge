@@ -81,7 +81,9 @@ from mivern_forge.pipeline.carry import (
     CarryRequest,
     carried_keys,
     confirm_carry,
+    match_parts,
     refuse_equal_step,
+    with_known_counts,
     with_saved_choice,
 )
 from mivern_forge.pipeline.checkpoint_publication import (
@@ -102,6 +104,7 @@ from mivern_forge.pipeline.part_steps import (
     link_parts,
     list_identity,
     plan_parts,
+    problem_lines,
     with_part_inputs,
 )
 from mivern_forge.pipeline.parts import (
@@ -133,6 +136,7 @@ from mivern_forge.pipeline.state import (
     ControllerBusy,
     FailedAttempt,
     Location,
+    MadeResult,
     OpenAttempt,
     PlanChanged,
     SavedInput,
@@ -150,6 +154,7 @@ from mivern_forge.pipeline.verification import (
 )
 from mivern_forge.pruning_delete import prune_finished_work
 from mivern_forge.suggestions import UnknownStep
+from mivern_forge.text import counted
 from mivern_forge.tracked_files import TRACKED_FILE_PREFIX
 from mivern_forge.workspace_paths import RUN_ID
 
@@ -300,6 +305,12 @@ def _producer(reference: object) -> str | None:
 
 def _failure_message(directory: Path, message: str) -> str:
     return f"{message.rstrip('.')}. The step printed to {directory / 'log.txt'}"
+
+
+def _nothing_to_retry(run_id: str, step: str) -> ValueError:
+    return ValueError(
+        f"Step {step} already has a result in run {run_id}, so there is nothing to retry"
+    )
 
 
 def _with_dependencies(plan: CompiledPlan, name: str) -> tuple[PlannedStep, ...]:
@@ -580,10 +591,7 @@ class LocalRunner:
             for name in self._step_and_parts(run_id, approved):
                 self._check_remote_content(run_id, name)
         if self._has_results(run_id, approved, unchecked):
-            raise ValueError(
-                f"Step {approved} already has a result in run {run_id}, so there is nothing to "
-                "retry"
-            )
+            raise _nothing_to_retry(run_id, approved)
         if retry.checkpoint is not None:
             self._check_chosen(retry.checkpoint)
         return approved
@@ -1461,6 +1469,31 @@ class LocalRunner:
         made = self.state.made_result(carried.attempt_id)
         if not made.valid:
             raise ValueError(failed_before)
+        try:
+            refs = self._check_carried(run_id, step, made, inputs, check)
+        except ValueError as error:
+            if isinstance(error, PipelineCancelled):
+                raise
+            raise ValueError(
+                f"Step {step.name}: Forge cannot use the result carried from run "
+                f"{carried.run_id}. {str(error).rstrip('.')}. {no_run}"
+            ) from error
+        detail = f"verified result of run {carried.run_id}"
+        held = self.state.accept_carried(run_id, step.name, made.result.result_id, detail)
+        if held is None:  # Another step or process marked it since the check above.
+            raise ValueError(failed_before)
+        unchecked.discard(held)
+        return refs
+
+    def _check_carried(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        made: MadeResult,
+        inputs: Mapping[str, ArtifactRef],
+        check: Callable[[], None],
+    ) -> dict[str, ArtifactRef]:
+        """Check the files of a carried result. Mark it and raise ValueError if they fail."""
         result = made.result
 
         def read_remote(ref: ArtifactRef) -> ArtifactManifest:
@@ -1469,32 +1502,22 @@ class LocalRunner:
 
         try:
             if result.location.remote:
-                refs = verify_outputs(
+                return verify_outputs(
                     step.operation, made.producer, inputs, result.outputs, read_remote
                 )
-            else:
-                refs = verify_task_outputs(
-                    self.open_store(result.location.identity),
-                    step.operation,
-                    made.task_key,
-                    inputs,
-                    result.outputs,
-                    producer=made.producer,
-                )
+            return verify_task_outputs(
+                self.open_store(result.location.identity),
+                step.operation,
+                made.task_key,
+                inputs,
+                result.outputs,
+                producer=made.producer,
+            )
         except ValueError as error:
             self._reject(
                 run_id, step.name, error, result_id=result.result_id, location=result.location
             )
-            raise ValueError(
-                f"Step {step.name}: Forge cannot use the result carried from run "
-                f"{carried.run_id}. {str(error).rstrip('.')}. {no_run}"
-            ) from error
-        detail = f"verified result of run {carried.run_id}"
-        held = self.state.accept_carried(run_id, step.name, result.result_id, detail)
-        if held is None:  # Another step or process marked it since the check above.
-            raise ValueError(failed_before)
-        unchecked.discard(held)
-        return refs
+            raise
 
     def _accept(
         self,
@@ -2179,7 +2202,7 @@ class LocalRunner:
         if not self.state.has_run(run_id):
             return
         saved = self.state.saved_plan(run_id)
-        if any("carried" in step for step in saved["steps"].values()):
+        if any({"carried", "carried_parts"} & step.keys() for step in saved["steps"].values()):
             resumed = with_saved_choice(plan, saved)
             self.state.check_plan(run_id, resumed.key)
             raise PlanChanged(
@@ -2219,7 +2242,17 @@ class LocalRunner:
         pipeline = plan.pipeline
         assert pipeline is not None  # Local compilation always names the pipeline.
         if self._diagnostics is not None and self._diagnostics.on_plan is not None:
-            self._diagnostics.on_plan(plan)
+            shown = plan
+            if resume and self.state.has_run(run_id):
+                shown = with_saved_choice(plan, self.state.saved_plan(run_id))
+                if any(step.carried_parts for step in shown.steps):
+                    # The run refuses another plan below, so that one needs no counts.
+                    with contextlib.suppress(PlanChanged):
+                        self.state.check_plan(run_id, shown.key)
+                        shown = with_known_counts(
+                            shown, self.state, run_id, open_store=self.open_store
+                        )
+            self._diagnostics.on_plan(shown)
         self._target = None if plan.profile is None else self._targets.open(plan.profile)
         self._infrastructure_retries = (
             MAX_INFRASTRUCTURE_RETRIES
@@ -2319,8 +2352,8 @@ class LocalRunner:
                 if step.compute is not None and (image := step.compute.locked_image) is not None:
                     folder = self.workspace / "images"
                     folder.mkdir(exist_ok=True)
-                    path = folder / f"{step.operation.environment_sha256}.json"
-                    write_atomic(path, image.identity.model_dump_json().encode())
+                    record = folder / f"{step.operation.environment_sha256}.json"
+                    write_atomic(record, image.identity.model_dump_json().encode())
             self._image_builds = ModalImageBuilds()
             self._carried_keys = carried_keys(plan, self.state)
             self.state.begin_run(run_id, resume=resume, retries=self._infrastructure_retries)
@@ -2464,12 +2497,14 @@ class LocalRunner:
         check: Callable[[], None],
         *,
         again: Collection[str],
+        unchecked: set[int],
     ) -> PartGroup:
         """Read the list of a step with ``each``, and save it before the first part starts.
 
         ``lists`` has the lists of the steps with ``each`` before this one. A step that takes the
         results of one of them has the same list. ``again`` has the failed parts that can start
-        again by themselves.
+        again by themselves. The parts with a carried result take it here, so a damaged one stops
+        the step before another part starts.
         """
         assert step.spec.each is not None
         ((name, values),) = step.spec.each.items()
@@ -2491,13 +2526,87 @@ class LocalRunner:
                 path, _ = self._read_input(run_id, self._fetch_input(run_id, source, check))
                 found = load_value(path, "json")
             parts, steps = plan_parts(step, found)
+        part_inputs = {name: {**inputs, **linked.get(name, {})} for name in steps}
+        chosen = match_parts(step.carried_parts, steps, part_inputs)
+        results = self.state.made_results(chosen.values()) if chosen else {}
+        taking = {name: results[attempt] for name, attempt in chosen.items()}
         keys = {
-            name: part.task_key({**inputs, **linked.get(name, {})}) for name, part in steps.items()
+            name: taking[name].task_key if name in taking else part.task_key(part_inputs[name])
+            for name, part in steps.items()
         }
         made_by = None if listed is None else list_identity(listed)
         self.state.open_parts(run_id, step.name, parts, keys, source=made_by)
         failed = self.state.failed_parts(run_id, step.name).keys() - set(again)
-        return PartGroup(step, parts, steps, failed)
+        taken: dict[str, dict[str, ArtifactRef]] = {}
+        if step.carried_parts and steps:
+            taken = self._take_parts(
+                run_id, step, parts, steps, taking, part_inputs, check, unchecked
+            )
+        return PartGroup(step, parts, steps, failed, taken)
+
+    def _take_parts(
+        self,
+        run_id: str,
+        step: PlannedStep,
+        parts: PartList,
+        steps: Mapping[str, PlannedStep],
+        made: Mapping[str, MadeResult],
+        inputs: Mapping[str, Mapping[str, ArtifactRef]],
+        check: Callable[[], None],
+        unchecked: set[int],
+    ) -> dict[str, dict[str, ArtifactRef]]:
+        """Complete each part in ``made`` with its carried result, or fail before any part runs."""
+        source_run = step.carried_parts[0].run_id
+        if not made:
+            raise ValueError(
+                f"No value of step {step.name} has a result that the user carried from run "
+                f"{source_run}, so Forge started no part. Compare the list with the one of that "
+                "run, or start a new run without the carry"
+            )
+        taken: dict[str, dict[str, ArtifactRef]] = {}
+        errors: dict[str, str] = {}
+
+        def take(name: str) -> None:
+            check()
+            if not made[name].valid:
+                errors[name] = "The result failed an earlier check"
+                return
+            try:
+                taken[name] = self._check_carried(
+                    run_id, steps[name], made[name], inputs[name], check
+                )
+            except PipelineCancelled:
+                raise
+            except ValueError as error:
+                errors[name] = str(error)
+
+        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+            list(pool.map(take, made))
+        if not errors:
+            names = parts.names(step.name)
+            count = sum(name in made for name in names)
+            held = self.state.accept_carried_parts(
+                run_id,
+                step.name,
+                {name: item.result.result_id for name, item in made.items()},
+                f"{count:,} of {counted(len(names), 'part')} from run {source_run}",
+            )
+            if held is not None:
+                unchecked.difference_update(held.values())
+                return taken
+            errors = {
+                name: "The result failed an earlier check"
+                for name, item in made.items()
+                if not self.state.made_result(item.attempt_id).valid
+            }
+        message = (
+            f"Forge cannot use {len(errors):,} of the {counted(len(made), 'result')} of step "
+            f"{step.name} carried from run {source_run}, so it started no part. It does not run a "
+            "part in place of a carried result. Preview the carry again for a new run. The preview "
+            "leaves out damaged results, and those parts run."
+        )
+        ordered = {name: errors[name] for name in made if name in errors}
+        raise ValueError("\n".join([message, *problem_lines(step.name, parts, ordered)]))
 
     def _part_failure(self, run_id: str, group: PartGroup) -> ValueError:
         """Save and return the failure of a step whose parts failed."""
@@ -2612,7 +2721,14 @@ class LocalRunner:
             try:
                 self._check_cancelled(run_id, check_worker_cancelled)
                 return self._open_parts(
-                    run_id, step, inputs, outputs, lists, check_worker_cancelled, again=failures
+                    run_id,
+                    step,
+                    inputs,
+                    outputs,
+                    lists,
+                    check_worker_cancelled,
+                    again=failures,
+                    unchecked=unchecked,
                 )
             except BaseException as error:
                 if stays_open(error):
@@ -2758,7 +2874,14 @@ class LocalRunner:
                             unsettled = error
                         continue
                     groups[name] = group
-                    ready = {approved} if approved in group.left else group.left
+                    outputs.update(group.taken)
+                    if approved is not None and approved in group.taken:
+                        # The retry began before the run had matched the list with the results.
+                        nothing = _nothing_to_retry(run_id, approved)
+                        stop_with(nothing)
+                        raise nothing
+                    # If the approved part has failed already, the others still wait for a later call.
+                    ready = group.left & {approved} if approved in group.steps else group.left
                     pending += [part for name, part in group.steps.items() if name in ready]
                     go_on(group)
                 for future in [future for future in active if future.done()]:

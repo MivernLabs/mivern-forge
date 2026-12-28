@@ -48,6 +48,7 @@ class StepCosts(Protocol[ProfileT_contra]):
         *,
         tries: int,
         values: int | None,
+        carries: bool = False,
     ) -> tuple[str, ...]:
         """Say the most that a step can cost.
 

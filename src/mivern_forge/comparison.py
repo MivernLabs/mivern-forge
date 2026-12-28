@@ -33,7 +33,6 @@ from mivern_forge.pipeline.evaluation import (
     validate_evaluation,
 )
 from mivern_forge.pipeline.parts import owning_step
-from mivern_forge.pipeline.planning import CarriedResult
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.suggestions import UnknownStep
@@ -62,12 +61,18 @@ class StepComparison(Record):
 
 
 class CarriedInto(Record):
-    """A step that got its result by a carry, and the run and step that made the result."""
+    """A step that got its result by a carry, and the run and step that made the result.
+
+    For a step with ``each`` it is the run that the user named, and ``parts`` of its ``values`` took
+    a result.
+    """
 
     run: Literal["a", "b"]
     step: str
     run_id: str
     made_by_step: str
+    parts: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    values: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RunComparison(Record):
@@ -315,15 +320,33 @@ def _compare_step(name: str, a: _Saved | None, b: _Saved | None) -> StepComparis
     )
 
 
-def _carried_steps(run: RunRecord) -> Iterator[tuple[str, CarriedResult]]:
+@dataclass(frozen=True)
+class _Carry:
+    step: str
+    run_id: str
+    made_by_step: str
+    parts: int | None = None
+    values: int | None = None
+
+
+def _carried_steps(run: RunRecord) -> Iterator[_Carry]:
     for step in run.steps_in_plan_order():
         if (carried := run.carried(step.name)) is not None:
-            yield step.name, carried
+            yield _Carry(step.name, carried.run_id, carried.step)
+        elif (parts := run.carried_parts(step.name)) is not None:
+            yield _Carry(step.name, parts.run_id, step.name, parts.taken, parts.values)
 
 
 def _compare_carried(label: Literal["a", "b"], run: RunRecord) -> Iterator[CarriedInto]:
-    for step, carried in _carried_steps(run):
-        yield CarriedInto(run=label, step=step, run_id=carried.run_id, made_by_step=carried.step)
+    for carry in _carried_steps(run):
+        yield CarriedInto(
+            run=label,
+            step=carry.step,
+            run_id=carry.run_id,
+            made_by_step=carry.made_by_step,
+            parts=carry.parts,
+            values=carry.values,
+        )
 
 
 def _evaluation_contracts() -> ContractRegistry:

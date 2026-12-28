@@ -220,6 +220,81 @@ def test_a_run_says_the_cost_before_it_needs_the_permission(
     assert account.vast.requests == [] and not account.workspace.exists()
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_the_cost_leaves_out_carried_parts(
+    account: Account, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Parts that ran on this machine come along to a run on rented machines."""
+    tools = account.root / "bin"
+    tools.mkdir()
+    (tools / "nvidia-smi").write_text("#!/bin/sh\necho '0, GPU-0, Tesla T4'\n")
+    (tools / "nvidia-smi").chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tools), os.environ["PATH"])))
+
+    def plan(count: int) -> None:
+        account.plan(each={"count": [*range(count)]}, replay_safe=True)
+        document = yaml.safe_load(account.pipeline.read_text())
+        document["steps"]["sum"] = {
+            "operation": {"python": "./steps.py:numbers"},
+            "inputs": {"count": count},
+        }
+        if not known:
+            document["steps"]["fit"]["each"] = {"count": "step://sum/result"}
+        account.pipeline.write_text(yaml.safe_dump(document))
+
+    plan(2)
+    account.forge("run", str(account.pipeline), "--run-id", "one")
+    plan(5)
+    options = (str(account.pipeline), "--profile", str(account.profile), "--carry", "fit=one")
+    _, planned = account.forge("plan", *options)
+    if known:
+        assert "fit runs for 3 parts. The others take a carried result" in planned
+        count = "each of its 3 values without a carried result, for at most $0.45 together"
+    else:
+        assert "each value of count in the result of sum that takes no carried result" in planned
+        count = "each value of its list without a carried result"
+    assert f"fit rents a machine for {count}" in planned
+    code = planned.split("--confirm ")[1].split()[0]
+    confirm = ("--run-id", "two", "--confirm", code, "--reason", "The machine does not matter")
+    _, asked = account.forge("run", *options, *confirm, code=1)
+    assert f"fit rents a machine for {count}" in asked and "Add --allow-vast" in asked
+    assert account.vast.requests == []
+    # A resume reads the choice from the saved plan, and the list from the run if it has one.
+    account.vast.offers = []
+    account.forge("run", *options, *confirm, "--allow-vast", code=1)
+    resume = (*options[:3], "--run-id", "two", "--resume")
+    _, asked = account.forge("run", *resume, code=1)
+    count = "each of its 3 values without a carried result, for at most $0.45 together"
+    assert f"fit rents a machine for {count}" in asked
+
+
+def test_an_empty_carried_list_costs_nothing(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = account.root / "bin"
+    tools.mkdir()
+    (tools / "nvidia-smi").write_text("#!/bin/sh\necho '0, GPU-0, Tesla T4'\n")
+    (tools / "nvidia-smi").chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tools), os.environ["PATH"])))
+    account.plan(each={"count": "step://sum/result"}, replay_safe=True)
+    document = yaml.safe_load(account.pipeline.read_text())
+    for run_id, count in (("one", 2), ("empty", 0)):
+        document["steps"]["sum"] = {
+            "operation": {"python": "./steps.py:numbers"},
+            "inputs": {"count": count},
+        }
+        account.pipeline.write_text(yaml.safe_dump(document))
+        account.forge("run", str(account.pipeline), "--run-id", run_id)
+    carry = ("--carry", "fit=one", "--carry", "sum=empty")
+    options = (str(account.pipeline), "--profile", str(account.profile), *carry)
+    _, planned = account.forge("plan", *options)
+    assert "rents a machine" not in planned
+    code = planned.split("--confirm ")[1].split()[0]
+    confirm = ("--run-id", "two", "--confirm", code, "--reason", "The list is empty now")
+    _, asked = account.forge("run", *options, *confirm, code=1)
+    assert "Add --allow-vast" in asked and "rents a machine" not in asked
+
+
 @pytest.mark.parametrize("options", [(), ("--allow-modal",)])
 def test_a_retry_needs_the_permission(account: Account, options: tuple[str, ...]) -> None:
     account.vast.offers = []

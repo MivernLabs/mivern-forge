@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 337 to 649](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L337-L649)). The
+([authoring.py, lines 344 to 656](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L344-L656)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -107,7 +107,7 @@ shows what version 2 puts in each part.
 The plan key covers the same parts, with two differences. An input that another step makes enters as
 a reference to that step, as today. The entry of a callable step or a step with a compute request
 also holds `replay_safe`, next to `needs` and `cache` ([planning.py,
-lines 456 to 513](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L456-L513)). A plan that has only registered
+lines 496 to 553](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L496-L553)). A plan that has only registered
 operations and no compute request keeps its version 1 plan key and its default run ID.
 
 ## Order of entries
@@ -167,8 +167,32 @@ entry points are Done ([test_carry_entry.py](https://github.com/MivernLabs/miver
   plan without a carry keeps both. A resume or a retry reads the choice from the saved plan.
 - `forge plan --carry` and `Pipeline.preview_carry` show the result's origin and changes. A
   preview verifies local files and reports provider files as unchecked. A confirmed run verifies
-  the files when it takes the result. A carried provider step submits no job.
+  local files when it takes the result. For provider files it checks the manifest and the sizes
+  then, and whoever reads a file checks its digest. A carried provider step submits no job.
 - The choice holds for one run. Other runs do not find the result under the new key.
+- A step with `each` carries its parts one by one. This is Done
+  ([test_carry_each.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry_each.py),
+  [test_each_remote.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_each_remote.py)).
+  - Every valid result of a part in the named run counts, also if that run failed or stopped.
+  - A part takes the result whose key it would have with the earlier `code_sha256` and
+    `environment_sha256`. The key covers the value, the order of its entries and the inputs, so the
+    position in the list does not count. The keys of Forge 0.1 do not cover the order.
+  - The step that makes the list runs again, unless the user carries it too, also from another run.
+    The preview then reads the list from the carried artifact, if that is on this machine. A
+    carried step that read all results needs the same list and every part. The step that made the
+    list then comes along.
+  - The plan holds the choice as
+    [`carried_parts`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#runs). The
+    confirmation code stands for these results and for the planned key of the step without its
+    list. It does not stand for the number of parts that run.
+  - Forge checks all carried parts and takes them in one transaction before another part starts. A
+    changed provider file that kept its size passes this check, like any result there, so new parts
+    can run before a reader finds it. If a list has values and none of them matches, Forge starts no
+    part. An empty list finishes without parts.
+  - A resume counts the parts that run from the saved choice and the list, so its costs leave out
+    the carried ones too. `forge retry` refuses a part as soon as the part takes a carried result.
+  - A preview leaves out a part whose files are damaged and names it. That part runs. A plain step
+    with a damaged file is still refused, and so is a preview that cannot read the store.
 - The keys of later steps hold the ID of the artifact that they read, so they name the old result.
 - A result with version 1 keys cannot be carried.
 
@@ -474,7 +498,7 @@ Planning this identity is Done. The environment part is the SHA-256 of canonical
 from the package list above. For a registered operation it also has `operation`, the operation's
 declared environment digest. The compiler uses this environment for both the plan snapshot and
 the result key. ([identity_environment.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/identity_environment.py#L274),
-[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L464))
+[planning.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L504))
 
 On Modal, a locked image uses `locked:` followed by the SHA-256 of the pinned base digest, Python patch version, build uv version and sorted wheel names, versions and hashes. Forge saves the list under `images/<environment_sha256>.json`. Matching locked identities promise the same base and wheel bytes. Registry images keep their digest identity and cross-provider reuse.
 

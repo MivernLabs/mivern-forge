@@ -19,10 +19,11 @@ from mivern_forge.pipeline.artifacts import ArtifactRef, Record
 from mivern_forge.pipeline.parts import (
     choose_part,
     is_part,
+    owning_step,
     part_position,
     refuse_part_name,
 )
-from mivern_forge.pipeline.planning import CarriedResult
+from mivern_forge.pipeline.planning import CarriedParts, CarriedResult
 from mivern_forge.pipeline.state import (
     IN_PROCESS,
     StateStore,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
+_CARRIED_PARTS = TypeAdapter(list[CarriedParts])
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _SOURCE = TypeAdapter(dict[str, str])
 _OUTPUTS = TypeAdapter(dict[str, ArtifactRef])
@@ -156,6 +158,16 @@ class PartsRecord(Record):
         )
 
 
+class CarriedPartsRecord(Record):
+    """How many values of a step with ``each`` have a result that the user carried."""
+
+    # The run that the user named.
+    run_id: str
+    reason: str
+    taken: int
+    values: int
+
+
 class RunRecord(RunSummary):
     plan: dict[str, JsonValue]
     source: dict[str, str] | None
@@ -194,9 +206,44 @@ class RunRecord(RunSummary):
         return entry if isinstance(entry, dict) else None
 
     def carry_choice(self, step: str) -> CarriedResult | None:
-        """Read the result that the user chose for a step instead of a run of the step."""
+        """Read the result that the user chose for a step instead of a run of the step.
+
+        ``step`` can also name a part. Its choice has the run that the user named.
+        """
+        if is_part(step):
+            result = self.part(owning_step(step), part_position(step)).result
+            for item in self._parts_choice(owning_step(step)):
+                if result is not None and result.task_key in item.results:
+                    return CarriedResult(
+                        run_id=item.run_id,
+                        step=step,
+                        attempt_id=item.results[result.task_key],
+                        task_key=result.task_key,
+                        reason=item.reason,
+                    )
+            return None
         choice = (self.plan_entry(step) or {}).get("carried")
         return None if choice is None else CarriedResult.model_validate(choice)
+
+    def _parts_choice(self, step: str) -> list[CarriedParts]:
+        choice = (self.plan_entry(step) or {}).get("carried_parts")
+        return _CARRIED_PARTS.validate_python(choice or [])
+
+    def carried_parts(self, step: str) -> CarriedPartsRecord | None:
+        """Count the parts with a carried result, or return None if no part has one."""
+        choice = self._parts_choice(step)
+        parts = self.steps[step].parts
+        chosen = {key for item in choice for key in item.results}
+        results = [part.result for part in parts.at_positions()] if parts is not None else []
+        taken = sum(result is not None and result.task_key in chosen for result in results)
+        if not taken:
+            return None
+        return CarriedPartsRecord(
+            run_id=choice[0].run_id,
+            reason=choice[0].reason,
+            taken=taken,
+            values=len(results),
+        )
 
     def carried(self, step: str) -> CarriedResult | None:
         """Read which carried result a step has, with the run that made it, or None."""

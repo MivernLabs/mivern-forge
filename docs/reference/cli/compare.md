@@ -89,5 +89,6 @@ RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
 - With `--json`, a pair's `tracked_files` entries give the step and its `before` and `after` file records. In a ranking, each row's `tracked_files` maps input names such as `data.sha256` (`data.source` for `PandasAdapter`) to file records with `path` and `sha256`. Older runs have a null path. The digests under `inputs` keep their existing values.
 - If you omit `--metric` or `--scope` and several names match, Forge lists the choices and keeps the rows in input order.
 - If verified scores exist and an explicit `--metric`, `--scope`, or `--step` matches none, Forge lists the available names and exits with code `1`. If an evaluation could not be read and the metric or scope matches no verified score, Forge prints the table with the read failure and exits with code `1`.
-- In a ranking, Forge prints carried steps and changes in evaluation code below the table. The JSON record includes carry sources and evaluation code digests.
+- For a step with `each`, Forge says how many parts were carried, such as `B took 3 of 4 parts of evaluate from run first`.
+- In a ranking, Forge prints carried steps and changes in evaluation code below the table. If several parts have the same changed code, one line counts them. The JSON record includes carry sources and evaluation code digests.
 - See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs) for the full list of ranking checks and Python access.

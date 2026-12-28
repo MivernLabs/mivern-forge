@@ -124,12 +124,14 @@ def vast_costs(
     *,
     tries: int,
     values: int | None,
+    carries: bool = False,
 ) -> tuple[str, ...]:
     """Say the most that a step with a checked request can cost, without the transfer.
 
     ``tries`` is how often Forge starts it by itself, the first time included. A step with ``each``
     is always replay-safe, so it has more than one. ``values`` is how many values it has, or None if
-    nobody knows it yet. Each value can need a machine of its own.
+    nobody knows it yet. Each value can need a machine of its own. If the step ``carries`` results of
+    parts, ``values`` counts only the others.
     """
     assert request.max_duration is not None and request.max_queue_time is not None
     work, queue = timedelta(seconds=request.max_duration), timedelta(seconds=request.max_queue_time)
@@ -144,14 +146,15 @@ def vast_costs(
         return tuple(lines)
     again = f"If machines fail, Forge rents up to {tries} one after the other"
     most = _dollars(machine * tries * (values or 1))
+    without = " without a carried result" if carries else ""
     if values is None:
-        lines.append(f"{step} rents a machine for each value of its list")
+        lines.append(f"{step} rents a machine for each value of its list{without}")
         lines.append(f"{again} for a value, for at most {most} per value")
     elif values > 1:
         together = _dollars(machine * values)
         lines.append(
-            f"{step} rents a machine for each of its {values} values, for at most {together} "
-            "together"
+            f"{step} rents a machine for each of its {values} values{without}, for at most "
+            f"{together} together"
         )
         lines.append(f"{again} for a value. {step} then costs at most {most}")
     else:

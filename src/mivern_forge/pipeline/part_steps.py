@@ -41,16 +41,20 @@ _GATHER = "mivern.forge.parts@1"
 
 @dataclass
 class PartGroup:
-    """The parts of one step in one invocation. ``left`` has those that can still end."""
+    """The parts of one step in one invocation. ``left`` has those that can still end.
+
+    ``taken`` has the outputs of the parts that took a carried result when Forge opened the list.
+    """
 
     step: PlannedStep
     parts: PartList
     steps: dict[str, PlannedStep]
     failed: set[str]
+    taken: dict[str, dict[str, ArtifactRef]] = field(default_factory=dict)
     left: set[str] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.left = self.steps.keys() - self.failed
+        self.left = self.steps.keys() - self.failed - self.taken.keys()
 
     @property
     def max_failed_parts(self) -> int:
@@ -220,6 +224,22 @@ def list_identity(ref: ArtifactRef) -> dict[str, JsonValue]:
     return identity.model_dump(mode="json")
 
 
+def problem_lines(
+    step: str, parts: PartList, errors: Mapping[str, str], *, rest: str = ""
+) -> list[str]:
+    """Name the first parts with their values and problems. ``rest`` says where the others are."""
+    names = parts.names(step)
+    lines = []
+    for name, error in list(errors.items())[:SHOWN_FAILED_PARTS]:
+        position = part_position(name)
+        equal = names.count(name) - 1
+        same = f" and {equal} equal part{'s' if equal > 1 else ''}" if equal else ""
+        lines.append(f"  Part {position}{same}, {shown_value(parts.values[position])}. {error}")
+    if len(errors) > SHOWN_FAILED_PARTS:
+        lines.append(f"  And {len(errors) - SHOWN_FAILED_PARTS} more{rest}")
+    return lines
+
+
 def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collection[str]) -> str:
     """Name the parts that failed, and say how to go on. ``done`` has the parts with a result."""
     names = group.parts.names(group.step.name)
@@ -230,23 +250,27 @@ def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collectio
     if stopped:
         lines[0] += f", and Forge stops a step after {group.max_failed_parts} different ones"
     lines[0] += "."
-    for name, error in list(errors.items())[:SHOWN_FAILED_PARTS]:
-        position = part_position(name)
-        value = shown_value(group.parts.values[position])
-        equal = names.count(name) - 1
-        same = f" and {equal} equal part{'s' if equal > 1 else ''}" if equal else ""
-        lines.append(f"  Part {position}{same}, {value}. {error}")
-    if len(errors) > SHOWN_FAILED_PARTS:
-        more = len(errors) - SHOWN_FAILED_PARTS
-        lines.append(f"  And {more} more. forge show lists all of them with value and error")
-    saved = sum(name in done for name in names)
-    changed = (
-        "After a change of the list, use a new run ID, and it takes these results too. After a "
-        "change of the step's code, every part runs again"
-        if group.step.reusable
-        else "After a change of the code or the list, use a new run ID, and every part runs again, "
-        "because the step does not reuse results of other runs"
+    lines += problem_lines(
+        group.step.name,
+        group.parts,
+        errors,
+        rest=". forge show lists all of them with value and error",
     )
+    saved = sum(name in done for name in names)
+    if group.taken:  # Another run finds no carried result by its key, also with the same code.
+        changed = (
+            "After a change of the code or the list, use a new run ID and carry these results again"
+        )
+    elif group.step.reusable:
+        changed = (
+            "After a change of the list, use a new run ID, and it takes these results too. After a "
+            "change of the step's code, every part runs again unless you carry these results"
+        )
+    else:
+        changed = (
+            "After a change of the code or the list, use a new run ID. The step does not reuse "
+            "results of other runs, so every part runs again unless you carry these results"
+        )
     raise_limit = (
         f" Raise max_failed_parts on step {group.step.name} to let more parts finish."
         if stopped

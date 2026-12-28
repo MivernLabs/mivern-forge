@@ -445,7 +445,8 @@ class RunEvent:
     request: Mapping[str, JsonValue] | None = None
     provider_ids: Mapping[str, str] | None = None
     origin: str | None = None
-    # For each value of a step with ``each``, the position of the part that runs it.
+    # For each value of a step with ``each``, the position of the part that runs it. For a
+    # ``carried`` event of such a step, the position of each part that took a result.
     parts: tuple[int, ...] = ()
 
 
@@ -461,6 +462,7 @@ def _add_event(
     event: str,
     detail: str = "",
     attempt_id: str | None = None,
+    parts: tuple[int, ...] = (),
 ) -> None:
     time = now()
     db.execute(
@@ -502,7 +504,15 @@ def _add_event(
             (run_id, step),
         ).fetchone()
         db.events.append(
-            RunEvent(run_id, step, event, detail, time, origin=origin[0] if origin else None)
+            RunEvent(
+                run_id,
+                step,
+                event,
+                detail,
+                time,
+                origin=origin[0] if origin else None,
+                parts=parts,
+            )
         )
         return
     if attempt_id is not None and event in {
@@ -587,6 +597,35 @@ def _add_reused(db: sqlite3.Connection, run_id: str, step: str, origin_id: int) 
     )
     assert result.lastrowid is not None
     return result.lastrowid
+
+
+def _all_valid(db: sqlite3.Connection, result_ids: Sequence[int]) -> bool:
+    (valid,) = db.execute(
+        "SELECT COUNT(*) FROM json_each(?) AS wanted JOIN results ON result_id=wanted.value "
+        "WHERE invalid_at IS NULL",
+        (json.dumps(result_ids),),
+    ).fetchone()
+    return bool(valid == len(result_ids))
+
+
+def _take_carried(db: sqlite3.Connection, run_id: str, step: str, origin_id: int) -> int:
+    """Point a step at a carried result, and return its row in the run.
+
+    The run can have that row from an earlier start, or from another step that carries the same
+    result.
+    """
+    held = db.execute(
+        "SELECT result_id, origin_id FROM results WHERE run_id=? AND invalid_at IS NULL "
+        "AND task_key=(SELECT task_key FROM results WHERE result_id=?)",
+        (run_id, origin_id),
+    ).fetchone()
+    if held is not None and held["origin_id"] != origin_id:
+        raise ValueError(
+            f"Step {step}: Run {run_id} already has another result with the key of the carried one"
+        )
+    result_id = _add_reused(db, run_id, step, origin_id) if held is None else int(held["result_id"])
+    _complete_task(db, run_id, step, result_id)
+    return result_id
 
 
 def _complete_task(db: sqlite3.Connection, run_id: str, step: str, result_id: int) -> None:
@@ -1007,7 +1046,8 @@ class StateStore:
                     f"Run {run_id} started step {step} with another list of {len(saved.values)} "
                     f"values, and the list now has {len(parts.values)}. The list of a run does not "
                     'change. Use a new run ID. With cache="reuse", it takes the result of every '
-                    "part that this run already made"
+                    "part that this run already made, but it takes a carried result only if you "
+                    "carry the step again"
                 )
             db.execute(
                 "UPDATE part_lists SET source_json=:source "
@@ -1232,46 +1272,80 @@ class StateStore:
             )
             return [_saved_result(row) for row in rows]
 
-    def origin_attempt(self, run_id: str, step: str) -> str | None:
-        """Return the attempt that made the valid result of a step, in whatever run that was."""
+    def saved_list(
+        self, run_id: str, step: str
+    ) -> tuple[PartList | None, dict[str, JsonValue] | None]:
+        """Read the list of a step with ``each``, and what names the artifact that had it."""
+        with self.connection(snapshot=True) as db:
+            parts = part_lists(db, run_id).get(step)
+            if parts is None:
+                return None, None
+            (source,) = db.execute(
+                "SELECT source_json FROM part_lists WHERE run_id=? AND step=?", (run_id, step)
+            ).fetchone()
+        return parts, None if source is None else json.loads(source)
+
+    def origin_attempts(self, run_id: str, step: str) -> dict[str, str]:
+        """Return the attempt that made each valid result of a step and of its parts.
+
+        Another run can have made it.
+        """
         with self.connection() as db:
             if state_version(db) == 1:
                 raise ValueError(_older_run(run_id))
-            row = db.execute(
-                "SELECT made.attempt_id FROM tasks JOIN results USING (result_id) "
+            rows = db.execute(
+                "SELECT tasks.name, made.attempt_id FROM tasks JOIN results USING (result_id) "
                 "JOIN results AS made "
                 "ON made.result_id = COALESCE(results.origin_id, results.result_id) "
-                "WHERE tasks.run_id=? AND tasks.name=? AND results.invalid_at IS NULL "
+                "WHERE tasks.run_id=:run AND (tasks.name=:step OR tasks.name>:step || ':' "
+                "AND tasks.name<:step || ';') AND results.invalid_at IS NULL "
                 "AND made.invalid_at IS NULL",
-                (run_id, step),
-            ).fetchone()
-        return None if row is None else str(row[0])
+                {"run": run_id, "step": step},
+            ).fetchall()
+        return {row["name"]: row["attempt_id"] for row in rows}
 
     def made_result(self, attempt_id: str) -> MadeResult:
         """Read the result that an attempt made, with an invalid mark or without one."""
-        with self.connection() as db:
-            row = db.execute(
-                "SELECT results.*, kind, identity_json, plan_json, identity_version "
-                "FROM results JOIN locations USING (location_id) LEFT JOIN runs USING (run_id) "
-                "WHERE attempt_id=?",
-                (attempt_id,),
-            ).fetchone()
-        if row is None:
-            raise ValueError(f"The workspace has no result of attempt {attempt_id}")
-        if row["plan_json"] is None or row["identity_version"] < IDENTITY_VERSION:
-            raise ValueError(_older_run(row["run_id"]))
-        receipt = json.loads(row["receipt_json"] or "{}")
-        return MadeResult(
-            result=_saved_result(row),
-            run_id=row["run_id"],
-            step=row["step"],
-            attempt_id=attempt_id,
-            task_key=row["task_key"],
-            accepted_at=row["accepted_at"],
-            entry=json.loads(row["plan_json"])["steps"][owning_step(row["step"])],
-            untraced_files=tuple(receipt.get("untraced_files", ())),
-            valid=row["invalid_at"] is None,
-        )
+        return self.made_results([attempt_id])[attempt_id]
+
+    def made_results(self, attempt_ids: Collection[str]) -> dict[str, MadeResult]:
+        """Read the result of each attempt. Results of one run share the plan of that run."""
+        with self.connection(snapshot=True) as db:
+            rows = {
+                row["attempt_id"]: row
+                for row in db.execute(
+                    "SELECT results.*, kind, identity_json FROM json_each(?) AS wanted "
+                    "JOIN results ON results.attempt_id=wanted.value "
+                    "JOIN locations USING (location_id)",
+                    (json.dumps(list(attempt_ids)),),
+                )
+            }
+            plans: dict[str, dict[str, Any]] = {}
+            for run_id in {row["run_id"] for row in rows.values()}:
+                saved = db.execute(
+                    "SELECT plan_json, identity_version FROM runs WHERE run_id=?", (run_id,)
+                ).fetchone()
+                if saved is None or saved["identity_version"] < IDENTITY_VERSION:
+                    raise ValueError(_older_run(run_id))
+                plans[run_id] = json.loads(saved["plan_json"])["steps"]
+        found = {}
+        for attempt_id in attempt_ids:
+            if attempt_id not in rows:
+                raise ValueError(f"The workspace has no result of attempt {attempt_id}")
+            row = rows[attempt_id]
+            receipt = json.loads(row["receipt_json"] or "{}")
+            found[attempt_id] = MadeResult(
+                result=_saved_result(row),
+                run_id=row["run_id"],
+                step=row["step"],
+                attempt_id=attempt_id,
+                task_key=row["task_key"],
+                accepted_at=row["accepted_at"],
+                entry=plans[row["run_id"]][owning_step(row["step"])],
+                untraced_files=tuple(receipt.get("untraced_files", ())),
+                valid=row["invalid_at"] is None,
+            )
+        return found
 
     def own_work(self, run_id: str, step: str, task_key: str) -> OwnWork:
         """Read the valid results of a run that may complete a step, and its current attempts.
@@ -1487,31 +1561,32 @@ class StateStore:
     def accept_carried(self, run_id: str, step: str, origin_id: int, detail: str) -> int | None:
         """Complete a step with the executed result that the user chose, and return its row.
 
-        The run can have that row from an earlier start, or from another step that carries the same
-        result. Change nothing and return None if the result has an invalid mark.
+        Change nothing and return None if the result has an invalid mark.
         """
         with self.connection(write=True) as db:
-            valid = db.execute(
-                "SELECT 1 FROM results WHERE result_id=? AND invalid_at IS NULL", (origin_id,)
-            ).fetchone()
-            if valid is None:
+            if not _all_valid(db, [origin_id]):
                 return None
-            held = db.execute(
-                "SELECT result_id, origin_id FROM results WHERE run_id=? AND invalid_at IS NULL "
-                "AND task_key=(SELECT task_key FROM results WHERE result_id=?)",
-                (run_id, origin_id),
-            ).fetchone()
-            if held is not None and held["origin_id"] != origin_id:
-                raise ValueError(
-                    f"Step {step}: Run {run_id} already has another result with the key of the "
-                    "carried one"
-                )
-            result_id = (
-                _add_reused(db, run_id, step, origin_id) if held is None else int(held["result_id"])
-            )
-            _complete_task(db, run_id, step, result_id)
+            result_id = _take_carried(db, run_id, step, origin_id)
             _add_event(db, run_id, step, "carried", detail)
             return result_id
+
+    def accept_carried_parts(
+        self, run_id: str, step: str, origins: Mapping[str, int], detail: str
+    ) -> dict[str, int] | None:
+        """Complete parts of a step like ``accept_carried``, all of them or none.
+
+        The step gets one event for all of them.
+        """
+        with self.connection(write=True) as db:
+            if not _all_valid(db, list(origins.values())):
+                return None
+            taken = {
+                part: _take_carried(db, run_id, part, origin_id)
+                for part, origin_id in origins.items()
+            }
+            positions = tuple(map(part_position, origins))
+            _add_event(db, run_id, step, "carried", detail, parts=positions)
+            return taken
 
     def mark_invalid(
         self,

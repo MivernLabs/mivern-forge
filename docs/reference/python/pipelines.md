@@ -122,7 +122,9 @@ saved plan.
 ### `CarryPreview` and `CarriedStep`
 
 Import both types from `mivern_forge`. Print a `CarryPreview` to see the proposed carry and its
-confirmation `code: str`. Its `steps: tuple[CarriedStep, ...]` lists results in plan order.
+confirmation `code: str`. Its `steps: tuple[CarriedStep, ...]` lists results in plan order. Its
+`parts: tuple[CarriedStepParts, ...]` lists the steps with `each`, and the JSON leaves it out if it is
+empty.
 
 Each `CarriedStep` gives the planned `step` and the original `run_id` and `made_by_step`.
 `accepted_at` gives the saved time when available. `read_by` names the downstream step that
@@ -131,6 +133,32 @@ parts and `change_details` describes them when provenance is available. `untrace
 files the original key did not cover. `problems` and `warnings` describe limits in what Forge
 could trace in the planned code. `files` is `"verified"` for local files or
 `"unchecked_remote"` for provider files.
+
+### `CarriedStepParts` and `CarriedGroup`
+
+Import both types from `mivern_forge`. A `CarriedStepParts` describes the results that the parts of
+a step with `each` can take. `read_by`, `problems`, `warnings` and `files` mean the same as for a
+`CarriedStep`.
+
+| Field of `CarriedStepParts` | Type | Meaning |
+| --- | --- | --- |
+| `step`, `run_id` | `str` | The step, and the run that you named. |
+| `saved_parts` | `int` | The length of the list in that run. |
+| `taken` | `int` | How many values take a result. If the new list is not known yet, how many of the saved parts can be taken. |
+| `values` | `int \| None` | The length of the new list. `None` if a step still has to make it, or if the list is at a provider. |
+| `parts_to_run` | `int \| None` | How many different values run, or `None` if the new list is not known. |
+| `list_from` | `str \| None` | The step that makes the list, or `None` for a list in the pipeline. |
+| `damaged` | `tuple[str, ...]` | One line for each part that the preview leaves out because its files failed a check. It names at most 10. |
+| `may_still_run` | `int` | How many parts of the earlier run have a provider job without a known end. If the new list is known, only parts with a value in it count. |
+| `groups` | `tuple[CarriedGroup, ...]` | The results, grouped by the code and environment that made them. |
+| `planned_key` | `str` | Identifies the step in the new plan without its list. |
+
+`results` holds the attempt of each result, and `running_values` the values that `may_still_run`
+counts. The JSON leaves out both.
+
+A `CarriedGroup` has the number of `parts`, the number of `runs` that made them, and the newest of
+those runs as `run_id`. `first_accepted_at` and `last_accepted_at` give the time span. `changed`,
+`change_details` and `untraced_files` mean the same as for a `CarriedStep`.
 
 `CarryNotConfirmed` is a `ValueError` with a `preview: CarryPreview` attribute. Its message
 includes the printable preview. Forge starts no steps before it raises the exception.
