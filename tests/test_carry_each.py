@@ -758,6 +758,18 @@ def test_a_second_carry_compares_with_the_code_that_made_the_result(
     assert "Changed since run first:\n  code_sha256\n" in step
 
 
+def test_a_part_that_ran_beside_carried_ones_compares_with_the_named_run(
+    project: Project, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project.cleaning(["a", "b"])
+    project.run("first")
+    project.damage("first", "clean:1")
+    project.edit(" v1", " v2")
+    project.carry("second", clean="first")
+    part = _forge(project, capsys, "explain", "second", "clean", "--part", "1")
+    assert "Changed since run first:\n  code_sha256\n" in part
+
+
 def test_a_retry_does_not_repeat_a_carried_part(
     project: Project, capsys: pytest.CaptureFixture[str]
 ) -> None:

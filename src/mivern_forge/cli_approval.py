@@ -64,7 +64,8 @@ def cost_lines(plan: CompiledPlan, carried: Collection[str] = ()) -> Iterator[st
             _, _, source = first_list(plan.snapshot["steps"], step.name)
             # Equal values share one machine.
             values = len(PartList.of(source).positions) if isinstance(source, list) else None
-        if step.carried_parts:
+        # A carry into an empty list has a count and no results.
+        if step.carried_parts or step.parts_to_run is not None:
             values = step.parts_to_run
         if values == 0:
             continue

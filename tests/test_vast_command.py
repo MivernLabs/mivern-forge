@@ -268,6 +268,33 @@ def test_the_cost_leaves_out_carried_parts(
     assert f"fit rents a machine for {count}" in asked
 
 
+def test_an_empty_carried_list_costs_nothing(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = account.root / "bin"
+    tools.mkdir()
+    (tools / "nvidia-smi").write_text("#!/bin/sh\necho '0, GPU-0, Tesla T4'\n")
+    (tools / "nvidia-smi").chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(tools), os.environ["PATH"])))
+    account.plan(each={"count": "step://sum/result"}, replay_safe=True)
+    document = yaml.safe_load(account.pipeline.read_text())
+    for run_id, count in (("one", 2), ("empty", 0)):
+        document["steps"]["sum"] = {
+            "operation": {"python": "./steps.py:numbers"},
+            "inputs": {"count": count},
+        }
+        account.pipeline.write_text(yaml.safe_dump(document))
+        account.forge("run", str(account.pipeline), "--run-id", run_id)
+    options = (str(account.pipeline), "--profile", str(account.profile))
+    options += ("--carry", "fit=one", "--carry", "sum=empty")
+    _, planned = account.forge("plan", *options)
+    assert "rents a machine" not in planned
+    code = planned.split("--confirm ")[1].split()[0]
+    confirm = ("--run-id", "two", "--confirm", code, "--reason", "The list is empty now")
+    _, asked = account.forge("run", *options, *confirm, code=1)
+    assert "Add --allow-vast" in asked and "rents a machine" not in asked
+
+
 @pytest.mark.parametrize("options", [(), ("--allow-modal",)])
 def test_a_retry_needs_the_permission(account: Account, options: tuple[str, ...]) -> None:
     account.vast.offers = []

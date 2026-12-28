@@ -504,10 +504,13 @@ def explain_step(
     run = workspace.run(run_id)
     chosen = run.known_step(step) if part is None else run.part(step, part)
     ran = _part_that_ran(chosen)
-    choice = run.carry_choice(chosen.name) or run.carried_parts(step)
+    taken = run.carry_choice(chosen.name)
+    choice = taken or run.carried_parts(step)
     made_in = None if chosen.result is None else workspace._made_in(chosen.result)
     if against is None and choice is not None:
-        against = made_in if part is not None and made_in is not None else choice.run_id
+        against = choice.run_id
+        if part is not None and taken is not None and made_in is not None:
+            against = made_in
     previous = (
         workspace.run(against) if against is not None else _previous_run(workspace, run, step)
     )
