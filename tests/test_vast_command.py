@@ -285,8 +285,8 @@ def test_an_empty_carried_list_costs_nothing(
         }
         account.pipeline.write_text(yaml.safe_dump(document))
         account.forge("run", str(account.pipeline), "--run-id", run_id)
-    options = (str(account.pipeline), "--profile", str(account.profile))
-    options += ("--carry", "fit=one", "--carry", "sum=empty")
+    carry = ("--carry", "fit=one", "--carry", "sum=empty")
+    options = (str(account.pipeline), "--profile", str(account.profile), *carry)
     _, planned = account.forge("plan", *options)
     assert "rents a machine" not in planned
     code = planned.split("--confirm ")[1].split()[0]
