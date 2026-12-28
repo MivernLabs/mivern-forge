@@ -713,6 +713,38 @@ def test_no_build_without_approval_or_for_carried_step(
     assert Workspace(project.workspace).run("carried").carry_choice("fit") is not None
 
 
+def test_only_parts_without_a_carried_result_ask_for_an_image(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _copy(project.root)
+    project.profile(image=IMAGE)
+    builds = []
+
+    def build(image: LockedBuild, log: Path, check: Callable[[], None]) -> str:
+        builds.append(image.identity.python)
+        return IMAGE_ID
+
+    def carry(run_id: str, values: list[int]) -> None:
+        project.pipeline(parts=remote("double", each={"value": values}, replay_safe=True))
+        draft = forge.run(run_id, "--carry", "parts=one", code=1)
+        confirm = ("--confirm", _code(draft), "--reason", "Verified input")
+        forge.run(run_id, "--carry", "parts=one", *confirm)
+
+    _target(project, monkeypatch, build)
+    project.pipeline(parts=remote("double", each={"value": [1, 2]}, replay_safe=True))
+    forge.run()
+    project.profile(image=IMAGE | {"python": "3.13"})
+    carry("all", [2, 1])
+    assert len(builds) == 1 and project.jobs() == 2
+    carry("more", [1, 2, 3])
+    assert len(builds) == 2 and builds[1].startswith("3.13.")
+    assert project.jobs() == 3
+    explained = forge(
+        "explain", "more", "parts", "--part", "0", "--workspace", str(project.workspace)
+    )
+    assert "Verified input" in explained and "to 3.13." in explained
+
+
 def test_build_that_another_process_stopped_is_asked_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

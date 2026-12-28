@@ -2352,8 +2352,8 @@ class LocalRunner:
                 if step.compute is not None and (image := step.compute.locked_image) is not None:
                     folder = self.workspace / "images"
                     folder.mkdir(exist_ok=True)
-                    path = folder / f"{step.operation.environment_sha256}.json"
-                    write_atomic(path, image.identity.model_dump_json().encode())
+                    record = folder / f"{step.operation.environment_sha256}.json"
+                    write_atomic(record, image.identity.model_dump_json().encode())
             self._image_builds = ModalImageBuilds()
             self._carried_keys = carried_keys(plan, self.state)
             self.state.begin_run(run_id, resume=resume, retries=self._infrastructure_retries)
