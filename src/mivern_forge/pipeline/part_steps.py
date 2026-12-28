@@ -23,6 +23,7 @@ from mivern_forge.pipeline.artifacts import (
 )
 from mivern_forge.pipeline.operations import BoundParameters, Operation, TaskContext, entry_port
 from mivern_forge.pipeline.parts import (
+    MAX_FAILED_PARTS,
     PartList,
     part_name,
     part_position,
@@ -32,8 +33,8 @@ from mivern_forge.pipeline.parts import (
 from mivern_forge.pipeline.planning import PlannedStep, StepSpec, step_reference
 from mivern_forge.pipeline.values import PARTS_PORT
 
-# After this many different parts have failed, Forge starts no more and stops the running ones.
-MAX_FAILED_PARTS = 10
+# How many failed parts the error of a step lists. ``forge show`` lists all.
+SHOWN_FAILED_PARTS = 10
 
 _GATHER = "mivern.forge.parts@1"
 
@@ -52,8 +53,14 @@ class PartGroup:
         self.left = self.steps.keys() - self.failed
 
     @property
+    def max_failed_parts(self) -> int:
+        return (
+            MAX_FAILED_PARTS if self.step.max_failed_parts is None else self.step.max_failed_parts
+        )
+
+    @property
     def stopped(self) -> bool:
-        return len(self.failed) >= MAX_FAILED_PARTS
+        return len(self.failed) >= self.max_failed_parts and bool(self.left)
 
 
 def plan_parts(step: PlannedStep, values: object) -> tuple[PartList, dict[str, PlannedStep]]:
@@ -217,26 +224,36 @@ def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collectio
     """Name the parts that failed, and say how to go on. ``done`` has the parts with a result."""
     names = group.parts.names(group.step.name)
     count = sum(name in errors for name in names)
+    remaining = group.steps.keys() - done - errors.keys()
+    stopped = len(errors) >= group.max_failed_parts and bool(remaining)
     lines = [f"{count} of {len(names)} parts of step {group.step.name} failed"]
-    if group.stopped:
-        lines[0] += f", and Forge stops a step after {MAX_FAILED_PARTS} different ones"
+    if stopped:
+        lines[0] += f", and Forge stops a step after {group.max_failed_parts} different ones"
     lines[0] += "."
-    for name, error in list(errors.items())[:MAX_FAILED_PARTS]:
+    for name, error in list(errors.items())[:SHOWN_FAILED_PARTS]:
         position = part_position(name)
         value = shown_value(group.parts.values[position])
         equal = names.count(name) - 1
         same = f" and {equal} equal part{'s' if equal > 1 else ''}" if equal else ""
         lines.append(f"  Part {position}{same}, {value}. {error}")
-    if len(errors) > MAX_FAILED_PARTS:
-        lines.append(f"  And {len(errors) - MAX_FAILED_PARTS} more")
+    if len(errors) > SHOWN_FAILED_PARTS:
+        more = len(errors) - SHOWN_FAILED_PARTS
+        lines.append(f"  And {more} more. forge show lists all of them with value and error")
     saved = sum(name in done for name in names)
-    reuse = (
-        "it takes these results too"
+    changed = (
+        "After a change of the list, use a new run ID, and it takes these results too. After a "
+        "change of the step's code, every part runs again"
         if group.step.reusable
-        else "every part runs again, because the step does not reuse results of other runs"
+        else "After a change of the code or the list, use a new run ID, and every part runs again, "
+        "because the step does not reuse results of other runs"
+    )
+    raise_limit = (
+        f" Raise max_failed_parts on step {group.step.name} to let more parts finish."
+        if stopped
+        else ""
     )
     lines.append(
-        f"{saved} {'part has' if saved == 1 else 'parts have'} a saved result. Resume the run to start only the others. After a "
-        f"change of the code or the list, use a new run ID, and {reuse}."
+        f"{saved} {'part has' if saved == 1 else 'parts have'} a saved result.{raise_limit} "
+        f"Resume the run to start only the others. {changed}."
     )
     return "\n".join(lines)

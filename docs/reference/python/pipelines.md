@@ -257,6 +257,7 @@ Step(
     limits: ArtifactLimits | None = None,
     compute: Compute | None = None,
     each: Mapping[str, object] = {},
+    max_failed_parts: int | None = None,
 ) -> Step
 ```
 
@@ -276,11 +277,12 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
 | `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list or uses `each`. After another `each` step, each part receives the matching part's saved result. Requires a callable step with `replay_safe=True`. A downstream step receives a list with one result per value in the same order. |
+| `max_failed_parts` | `int \| None` | `None` | Maximum number of different failed parts (`1` through `10,000`, default `10` when `None`) before Forge starts no more parts and stops running ones. Refused on steps without `each`. Does not change plan keys, result keys, or default run IDs, so raising it lets you resume or retry the same run. On Modal and Vast.ai each failed part has cost money, so a high limit can cost more. |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
 Forge keeps dictionary entry order in `inputs` and `each`, counts that order for reuse, and sorts `set` and `frozenset` values.
 
-Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a needed type imported only under `if TYPE_CHECKING:`, a parameter that cannot accept the upstream step's return type, untraced held objects, missing distributions in `packages` or `limits` on a step without a file, directory or model output. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
+Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a needed type imported only under `if TYPE_CHECKING:`, a parameter that cannot accept the upstream step's return type, untraced held objects, missing distributions in `packages`, `limits` on a step without a file, directory or model output, or `max_failed_parts` outside `1` through `10,000` or on a step without `each`. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
 
 ### `Step.output` and `Step.outputs`
 

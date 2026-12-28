@@ -72,6 +72,7 @@ from mivern_forge.pipeline.diagnostics import (
 from mivern_forge.pipeline.entry_order import without_order
 from mivern_forge.pipeline.identity_environment import SourceInventory
 from mivern_forge.pipeline.operations import OperationRegistry
+from mivern_forge.pipeline.part_steps import SHOWN_FAILED_PARTS
 from mivern_forge.pipeline.parts import (
     PartList,
     equal_part_note,
@@ -1312,10 +1313,11 @@ def _show_step_errors(
                     steps = "1 step" if len(pending) == 1 else f"{len(pending)} steps"
                     errors.write(clean_text(f"  {steps} did not start: {', '.join(pending)}"))
             step = run.steps.get(info.step) if run is not None else None
-            shown, only_part = step, None
+            shown, only_part, failed_parts = step, None, 0
             if step is not None and step.parts is not None:
                 unfinished = step.parts.unfinished()
                 failed = [part for part in unfinished if part.status == "failed"]
+                failed_parts = len(failed)
                 shown = failed[0] if failed else step
                 if failed and len(unfinished) == 1:
                     only_part = part_position(failed[0].name)
@@ -1342,6 +1344,8 @@ def _show_step_errors(
                         approval_flag=rules.provider.approval_flag if rules else None,
                     ),
                 )
+                if failed_parts > SHOWN_FAILED_PARTS:
+                    _error_command(errors, shlex.join(["forge", "show", info.run_id, *options]))
             else:
                 _error_command(errors, shlex.join(["forge", "show", info.run_id, *options]))
             if (

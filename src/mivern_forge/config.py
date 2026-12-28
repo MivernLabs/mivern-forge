@@ -45,6 +45,7 @@ from mivern_forge.pipeline.files import ArtifactLimits
 from mivern_forge.pipeline.identity_code import DECLARED_MODULES
 from mivern_forge.pipeline.identity_environment import USER_MODULE, SourceInventory
 from mivern_forge.pipeline.operations import Operation, OperationRegistry
+from mivern_forge.pipeline.parts import MAX_PARTS
 from mivern_forge.pipeline.planning import PipelineSpec, step_reference
 from mivern_forge.pipeline.sibling_imports import (
     add_step_folder,
@@ -285,6 +286,9 @@ class _StepSpec(_StrictSpec):
     limits: ArtifactLimits | None = Field(default=None, exclude_if=lambda value: value is None)
     compute: Compute | None = Field(default=None, exclude_if=lambda value: value is None)
     each: dict[str, JsonValue] | None = Field(default=None, exclude_if=lambda value: value is None)
+    max_failed_parts: int | None = Field(
+        default=None, ge=1, le=MAX_PARTS, exclude_if=lambda value: value is None
+    )
 
 
 class _PipelineSpec(_StrictSpec):
@@ -726,6 +730,7 @@ def load_pipeline_document(
             packages=tuple(step.packages),
             limits=step.limits,
             compute=step.compute,
+            max_failed_parts=step.max_failed_parts,
         )
         steps[name]._source_folder = references.operation_folder(step.operation)
     inputs = _InputReferences(steps, adapters, registry, references)

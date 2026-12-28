@@ -14,7 +14,7 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 | Active controllers per workspace | `1` | process | A second controller fails with `Another local controller owns this workspace`. |
 | `concurrency` | `1` to `64` | steps | Construction or YAML loading fails with `ValueError`. |
 | Values of `each` for one step | `10,000` | values | A list in the pipeline fails at planning with `ValueError`. A list from an earlier step fails the step that uses `each`. A step over the saved results of another step with `each` has the same number of parts. |
-| Failed parts of a step with `each` | `10` | different parts | Forge stops the run, starts no more parts, and stops the running ones. Equal values count as one part. In a chain, each step counts its own failed parts. Fewer failures let the other parts finish. |
+| Failed parts of a step with `each` (`max_failed_parts`) | `1` to `10,000` (`10` default) | different parts | Forge stops starting new parts and stops the running ones. Equal values count as one part. In a chain, each step has its own limit. Fewer failures let the other parts finish. `max_failed_parts` is rejected without `each` and does not enter plan keys or task keys, so raising it lets you resume or retry the same run. Error messages list at most `10` failures and name `forge show` to list all failed parts. On Modal and Vast.ai each failed part has cost money, so a high limit can cost more. |
 | Provenance source snapshot file | `10` | MiB | Larger tracked files are omitted from the snapshot archive and listed as skipped. |
 | Git provenance probe timeout | `30` | seconds | Git metadata is omitted from provenance without failing the run. |
 

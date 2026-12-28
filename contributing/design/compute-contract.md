@@ -970,7 +970,8 @@ when the program reads `path` or `value`.
 
 A step with `each` sends one job for each different value of its list, and the table applies to each
 of these parts. The one difference is a part that fails for its own reason. The other parts go on,
-and Forge cancels the running ones only after 10 different parts have failed. A corrupt input stops
+and Forge cancels the running ones only after `max_failed_parts` different parts have failed, 10 by
+default. A part whose machine was lost and that starts again by itself does not count. A corrupt input stops
 the run at once, because the parts of a step share their inputs. If Forge dies before it recorded the
 failure of the step, the next start leaves a part alone that failed for its own reason or has no
 automatic attempt left. Only `--resume` starts it again. If the step takes the results of another

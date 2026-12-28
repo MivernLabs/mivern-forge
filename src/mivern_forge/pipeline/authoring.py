@@ -115,6 +115,8 @@ class Step:
     # results. A step that reads that output takes a list, or has it in ``each`` too. Each of its
     # parts then takes one of the results.
     each: Mapping[str, object] = field(default_factory=dict)
+    # How many different failed parts stop this step. Unset uses MAX_FAILED_PARTS (10).
+    max_failed_parts: int | None = None
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
     # The folder of the Python file that a YAML document names for the function.
@@ -129,6 +131,9 @@ class Step:
         self.code_dependencies = tuple(path.resolve() for path in self.code_dependencies)
         if self.compute is not None and not isinstance(self.compute, Compute):
             raise ValueError("compute must be a Compute value")
+        limit = self.max_failed_parts
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_PARTS):
+            raise ValueError(f"max_failed_parts must be an integer between 1 and {MAX_PARTS}")
 
     @property
     def outputs(self) -> dict[str, StepOutput]:
@@ -795,6 +800,11 @@ class Pipeline:
             )
             for step in self.steps
             if step.compute is not None
+        }
+        spec._max_failed_parts = {
+            step.name: step.max_failed_parts
+            for step in self.steps
+            if step.max_failed_parts is not None
         }
         return spec, registry
 

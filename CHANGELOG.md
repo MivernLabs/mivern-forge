@@ -4,6 +4,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Set `max_failed_parts` (`1` through `10,000`, default `10`) on a step with `each` in Python (`Step(..., max_failed_parts=...)`) or YAML to choose how many different failed parts stop the step. Changing `max_failed_parts` does not change plan keys, result keys or default run IDs, so you can raise it and continue the same run with `--resume` or `forge retry`. When more than `10` parts fail, the error points to `forge show <run>` to list every failed part with its value and error. See [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail).
+
 ## [0.3.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.2.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
