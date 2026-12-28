@@ -1,9 +1,7 @@
-"""Exercise both acceptance tries and their billing filter with a local stand-in."""
+"""Exercise both acceptance tries with a local stand-in."""
 
 from __future__ import annotations
 
-import csv
-import json
 import os
 import shlex
 import subprocess
@@ -82,7 +80,6 @@ def test_live_acceptance_twice_offline(tmp_path: Path) -> None:
             assert "Passed execution points: 1, 2, 3, 4, 5, 6." in output
             assert "One requested the image and two waited for it." in output
             assert output.index("6. A wrong wheel hash") < output.index("4. SIGKILL")
-            assert "7. Build cost is unverified" in output
             processes = (workspace / label / "images").glob("*.standin-pid")
             (pid_file,) = processes
             pid = int(pid_file.read_text())
@@ -93,24 +90,6 @@ def test_live_acceptance_twice_offline(tmp_path: Path) -> None:
                 LockedImage(project=".", python="3.11"), gpu_project, repository=None
             )
             image_keys.add(image.identity.key)
-            timing = json.loads((folder / "run-window.json").read_text())
-            assert timing["environment"] == "acceptance"
-            report = folder / "billing.csv"
-            with report.open("w", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerows(
-                    [
-                        ("app_name", "environment", "timestamp", "charge"),
-                        ("forge-image-build", "acceptance", timing["start"], "0.05"),
-                        ("forge-image-build", "other", timing["start"], "9.01"),
-                        ("forge-image-build", "acceptance", "2000-01-01T00:00:00Z", "9.02"),
-                        ("another-app", "acceptance", timing["start"], "9.03"),
-                    ]
-                )
-            billing = call(label, "--allow-modal", "--billing-report", str(report))
-            print(billing, end="")
-            assert "app_name,environment,timestamp,charge" in billing and "0.05" in billing
-            assert "9.0" not in billing
         assert len(image_keys) == 2
     finally:
         provider.close()
@@ -153,7 +132,7 @@ def test_live_acceptance_continues_only_independent_points(
     case = live.Acceptance(
         root, tmp_path / "workspace", ModalProfile(provider="modal", volume="files"), "first"
     )
-    assert live._accept(case, root / "run-window.json") == {3, 6}
+    assert live._accept(case) == {3, 6}
     output = capsys.readouterr().out
     assert "2. Skipped because point 1 did not pass." in output
     assert "5. Skipped because point 4 did not pass." in output

@@ -1,21 +1,17 @@
-"""Run the seven locked-image acceptance checks in an approved Modal workspace."""
+"""Run the six locked-image acceptance checks in an approved Modal workspace."""
 
 from __future__ import annotations
 
 import argparse
-import csv
-import json
 import os
 import re
 import shutil
 import signal
 import subprocess
-import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
@@ -362,52 +358,10 @@ class Acceptance:
         return f"PyTorch reported {device}."
 
 
-def _time(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.utcoffset() is None:
-        raise ValueError("Timestamp has no timezone")
-    return parsed
-
-
-def _billing(report: Path | None, window: Path) -> bool:
-    rows = []
-    try:
-        saved = json.loads(window.read_text())
-        environment = saved["environment"]
-        if not environment or report is None:
-            raise ValueError("The environment or usage export is missing")
-        start, end = _time(saved["start"]), _time(saved["end"])
-        with report.open(newline="") as stream:
-            export = csv.reader(stream, strict=True)
-            header = next(export)
-            keys = {
-                re.sub(r"\W+", "_", key.lower().strip()): index for index, key in enumerate(header)
-            }
-            app, env, stamp = (keys[name] for name in ("app_name", "environment", "timestamp"))
-            for row in export:
-                if row[app] == "forge-image-build" and row[env] == environment:
-                    if start <= _time(row[stamp]) <= end:
-                        rows.append(row)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration, csv.Error):
-        rows = []
-    if not rows:
-        print(
-            "7. Build cost is unverified. Supply usage rows with app name, environment and a timezone-aware timestamp."
-        )
-        return False
-    print("7. Usage rows for forge-image-build in this try.")
-    writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(header)
-    writer.writerows(rows)
-    return True
-
-
-def _accept(case: Acceptance, window: Path) -> set[int]:
+def _accept(case: Acceptance) -> set[int]:
     if case.workspace.exists() or case.root.exists():
         raise ValueError("This try already has files. Use the other try label or a fresh workspace")
     case.root.mkdir(parents=True)
-    timing = {"start": datetime.now(UTC).isoformat(), "environment": case.profile.environment}
-    window.write_text(json.dumps(timing))
     points: tuple[tuple[int, Callable[[], str], int | None], ...] = (
         (1, case.cpu, None),
         (2, case.edits, 1),
@@ -417,29 +371,24 @@ def _accept(case: Acceptance, window: Path) -> set[int]:
         (5, case.gpu, 4),
     )
     passed: set[int] = set()
-    try:
-        for number, check, prerequisite in points:
-            if prerequisite is not None and prerequisite not in passed:
-                print(f"{number}. Skipped because point {prerequisite} did not pass.")
-                continue
-            try:
-                result = check()
-            except (
-                AssertionError,
-                RuntimeError,
-                ValueError,
-                OSError,
-                subprocess.SubprocessError,
-            ) as error:
-                print(
-                    f"{number}. Failed. {error or 'The check did not produce the expected result.'}"
-                )
-                print(f"Passed so far: {', '.join(map(str, sorted(passed))) or 'none'}.")
-            else:
-                passed.add(number)
-                print(f"{number}. {result}")
-    finally:
-        window.write_text(json.dumps({**timing, "end": datetime.now(UTC).isoformat()}))
+    for number, check, prerequisite in points:
+        if prerequisite is not None and prerequisite not in passed:
+            print(f"{number}. Skipped because point {prerequisite} did not pass.")
+            continue
+        try:
+            result = check()
+        except (
+            AssertionError,
+            RuntimeError,
+            ValueError,
+            OSError,
+            subprocess.SubprocessError,
+        ) as error:
+            print(f"{number}. Failed. {error or 'The check did not produce the expected result.'}")
+            print(f"Passed so far: {', '.join(map(str, sorted(passed))) or 'none'}.")
+        else:
+            passed.add(number)
+            print(f"{number}. {result}")
     return passed
 
 
@@ -449,7 +398,6 @@ def main() -> int:
     parser.add_argument("profile", type=Path)
     parser.add_argument("volume")
     parser.add_argument("--try", dest="label", choices=tuple(_PINS), required=True)
-    parser.add_argument("--billing-report", type=Path)
     parser.add_argument("--allow-modal", action="store_true")
     args = parser.parse_args()
     raw = yaml.safe_load(args.profile.read_text())
@@ -457,7 +405,7 @@ def main() -> int:
         parser.error("Supply a Modal profile without secrets or registry_secret")
     profile = ModalProfile.model_validate({**raw, "volume": args.volume})
     folder = args.workspace.resolve()
-    window = folder.with_name(f"{folder.name}-acceptance") / args.label / "run-window.json"
+    root = folder.with_name(f"{folder.name}-acceptance") / args.label
     place = profile.environment or "the default environment"
     print(f"Try {args.label} in Volume {profile.volume} and environment {place}.")
     print(
@@ -468,11 +416,8 @@ def main() -> int:
     )
     if not args.allow_modal:
         return 0
-    if args.billing_report is not None:
-        return 0 if _billing(args.billing_report, window) else 1
-    case = Acceptance(window.parent, folder / args.label, profile, args.label)
-    passed = _accept(case, window)
-    _billing(None, window)
+    case = Acceptance(root, folder / args.label, profile, args.label)
+    passed = _accept(case)
     print(f"Passed execution points: {', '.join(map(str, sorted(passed))) or 'none'}.")
     return 0 if passed == set(range(1, 7)) else 1
 

@@ -14,8 +14,9 @@ current installation instructions. JSON receipts retain their historical bytes.
   [completed live exercise](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-recovery-live-validation.md).
 - [Modal Volume and restart probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-volume-probe.md)
   and [Modal cluster probe](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-cluster-probe.md).
-- [Training on two Modal nodes](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md) and
-  [Modal Secrets in a step](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-secrets-run.md).
+- [Training on two Modal nodes](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-nodes-run.md),
+  [Modal Secrets in a step](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-secrets-run.md) and
+  [Modal images from uv.lock](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-locked-image-run.md).
 - [First GPU run with a compute profile](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-gpu-run.md),
   [training, stopping and resuming a small Qwen model](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-modal-qwen-run.md),
   [training Qwen and publishing it to the Hub](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-qwen-publish-run.md), and

@@ -68,6 +68,6 @@ forge: Note for step measure. Uses 6 locked packages on Python 3.12. Modal build
 
 If uv cannot confirm that your lock is current offline, run `uv lock` and plan again. Planning needs no Modal account or network access.
 
-After you create the Volume and approve hosted work, run the pipeline with the same profile and `--allow-modal`. Forge waits for the image before it uploads the step's inputs and starts its attempt. This wait can take up to an hour, outside the step's queue and execution limits. Steps that reuse or carry a result skip the build. Steps and parts that need the same image share a build request within the run.
+After you create the Volume and approve hosted work, run the pipeline with the same profile and `--allow-modal`. Forge waits for the image before it uploads the step's inputs and starts its attempt. This wait can take up to an hour, outside the step's queue and execution limits. Modal bills image builds under the app `forge-image-build`. Steps that reuse or carry a result skip the build. Steps and parts that need the same image share a build request within the run.
 
 During a run, Forge reports an image wait once per step, including steps with several parts. `forge status` shows steps that are waiting for a Modal image. Build output goes to `images/<digest>.log` inside the workspace. `forge show` lists the Modal image ID with the app and call IDs. `forge explain` reports which wheels changed between locked-image runs. Comments, unselected groups and dependencies for other platforms do not affect the image key.

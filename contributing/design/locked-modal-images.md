@@ -20,18 +20,21 @@ seven days.
 The initial Python pins use platform manifests pushed on 2026-08-05. The uv
 0.11.25 manifest config reports 2026-06-26 and PyPI reports 2026-06-27. The
 installed Modal 1.7.0 SDK passed the digest references through in offline tests
-against its native transport. The live acceptance test must confirm that the
-Modal builder accepts the pinned external copy and installs the wheels.
+against its native transport.
+
+Name the uv image by its digest alone. Modal's builder refuses `COPY --from`
+with a tag and a digest together. The
+[live run](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/validation/forge-locked-image-run.md)
+built images for Python 3.11, 3.12 and 3.14 from these pins. Python 3.13 is
+`unverified` on Modal.
 
 The release owner runs
 [`locked_modal_live.py`](https://github.com/MivernLabs/mivern-forge/blob/main/examples/standalone/locked_modal_live.py)
 with a fresh workspace path, an existing Modal profile and Volume, and
 `--try first --allow-modal` after obtaining approval. Use `--try second` for
-the repeat. The script saves the environment and UTC interval for each try.
-To check billing after the usage data arrives, pass the same try and
-`--allow-modal --billing-report FILE`. The CSV must supply `app_name`,
-`environment` and timezone-aware `timestamp` columns. The script prints
-matching rows for `forge-image-build` within the saved environment and interval.
+the repeat. Create the Volume with `modal volume create --version=2`. To see the
+cost, run `modal billing report --for today -r h`. It lists the builds under the
+app `forge-image-build`.
 
 ## Offline verification
 
