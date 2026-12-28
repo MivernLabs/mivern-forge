@@ -1065,6 +1065,7 @@ class Pipeline:
                 before_step=before_step,
                 step=step,
                 changed=item.changed,
+                images=item.images,
             )
             details = {}
             for part in item.changed:

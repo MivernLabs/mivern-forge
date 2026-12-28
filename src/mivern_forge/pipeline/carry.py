@@ -15,10 +15,12 @@ import shlex
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field, JsonValue
 
+from mivern_forge.compute.locked_image import ImageIdentity, read_image_identity
 from mivern_forge.pipeline.artifacts import (
     ArtifactRef,
     Record,
@@ -59,6 +61,8 @@ from mivern_forge.pipeline.values import load_value
 from mivern_forge.pipeline.verification import verify_task_outputs
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.text import clean_text, counted, visible_text
+
+ImagePair = tuple[ImageIdentity | None, ImageIdentity | None]
 
 _CODE_LENGTH = 12
 # How many untraced files the preview names for a group of parts, and how many values that may
@@ -108,6 +112,8 @@ class CarriedStep(Record):
     problems: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
     change_details: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    # The locked images of the result and of the new plan. The JSON leaves them out.
+    images: ImagePair = Field(default=(None, None), exclude=True)
 
 
 class CarriedGroup(Record):
@@ -122,6 +128,8 @@ class CarriedGroup(Record):
     changed: tuple[str, ...]
     untraced_files: tuple[str, ...]
     change_details: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    # The locked images of the results and of the new plan. The JSON leaves them out.
+    images: ImagePair = Field(default=(None, None), exclude=True)
 
 
 class CarriedStepParts(Record):
@@ -400,6 +408,7 @@ def preview_carry(
                 problems=() if trace is None else trace.no_reuse,
                 warnings=() if trace is None else trace.warnings,
                 change_details=_change_details(plan, step.name, made, source.changed),
+                images=_images(step, state.workspace, made),
             )
         )
     return CarryPreview(steps=tuple(carried), parts=tuple(parts.values()))
@@ -412,6 +421,12 @@ def _change_details(
     return {
         part: (f"{short_value(before[part])} to {short_value(after[part])}",) for part in changed
     }
+
+
+def _images(step: PlannedStep, workspace: Path, made: MadeResult) -> ImagePair:
+    before = read_image_identity(workspace, made.entry["operation"]["environment_sha256"])
+    locked = None if step.compute is None else step.compute.locked_image
+    return before, None if locked is None else locked.identity
 
 
 def match_parts(
@@ -553,9 +568,11 @@ def _choose_parts(
     if source.whole_for is not None:
         _refuse_part_of_list(source, parts, len(names) - taken)
     elif not found and (steps or not known):
+        advice = "Start the run without this carry"
+        if producer in chosen and chosen[producer].taken:
+            advice = f"Carry step {producer} instead, and let {step.name} run"
         raise ValueError(
-            f"Run {source.run_id} has no result that a part of step {step.name} can take. Start "
-            "the run without this carry"
+            f"Run {source.run_id} has no result that a part of step {step.name} can take. {advice}"
         )
     trace = step.operation.trace
     _, _, listed_by = first_list(plan.snapshot["steps"], step.name)
@@ -588,7 +605,9 @@ def _choose_parts(
         damaged=tuple(line.strip() for line in problem_lines(step.name, parts, damaged)),
         may_still_run=len(running),
         groups=tuple(
-            _describe_group(plan, step.name, [results[a] for a in item.results.values()], counts)
+            _describe_group(
+                plan, step, [results[a] for a in item.results.values()], counts, state.workspace
+            )
             for item in by_code
         ),
         files=files,
@@ -616,11 +635,15 @@ def _by_code(results: Iterable[MadeResult]) -> list[EarlierResults]:
 
 
 def _describe_group(
-    plan: CompiledPlan, step: str, made: Sequence[MadeResult], counts: Mapping[str, int]
+    plan: CompiledPlan,
+    step: PlannedStep,
+    made: Sequence[MadeResult],
+    counts: Mapping[str, int],
+    workspace: Path,
 ) -> CarriedGroup:
     newest = max(made, key=lambda item: item.accepted_at or "")
     times = sorted(item.accepted_at for item in made if item.accepted_at is not None)
-    before, after = newest.entry["operation"], plan.snapshot["steps"][step]["operation"]
+    before, after = newest.entry["operation"], plan.snapshot["steps"][step.name]["operation"]
     judged = sorted(name.removeprefix("operation.") for name in _JUDGED)
     changed = tuple(name for name in judged if before[name] != after[name])
     return CarriedGroup(
@@ -631,7 +654,8 @@ def _describe_group(
         last_accepted_at=times[-1] if times else None,
         changed=changed,
         untraced_files=tuple(sorted({path for item in made for path in item.untraced_files})),
-        change_details=_change_details(plan, step, newest, changed),
+        change_details=_change_details(plan, step.name, newest, changed),
+        images=_images(step, workspace, newest),
     )
 
 

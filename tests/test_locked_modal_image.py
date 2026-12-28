@@ -259,14 +259,14 @@ def test_one_build_for_parts_and_steps_and_none_for_reuse(
     assert len(list((project.workspace / "images").glob("*.json"))) == 1
 
 
+@pytest.mark.parametrize("each", [False, True])
 def test_build_failure_starts_no_attempt_and_is_remembered(
-    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch, each: bool
 ) -> None:
     _copy(project.root)
     project.profile(image=IMAGE)
-    project.pipeline(
-        concurrency=3, fit=remote("double", each={"value": [1, 2, 3]}, replay_safe=True)
-    )
+    step_input = {"each": {"value": [1, 2, 3]}} if each else {"inputs": {"value": 1}}
+    project.pipeline(concurrency=3, fit=remote("double", replay_safe=True, **step_input))
     calls: list[str] = []
 
     def build(image: LockedBuild, log: Path, check: Callable[[], None]) -> str:
@@ -276,9 +276,12 @@ def test_build_failure_starts_no_attempt_and_is_remembered(
     _target(project, monkeypatch, build)
     assert "Image build failed" in forge.run(code=1)
     step = Workspace(project.workspace).run("one").steps["fit"]
-    assert len(calls) == 1 and project.jobs() == 0
-    assert step.parts is not None
-    assert all(not part.attempts for part in step.parts.records.values())
+    assert len(calls) == 1 and project.jobs() == 0 and not step.attempts
+    assert (step.parts is not None) == each
+    assert step.parts is None or all(not part.attempts for part in step.parts.records.values())
+    logs = f"forge logs one --workspace {project.workspace}"
+    assert logs in forge("show", "one", "--workspace", str(project.workspace))
+    assert "Image build failed" in forge(*logs.split()[1:])
 
 
 @pytest.mark.parametrize("cancelled", [True, False])
@@ -743,6 +746,31 @@ def test_only_parts_without_a_carried_result_ask_for_an_image(
         "explain", "more", "parts", "--part", "0", "--workspace", str(project.workspace)
     )
     assert "Verified input" in explained and "to 3.13." in explained
+
+
+@pytest.mark.parametrize("each", [False, True])
+def test_a_carry_preview_names_the_changes_of_the_image(
+    project: Project, forge: Forge, monkeypatch: pytest.MonkeyPatch, each: bool
+) -> None:
+    _copy(project.root)
+    project.profile(image=IMAGE)
+    step = {"each": {"value": [1, 2]}} if each else {"inputs": {"value": 1}}
+    project.pipeline(fit=remote("double", replay_safe=True, **step))
+    _target(project, monkeypatch, lambda build, log, check: IMAGE_ID)
+    forge.run()
+    lock = project.root / "uv.lock"
+    chosen = _resolve(project.root).identity.wheels[0]
+    lock.write_text(lock.read_text().replace(chosen.sha256, "f" * 64))
+    carry = ("--carry", "fit=one")
+    profile = ("--profile", str(project.root / "profile.yaml"))
+    planned = forge("plan", *project.command("second", remote=False)[1:4], *profile, *carry)
+    for shown in (planned, forge.run("second", *carry, code=1)):
+        assert f"{chosen.name} wheel  {chosen.sha256[:12]} to {'f' * 12}" in shown
+        assert "did not change" not in shown
+    project.profile(image=IMAGE | {"python": "3.13"})
+    assert "Python  3.12.13 to 3.13.14" in forge.run("second", *carry, code=1)
+    project.profile(image=f"registry.example/trainer@sha256:{'a' * 64}")
+    assert "The packages were not recorded for both runs." in forge.run("second", *carry, code=1)
 
 
 def test_build_that_another_process_stopped_is_asked_again(

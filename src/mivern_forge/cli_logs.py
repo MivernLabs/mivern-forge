@@ -67,8 +67,18 @@ def log_command(
 def write_log_commands(terminal: Terminal, run: RunRecord, workspace: str) -> None:
     """Name the commands for the output of steps that are open or ended without a result.
 
-    One part of a step stands for the others, which ``forge show`` names.
+    One part of a step stands for the others, which ``forge show`` names. If no attempt has the
+    error of a failed run, only its events have it, for example when Modal cannot build an image.
     """
+    steps = run.steps.values()
+    parts = [part for step in steps if step.parts for part in step.parts.records.values()]
+    attempts = [attempt for step in (*steps, *parts) for attempt in step.attempts]
+    if run.status == "failed" and not any(attempt.error for attempt in attempts):
+        words = ["forge", "logs", run.run_id]
+        if workspace != ".forge":
+            words.extend(["--workspace", workspace])
+        hint = terminal.mark(clean_text(shlex.join(words)), CYAN)
+        terminal.write(terminal.paint(hint.text, CYAN))
     shown = [
         part
         for step in run.steps_in_plan_order()

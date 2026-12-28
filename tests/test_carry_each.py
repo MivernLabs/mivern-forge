@@ -408,6 +408,16 @@ def test_a_refused_reader_of_a_chain_is_the_one_that_read_the_list(
         project.preview(count="first")
 
 
+def test_a_chain_without_later_results_names_the_step_to_carry(project: Project) -> None:
+    project.cleaning(["a", "b"], **CHAIN)
+    (project.root / "b.bad").touch()
+    with pytest.raises(ValueError, match="b is bad"):
+        project.run("first")
+    project.edit(" v1", " v2")
+    with pytest.raises(ValueError, match="Carry step clean instead, and let tokenize run"):
+        project.preview(tokenize="first")
+
+
 def test_a_list_of_files_is_a_chain(project: Project) -> None:
     folder = {"folder": str(project.root)}
     export = _step("export", inputs=folder, each={"text": ["a", "b"]}, replay_safe=True)
