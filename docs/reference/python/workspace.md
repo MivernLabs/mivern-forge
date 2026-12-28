@@ -145,7 +145,7 @@ explain_step(
 | `explain_step(workspace, run_id, step, *, against, part)` | `Workspace`, `str`, `str`, `str \| None`, `int \| None` | Required, Required, Required, `None`, `None` | Loads events from `workspace` and selects the comparison run with the same rules as [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain). |
 | Returns | `StepExplanation` | | Frozen explanation with `changed_parts`, `reordered` (values with the same entries in a different order), `decision` (`"ran"`, `"reused"`, `"carried"`, `"unknown"`), `reason`, `problems`, `warnings` and detail diffs. The `tracked_files` and `previous_tracked_files` mappings give saved paths and digests by step name. |
 
-`part` is a position in the list of a step with `each`, starting at `0`. The explanation is then about that part, and its `part` field has `position`, `first`, `value` and `made_in`. `made_in` is the run that made the result. For a step whose parts were carried, `carried_parts` has `run_id`, `reason`, `taken` and `values`. It is `None` if no part took a carried result. `compare_step` reads no workspace, so its `made_in` is `None` for a reused result. For `compare_step`, pass the events of the part, whose name is `run.part(step, part).name`.
+`part` is a position in the list of a step with `each`, starting at `0`. The explanation is then about that part, and its `part` field has `position`, `first`, `value` and `made_in`. `made_in` is the run that made the saved result. For a step whose parts were carried, `carried_parts` has `run_id`, `reason`, `taken` and `values`. It is `None` if no part took a carried result. `compare_step` reads no workspace, so its `made_in` is `None` for a reused saved result. For `compare_step`, pass the events of the part, whose name is `run.part(step, part).name`.
 
 Both raise `ValueError` for unknown runs, unknown steps, a part that is not there or missing saved plan data.
 
@@ -385,8 +385,8 @@ Pass `metric` or `scope` to select a score. If you omit either and several names
 | Type | Public fields |
 | --- | --- |
 | `RunRanking` | `run_ids` in the order supplied, `step`, `metric`, `scope`, `reference_part` (zero-based position, or `None`), `entries` (tuple of `RankedEntry`), `notices` (tuple of strings), `carried` (tuple of `RankingCarry`). |
-| `RankedEntry` | `run_id`, `part` (zero-based position, or `None` for a run), `rank` (starts at 1, `None` if unranked), `inputs` (differing step inputs keyed by `step.input`), `scores` (tuple of verified `Score` records), `reasons` (tuple of strings), `read_failed`, `code_sha256`, `code_changed` (relative to the reference), `tracked_files` (saved paths and digests keyed by input name). |
-| `RankingCarry` | `run_id`, `step`, `source_run_id`, `source_step`, `parts` and `values`. For a step with `each`, `parts` of its `values` took a result. Both are `None` for another step, and the JSON then leaves them out. |
+| `RankedEntry` | `run_id`, `part` (zero-based position, or `None` for a run), `rank` (starts at 1, `None` if unranked), `inputs` (differing step inputs keyed by `step.input`), `scores` (tuple of verified `Score` records), `reasons` (tuple of strings), `read_failed`, `code_sha256`, `code_changed` (relative to the reference), `tracked_files` (saved paths and digests keyed by step input name). |
+| `RankingCarry` | `run_id`, `step`, `source_run_id`, `source_step`, `parts` and `values`. For a step with `each`, `parts` of its `values` took a saved result. Both are `None` for other steps, and JSON omits them. |
 
 From the example folder in [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs#rank-a-sweep), run:
 

@@ -43,6 +43,7 @@ The [Python quickstart](https://docs.mivern.ai/forge/getting-started/quickstart-
 
 - [Resume a run](https://docs.mivern.ai/forge/guides/resume-and-retry) after a crash or an interruption, without repeating the steps that finished.
 - [Train on a local GPU](https://docs.mivern.ai/forge/guides/local-compute), [on Modal](https://docs.mivern.ai/forge/guides/run-on-modal) or [on Vast.ai](https://docs.mivern.ai/forge/guides/run-on-vast), with the same pipeline file.
+- [Build a Modal image](https://docs.mivern.ai/forge/guides/build-a-modal-image) from a `uv.lock` file when an approved run needs it.
 - [Save checkpoints](https://docs.mivern.ai/forge/guides/checkpoints) and go on from the last one after a crash or a timeout.
 - [Track local files](https://docs.mivern.ai/forge/guides/files-and-models#track-local-inputs) as verified artifacts so edits run dependent steps again.
 - [Check a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) before the training starts, not three hours into it.
@@ -59,4 +60,4 @@ Start with the [installation](https://docs.mivern.ai/forge/getting-started/insta
 
 To learn how Forge decides what to run, read [Pipelines, steps and runs](https://docs.mivern.ai/forge/concepts/pipelines-steps-runs) and [Identity](https://docs.mivern.ai/forge/concepts/identity). For details, there is a reference for the [command line](https://docs.mivern.ai/forge/reference/cli), the [Python API](https://docs.mivern.ai/forge/reference/python) and the [YAML format](https://docs.mivern.ai/forge/reference/yaml-schema).
 
-Forge is at version 0.3.0. It runs on macOS and Linux and installs from PyPI. The [roadmap](https://docs.mivern.ai/forge/roadmap) says what comes next.
+Forge is at version 0.4.0. It runs on macOS and Linux and installs from PyPI. The [roadmap](https://docs.mivern.ai/forge/roadmap) says what comes next.

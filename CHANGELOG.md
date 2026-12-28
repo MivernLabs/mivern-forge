@@ -4,13 +4,17 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+Forge's version is part of what decides reuse. After the upgrade from 0.3.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep finished results instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).
+
 ### Added
 
-- Carry the finished parts of a step with `each` into a new run with `--carry`, for example after an upgrade of Forge or a run that did not finish. Each part with a valid result keeps it, and new, failed and unfinished parts run. The preview, `forge show`, `forge explain` and `forge compare` count the carried parts, and the printed Vast.ai costs leave them out. See [Keep the finished parts of a step with each](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each).
-- Build a Modal image from a uv project directly from a profile or step. Forge plans with pinned Linux wheels and builds the image only when an approved run needs it. See [Build a Modal image from a uv lock file](https://docs.mivern.ai/forge/guides/build-a-modal-image).
-- Set `max_failed_parts` (`1` through `10,000`, default `10`) on a step with `each` in Python (`Step(..., max_failed_parts=...)`) or YAML to choose how many different failed parts stop the step. Changing `max_failed_parts` does not change plan keys, result keys or default run IDs, so you can raise it and continue the same run with `--resume` or `forge retry`. When more than `10` parts fail, the error points to `forge show <run>` to list every failed part with its value and error. See [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail).
-- Set `ArtifactLimits` on a `TableExport` step to publish sharded Parquet tables above the default 8 GiB or 4,096 files. For pinned sources, raise `ParquetAdapter`'s constructor limits. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
-- See the saved paths of tracked files and folders in `forge compare` and `forge explain`. Forge uses the content digest to identify each input.
+- Carry the finished parts of a step with `each` into a new run with `--carry`, for example after an upgrade of Forge or from a run that did not finish. Each part with a valid saved result keeps it, and new, failed or unfinished parts run. See [Keep the finished parts of a step with each](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each).
+- Build a Modal image from a uv project by setting `image` in a Modal profile or step, or passing `LockedImage` in Python. Forge plans with pinned Linux wheels offline and builds the image on Modal only when an approved run needs it. See [Build a Modal image from a uv lock file](https://docs.mivern.ai/forge/guides/build-a-modal-image).
+- Set `max_failed_parts` (`1` through `10,000`, default `10`) on a step with `each` in Python or YAML to choose how many different failed parts stop the step. Changing `max_failed_parts` keeps plan and result keys unchanged, so you can raise it and continue the same run with `--resume` or `forge retry`. See [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail).
+- See the saved paths of tracked files and folders in `forge compare` and `forge explain`. Forge still identifies each tracked file by its content digest. See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs#rank-a-sweep).
+- Set `ArtifactLimits` on a `TableExport` step to publish sharded Parquet tables above the default 8 GiB or 4,096 files, or raise `max_source_bytes` and `max_shards` on `ParquetAdapter` for larger pinned sources. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
 
 ### Fixed
 
@@ -115,7 +119,8 @@ Mivern Forge runs machine-learning pipelines in Python or YAML on your machine o
 - Carrying finished step results into a new run after code or package changes (`forge plan --carry`, `forge run --carry`, `--confirm`, `--reason`, `Pipeline.preview_carry`, `Pipeline.run`), with reporting in `forge show`, `forge explain`, `forge compare` and `forge release`.
 - Part selection with `--part` in `forge logs`, `forge retry` and `forge explain`, and with `part` in `Pipeline.retry`, `explain_step`, `compare_step` and `RunRecord.part`.
 
-[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.3.0...main
+[Unreleased]: https://github.com/MivernLabs/mivern-forge/compare/v0.4.0...main
+[0.4.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/MivernLabs/mivern-forge/compare/v0.1.1...v0.1.2
