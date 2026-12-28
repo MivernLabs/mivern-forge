@@ -27,6 +27,7 @@ from pydantic import (
     Field,
     JsonValue,
     ValidationError,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -289,6 +290,11 @@ class _StepSpec(_StrictSpec):
     max_failed_parts: int | None = Field(
         default=None, ge=1, le=MAX_PARTS, exclude_if=lambda value: value is None
     )
+
+    @field_serializer("limits")
+    def export_limits(self, limits: ArtifactLimits | None) -> dict[str, int] | None:
+        # The return kind supplies defaults when a new process rebuilds the step.
+        return None if limits is None else dict(limits.model_dump(exclude_unset=True))
 
 
 class _PipelineSpec(_StrictSpec):

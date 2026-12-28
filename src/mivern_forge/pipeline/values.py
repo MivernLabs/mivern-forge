@@ -49,7 +49,7 @@ from mivern_forge.pipeline.json_values import (
 from mivern_forge.pipeline.operations import Port
 
 ValueKind = Literal["json", "dataframe", "model", "table", "file", "directory", "evaluation"]
-LIMITED_KINDS: frozenset[ValueKind] = frozenset({"model", "file", "directory"})
+LIMITED_KINDS: frozenset[ValueKind] = frozenset({"model", "file", "directory", "table"})
 MAX_VALUE_BYTES = 1024 * 1024
 PORTS: dict[ValueKind, Port] = {
     "json": Port(kind="value", contract="mivern.forge.json/v1"),
@@ -175,11 +175,11 @@ def dump_value(
     workdir: Path,
     limits: ArtifactLimits | None = None,
 ) -> ArtifactDraft:
-    limits = limits or ArtifactLimits()
     if kind == "table":
         if not isinstance(value, TableExport):
             raise ValueError("A table-producing function must return a closed TableExport")
-        return dump_table(value, destination, workdir)
+        return dump_table(value, destination, workdir, limits=limits)
+    limits = limits or ArtifactLimits()
     if kind == "model":
         if not isinstance(value, ModelExport):
             raise ValueError("Model step must return ModelExport")

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from mivern_forge.datasets.contracts import DatasetDescription
 from mivern_forge.pipeline.artifacts import ArtifactDraft, ArtifactManifest, canonical_bytes
+from mivern_forge.pipeline.files import ArtifactLimits, _walk
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
 
 TABLE_CONTRACT = "mivern.forge.table/v1"
 MAX_TABLE_FILES = 4096
-MAX_TABLE_ENTRIES = 8192
 MAX_TABLE_BYTES = 8 * 1024**3
 MAX_TABLE_METADATA_BYTES = 1024**2
 MAX_VALIDATION_GROUPS = 1_000_000
@@ -54,7 +54,7 @@ class _TableDescriptor(BaseModel):
     format: Literal["mivern.forge.table/v1"] = "mivern.forge.table/v1"
     schema_base64: str
     rows: int = Field(ge=0)
-    shards: tuple[_Shard, ...] = Field(min_length=1, max_length=MAX_TABLE_FILES - 1)
+    shards: tuple[_Shard, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def ordered_inventory(self) -> _TableDescriptor:
@@ -74,33 +74,43 @@ def _ordinary_root(path: Path) -> Path:
     return resolved
 
 
-def _inventory(root: Path) -> dict[str, str]:
+def table_limits(limits: ArtifactLimits | None) -> ArtifactLimits:
+    configured = limits or ArtifactLimits()
+    fields = configured.model_fields_set
+    return ArtifactLimits(
+        max_bytes=configured.max_bytes if "max_bytes" in fields else MAX_TABLE_BYTES,
+        max_files=configured.max_files if "max_files" in fields else MAX_TABLE_FILES,
+    )
+
+
+def _inventory(
+    root: Path, *, limits: ArtifactLimits | None = None, expected: set[str] | None = None
+) -> tuple[dict[str, str], int]:
     files: dict[str, str] = {}
-    entries = size = 0
-    pending = [root]
-    while pending:
-        with os.scandir(pending.pop()) as children:
-            for child in children:
-                entries += 1
-                if entries > MAX_TABLE_ENTRIES:
-                    raise ValueError("Table exceeds its filesystem entry allowance")
-                details = child.stat(follow_symlinks=False)
-                path = Path(child.path)
-                if stat.S_ISDIR(details.st_mode):
-                    pending.append(path)
-                    continue
-                if not stat.S_ISREG(details.st_mode):
-                    raise ValueError("Table requires ordinary files without symlinks")
-                size += details.st_size
-                relative = path.relative_to(root).as_posix()
-                if relative != "table.json" and not relative.endswith(".parquet"):
-                    raise ValueError("Table directory contains an unexpected file")
-                files[relative] = (
-                    "application/json" if relative == "table.json" else PARQUET_MEDIA_TYPE
-                )
-                if len(files) > MAX_TABLE_FILES or size > MAX_TABLE_BYTES:
-                    raise ValueError("Table exceeds its file count or payload allowance")
-    return dict(sorted(files.items()))
+    size = 0
+    # Publication reserves one entry for table.json, which has not been created yet.
+    for entries, (path, details) in enumerate(_walk(root), start=2):
+        if limits is not None and entries > 2 * limits.max_files:
+            raise ValueError(
+                "Table exceeds its filesystem entry allowance. Raise max_files in limits"
+            )
+        if stat.S_ISDIR(details.st_mode):
+            continue
+        if not stat.S_ISREG(details.st_mode):
+            raise ValueError("Table requires ordinary files without symlinks")
+        if path != "table.json" and not path.endswith(".parquet"):
+            raise ValueError(f"Table directory contains an unexpected file, {path}")
+        if expected is not None and path not in expected:
+            raise ValueError("Table descriptor must inventory every Parquet shard exactly")
+        files[path] = "application/json" if path == "table.json" else PARQUET_MEDIA_TYPE
+        size += details.st_size
+        if limits is not None and (len(files) > limits.max_files or size > limits.max_bytes):
+            raise ValueError(
+                "Table exceeds its file count or payload allowance. Raise the step's limits"
+            )
+    if expected is not None and files.keys() != expected:
+        raise ValueError("Table descriptor must inventory every Parquet shard exactly")
+    return dict(sorted(files.items())), size
 
 
 def _parquet_metadata(path: Path) -> tuple[pa.Schema, int]:
@@ -140,13 +150,19 @@ def _measure(root: Path, paths: Sequence[str]) -> tuple[pa.Schema, tuple[_Shard,
     return first_schema, tuple(shards)
 
 
-def _descriptor(root: Path) -> tuple[_TableDescriptor, pa.Schema]:
+def _descriptor(
+    root: Path, manifest: ArtifactManifest | None = None
+) -> tuple[_TableDescriptor, pa.Schema]:
     import pyarrow as pa
 
-    files = _inventory(root)
-    if "table.json" not in files:
-        raise ValueError("Table is missing table.json")
-    with (root / "table.json").open("rb") as source:
+    path = root / "table.json"
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError as error:
+        raise ValueError("Table is missing table.json") from error
+    if not stat.S_ISREG(mode):
+        raise ValueError("Table requires ordinary files without symlinks")
+    with path.open("rb") as source:
         payload = source.read(MAX_TABLE_METADATA_BYTES + 1)
     if len(payload) > MAX_TABLE_METADATA_BYTES:
         raise ValueError("Table descriptor exceeds its metadata allowance")
@@ -154,8 +170,13 @@ def _descriptor(root: Path) -> tuple[_TableDescriptor, pa.Schema]:
     if payload != canonical_bytes(descriptor.model_dump(mode="json")):
         raise ValueError("Table descriptor must use canonical JSON without duplicate keys")
     paths = tuple(shard.path for shard in descriptor.shards)
-    if set(files) != {"table.json", *paths}:
-        raise ValueError("Table descriptor must inventory every Parquet shard exactly")
+    files, _ = _inventory(root, expected={"table.json", *paths})
+    if manifest is not None:
+        if files.keys() != {item.path for item in manifest.payloads}:
+            raise ValueError("Table manifest must inventory the entire closed table")
+        for item in manifest.payloads:
+            if item.media_type != files[item.path]:
+                raise ValueError("Table payload has an unexpected media type")
     schema, shards = _measure(root, paths)
     encoded_schema = base64.b64encode(schema.serialize().to_pybytes()).decode("ascii")
     if descriptor.schema_base64 != encoded_schema or descriptor.shards != shards:
@@ -285,7 +306,9 @@ class DatasetInput:
         return result
 
 
-def dump_table(value: TableExport, destination: Path, workdir: Path) -> ArtifactDraft:
+def dump_table(
+    value: TableExport, destination: Path, workdir: Path, *, limits: ArtifactLimits | None = None
+) -> ArtifactDraft:
     """Measure closed shards and move the private export into its fresh output directory."""
     if not isinstance(value, TableExport):
         raise ValueError("Table step must return TableExport")
@@ -297,7 +320,8 @@ def dump_table(value: TableExport, destination: Path, workdir: Path) -> Artifact
         raise ValueError("Table destination must be fresh")
     if not destination.parent.resolve().is_relative_to(private):
         raise ValueError("Table destination must remain within the task workdir")
-    files = _inventory(source)
+    active = table_limits(limits)
+    files, size = _inventory(source, limits=active)
     if "table.json" in files:
         raise ValueError("Table export descriptor must not already exist")
     schema, shards = _measure(source, tuple(files))
@@ -309,11 +333,10 @@ def dump_table(value: TableExport, destination: Path, workdir: Path) -> Artifact
     encoded = canonical_bytes(descriptor.model_dump(mode="json"))
     if len(encoded) > MAX_TABLE_METADATA_BYTES:
         raise ValueError("Table descriptor exceeds its metadata allowance")
-    if (
-        len(files) + 1 > MAX_TABLE_FILES
-        or sum((source / p).stat().st_size for p in files) + len(encoded) > MAX_TABLE_BYTES
-    ):
-        raise ValueError("Table including descriptor exceeds its publication allowance")
+    if len(files) + 1 > active.max_files or size + len(encoded) > active.max_bytes:
+        raise ValueError(
+            "Table including table.json exceeds its publication allowance. Raise the step's limits"
+        )
     with (source / "table.json").open("xb") as output:
         output.write(encoded)
     source.rename(destination)
@@ -337,10 +360,4 @@ def validate_table(root: Path, manifest: ArtifactManifest) -> None:
     root = _ordinary_root(root)
     if manifest.contract != TABLE_CONTRACT or manifest.kind != "dataset":
         raise ValueError("Table requires its dataset kind and table contract")
-    files = _inventory(root)
-    if set(files) != {item.path for item in manifest.payloads}:
-        raise ValueError("Table manifest must inventory the entire closed table")
-    for payload in manifest.payloads:
-        if payload.media_type != files[payload.path]:
-            raise ValueError("Table payload has an unexpected media type")
-    _descriptor(root)
+    _descriptor(root, manifest)

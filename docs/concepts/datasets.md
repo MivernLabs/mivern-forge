@@ -72,6 +72,6 @@ When validation passes, a consumer accepting `DatasetInput` sees the logical rol
 
 ## Tabular adapters
 
-The `pandas` extra provides two adapters, both defaulting to `cache="reuse"` and `replay_safe=True`. `PandasAdapter` fingerprints and reads one CSV or Parquet file (default 1 MiB, up to 64 MiB). `ParquetAdapter` checks and reads an ordered list of SHA-256-pinned Parquet shards (up to 4,095 shards and 8 GiB total).
+The `pandas` extra provides two adapters, both defaulting to `cache="reuse"` and `replay_safe=True`. `PandasAdapter` fingerprints and reads one CSV or Parquet file (default 1 MiB, up to 64 MiB). `ParquetAdapter` checks and reads an ordered list of SHA-256-pinned Parquet shards (4,095 shards and 8 GiB by default). Raise those source limits in the adapter constructor. For a step that writes its own `TableExport`, set `ArtifactLimits` on the step. See [Forge limits](https://docs.mivern.ai/forge/reference/limits#artifact-and-dataset-limits).
 
 Next, follow [Bind and validate a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset) to write a Python or YAML binding pipeline.

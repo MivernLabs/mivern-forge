@@ -181,12 +181,16 @@ mivern.forge.table/v1
 
 In YAML, declare a `parquet` adapter and call its `read_shards` method. Give each file entry a `path`, `size_bytes`, and `sha256`.
 
+For larger pinned sources, replace `ParquetAdapter()` in `sharded.py` with `ParquetAdapter(max_source_bytes=12 * 1024**3, max_shards=5_000)`. Run `python sharded.py` again. The fixture still prints `mivern.forge.table/v1` and `{"test": 1, "train": 2}`. The list of files has to fit into 1 MiB of JSON, which is about 5,000 shards with paths of 80 characters. For more shards, write a step that returns `TableExport` and set `limits` on it.
+
+A `Preparation` that returns a table keeps the default of 8 GiB and 4,096 files. For a larger result, use an ordinary step with `limits` instead.
+
 ## Limits and problems
 
 | Component | Limit |
 | --- | --- |
 | `PandasAdapter` | 1 MiB per file by default (up to 64 MiB). |
-| `ParquetAdapter` | Up to 4,095 shards and 8 GiB total. |
+| `ParquetAdapter` | 4,095 shards and 8 GiB by default, with `table.json`. Raise `max_shards` or `max_source_bytes` in the constructor. |
 | `DatasetInput.scan` | Batch size from 1 through 65,536 rows. |
 | `disjoint_groups` | Up to 1,000,000 distinct groups. |
 

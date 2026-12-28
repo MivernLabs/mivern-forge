@@ -361,7 +361,7 @@ class _Exporter:
         if step.limits is not None:
             if not isinstance(step.limits, ArtifactLimits):
                 raise ValueError("limits must be an ArtifactLimits value")
-            entry["limits"] = step.limits.model_dump(mode="json")
+            entry["limits"] = step.limits.model_dump(mode="json", exclude_unset=True)
         if step.compute is not None:
             entry["compute"] = step.compute.model_dump(
                 mode="json",
