@@ -11,7 +11,15 @@ from types import ModuleType
 import pytest
 from pydantic import BaseModel, JsonValue
 
-from mivern_forge import DatasetBinding, DatasetMetadata, Pipeline, Preparation, Resolve, Step
+from mivern_forge import (
+    ArtifactLimits,
+    DatasetBinding,
+    DatasetMetadata,
+    Pipeline,
+    Preparation,
+    Resolve,
+    Step,
+)
 from mivern_forge.adapters.datasets import PandasAdapter
 from mivern_forge.adapters.datasets.parquet import ParquetAdapter, SourceShard
 from mivern_forge.adapters.training import SentenceTransformersAdapter, TrainingRequest
@@ -121,6 +129,29 @@ def test_python_and_file_declarations_have_identical_plan_and_outputs(
     assert pipeline.plan(tmp_path / "plan-a").key == restored.plan(tmp_path / "plan-b").key
     assert pipeline.run(tmp_path / "run-a")[second].value == 4
     assert restored.run(tmp_path / "run-b")["second"].value == 4
+
+
+def test_table_declaration_preserves_omitted_limit_fields(tmp_path: Path) -> None:
+    pins = [SourceShard(path="shard.parquet", sha256="0" * 64, size_bytes=100)]
+    source = Step(
+        "source",
+        ParquetAdapter().read_shards,
+        inputs={"files": pins},
+        limits=ArtifactLimits(max_files=10_001),
+    )
+    pipeline = Pipeline("table-declaration", [source], base_dir=tmp_path)
+    document = export_pipeline(pipeline)
+    steps = document["steps"]
+    assert isinstance(steps, dict) and isinstance(entry := steps["source"], dict)
+    assert entry["limits"] == {"max_files": 10_001}
+    restored = load_pipeline_document(document, base_dir=tmp_path)
+    assert export_pipeline(restored) == restored.document
+    limits = restored.steps[0].limits
+    assert limits is not None and limits.model_fields_set == {"max_files"}
+    # A worker rebuilds the step from this document, and an unset field must stay unset there.
+    steps = restored.document["steps"]
+    assert isinstance(steps, dict) and isinstance(entry := steps["source"], dict)
+    assert entry["limits"] == {"max_files": 10_001}
 
 
 def test_runtime_binding_preparation_metadata_and_requirements_roundtrip(

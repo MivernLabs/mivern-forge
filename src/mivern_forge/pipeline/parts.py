@@ -16,6 +16,8 @@ from mivern_forge.pipeline.artifacts import ordered_bytes
 
 # The most values that ``each`` takes for one step.
 MAX_PARTS = 10_000
+# After this many different parts have failed, Forge starts no more and stops the running ones.
+MAX_FAILED_PARTS = 10
 # How many characters of a long value a message shows at each end. The end can name the file.
 _SHOWN_END = 40
 

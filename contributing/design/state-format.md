@@ -44,14 +44,14 @@ This section is Done.
 - Five tables hold runs, tasks, attempts, the shared cache and events
   ([state_schema.py, line 130](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state_schema.py#L130)).
 - Forge refuses a file with any other version, for reads and for writes
-  ([state.py, lines 747 to 755](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L747-L755),
+  ([state.py, lines 786 to 794](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L786-L794),
   [state_schema.py, lines 230 to 231](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state_schema.py#L230-L231)).
 - The outputs of a step are saved on the task row and with
   `cache="reuse"`, copied to the cache row
   ([state.py, lines 141 to 146](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L141-L146)). A cache row
   names no run. Only the attempt ID inside its file paths tells where the result came from.
 - The plan snapshot leaves out the pipeline's name
-  ([planning.py, line 460](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L460)), so state cannot
+  ([planning.py, line 515](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/planning.py#L515)), so state cannot
   show it.
 - After Ctrl-C in a serial local run, the run and its step stay `running`
   ([resume-a-run.md](https://docs.mivern.ai/forge/guides/resume-and-retry)).
@@ -111,7 +111,7 @@ One row per step of a run.
 A step is complete only when `result_id` points at a result without an invalid mark, whatever
 `status` says (G1). A resume first checks the digests of every accepted local result that the run
 holds, as today
-([runner.py, lines 835 to 861](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L835-L861)). Forge marks
+([runner.py, lines 840 to 866](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L840-L866)). Forge marks
 a result that fails, and G3 says whether the step runs again. Only then does Forge dispatch a step
 or finish the run. A migrated task that still says `failed` is not complete before that check, so a
 cancel cannot turn its run into a success.
@@ -124,7 +124,7 @@ input.
 ### `attempts`
 
 `attempt_id` is the execution key. It is already random today
-([runner.py, line 1973](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L1973)).
+([runner.py, line 2010](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L2010)).
 
 | Column | Meaning |
 | --- | --- |
@@ -194,7 +194,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
 
 A Volume that was deleted and created again has a new ID, so it is a new location. The runner can
 use a store outside the workspace today
-([runner.py, lines 772 to 782](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L772-L782)). Each local store
+([runner.py, lines 777 to 787](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/runner.py#L777-L787)). Each local store
 that a runner writes to gets its own row, and Forge reads a saved result from the store that its
 row names.
 
@@ -291,10 +291,11 @@ One row per run, written when the run is registered.
 | Column | Meaning |
 | --- | --- |
 | `run_id`, `pipeline` | The run and its pipeline's name. |
-| `source_json` | The full paths of the pipeline file and the profile file, and `set` as one shell string when the run started with `--set`. Empty for a pipeline written in Python. |
+| `source_json` | The full paths of the pipeline and profile files, and `set` as one shell string when the run started with `--set`. Each `tracked-file:<step>` entry stores the original path from that step's FilesAdapter or PandasAdapter call, including on a pipeline written in Python. |
 | `details_json` | The readable provenance ([provenance.py](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/provenance.py)). It has the package list with origins, the files of each callable step with their code digests, and the lockfile. |
 
-`forge retry <run> <step>` and a resume need the pipeline, and state holds only its digests.
+`forge retry <run> <step>` and a resume need the pipeline definition. The stored paths describe the
+run for inspection.
 Forge loads the files named in `source_json`, applies any saved `set` options on `forge retry`, and
 plans again. If the plan key differs, it stops and says that the pipeline changed (or on
 `forge run --resume`, shows the saved `--set` options when they differ from the given ones).
@@ -315,7 +316,7 @@ column would make that insert fail.
 - Every change is one transaction. Only the process that holds the workspace lock writes.
 - The one exception is a cancel request. In one transaction it sets `cancel_requested` on a run that
   has not finished and adds an event. Today it also changes the status
-  ([state.py, lines 1139 to 1149](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1139-L1149)).
+  ([state.py, lines 1178 to 1188](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L1178-L1188)).
 - The process that holds the lock acts on the requests of every run in the workspace, not only its
   own. An older run can still have a remote job, and the saved IDs are enough to stop it.
 - The cancel command waits until the run has its final status, and keeps trying to take the lock
@@ -671,7 +672,7 @@ print(record.steps["train"].result.outputs)
 - One call reads everything in one transaction, so a running Forge cannot change it halfway.
 - The calls never migrate a workspace and never change a record. They open the database read-only,
   as the status call does today
-  ([state.py, lines 891 to 914](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L891-L914)).
+  ([state.py, lines 930 to 953](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/state.py#L930-L953)).
 - A Forge process killed during a write can leave a journal that SQLite must roll back first. A
   read-only connection cannot do that and fails with `SQLITE_READONLY_ROLLBACK`
   ([SQLite result codes](https://www.sqlite.org/rescode.html)). The reader then takes the
@@ -688,8 +689,9 @@ print(record.steps["train"].result.outputs)
 
 `forge compare`, `Workspace.compare` and `Workspace.rank` read the selected runs in one
 snapshot and verify the evaluation files with the artifact store. Ranking reads literal inputs
-from the saved plan and item values from the saved part list. It uses the same score comparability
-checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
+from the saved plan and item values from the saved part list. It displays tracked-file paths from
+`source_json` and uses plan digests to decide which tracked inputs differ. It uses the same score
+comparability checks as a two-run comparison. An unreadable evaluation stays in the ranking with its reason,
 and the CLI exits with code 1 after printing the other rows. An evaluation on a provider
 without a verified copy on this machine needs an explicit profile and
 authorization. Forge then downloads it to a temporary folder. This is Done for a

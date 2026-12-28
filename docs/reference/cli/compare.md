@@ -47,6 +47,12 @@ evaluate
 
 In a pipe without `--json`, Forge prints plain text lines labeling the runs `A` and `B` with full score precision. At a terminal, long numbers display with six significant digits.
 
+When the tracked input of a step named `data` changes, the comparison includes its paths and short digests. For example, `forge compare baseline candidate --workspace runs` includes this line:
+
+~~~text
+  data  ./private/rows.txt (7885008b4e76) to ./candidate/rows.txt (53002a13080a)
+~~~
+
 Rank the parts of one evaluation step from the same example folder:
 
 ```bash
@@ -79,6 +85,8 @@ RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
 - Forge ranks scores against the reference only when their benchmark content and fields, protocol settings, metric definition, and coverage agree. Otherwise it prints every reason ranking was refused and still exits `0`.
 - When ranking runs, the first run is the reference. When ranking parts of one run, the reference is the first part with a measured, full-coverage score for the selected metric and scope.
 - When the evaluation step takes the saved results of another step with `each`, the table lists the values from the first list under a header naming their step, such as `train.lr`.
+- A tracked file or folder column shows its saved path. For the parts of one run, the path is above the table. Rows include a short digest when the same path has different content or when the column includes an older run with no saved path.
+- With `--json`, a pair's `tracked_files` entries give the step and its `before` and `after` file records. In a ranking, each row's `tracked_files` maps input names such as `data.sha256` (`data.source` for `PandasAdapter`) to file records with `path` and `sha256`. Older runs have a null path. The digests under `inputs` keep their existing values.
 - If you omit `--metric` or `--scope` and several names match, Forge lists the choices and keeps the rows in input order.
 - If verified scores exist and an explicit `--metric`, `--scope`, or `--step` matches none, Forge lists the available names and exits with code `1`. If an evaluation could not be read and the metric or scope matches no verified score, Forge prints the table with the read failure and exits with code `1`.
 - For a step with `each`, Forge says how many parts were carried, such as `B took 3 of 4 parts of evaluate from run first`.

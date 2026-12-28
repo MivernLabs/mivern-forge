@@ -24,6 +24,7 @@ from mivern_forge.pipeline.provenance_comparison import (
     compare_provenance,
 )
 from mivern_forge.text import counted
+from mivern_forge.tracked_files import TrackedFile, tracked_files
 from mivern_forge.workspace import (
     CarriedPartsRecord,
     LogRecord,
@@ -86,6 +87,12 @@ class StepExplanation(Record):
     previous_identity_version: int | None
     # Only an explanation of one part has it. The other fields are then about that part.
     part: ExplainedPart | None = Field(default=None, exclude_if=lambda value: value is None)
+    tracked_files: dict[str, TrackedFile] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    previous_tracked_files: dict[str, TrackedFile] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 # The parts that say which artifacts a step read.
@@ -411,6 +418,12 @@ def compare_step(
         identity_version=run.identity_version,
         previous_identity_version=previous.identity_version if previous is not None else None,
         part=None if part is None or chosen is None else _explained_part(run, chosen, part),
+        tracked_files=tracked_files(run, step),
+        previous_tracked_files=(
+            tracked_files(previous, before_step)
+            if previous is not None and baseline is not None
+            else {}
+        ),
     )
 
 

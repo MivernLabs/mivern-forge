@@ -175,8 +175,8 @@ forge: 01:41:57 ✗ clean   failed    1 of 3 parts of step clean failed.
 forge: 01:41:57 · corpus  skipped   Forge did not start the step
 forge: 01:41:57 ✗ Run one failed in 0.08s, 1 step done
 forge: Step clean failed. 1 of 3 parts of step clean failed.
-  Part 1, {"digest":"e3b0c44298fc1c14","name":"b.txt"}. ValueError: b.txt has no text
-  2 parts have a saved result. Resume the run to start only the others. After a change of the code or the list, use a new run ID, and it takes these results too.
+  Part 1, {"name":"b.txt","digest":"e3b0c44298fc1c14"}. ValueError: b.txt has no text
+2 parts have a saved result. Resume the run to start only the others. After a change of the list, use a new run ID, and it takes these results too. After a change of the step's code, every part runs again unless you carry these results.
   1 step has results
   1 step did not start: corpus
   → forge show one
@@ -184,7 +184,7 @@ forge: Step clean failed. 1 of 3 parts of step clean failed.
   Changed the code? Start a new run instead
 ```
 
-A failed part does not stop the others. After ten different failed parts, Forge stops the run. `corpus` starts only when every part has a verified result.
+A failed part does not stop the others. By default, Forge stops the run after 10 different failed parts. To raise that number, see [Choose how many parts may fail](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file#choose-how-many-parts-may-fail). `corpus` starts only when every part has a verified result.
 
 Read the failed run with `forge show one` (or `forge status one` for counts only):
 
@@ -203,7 +203,7 @@ Started   today 01:41, last change today 01:41
     3 parts, 1 failed, 2 succeeded
   corpus  · pending
 
-clean:1, value {"digest":"e3b0c44298fc1c14","name":"b.txt"}, 1 attempt
+clean:1, value {"name":"b.txt","digest":"e3b0c44298fc1c14"}, 1 attempt
   e16f901661834ec48c613c6dd887b961
     ✗ failed after 0.02s
     ValueError: b.txt has no text
@@ -235,6 +235,87 @@ Changed since run one:
 
 If a run failed without any change to your files or code, pass `--resume` with the same run ID. Forge then runs only the parts that have no result yet.
 
+## Choose how many parts may fail
+
+By default, Forge stops a step after `10` different failed parts, even if good files are still waiting. To finish every good file in one run, set `max_failed_parts` next to `each`. It takes a number from `1` through `10,000`.
+
+Set it higher than the number of failures you expect. With `max_failed_parts: 12`, the 12th failure stops the step, and files that have not finished yet stay undone.
+
+```yaml
+  clean:
+    operation: {python: ./clean_files.py:clean}
+    each: {file: step://files/result}
+    max_failed_parts: 20
+    replay_safe: true
+    cache: reuse
+```
+
+The limit is not part of the plan or of any result key. If run `batch` stopped at the limit, raise the number and continue the same run:
+
+```bash
+forge run clean_files.yaml --run-id batch --resume
+```
+
+Forge keeps the finished files, tries the failed ones again, and starts the rest.
+
+The step still fails if any part failed, and later steps wait until every part succeeds. The error shows the first 10 failures. This excerpt is from a run with 12 empty files and 3 good ones:
+
+```text
+forge: Step clean failed. 12 of 15 parts of step clean failed.
+  Part 0, {"name":"bad-01.txt","digest":"e3b0c44298fc1c14"}. ValueError: bad-01.txt has no text
+  ...
+  Part 9, {"name":"bad-10.txt","digest":"e3b0c44298fc1c14"}. ValueError: bad-10.txt has no text
+  And 2 more. forge show lists all of them with value and error
+3 parts have a saved result. Resume the run to start only the others. After a change of the list, use a new run ID, and it takes these results too. After a change of the step's code, every part runs again unless you carry these results.
+```
+
+Run `forge show batch` to list every failed part with its value and error, or add `--json` for a script.
+
+On Modal and Vast.ai, a failed part has already cost money. A higher limit can cost more when many parts fail.
+
+### Raise the limit in Python
+
+In Python, keep the pipeline in its own file. A change in `clean_files.py` counts as a change of the step's code, even if you edit only the limit. Forge then refuses to resume the run, and a new run cleans every file again.
+
+Save this as `clean_batch.py` next to `clean_files.py`:
+
+```python
+import sys
+from pathlib import Path
+
+from clean_files import clean, join, list_files
+
+from mivern_forge import Pipeline, Step
+
+files = Step("files", list_files)
+cleaned = Step(
+    "clean",
+    clean,
+    each={"file": files.output},
+    max_failed_parts=20,
+    replay_safe=True,
+    cache="reuse",
+)
+corpus = Step("corpus", join, inputs={"parts": cleaned.output})
+pipeline = Pipeline(
+    "clean-files", [files, cleaned, corpus], base_dir=Path(__file__).parent, concurrency=2
+)
+pipeline.run("file-runs", run_id="batch", resume="--resume" in sys.argv)
+```
+
+Start the run. If it stops at the limit, raise `max_failed_parts` in `clean_batch.py` and resume:
+
+```bash
+python clean_batch.py
+python clean_batch.py --resume
+```
+
+This script saves its runs in `file-runs`, so pass that folder to `forge show`:
+
+```bash
+forge show batch --workspace file-runs
+```
+
 ## Look at one part
 
 Part positions start at `0`. In this example, part `0` is `a.txt`, part `1` is `b.txt`, and part `2` is `c.txt`.
@@ -260,7 +341,7 @@ forge explain two clean --part 0
 
 ```text
 two  clean:0  succeeded
-Value: {"digest":"151880773c39a125","name":"a.txt"}
+Value: {"name":"a.txt","digest":"151880773c39a125"}
 Forge reused a verified saved result.
 The result comes from run first.
 The result key is the same as in run one.
@@ -381,7 +462,7 @@ These rules hold for such a chain:
 - `replay_safe` must be `true` (`replay_safe=True` in Python).
 - `concurrency` sets how many parts run at the same time, from `1` through `64`.
 - The list holds at most `10,000` values and at most `1` MiB of JSON.
-- A run stops after `10` different failed parts. Equal values count as one part.
+- A step stops after `10` different failed parts by default. Set `max_failed_parts` (from `1` through `10,000`) to change the limit for a step with `each`. Equal values count as one part. In a chain, each step has its own limit. Changing `max_failed_parts` does not change plan keys or result keys. On Modal and Vast.ai, each failed part has cost money, so a high limit can cost more.
 - Positions start at `0`, and equal values share the part at the first position. Dictionaries with the same entries in a different order count as different values.
 - The list never changes inside a run. After a changed file, start a new run ID.
 - After a change of the code or an upgrade of Forge, a new run repeats every part. If the change cannot alter the results, [carry the finished parts](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each) into the new run.

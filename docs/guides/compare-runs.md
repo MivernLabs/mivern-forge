@@ -110,7 +110,24 @@ RANK  PART  evaluate.threshold  accuracy (all)  errors (all)
 
 Parts use zero-based positions in the original list. Part 0 is the reference because it is the first part with a measured accuracy score and full coverage. Part 1 scored best. Parts 0 and 2 tied at rank 2, so the next rank is 4.
 
-Give `forge compare` three or more run IDs to rank saved runs in one table. The first run is the baseline. Forge shows literal step inputs from the saved plans that differ across runs, including changes in earlier steps. In the sweep, Forge shows the varying step input of `each`. When one step with `each` trains a model per learning rate and a second step evaluates each model, the column lists the learning rates under a header such as `train.lr`. A tracked file or folder shows as a digest, because the plan does not hold its path. If you set the path with `--set`, `forge show <run> --all` prints it. Use `--json` to read the full values when a terminal shortens them.
+Give `forge compare` three or more run IDs to rank saved runs in one table. The first run is the baseline. Forge shows literal step inputs from the saved plans that differ across runs, including changes in earlier steps. In the sweep, Forge shows the varying step input of `each`. When one step with `each` trains a model per learning rate and a second step evaluates each model, the column lists the learning rates under a header such as `train.lr`.
+
+If a step named `data` used `FilesAdapter` or `PandasAdapter` to read three different inputs for the same evaluation protocol, the ranking shows the paths under `data.path`:
+
+~~~bash
+forge compare baseline candidate third --workspace runs
+~~~
+
+~~~text
+evaluate
+Baseline: baseline
+RANK  RUN        data.path             score (all)
+1     third      ./third/rows.txt      3.0
+2     candidate  ./candidate/rows.txt  2.0
+3     baseline   ./private/rows.txt    1.0
+~~~
+
+When one path has different content across runs, Forge adds the short digest. If the column includes a run from before Forge saved paths, that row shows its digest, and the other rows show both path and digest. Forge omits the column when all runs have the same tracked input digest, even if their paths differ. When you rank the parts of one run, Forge prints each tracked file they read once above the table, such as `Tracked file data  ./candidate/rows.txt`. Use `--json` to read the full paths and digests.
 
 Forge picks the metric and scope when only one of each is available. If several are available, the table keeps its input order and lists the names to use with `--metric` or `--scope`. Rows with missing or incompatible scores follow the ranked rows and show the reason. Forge prints the table and exits with code 1 when a saved evaluation file is missing or damaged. A failed or unfinished part gets a row and leaves the exit code at 0.
 

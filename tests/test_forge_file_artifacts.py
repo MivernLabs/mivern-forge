@@ -412,7 +412,7 @@ def test_nested_export_annotations_fail_at_planning(
 
 
 def test_limits_are_validated_before_execution(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="apply only to file, directory and model"):
+    with pytest.raises(ValueError, match="Use limits with file, directory, model or table outputs"):
         Pipeline("json", [Step("json", number, limits=ArtifactLimits())]).plan(tmp_path)
     registry = fixture_registry(unexpected_execution)
     step = Step("registered", registry.require("example.number@1"), params={"value": 7})

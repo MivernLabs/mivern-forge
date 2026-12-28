@@ -36,6 +36,7 @@ from mivern_forge.pipeline.parts import owning_step
 from mivern_forge.pipeline.state import StateStore
 from mivern_forge.pipeline.storage import FileArtifactStore
 from mivern_forge.suggestions import UnknownStep
+from mivern_forge.tracked_files import TrackedFileChange, changed_tracked_files, tracked_files
 
 if TYPE_CHECKING:
     from mivern_forge.workspace import RunRecord, StepRecord
@@ -80,6 +81,9 @@ class RunComparison(Record):
     steps: tuple[StepComparison, ...]
     # Every such step of the two runs, also one without an evaluation.
     carried: tuple[CarriedInto, ...] = Field(default=(), exclude_if=lambda value: not value)
+    tracked_files: tuple[TrackedFileChange, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
 
 @dataclass(frozen=True)
@@ -377,4 +381,5 @@ def compare_runs(
             for name in sorted(scores_a.keys() | scores_b.keys())
         ),
         carried=(*_compare_carried("a", a), *_compare_carried("b", b)),
+        tracked_files=changed_tracked_files(tracked_files(a, step), tracked_files(b, step)),
     )

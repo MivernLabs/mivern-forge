@@ -26,6 +26,7 @@ from mivern_forge.pipeline.artifacts import Record, ordered_bytes
 from mivern_forge.pipeline.evaluation import EVALUATION_PORT
 from mivern_forge.pipeline.parts import first_list, part_position
 from mivern_forge.suggestions import UnknownStep
+from mivern_forge.tracked_files import TrackedFile, tracked_files
 
 if TYPE_CHECKING:
     from mivern_forge.workspace import RunRecord, StepRecord
@@ -41,6 +42,9 @@ class RankedEntry(Record):
     read_failed: bool
     code_sha256: str | None
     code_changed: bool
+    tracked_files: dict[str, TrackedFile] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 class RankingCarry(Record):
@@ -70,6 +74,7 @@ class _Entry:
     part: int | None
     record: StepRecord | None
     inputs: dict[str, JsonValue]
+    tracked_files: dict[str, TrackedFile]
     has_each: bool = False
 
 
@@ -168,6 +173,15 @@ def _plan_inputs(run: RunRecord) -> dict[str, JsonValue]:
     return inputs
 
 
+def _tracked_inputs(run: RunRecord, step: str | None = None) -> dict[str, TrackedFile]:
+    """Name each tracked file like the plan input that holds its digest."""
+    inputs = _plan_inputs(run)
+    return {
+        f"{name}.source" if f"{name}.source" in inputs else f"{name}.sha256": file
+        for name, file in tracked_files(run, step).items()
+    }
+
+
 def _entries(runs: tuple[RunRecord, ...], step: str | None) -> list[_Entry]:
     if len(runs) > 1:
         return [
@@ -176,6 +190,7 @@ def _entries(runs: tuple[RunRecord, ...], step: str | None) -> list[_Entry]:
                 None,
                 run.steps.get(step) if step is not None else None,
                 _plan_inputs(run),
+                _tracked_inputs(run),
                 has_each=step is not None and "each" in (run.plan_entry(step) or {}),
             )
             for run in runs
@@ -190,12 +205,14 @@ def _entries(runs: tuple[RunRecord, ...], step: str | None) -> list[_Entry]:
         raise ValueError(f"The list of step {step!r} is not known yet. Run the step first")
     if not parts.records:
         raise ValueError(f"The list of step {step!r} is empty. Give each at least one value")
+    files = _tracked_inputs(run, step)
     return [
         _Entry(
             run.run_id,
             part_position(part.name),
             part,
             {f"{listed_by}.{parameter}": parts.value(part.name)},
+            files,
         )
         for part in sorted(parts.records.values(), key=lambda part: part_position(part.name))
     ]
@@ -331,6 +348,11 @@ def _rank_rows(
             code_changed=code is not None
             and reference_saved is not None
             and code != reference_saved.code_sha256,
+            tracked_files={
+                name: file
+                for name, file in entry.tracked_files.items()
+                if entry.part is not None or name in differing
+            },
         )
         rows.append((order, row))
 

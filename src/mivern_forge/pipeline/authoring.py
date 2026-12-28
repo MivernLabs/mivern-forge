@@ -28,7 +28,7 @@ from mivern_forge.adapters.base import (
 from mivern_forge.adapters.files import FilesAdapter
 from mivern_forge.compute.profile import ComputeProfile
 from mivern_forge.compute.records import Compute
-from mivern_forge.datasets.table import DatasetInput
+from mivern_forge.datasets.table import DatasetInput, table_limits
 from mivern_forge.evaluation import Evaluation
 from mivern_forge.pipeline import values
 from mivern_forge.pipeline.artifacts import (
@@ -122,6 +122,8 @@ class Step:
     # results. A step that reads that output takes a list, or has it in ``each`` too. Each of its
     # parts then takes one of the results.
     each: Mapping[str, object] = field(default_factory=dict)
+    # How many different failed parts stop this step. Unset uses MAX_FAILED_PARTS (10).
+    max_failed_parts: int | None = None
     # The user's own function, if Forge wrapped it.
     _traced: Callable[..., object] | None = field(init=False, repr=False, default=None)
     # The folder of the Python file that a YAML document names for the function.
@@ -136,6 +138,9 @@ class Step:
         self.code_dependencies = tuple(path.resolve() for path in self.code_dependencies)
         if self.compute is not None and not isinstance(self.compute, Compute):
             raise ValueError("compute must be a Compute value")
+        limit = self.max_failed_parts
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= MAX_PARTS):
+            raise ValueError(f"max_failed_parts must be an integer between 1 and {MAX_PARTS}")
 
     @property
     def outputs(self) -> dict[str, StepOutput]:
@@ -370,7 +375,7 @@ def _call_operation(
         raise ValueError("limits must be an ArtifactLimits value")
     if limits is not None and result_kind not in LIMITED_KINDS:
         raise ValueError(
-            f"Step {step.name} sets limits, which apply only to file, directory and model outputs"
+            f"Step {step.name} sets limits. Use limits with file, directory, model or table outputs"
         )
     auxiliary = set(step._dataset_checks.values())
     lists = {
@@ -439,6 +444,11 @@ def _call_operation(
     state = callable_state(function, inventory)
     owner = getattr(function, "__self__", None)
     adapter = owner if isinstance(owner, Adapter) else None
+    if adapter is not None and result_kind == "table":
+        from mivern_forge.adapters.datasets.parquet import ParquetAdapter
+
+        if isinstance(adapter, ParquetAdapter):
+            limits = adapter._publication_limits(limits)
     default_cache = adapter.cache if adapter is not None else "never"
     replay_safe = step.replay_safe or (adapter.replay_safe if adapter is not None else False)
     if type(step.replay_safe) is not bool or type(replay_safe) is not bool:
@@ -525,11 +535,14 @@ def _call_operation(
                 cwd=base_dir if in_image else Path.cwd(),
                 dependencies=listed,
             )
+        supplied = _Arguments.model_validate(raw.model_dump())
+        path = supplied.arguments.get("path") if "path" in binding._tracked_file_inputs else None
         return BoundParameters(
-            _Arguments.model_validate(raw.model_dump()),
+            supplied,
             semantic(binding),
             binding.placement,
             warnings,
+            tracked_file_path=path if isinstance(path, str) else None,
         )
 
     def bind_each(raw: BaseModel, values: object) -> list[tuple[JsonValue, BoundParameters]]:
@@ -599,7 +612,9 @@ def _call_operation(
                     context.inputs.__contains__, (entry_port(name, i) for i in count())
                 )
                 kwargs[name] = [load_entry(name, port, input_kinds[name]) for port in found]
-        if limits is not None:
+        if result_kind == "table":
+            context = replace(context, limits=table_limits(limits))
+        elif limits is not None:
             context = replace(context, limits=limits)
         with sibling_imports(planned.siblings), task_context(context, binding):
             returned = function(**kwargs)
@@ -802,6 +817,11 @@ class Pipeline:
             )
             for step in self.steps
             if step.compute is not None
+        }
+        spec._max_failed_parts = {
+            step.name: step.max_failed_parts
+            for step in self.steps
+            if step.max_failed_parts is not None
         }
         return spec, registry
 

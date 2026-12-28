@@ -95,7 +95,6 @@ from mivern_forge.pipeline.diagnostics import (
 )
 from mivern_forge.pipeline.operations import OperationRegistry, TaskContext
 from mivern_forge.pipeline.part_steps import (
-    MAX_FAILED_PARTS,
     PartGroup,
     failure_message,
     gather_step,
@@ -106,6 +105,7 @@ from mivern_forge.pipeline.part_steps import (
     with_part_inputs,
 )
 from mivern_forge.pipeline.parts import (
+    MAX_FAILED_PARTS,
     PartList,
     belongs_to,
     choose_part,
@@ -152,6 +152,7 @@ from mivern_forge.pipeline.verification import (
 from mivern_forge.pruning_delete import prune_finished_work
 from mivern_forge.suggestions import UnknownStep
 from mivern_forge.text import counted
+from mivern_forge.tracked_files import TRACKED_FILE_PREFIX
 from mivern_forge.workspace_paths import RUN_ID
 
 _P = ParamSpec("_P")
@@ -1130,6 +1131,7 @@ class LocalRunner:
         check: Callable[[], None],
         log: Callable[[str], None] | None,
         replay_safe: Collection[str] = (),
+        max_failed_parts: Mapping[str, int] | None = None,
     ) -> Exception | None:
         """Follow the open jobs of a run together, and return what stopped them.
 
@@ -1137,8 +1139,8 @@ class LocalRunner:
 
         A step that failed for its own reason stops the others. A job that Forge cannot settle does
         not, and neither does a failure after which a ``replay_safe`` step can start again. A failed
-        part stops the others only once ``MAX_FAILED_PARTS`` parts of its step have failed, or if an
-        input of the step is corrupt.
+        part stops the others only once the step's failed-part limit is reached, or if an input of
+        the step is corrupt. A part that can start again does not count toward the limit.
         """
         attempts = [
             attempt
@@ -1146,16 +1148,21 @@ class LocalRunner:
             if attempt.run_id == run_id and (skip is None or not belongs_to(attempt.step, skip))
         ]
 
+        again: set[str] = set()
+
         def finish(attempt: OpenAttempt, end: AttemptEnd | LostJob) -> Exception | None:
             result = self._finish_job(attempt, end)
             results[attempt.step] = result
             step = owning_step(attempt.step)
-            again = isinstance(result, _InfrastructureFailure) and step in replay_safe
-            if again or isinstance(result, (dict, UnsettledStep, PipelineCancelled)):
+            if isinstance(result, _InfrastructureFailure) and step in replay_safe:
+                again.add(attempt.step)
+                return None
+            if isinstance(result, (dict, UnsettledStep, PipelineCancelled)):
                 return None
             if is_part(attempt.step) and not isinstance(result, CorruptInput):
-                count = len(self.state.failed_parts(run_id, step))
-                return _PartFailed(step) if count >= MAX_FAILED_PARTS else None
+                count = len(self.state.failed_parts(run_id, step).keys() - again)
+                limit = (max_failed_parts or {}).get(step, MAX_FAILED_PARTS)
+                return _PartFailed(step) if count >= limit else None
             return result
 
         for attempt in attempts:
@@ -1186,10 +1193,21 @@ class LocalRunner:
         approved step and before any step that this one does not need.
         """
         replay_safe = {step.name for step in plan.steps if step.operation.replay_safe}
+        max_failed_parts = {
+            step.name: step.max_failed_parts
+            for step in plan.steps
+            if step.max_failed_parts is not None
+        }
         results: dict[str, dict[str, ArtifactRef] | Exception] = {}
         try:
             stopped = self._follow_run(
-                run_id, results, skip=skip, check=check, log=log, replay_safe=replay_safe
+                run_id,
+                results,
+                skip=skip,
+                check=check,
+                log=log,
+                replay_safe=replay_safe,
+                max_failed_parts=max_failed_parts,
             )
         except KeyboardInterrupt:
             self._report_failures(run_id, results, replay_safe)
@@ -2264,7 +2282,14 @@ class LocalRunner:
                 plan.snapshot,
                 [step.name for step in plan.steps],
                 pipeline=pipeline,
-                source=source,
+                source={
+                    **(source or {}),
+                    **{
+                        TRACKED_FILE_PREFIX + step.name: path
+                        for step in plan.steps
+                        if (path := step.parameters.tracked_file_path) is not None
+                    },
+                },
                 details=details,
             )
             status = self.state.status(run_id)

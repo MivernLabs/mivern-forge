@@ -284,6 +284,7 @@ Step(
     limits: ArtifactLimits | None = None,
     compute: Compute | None = None,
     each: Mapping[str, object] = {},
+    max_failed_parts: int | None = None,
 ) -> Step
 ```
 
@@ -300,14 +301,15 @@ Each `{}` default allocates a fresh dictionary per `Step`.
 | `code_dependencies` | `Sequence[Path]` | `()` | Extra files counted as whole files for [code identity](https://docs.mivern.ai/forge/concepts/identity). Resolved from the current directory at construction. |
 | `packages` | `Sequence[str]` | `()` | Distribution names that the step needs. Forge checks them while planning. It does not check them for a remote step, so the container image must have them. Every installed package counts toward environment identity. |
 | `replay_safe` | `bool` | `False` | Permits automatic replay after a failed or incomplete attempt. Combines with an adapter method's own flag via logical OR. |
-| `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory or model output. `None` uses the defaults. |
+| `limits` | `ArtifactLimits \| None` | `None` | Size and file-count limits for a file, directory, model or table output. Omitted fields use the output type's defaults. |
 | `compute` | `Compute \| None` | `None` | Optional compute request run in a separate local process or at a profile provider. `None` runs the step in the Forge process. |
 | `each` | `Mapping[str, object]` | `{}` | Runs the step once for each value of a list. Maps one argument name to a list, or to the `StepOutput` of an earlier step that returns a list or uses `each`. After another `each` step, each part receives the matching part's saved result. Requires a callable step with `replay_safe=True`. A downstream step receives a list with one result per value in the same order. |
+| `max_failed_parts` | `int \| None` | `None` | Maximum number of different failed parts (`1` through `10,000`, default `10` when `None`) before Forge starts no more parts and stops running ones. Refused on steps without `each`. Does not change plan keys, result keys, or default run IDs, so raising it lets you resume or retry the same run. On Modal and Vast.ai each failed part has cost money, so a high limit can cost more. |
 | Returns | `Step` | | Step definition for `Pipeline`. |
 
 Forge keeps dictionary entry order in `inputs` and `each`, counts that order for reuse, and sorts `set` and `frozenset` values.
 
-Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a needed type imported only under `if TYPE_CHECKING:`, a parameter that cannot accept the upstream step's return type, untraced held objects, missing distributions in `packages` or `limits` on a step without a file, directory or model output. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
+Construction or compilation raises `ValueError` for missing or changed source files, positional-only parameters, `*args`, `**kwargs`, unsupported types, invalid annotations, a needed type imported only under `if TYPE_CHECKING:`, a parameter that cannot accept the upstream step's return type, untraced held objects, missing distributions in `packages`, `limits` on a step without a file, directory, model or table output, or `max_failed_parts` outside `1` through `10,000` or on a step without `each`. Raises `TypeError` for missing or unexpected callable argument names, `OSError` for unreadable file paths and Pydantic `ValidationError` for invalid schema parameters.
 
 ### `Step.output` and `Step.outputs`
 
@@ -385,7 +387,7 @@ Annotate the producing step's return type with `FileExport` or `DirectoryExport`
 
 ## `ArtifactLimits`
 
-Import `ArtifactLimits` from `mivern_forge`. Configures publication size and file-count bounds for a step returning `FileExport`, `DirectoryExport` or `ModelExport`.
+Import `ArtifactLimits` from `mivern_forge`. Configures publication size and file-count bounds for a step returning `FileExport`, `DirectoryExport`, `ModelExport` or `TableExport`.
 
 ```python
 ArtifactLimits(*, max_bytes: int = 536870912, max_files: int = 4096) -> ArtifactLimits
@@ -393,8 +395,8 @@ ArtifactLimits(*, max_bytes: int = 536870912, max_files: int = 4096) -> Artifact
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_bytes` | `int` | `536870912` (512 MiB) | Positive integer cap on total output file bytes. |
-| `max_files` | `int` | `4096` | Positive integer cap on output files. A directory or model may hold up to twice this many filesystem entries. |
+| `max_bytes` | `int` | `536870912` (512 MiB) | Positive integer cap on total output file bytes. For a table, an omitted value means 8 GiB, and `table.json` counts. |
+| `max_files` | `int` | `4096` | Positive integer cap on output files. A directory, model or table may hold up to twice this many filesystem entries. For a table, `table.json` counts. |
 | Returns | `ArtifactLimits` | | Frozen limits configuration passed to `Step(..., limits=...)`. |
 
 Invalid values raise Pydantic `ValidationError`. Limits do not change plan keys or task keys. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
@@ -502,7 +504,7 @@ Raises `ValueError` when called outside an executing Forge task.
 | Member | Type or signature | Meaning |
 | --- | --- | --- |
 | `workdir` | `Path` | Private scratch directory for the current attempt (`<workspace>/work/<attempt-id>/`, its folder `step/` for a local compute step, or a scratch directory on a remote worker). |
-| `limits` | `ArtifactLimits` | Active publication limits for a file, directory or model output. |
+| `limits` | `ArtifactLimits` | Active publication limits for a file, directory, model or table output. |
 | `remote` | `bool` | `True` when the step runs on a remote worker, `False` locally. |
 | `log` | `(message: str) -> None` | Records a task log message in local SQLite for in-process steps or in `log.txt` for compute workers. |
 | `check_cancelled` | `() -> None` | In a step without `compute`, raises `PipelineCancelled` (a `ValueError`) when the run is cancelled. Let it propagate out of the step. It does nothing in a compute step, because Forge stops that process itself. |

@@ -356,6 +356,11 @@ def lower_steps(
         return source, checked.output
 
     for original, step in clones.items():
+        if original.max_failed_parts is not None and not original.each:
+            raise ValueError(
+                f"Step {original.name} sets max_failed_parts, which applies only to a step with "
+                "each. Remove max_failed_parts, or add each"
+            )
         if original.each:
             _check_each(original)
             step.each = {name: reference(value) for name, value in original.each.items()}

@@ -14,7 +14,7 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 | Active controllers per workspace | `1` | process | A second controller fails with `Another local controller owns this workspace`. |
 | `concurrency` | `1` to `64` | steps | Construction or YAML loading fails with `ValueError`. |
 | Values of `each` for one step | `10,000` | values | A list in the pipeline fails at planning with `ValueError`. A list from an earlier step fails the step that uses `each`. A step over the saved results of another step with `each` has the same number of parts. |
-| Failed parts of a step with `each` | `10` | different parts | Forge stops the run, starts no more parts, and stops the running ones. Equal values count as one part. In a chain, each step counts its own failed parts. Fewer failures let the other parts finish. |
+| Failed parts of a step with `each` (`max_failed_parts`) | `1` to `10,000` (`10` default) | different parts | Forge stops starting new parts and stops the running ones. Equal values count as one part. In a chain, each step has its own limit. Fewer failures let the other parts finish. `max_failed_parts` is rejected without `each` and does not enter plan keys or task keys, so raising it lets you resume or retry the same run. Error messages list at most `10` failures and name `forge show` to list all failed parts. On Modal and Vast.ai each failed part has cost money, so a high limit can cost more. |
 | Provenance source snapshot file | `10` | MiB | Larger tracked files are omitted from the snapshot archive and listed as skipped. |
 | Git provenance probe timeout | `30` | seconds | Git metadata is omitted from provenance without failing the run. |
 
@@ -30,9 +30,8 @@ Use this page to look up hard numeric bounds, units and failure behavior across 
 | `DirectoryExport` and `ModelExport` file count | `1` to `4,096` | files | Empty directories and counts above `max_files` fail with `ValueError`. |
 | `DirectoryExport` and `ModelExport` entries | `2 * max_files` (`8,192` default) | entries | Excess directories and files fail with `ValueError`. |
 | `DirectoryExport` and `ModelExport` default size | `512` | MiB | Publication fails with `ValueError` unless raised via `ArtifactLimits`. |
-| Sharded Parquet table shards | `1` to `4,095` | shards | Publication fails with `ValueError`. |
-| Sharded Parquet table files and entries | `4,096` files, `8,192` entries | count | Publication fails with `ValueError` (includes `table.json`). |
-| Sharded Parquet table size | `8` | GiB | Publication fails with `ValueError` (includes `table.json`). |
+| Sharded Parquet table files and entries | `4,096` files and `8,192` entries by default | count | A table needs at least one shard. `max_files` counts `table.json` and allows twice as many filesystem entries. |
+| Sharded Parquet table size | `8` by default | GiB | `max_bytes` includes shards and `table.json`. |
 | `table.json` and each Parquet footer | `1` | MiB | Read or publication fails with `ValueError`. |
 | `DatasetInput.scan` / `scan_physical` batch | `1` to `65,536` | rows | Raises `ValueError`. |
 | `DatasetInput.to_pandas` defaults | `100,000` rows, `64` MiB | rows, bytes | Raises `ValueError` unless higher explicit arguments are passed. |
@@ -43,20 +42,22 @@ Forge sorts `set` and `frozenset` values in inputs, default arguments and result
 
 ### Raise a limit
 
-Set `limits` on any callable step returning `FileExport`, `DirectoryExport` or `ModelExport`.
+Set `limits` on any callable step returning `FileExport`, `DirectoryExport`, `ModelExport` or `TableExport`. Each omitted field uses the output type's default.
 
 | Field | Default | Unit | Beyond the limit |
 | --- | --- | --- | --- |
-| `max_bytes` | `536870912` (`512` MiB) | bytes | Any positive integer is accepted; nonpositive values raise `ValidationError`. |
-| `max_files` | `4096` | files | Any positive integer is accepted; directories allow `2 * max_files` entries. |
+| `max_bytes` | `536870912` (512 MiB), or `8589934592` (8 GiB) for a table | bytes | Any positive integer is accepted. Nonpositive values raise `ValidationError`. |
+| `max_files` | `4096` | files | Any positive integer is accepted. Directories allow `2 * max_files` entries. |
 
 ```python
 from mivern_forge import ArtifactLimits, Step
 
-Step("train", train, limits=ArtifactLimits(max_bytes=8 * 1024**3, max_files=10_000))
+Step("build-table", build_table, limits=ArtifactLimits(max_bytes=12 * 1024**3, max_files=10_001))
 ```
 
 Limits do not enter plan keys or task keys, so raising a limit lets you resume or retry the same run ID. For steps that check limits at publication, reducing a limit still reuses previously verified artifacts. Planning rejects `limits` on other return types and registered operations.
+
+A local test wrote and reopened a descriptor for 10,000 shards with names like `0000.parquet`, one row per shard and two columns (`id` and `text`). It measured `table.json` at 330,313 bytes. Longer names or wider schemas use more of the 1 MiB allowance. The test used tiny shards, so it measured descriptor size only. Release and publish have their own limits below.
 
 ## Adapter limits
 
@@ -66,8 +67,8 @@ Limits do not enter plan keys or task keys, so raising a limit lets you resume o
 | `HubAdapter` commit hash | `40` | hex chars | Planning fails with `ValueError`. |
 | `HubAdapter` selection | Step `limits` | bytes, files | Preflight fails with `ValueError` before downloading. |
 | `PandasAdapter.max_source_bytes` | `1` byte to `64` MiB (`1` MiB default) | bytes | Constructor or read fails with `ValueError`. |
-| `ParquetAdapter.max_source_bytes` | `1` byte to `8` GiB (`8` GiB default) | bytes | Constructor or bind fails with `ValueError`. |
-| `ParquetAdapter.max_shards` | `1` to `4,095` (`4,095` default) | shards | Constructor or bind fails with `ValueError`. |
+| `ParquetAdapter.max_source_bytes` | Any positive integer (8 GiB default) | bytes | Binding fails if pinned source sizes sum to more than this value. |
+| `ParquetAdapter.max_shards` | Any positive integer (`4,095` default) | shards | Binding fails if the pin list has more entries. The list has to fit into 1 MiB of JSON, which is about 5,000 shards with paths of 80 characters. |
 | `SentenceTransformersAdapter.max_model_bytes` | `256` default (any positive int) | MiB | Local model directory fails planning with `ValueError`. |
 | `SentenceTransformersAdapter.max_model_files` | `64` default (any positive int) | files | Local model directory fails planning with `ValueError` (`2 * max_model_files` entries). |
 | `SentenceTransformersAdapter` model metadata files | `1` | MiB | Model check fails with `ValueError`. |

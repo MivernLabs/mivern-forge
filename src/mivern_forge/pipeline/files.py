@@ -27,9 +27,9 @@ MEDIA_TYPE = "application/octet-stream"
 
 
 class ArtifactLimits(Record):
-    """Largest file, directory or model output that one step may publish.
+    """Largest file, directory, model or table output that one step may publish.
 
-    Limits only accept or refuse a finished output, so they stay out of plan and task keys.
+    Unset fields use the output kind's defaults. Limits stay out of plan and task keys.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)

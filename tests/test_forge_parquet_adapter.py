@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 import pytest
 from pydantic import JsonValue, ValidationError
 
-from mivern_forge import DatasetBinding, Pipeline, Step
+from mivern_forge import ArtifactLimits, DatasetBinding, Pipeline, Step
 from mivern_forge.adapters.base import CallBinding, task_context
 from mivern_forge.adapters.datasets.parquet import ParquetAdapter, SourceShard
 from mivern_forge.datasets import DatasetInput, DatasetRequirement, RoleRequirement
@@ -113,16 +113,34 @@ def test_source_location_does_not_change_semantics_but_order_does(tmp_path: Path
     assert a.semantic != adapter.bind("read_shards", _arguments([second, first]), tmp_path).semantic
 
 
-@pytest.mark.parametrize("option", [0, -1, 8 * 1024**3 + 1, True])
-def test_source_byte_configuration_is_bounded(option: int) -> None:
+@pytest.mark.parametrize("option", [0, -1, True])
+def test_source_byte_configuration_requires_positive_integers(option: int) -> None:
     with pytest.raises(ValueError, match="max_source_bytes"):
         ParquetAdapter(max_source_bytes=option)
 
 
-@pytest.mark.parametrize("option", [0, -1, 4096, True])
-def test_source_shard_configuration_is_bounded(option: int) -> None:
+@pytest.mark.parametrize("option", [0, -1, True])
+def test_source_shard_configuration_requires_positive_integers(option: int) -> None:
     with pytest.raises(ValueError, match="max_shards"):
         ParquetAdapter(max_shards=option)
+
+
+def test_binding_accepts_more_than_default_bytes_and_shards(tmp_path: Path) -> None:
+    max_bytes = 8 * 1024**3 + 1
+    files = [
+        SourceShard(path=f"{index:04}.parquet", sha256="1" * 64, size_bytes=size)
+        for index, size in enumerate([max_bytes, *([0] * 4095)])
+    ]
+    arguments = _arguments(files)
+    with pytest.raises(ValueError, match="max_shards"):
+        ParquetAdapter().bind("read_shards", arguments, tmp_path)
+    with pytest.raises(ValueError, match="max_source_bytes"):
+        ParquetAdapter(max_shards=4096).bind("read_shards", arguments, tmp_path)
+    binding = ParquetAdapter(max_source_bytes=max_bytes, max_shards=4096).bind(
+        "read_shards", arguments, tmp_path
+    )
+    assert isinstance(binding.arguments["files"], list)
+    assert len(binding.arguments["files"]) == 4096
 
 
 def test_declared_pins_are_complete_strict_and_bounded(tmp_path: Path) -> None:
@@ -306,3 +324,41 @@ def test_actual_pipeline_uses_shards_and_a_consumer_binding(tmp_path: Path) -> N
     assert first[source].ref.contract == TABLE_CONTRACT
     second = pipeline.run(root / "state")
     assert second[source].ref == first[source].ref
+
+
+@pytest.mark.parametrize(
+    "limits", [None, ArtifactLimits(max_files=3), ArtifactLimits(max_bytes=10_000)]
+)
+def test_adapter_constructor_raises_the_publication_limits_that_the_step_leaves_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limits: ArtifactLimits | None
+) -> None:
+    import mivern_forge.adapters.datasets.parquet as parquet_adapter
+    import mivern_forge.datasets.table as table_format
+
+    root = tmp_path.resolve()
+    files = [_source(root, "a.parquet", [1]), _source(root, "b.parquet", [2])]
+    monkeypatch.setattr(table_format, "MAX_TABLE_BYTES", 256)
+    monkeypatch.setattr(table_format, "MAX_TABLE_FILES", 2)
+    monkeypatch.setattr(parquet_adapter, "MAX_SOURCE_BYTES", 256)
+    monkeypatch.setattr(parquet_adapter, "MAX_SHARDS", 1)
+    adapter = ParquetAdapter(max_source_bytes=sum(item.size_bytes for item in files), max_shards=2)
+    source = Step("source", adapter.read_shards, inputs={"files": files}, limits=limits)
+    result = Pipeline("raised-source", [source], base_dir=root).run(root / "state")
+    output = result[source].value
+    assert isinstance(output, DatasetInput)
+    assert output.to_pandas()["id"].tolist() == [1, 2]
+
+    tight = Step(
+        "source", adapter.read_shards, inputs={"files": files}, limits=ArtifactLimits(max_files=2)
+    )
+    with pytest.raises(ValueError, match="Raise the step's limits"):
+        Pipeline("tight-source", [tight], base_dir=root).run(root / "tight")
+
+
+def test_a_pin_list_above_the_default_shard_count_plans(tmp_path: Path) -> None:
+    files = [
+        SourceShard(path=f"data/part-{index:05}.parquet", sha256="1" * 64, size_bytes=1)
+        for index in range(4096)
+    ]
+    source = Step("source", ParquetAdapter(max_shards=5_000).read_shards, inputs={"files": files})
+    assert Pipeline("many-shards", [source], base_dir=tmp_path).plan().steps[0].name == "source"

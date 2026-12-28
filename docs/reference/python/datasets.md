@@ -174,11 +174,11 @@ ParquetAdapter(
 
 | Parameter or return | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_source_bytes` | `int` | `8589934592` (8 GiB) | Maximum total declared bytes across all shards (`1` through `8 GiB`). |
-| `max_shards` | `int` | `4095` | Maximum shard count (`1` through `4,095`). |
+| `max_source_bytes` | `int` | `8589934592` (8 GiB) | Maximum total declared bytes across all shards. Accepts any positive integer. |
+| `max_shards` | `int` | `4095` | Maximum shard count. Accepts any positive integer. The pin list must fit the step's 1 MiB JSON input allowance. |
 | Returns | `ParquetAdapter` | | Adapter exposing `dataset_type: type[DatasetInput]` and `read_shards`. |
 
-Raises `ValueError` for invalid or out-of-range bounds.
+Raises `ValueError` for bounds that are not positive integers. With no step `limits`, constructor values above the defaults raise the corresponding table publication limit. Forge reserves up to 1 MiB for `table.json` when raising the byte limit and one extra file when raising the shard limit. A field that you set in step `limits` replaces the value from the constructor. The constructor still governs source pins.
 
 | Method | Signature | Behavior and errors |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ DatasetDescription(
 TableExport(path: Path) -> TableExport
 ```
 
-`DatasetDescription` is a frozen summary returned by `DatasetInput.describe()` and delivered by `DatasetMetadata`. `TableExport` wraps a closed, task-private directory containing only schema-consistent Parquet shards; publication raises `ValueError` for unsafe roots, nonordinary files, bad shards or incompatible schemas.
+`DatasetDescription` is a frozen summary returned by `DatasetInput.describe()` and delivered by `DatasetMetadata`. `TableExport` wraps a closed, task-private directory containing only schema-consistent Parquet shards. Publication raises `ValueError` for unsafe roots, nonordinary files, bad shards or incompatible schemas. Set [`Step.limits`](https://docs.mivern.ai/forge/reference/python/pipelines#step) to change the 8 GiB or 4,096-file default, including the generated `table.json`.
 
 `DatasetInput` is a read-only handle for verified table or DataFrame data in the current process, passed to annotated callables and returned by `.value` for sharded table artifacts.
 
