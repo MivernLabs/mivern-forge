@@ -30,6 +30,7 @@ from mivern_forge.cli_get import run_get
 from mivern_forge.cli_help import discard_closed_pipe, given_approvals
 from mivern_forge.cli_logs import inspect_logs, log_command, write_log_commands
 from mivern_forge.cli_output import (
+    carried_parts_text,
     describe_location,
     gpu_label,
     parts_summary,
@@ -42,6 +43,7 @@ from mivern_forge.cli_output import (
     show_runs,
     show_status,
     step_secret_names,
+    taken_text,
 )
 from mivern_forge.cli_progress import RunProgress, show_run_result
 from mivern_forge.cli_prune import run_prune
@@ -63,7 +65,12 @@ from mivern_forge.config import _DocumentPipeline, pipeline_key_errors
 from mivern_forge.explanation import StepExplanation, explain_step
 from mivern_forge.pipeline.artifacts import ContractRegistry
 from mivern_forge.pipeline.authoring import Pipeline, PipelineResult
-from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryPreview, CarryReasonRequired
+from mivern_forge.pipeline.carry import (
+    CarryNotConfirmed,
+    CarryPreview,
+    CarryReasonRequired,
+    with_choice,
+)
 from mivern_forge.pipeline.diagnostics import (
     LocalRunInterruption,
     RunDiagnostics,
@@ -109,7 +116,7 @@ from mivern_forge.release_card import HubSource
 from mivern_forge.secret_rules import shown_paths
 from mivern_forge.suggestions import UnknownInput, UnknownRun, UnknownStep, suggest
 from mivern_forge.terminal import CYAN, RED, Terminal
-from mivern_forge.text import clean_text
+from mivern_forge.text import clean_text, counted
 from mivern_forge.workspace import AttemptRecord, RunRecord, Workspace
 
 
@@ -179,6 +186,8 @@ def _show_run_details(run: RunRecord, terminal: Terminal, *, pruned: Collection[
             write(f"    Modal Secrets  {secrets}")
         if (carried := run.carried(step.name)) is not None:
             write(f"    carried from run {carried.run_id}")
+        if parts := carried_parts_text(run.carried_parts(step.name)):
+            write(f"    {parts}")
         if step.result:
             for port, ref in step.result.outputs.items():
                 path = str(Path(step.result.store or "", ref.path))
@@ -236,10 +245,13 @@ def _show_explanation(record: StepExplanation) -> None:
             print(f"{note}.")
         print(f"Value: {clean_text(shown_value(chosen.value))}")
     print(record.reason)
-    if chosen is not None and chosen.made_in not in {None, record.run_id}:
+    named = record.run_id if record.carried is None else record.carried.run_id
+    if chosen is not None and chosen.made_in not in {None, record.run_id, named}:
         print(f"The result comes from run {chosen.made_in}.")
     if record.carried is not None:
         print(f"  Reason: {clean_text(record.carried.reason)}")
+    if record.carried_parts is not None:
+        print(f"  Reason: {clean_text(record.carried_parts.reason)}")
     for note in (*record.problems, *record.warnings):
         print(f"  {note}")
     if record.against is None:
@@ -299,7 +311,10 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
     remote = {
         step.name for step in plan.steps if plan.profile is not None and step.compute is not None
     }
-    carried = {} if carry is None else {item.step: item.files for item in carry.steps}
+    carried: dict[str, str] = {}
+    if carry is not None:
+        carried = {item.step: item.files for item in carry.steps}
+        carried |= {item.step: item.files for item in carry.parts if item.parts_to_run == 0}
     remote.difference_update(carried)
     remote.update(name for name, files in carried.items() if files == "unchecked_remote")
     for step in plan.steps:
@@ -328,20 +343,24 @@ def _show_compute(plan: CompiledPlan, carry: CarryPreview | None = None) -> None
 
 def _each_note(plan: CompiledPlan, step: PlannedStep) -> str:
     """Say how often a step with ``each`` runs, if that is known before the run."""
+    if step.parts_to_run is not None:
+        count = counted(step.parts_to_run, "part")
+        return f"{step.name} runs for {count}. The others take a carried result"
+    new = " that takes no carried result" if step.carried_parts else ""
     steps = plan.snapshot["steps"]
     _, name, values = first_list(steps, step.name)
     if linked := linked_inputs(steps, step.name):
         (made_by,) = (step_reference(value)[0] for value in linked.values())
         if isinstance(values, str):
             return (
-                f"{step.name} runs once for each part of {made_by}. Forge knows the number when "
+                f"{step.name} runs once for each part of {made_by}{new}. Forge knows the number when "
                 f"{step_reference(values)[0]} has a result"
             )
         kind, source = "part", made_by
     elif isinstance(values, str):
         producer = step_reference(values)[0]
         return (
-            f"{step.name} runs once for each value of {name} in the result of {producer}. Forge "
+            f"{step.name} runs once for each value of {name} in the result of {producer}{new}. Forge "
             f"knows the number when {producer} has a result"
         )
     else:
@@ -375,7 +394,9 @@ def _copies(step: PlannedStep, remote: set[str], storage: str) -> Iterator[str]:
 
 def _show_code_notes(plan: CompiledPlan, carry: CarryPreview | None = None) -> None:
     """Show the problems and warnings for each step of a plan."""
-    carried = set() if carry is None else {item.step for item in carry.steps}
+    carried = set() if carry is None else {step.step for step in carry.steps}
+    if carry is not None:
+        carried |= {parts.step for parts in carry.parts}
     for step in plan.steps:
         if step.name in carried:
             continue
@@ -388,7 +409,7 @@ def _show_code_notes(plan: CompiledPlan, carry: CarryPreview | None = None) -> N
 def _show_comparison(comparison: RunComparison) -> None:
     print(f"A = {comparison.run_a}, B = {comparison.run_b}")
     for item in comparison.carried:
-        print(f"{item.run.upper()} took {item.step} from run {item.run_id}")
+        print(f"{item.run.upper()} took {taken_text(item)} from run {item.run_id}")
     for step in comparison.steps:
         print(step.step)
         if step.code_changed:
@@ -899,13 +920,13 @@ def _show_carry(
     errors: Terminal,
     overrides: Sequence[InputOverride] = (),
 ) -> None:
-    for line in preview.lines(stamp=errors.stamp):
-        errors.write(line)
     options = (
         []
         if arguments.workspace in {None, ".forge"}
         else _option_words("--workspace", arguments.workspace)
     )
+    for line in preview.lines(stamp=errors.stamp, options=options):
+        errors.write(line)
     reason: str | None = None
     if arguments.command == "run":
         if arguments.run_id is not None:
@@ -1012,12 +1033,17 @@ def _dispatch(
                     raise ValueError(f"{flag} requires --profile FILE")
             if arguments.command == "plan":
                 carry_preview = None
+                shown_plan = None
                 if arguments.carry is not None:
                     plan, runner, carry_preview = pipeline._plan_carry(
                         workspace, arguments.carry, profile=profile
                     )
-                    plan, preview = preview_remote_paths(
-                        plan, runner, carries=carry_preview.steps, verify_local=True
+                    # The user has not confirmed the choice, so the plan and its key do not have it.
+                    shown_plan, preview = preview_remote_paths(
+                        with_choice(plan, carry_preview, "preview"),
+                        runner,
+                        carries=(*carry_preview.steps, *carry_preview.parts),
+                        verify_local=True,
                     )
                     _show_carry(
                         carry_preview, arguments, pipeline_path, profile_path, errors, overrides
@@ -1029,8 +1055,8 @@ def _dispatch(
                     plan = pipeline.plan(workspace=workspace, profile=profile)
                     preview = None
                 show_plan_overrides(overrides)
-                _show_code_notes(plan, carry_preview)
-                _show_compute(plan, carry_preview)
+                _show_code_notes(shown_plan or plan, carry_preview)
+                _show_compute(shown_plan or plan, carry_preview)
                 result = {"plan_key": plan.key, "run_id": plan.default_run_id, **plan.snapshot}
                 if overrides:
                     result["set"] = plan_overrides_json(overrides)

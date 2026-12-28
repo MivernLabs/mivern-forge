@@ -9,13 +9,13 @@ from collections.abc import Mapping, Sequence
 from pydantic import JsonValue
 
 from mivern_forge.cli_logs import write_log_commands
-from mivern_forge.comparison import RunComparison, ScoreComparison
+from mivern_forge.comparison import CarriedInto, RunComparison, ScoreComparison
 from mivern_forge.compute.provider_rules import find_location_rules
 from mivern_forge.pipeline.artifacts import ordered_bytes
 from mivern_forge.pipeline.parts import shown_value, step_names
 from mivern_forge.pipeline.provenance import read_provenance
 from mivern_forge.publishing import PublishRecord
-from mivern_forge.ranking import RankedEntry, RunRanking
+from mivern_forge.ranking import RankedEntry, RankingCarry, RunRanking
 from mivern_forge.release import ReleaseBundle, show_release_value
 from mivern_forge.terminal import (
     BOLD,
@@ -27,8 +27,14 @@ from mivern_forge.terminal import (
     Terminal,
     duration,
 )
-from mivern_forge.text import clean_text, visible_text
-from mivern_forge.workspace import AttemptRecord, RunRecord, RunSummary, StepRecord
+from mivern_forge.text import clean_text, counted, visible_text
+from mivern_forge.workspace import (
+    AttemptRecord,
+    CarriedPartsRecord,
+    RunRecord,
+    RunSummary,
+    StepRecord,
+)
 
 # The states of an attempt that has not ended.
 _OPEN = {"running", "cancelling", "unknown", "unresolved"}
@@ -131,6 +137,13 @@ def parts_summary(step: StepRecord) -> str:
     return ", ".join(["1 part" if total == 1 else f"{total} parts", *states])
 
 
+def carried_parts_text(carried: CarriedPartsRecord | None) -> str:
+    """Say how many parts of a step with ``each`` have a carried result, if some do."""
+    if carried is None or not carried.taken:
+        return ""
+    return f"{counted(carried.taken, 'part')} carried from run {carried.run_id}"
+
+
 def show_status(terminal: Terminal, run: RunRecord) -> None:
     _run_heading(terminal, run)
     steps = run.steps_in_plan_order()
@@ -209,6 +222,8 @@ def show_run(terminal: Terminal, run: RunRecord, *, workspace: str) -> None:
     def show_origin(index: int) -> None:
         if (carried := run.carried(steps[index].name)) is not None:
             terminal.paragraph(f"carried from run {carried.run_id}", indent="    ")
+        if parts := carried_parts_text(run.carried_parts(steps[index].name)):
+            terminal.paragraph(parts, indent="    ")
         if summary := parts_summary(steps[index]):
             terminal.paragraph(summary, indent="    ")
         if secrets := step_secret_names(steps[index]):
@@ -311,10 +326,17 @@ def _score(value: float) -> str:
     return text if len(text) <= 8 else f"{value:.6g}"
 
 
+def taken_text(carry: CarriedInto | RankingCarry) -> str:
+    """Name what a run took by a carry, which is a step or parts of it."""
+    if carry.parts is None or carry.values is None:
+        return carry.step
+    return f"{carry.parts:,} of {counted(carry.values, 'part')} of {carry.step}"
+
+
 def show_comparison(terminal: Terminal, comparison: RunComparison) -> None:
     for item in comparison.carried:
         run = comparison.run_a if item.run == "a" else comparison.run_b
-        terminal.paragraph(f"{run} took {item.step} from run {item.run_id}")
+        terminal.paragraph(f"{run} took {taken_text(item)} from run {item.run_id}")
     for step in comparison.steps:
         terminal.paragraph(step.step, style=BOLD)
         if step.code_changed:
@@ -443,11 +465,18 @@ def show_ranking(terminal: Terminal, ranking: RunRanking) -> None:
         stack_optional=True,
     )
     for item in ranking.carried:
-        terminal.paragraph(f"{item.run_id} took {item.step} from run {item.source_run_id}")
+        terminal.paragraph(f"{item.run_id} took {taken_text(item)} from run {item.source_run_id}")
+    changed: dict[tuple[str, str | None], list[RankedEntry]] = {}
     for entry in ranking.entries:
         if entry.code_changed:
-            label = f"part {entry.part}" if entry.part is not None else entry.run_id
-            terminal.paragraph(f"Step code differs for {label} ({entry.code_sha256})")
+            owner = "" if entry.part is not None else entry.run_id
+            changed.setdefault((owner, entry.code_sha256), []).append(entry)
+    for (label, code), entries in changed.items():
+        if not label:
+            label = f"part {entries[0].part}"
+            if len(entries) > 1:
+                label = f"{len(entries):,} of {len(ranking.entries):,} parts"
+        terminal.paragraph(f"Step code differs for {label} ({code})")
 
 
 def show_releases(

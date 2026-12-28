@@ -384,6 +384,7 @@ These rules hold for such a chain:
 - A run stops after `10` different failed parts. Equal values count as one part.
 - Positions start at `0`, and equal values share the part at the first position. Dictionaries with the same entries in a different order count as different values.
 - The list never changes inside a run. After a changed file, start a new run ID.
+- After a change of the code or an upgrade of Forge, a new run repeats every part. If the change cannot alter the results, [carry the finished parts](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each) into the new run.
 
 See [Limits](https://docs.mivern.ai/forge/reference/limits) and [YAML schema](https://docs.mivern.ai/forge/reference/yaml-schema) for full field rules. For command options, see [`forge logs`](https://docs.mivern.ai/forge/reference/cli/logs), [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain), and [`forge retry`](https://docs.mivern.ai/forge/reference/cli/retry).
 
@@ -395,4 +396,3 @@ Skip `each` in these cases:
 - The parts need each other's results, such as whole-corpus deduplication. Use a data engine inside one step instead, as in [Clean and deduplicate text with datatrove](https://docs.mivern.ai/forge/guides/clean-text-with-datatrove) or [Process data with Ray Data](https://docs.mivern.ai/forge/guides/process-data-with-ray).
 - A costly model has to stay loaded between parts. Each part runs the step function on its own.
 - You want to train on all parts as one table. Bind a sharded dataset instead, as in [Bind a dataset](https://docs.mivern.ai/forge/guides/bind-a-dataset).
-- You want to [carry the step's result](https://docs.mivern.ai/forge/guides/carry-a-result) into a new run with `--carry`.

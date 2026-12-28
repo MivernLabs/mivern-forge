@@ -11,7 +11,13 @@ if TYPE_CHECKING:
     from mivern_forge.evaluation import Evaluation, Metric, Score
     from mivern_forge.pipeline.authoring import Pipeline, PipelineResult, Step
     from mivern_forge.pipeline.bindings import DatasetBinding, DatasetMetadata, Preparation, Resolve
-    from mivern_forge.pipeline.carry import CarriedStep, CarryNotConfirmed, CarryPreview
+    from mivern_forge.pipeline.carry import (
+        CarriedGroup,
+        CarriedStep,
+        CarriedStepParts,
+        CarryNotConfirmed,
+        CarryPreview,
+    )
     from mivern_forge.pipeline.files import ArtifactLimits, DirectoryExport, FileExport
     from mivern_forge.pipeline.runner import ReplayRefused, UnsettledStep
     from mivern_forge.pruning import PrunePreview
@@ -24,7 +30,9 @@ if TYPE_CHECKING:
 __all__ = [
     "Adapter",
     "ArtifactLimits",
+    "CarriedGroup",
     "CarriedStep",
+    "CarriedStepParts",
     "CarryNotConfirmed",
     "CarryPreview",
     "Compute",
@@ -63,7 +71,9 @@ __all__ = [
 _EXPORT_MODULES = {
     "Adapter": "mivern_forge.adapters.base",
     "ArtifactLimits": "mivern_forge.pipeline.files",
+    "CarriedGroup": "mivern_forge.pipeline.carry",
     "CarriedStep": "mivern_forge.pipeline.carry",
+    "CarriedStepParts": "mivern_forge.pipeline.carry",
     "CarryNotConfirmed": "mivern_forge.pipeline.carry",
     "CarryPreview": "mivern_forge.pipeline.carry",
     "Compute": "mivern_forge.compute.records",

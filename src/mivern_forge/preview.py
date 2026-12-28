@@ -8,7 +8,7 @@ from pydantic import JsonValue
 
 from mivern_forge.compute.remote_job import check_planned_workspace, remote_path_warnings
 from mivern_forge.pipeline.artifacts import ArtifactRef, Record, digest
-from mivern_forge.pipeline.carry import CarriedStep
+from mivern_forge.pipeline.carry import CarriedStep, CarriedStepParts, match_parts
 from mivern_forge.pipeline.part_steps import plan_parts
 from mivern_forge.pipeline.parts import part_position
 from mivern_forge.pipeline.planning import CompiledPlan, PlannedStep, step_reference
@@ -48,6 +48,7 @@ class StepPreview(Record):
         "invalid_result",
         "parts_not_checked",
         "verified_carried_result",
+        "carried_parts",
     ]
     task_key: str | None = None
     upstream: tuple[str, ...] = ()
@@ -89,7 +90,10 @@ def _saved_outputs(
 
 
 def preview_reuse(
-    plan: CompiledPlan, runner: LocalRunner, *, carries: tuple[CarriedStep, ...] = ()
+    plan: CompiledPlan,
+    runner: LocalRunner,
+    *,
+    carries: tuple[CarriedStep | CarriedStepParts, ...] = (),
 ) -> dict[str, StepPreview]:
     """Verify existing results in dependency order without executing steps or invalidating entries."""
     _, previews = preview_remote_paths(plan, runner, carries=carries, verify_local=True)
@@ -100,7 +104,7 @@ def preview_remote_paths(
     plan: CompiledPlan,
     runner: LocalRunner,
     *,
-    carries: tuple[CarriedStep, ...] = (),
+    carries: tuple[CarriedStep | CarriedStepParts, ...] = (),
     verify_local: bool = False,
 ) -> tuple[CompiledPlan, dict[str, StepPreview]]:
     """Check paths only for steps that may launch, using saved results to skip reuse."""
@@ -112,6 +116,8 @@ def preview_remote_paths(
         try:
             check_planned_workspace(step, runner.workspace, parts=parts)
         except ValueError:
+            if step.carried_parts and parts is None:
+                return  # Every part can take a carried result, which only the list shows.
             # Without a result to take, the job would be refused after the steps before it ran.
             if not may_reuse or not runner.state.has_result_of(plan.snapshot["steps"][step.name]):
                 raise
@@ -148,7 +154,7 @@ def _with_path_warnings(step: PlannedStep, warnings: dict[str, str] | None) -> P
 def _preview_steps(
     plan: CompiledPlan,
     runner: LocalRunner,
-    carries: Mapping[str, CarriedStep],
+    carries: Mapping[str, CarriedStep | CarriedStepParts],
     *,
     verify_local: bool,
     check: Callable[[PlannedStep, Mapping[str, JsonValue] | None, bool], None] | None,
@@ -166,18 +172,20 @@ def _preview_steps(
     result_of: dict[str, str] = {}
     for step in plan.steps:
         preview_carry = carries.get(step.name)
-        carry = preview_carry or step.carried
-        if carry is not None:
-            made = runner.state.made_result(carry.attempt_id)
-            outputs[step.name] = {
-                name: ArtifactRef.model_validate(ref) for name, ref in made.result.outputs.items()
-            }
+        carry = preview_carry if isinstance(preview_carry, CarriedStep) else step.carried
+        if carry is not None or (step.carried_parts and step.parts_to_run == 0):
+            if carry is not None:
+                made = runner.state.made_result(carry.attempt_id)
+                outputs[step.name] = {
+                    name: ArtifactRef.model_validate(ref)
+                    for name, ref in made.result.outputs.items()
+                }
             results[step.name] = StepPreview(
                 status="carries",
                 reason="verified_carried_result"
                 if preview_carry is None or preview_carry.files == "verified"
                 else "unchecked_remote_result",
-                task_key=carry.task_key,
+                task_key=None if carry is None else carry.task_key,
             )
             result_of[step.name] = step.name
             continue
@@ -205,16 +213,21 @@ def _preview_steps(
                     saved_keys = runner.state.cached_keys(
                         part.task_key(inputs) for part in parts.values()
                     )
+                taken = match_parts(step.carried_parts, parts, dict.fromkeys(parts, inputs))
                 running = {
                     name: listed.values[part_position(name)]
                     for name, part in parts.items()
-                    if not saved_keys or part.task_key(inputs) not in saved_keys
+                    if name not in taken
+                    and (not saved_keys or part.task_key(inputs) not in saved_keys)
                 }
                 if running:
                     check_paths(step, running, may_reuse and bool(upstream))
             elif check_paths is not None:
                 check_paths(step, None, may_reuse)
-            results[step.name] = StepPreview(status="depends", reason="parts_not_checked")
+            results[step.name] = StepPreview(
+                status="depends",
+                reason="carried_parts" if step.carried_parts else "parts_not_checked",
+            )
             result_of[step.name] = step.name
             continue
 

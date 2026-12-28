@@ -339,6 +339,9 @@ out and a named test. Tests run on one of five backends. All of them are Propose
   the step is due, as at a lookup. If the check fails, the run fails, and Forge never runs the step
   instead. It marks the result by the same rules as any other. This is Done in the runner
   ([test_carry.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry.py)).
+  For a step with `each`, this holds for each part that the user confirmed. The other parts of the
+  step run, but only after every confirmed one passed its check. This is Done
+  ([test_carry_each.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry_each.py)).
 
 ### G4. Result identity excludes placement and execution
 

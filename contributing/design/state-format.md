@@ -85,6 +85,17 @@ can be an earlier run than the one that the user named.
 | `task_key` | The result key of that attempt. |
 | `reason` | Why the user takes the result although the code or packages changed. |
 
+The entry of a step with `each` can have `carried_parts` instead, if parts of it can take results of
+an earlier run. It is a list with one record for each earlier code and environment.
+
+| Field of a record in `carried_parts` | Meaning |
+| --- | --- |
+| `run_id` | The run that the user named. |
+| `reason` | Why the user takes the results. |
+| `code_sha256`, `environment_sha256` | What the keys of these results were made with. |
+| `keeps_order` | Whether these keys cover the order of dictionary entries. |
+| `results` | The attempt that made each result, under its result key. |
+
 An older Forge can show such a run. It cannot continue it, because it forms another plan key.
 
 ### `tasks`
@@ -163,6 +174,7 @@ One row per accepted result. Forge writes it, the task row and the attempt row i
   0. If the run already has a valid row with that key and the same origin, the step points at it. A
   row with another origin is an error. The transaction that adds the row also checks that the
   original has no invalid mark ([test_carry.py](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_carry.py)).
+  The rows of all carried parts of a step are added in one transaction.
 - A reuse lookup takes the newest executed row with that key that is reusable and not invalid. If
   its files fail the check, Forge marks it and tries the next one. Version 1 keeps only one.
   Missing files in location 1 are skipped without a mark (see [`locations`](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/state-format.md#locations)).
@@ -218,7 +230,8 @@ each reason why it cannot know the step's code, and a `warning` event for each p
 follow. `detail` holds the text ([What Forge cannot see](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/identity.md#what-forge-cannot-see)).
 
 A step that gets a carried result adds a `carried` event instead of `reused`, also on a resume.
-`detail` names the run that made the result.
+`detail` names the run that made the result. For a step with `each`, the step has one such event. Its
+`detail` has the number of parts that took a result and the run that the user named.
 
 `forge prune` adds a `work-prune-started` event right before it deletes the working copy of an
 attempt, a `checkpoints-prune-started` event right before it deletes the checkpoints of an attempt,

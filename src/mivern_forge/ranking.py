@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import JsonValue
+from pydantic import Field, JsonValue
 
 from mivern_forge.comparison import (
     _carried_steps,
@@ -48,6 +48,9 @@ class RankingCarry(Record):
     step: str
     source_run_id: str
     source_step: str
+    # For a step with ``each``, how many of its values took a result.
+    parts: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    values: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RunRanking(Record):
@@ -379,10 +382,15 @@ def rank_runs(
     ranked = _rank_rows(entries, readings, reference, key)
     carried = tuple(
         RankingCarry(
-            run_id=run.run_id, step=name, source_run_id=choice.run_id, source_step=choice.step
+            run_id=run.run_id,
+            step=carry.step,
+            source_run_id=carry.run_id,
+            source_step=carry.made_by_step,
+            parts=carry.parts,
+            values=carry.values,
         )
         for run in runs
-        for name, choice in _carried_steps(run)
+        for carry in _carried_steps(run)
     )
     return RunRanking(
         run_ids=tuple(run.run_id for run in runs),

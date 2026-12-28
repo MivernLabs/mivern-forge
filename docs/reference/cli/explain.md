@@ -18,7 +18,7 @@ forge explain <run> <step> [--workspace DIR] [--json] [--part N] [--against RUN]
 | `--workspace DIR` | Folder with the saved run state. |
 | `--json` | Print the full explanation record, including every part of both task keys. |
 | `--part N` | Explain only one part of a step with `each`. `N` is its position in the list, from `0`. |
-| `--against RUN` | Earlier run ID to compare against. Defaults to the source run for a carried step, or the newest earlier run of the same pipeline containing `<step>`. |
+| `--against RUN` | Earlier run ID to compare against. Defaults to the source run for a carried step or carried parts, or the newest earlier run of the same pipeline containing `<step>`. |
 
 The default for `--workspace` is `.forge`.
 
@@ -88,4 +88,5 @@ The result key is the same as in run one.
 - `--part N` compares the part with the part that has the same value in the earlier run, even at another position. If that run has no such value, Forge says so. `--json` then has a `part` object with `position`, `first`, `value` and `made_in`. `first` is the position of the first equal value, whose part stands for all of them. `made_in` is the run that made the result.
 - When a part reads a part's saved result from an earlier step with `each`, Forge shows the value from the first list and lists a changed upstream result under `upstream` and `upstream_artifacts`.
 - A carried step reports `decision: "carried"`, prints the saved reason, and compares against the source run by default. In `--json`, `carried` and `previous_carried` appear when either compared run carried the step.
+- For a step with `each` whose parts were carried, the reason counts the parts that were carried and the parts that ran. In `--json`, `carried_parts` has `run_id`, `reason`, `taken` and `values`, which is the length of the list. With `--part N`, a carried part has the same lines and fields as a carried step.
 - See [Identity](https://docs.mivern.ai/forge/concepts/identity) for what goes into a task key.

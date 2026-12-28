@@ -16,7 +16,7 @@ forge plan <pipeline> [--workspace DIR] [--set STEP.inputs.NAME=VALUE] [--carry 
 | `<pipeline>` | Path to a `mivern.forge/v1` YAML pipeline file. |
 | `--workspace DIR` | Preview reuse against saved results in `DIR`. Omit to print only the compiled plan. |
 | `--set STEP.inputs.NAME=VALUE` | Replace a literal step input declared in YAML. Repeat to change more than one step input. |
-| `--carry STEP=RUN` | Preview taking a finished step from a saved run. Requires `--workspace`. Repeat to name more than one step. |
+| `--carry STEP=RUN` | Preview taking a finished step, or the finished parts of a step with `each`, from a saved run. Requires `--workspace`. Repeat to name more than one step. |
 | `--profile FILE` | YAML compute profile that places steps with a compute request on a provider. |
 | `--allow-modal` | Optional with a Modal profile. |
 | `--allow-vast` | Optional with a Vast.ai profile. |
@@ -113,11 +113,17 @@ confirm the carry. The JSON marks every carried step, including steps that made 
 run without the carry. Forge includes the choice in the plan key and default run ID when you
 confirm it with [forge run](https://docs.mivern.ai/forge/reference/cli/run).
 
+For a carried step with `each`, the notes on stderr count only the parts that run, such as
+`clean runs for 1 part. The others take a carried result`. If Forge does not know the list yet, the
+note says so. The entry in `reuse_preview` has `status: "carries"` if every part takes a result, and
+otherwise `status: "depends"` with the reason `carried_parts`. Both have a null `task_key`.
+
 | Reason | Meaning |
 | --- | --- |
 | `verified_saved_result` | Forge found a reusable result and verified its files, contract, producer, and lineage. |
 | `unchecked_remote_result` | The saved result lives at a provider, which planning does not contact. The run verifies it. Missing files fail a carry and can make ordinary reuse run the step again. |
 | `verified_carried_result` | Forge verified the local files of the result selected with `--carry`. |
+| `carried_parts` | Some parts of the step can take a result selected with `--carry`, and the others run. |
 | `equal_step` | Another step in the same plan has the same key and shares its result. |
 | `cache_never` | The step sets `cache: never`. |
 | `equal_cache_never` | Another step in the plan has `cache: never` with the same operation, parameters, and compute settings, so this step skips cross-run reuse. |

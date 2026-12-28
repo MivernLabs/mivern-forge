@@ -141,6 +141,70 @@ Changed since run first:
 
 `forge show second` marks the step with `carried from run first`. `forge compare` lists carried steps above the scores when comparing two runs. When ranking runs or parts, it lists them below the table. If a release contains a carried model or dataset made by earlier code or packages, `forge release` adds one sentence to the card. The card does not name the run or your reason.
 
+## Keep the finished parts of a step with each
+
+A step that [runs once for each value of a list](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file) carries its results part by part. Each part that has a valid result in the earlier run keeps it. New values, failed parts and parts that did not finish run.
+
+You need this most often after an upgrade of Forge. The Forge version is part of every result key, so a new run would clean all files again. `--resume` also refuses a run that another version started, so a carry is the way to go on after an interrupted run.
+
+This example uses the folder from [Run a step for each file](https://docs.mivern.ai/forge/guides/run-a-step-for-each-file). Run `first` cleaned three files with Forge 0.3.0. After the upgrade there is one new file:
+
+```bash
+echo "A new file runs on its own" > raw/d.txt
+forge run clean_files.yaml --run-id second --carry clean=first
+```
+
+Forge prints a preview, starts nothing, and exits with status 1 (path shortened):
+
+```text
+forge: Carrying a result needs a confirmation. Nothing was started.
+Carry the parts of clean from run first
+  3 of its 3 parts have a result that this run can take
+  A value that has none of these results runs. Forge knows how many when files is done
+  3 parts made in run first, today 11:51
+    Changed since then:
+      environment_sha256
+        mivern-forge  ["0.3.0 (1e4a02d9dd33)"] to ["0.4.0.dev0 (a13741d5ec5b)"]
+  Files: verified
+To accept exactly this, run the command below. Replace TEXT with your reason.
+forge run .../clean_files.yaml --run-id second --carry clean=first --confirm bf51a717bccf --reason TEXT
+```
+
+Parts that the same code and packages made are one group, also if several earlier runs made them.
+
+The step `files` makes the list, and it runs again to find new files. So the preview cannot say yet how many parts will run. It gives exact numbers, such as `3 of 4 values take a result, and 1 run`, if the list is written in the pipeline or if you also carry the step that makes it.
+
+Run the printed command with your reason. Forge takes three results and cleans only the new file (timestamps vary):
+
+```text
+forge: 11:51:05 Run second of pipeline clean-files, 3 steps
+forge: 11:51:05 · files   started   in this process
+forge: 11:51:05 ✓ files   done      in 0.01s
+forge: 11:51:05 · clean   running   4 parts
+forge: 11:51:05 ✓ clean   carried   3 of 4 parts from run first
+forge: 11:51:05 ✓ clean   done      4 parts in 0.04s
+forge: 11:51:05 · corpus  started   in this process
+forge: 11:51:05 ✓ corpus  done      in 0.02s
+forge: 11:51:05 ✓ Run second succeeded in 0.10s, 3 steps done
+```
+
+`forge explain second clean` counts the parts and prints your reason. Add `--part 0` to see what changed for one part:
+
+```text
+second  clean  succeeded
+The step has 4 parts. 3 were carried from run first and 1 ran in this run.
+  Reason: Forge does not change the cleaning
+```
+
+These rules apply to the parts:
+
+- A part finds its result by its value, parameters and inputs. Its position in the list does not matter. Equal values share one result.
+- In a chain of steps with `each`, carrying the later step brings the parts of the earlier one along. A later part keeps its result only if the earlier part that it read keeps its result too.
+- You can carry a step that read all parts, such as `corpus`. All parts and their list then come along, so Forge does not look for new files. If a part has no valid result or a list in the pipeline changed, Forge refuses. Carry `clean` instead, and let `corpus` run.
+- The confirmation code stands for the results that the run can take. It does not stand for how many parts run. If the new list is not empty and none of its values has a carried result, Forge starts no part and stops.
+- If a file of a part is damaged, the preview leaves the part out, names it, and the part runs. If the damage comes after the preview, Forge starts no part and names the damaged ones. Preview the carry again for a new run.
+- A part of the earlier run can still run on Modal or Vast.ai. The preview says so, because the new run would start the same work again and you would pay twice. Run `forge cancel` for the earlier run first.
+
 ## Carry a result in Python
 
 With the same `steps.py` and run `first` in `.forge`, save `run_carry.py`:
@@ -189,9 +253,8 @@ Calling `pipeline.run` with `carry` and a missing or old `confirm` code raises `
 ## Rules and limits
 
 - Only code and environment may differ between the source run and the new plan. Forge refuses a carry if a parameter changed or a function moved to another file.
-- The confirmation code stands for exactly the carried steps and results in the preview. After another edit to a carried step, the old code no longer matches. Forge prints a new preview and starts nothing. An edit to a later step, such as `evaluate`, keeps the code. If a carried file is damaged, Forge refuses to use it and does not run the step in its place.
+- The confirmation code stands for exactly the carried steps and results in the preview. After another edit to a carried step, the old code no longer matches. Forge prints a new preview and starts nothing. An edit to a later step, such as `evaluate`, keeps the code. If a carried file is damaged, Forge refuses to use it and does not run the step in its place. For a step with `each`, see [the rules for parts](https://docs.mivern.ai/forge/guides/carry-a-result#keep-the-finished-parts-of-a-step-with-each).
 - The carry holds for one new run. A later run without `--carry` does not use it. A run ID that already exists cannot take a carry, and a result from another workspace cannot be carried.
-- A step that runs once for each value of a list (`each`) cannot be carried yet. Forge refuses it and names the step.
 - To resume a carried run, pass its run ID and `--resume` without `--carry`. Forge reads the carried steps from the saved plan.
 - With a Modal or Vast.ai profile, the matching `--allow-modal` or `--allow-vast` flag is still required even when every remote step is carried. A carried remote step starts no job. Files on a Modal Volume or R2 bucket show as `at a provider, unchecked` in the preview, and the run checks them.
 

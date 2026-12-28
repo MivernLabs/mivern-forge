@@ -205,7 +205,7 @@ class RunProgress:
         collected = {"succeeded", "reused"} if event.step in self._ran_parts else {"succeeded"}
         if parts is not None and event.event in {"started", *collected}:
             # This attempt only collects the results of the parts. An earlier one can have the same.
-            if event.event != "started":
+            if event.event != "started" and event.step not in self._carried:
                 self._done.add(event.step)
                 elapsed = duration(parts.started_at, event.time)
                 text = f"{parts.count} in {elapsed}" if elapsed else parts.count
@@ -224,7 +224,8 @@ class RunProgress:
             if state == "following":
                 text = f"an earlier job on {provider}"
         elif state == "reused":
-            if event.step in self._done:  # Forge just took this result from the step's job.
+            # Forge just took this result from the step's job.
+            if event.step in self._done | self._carried:
                 return
             self._reused.add(event.step)
             text = (
@@ -233,8 +234,12 @@ class RunProgress:
                 else "verified result of this run"
             )
         elif state == "carried":
-            self._carried.add(event.step)
-            text = f"from run {event.origin}"
+            if parts is not None:
+                for position in event.parts:
+                    parts.finish(position)
+            if parts is None or parts.done == parts.total:
+                self._carried.add(event.step)
+            text = event.detail if parts is not None else f"from run {event.origin}"
         elif state in {"succeeded", "failed", "cancelled"}:
             started = event.step in self._started
             elapsed = duration(event.started_at, event.time) if started else ""

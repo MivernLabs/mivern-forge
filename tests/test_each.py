@@ -244,12 +244,6 @@ def test_registered_operations_take_no_part_in_each(tmp_path: Path) -> None:
         Pipeline("x", [cleaned, reader], registry=registry).plan(tmp_path)
 
 
-def test_a_carry_of_each_is_refused(tmp_path: Path) -> None:
-    plan = _corpus("a").plan(tmp_path)
-    with pytest.raises(ValueError, match="Step clean cannot be carried, because it has each"):
-        preview_carry(plan, StateStore(tmp_path), {"clean": "earlier"})
-
-
 def _made(path: Path) -> Counter[str]:
     """Count the attempts of each step and part in a workspace."""
     with closing(sqlite3.connect(path / "control.sqlite")) as db:
@@ -661,12 +655,16 @@ def test_the_reader_checks_every_part(tmp_path: Path, compute: Compute | None) -
     assert (made["clean:0"], made["clean:1"], made["report"]) == (2, 1, 1)
 
 
-def test_a_reader_cannot_be_carried_without_its_parts(tmp_path: Path) -> None:
+def test_a_reader_brings_its_parts_and_their_list_along(tmp_path: Path) -> None:
     pipeline = _corpus("a", cache="reuse")
     pipeline.run(tmp_path, run_id="r")
     plan, runner = pipeline._compile_local_plan(tmp_path)
-    with pytest.raises(ValueError, match="Step clean cannot be carried, .* Step report read its"):
-        preview_carry(plan, runner.state, {"report": "r"})
+    preview = preview_carry(plan, runner.state, {"report": "r"})
+    assert [(step.step, step.read_by) for step in preview.steps] == [
+        ("files", "clean"),
+        ("report", None),
+    ]
+    assert [(parts.step, parts.read_by) for parts in preview.parts] == [("clean", "report")]
 
 
 def test_an_observer_of_completed_steps_hears_no_parts(tmp_path: Path) -> None:

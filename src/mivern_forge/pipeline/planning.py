@@ -123,6 +123,30 @@ class CarriedResult(Record):
     reason: str = Field(min_length=1)
 
 
+class EarlierResults(Record):
+    """Results of parts that the same earlier code and environment made.
+
+    ``results`` has the attempt of each result under its key. A part takes the result whose key it
+    would have with that code and environment.
+    """
+
+    code_sha256: str = Field(pattern=SHA256)
+    environment_sha256: str = Field(pattern=SHA256)
+    # Keys of Forge 0.1 do not cover the order of dictionary entries.
+    keeps_order: bool
+    results: dict[str, str]
+
+
+class CarriedParts(EarlierResults):
+    """The user's choice to take finished parts of a step with ``each`` from the run ``run_id``.
+
+    Every other part of the step runs.
+    """
+
+    run_id: str
+    reason: str = Field(min_length=1)
+
+
 @dataclass(frozen=True)
 class PlannedStep:
     name: str
@@ -136,12 +160,28 @@ class PlannedStep:
     compute: PlannedCompute | None = None
     notes: tuple[str, ...] = ()
     carried: CarriedResult | None = None
+    carried_parts: tuple[CarriedParts, ...] = ()
+    # How many parts run beside the carried ones, if Forge knows the list before the run.
+    parts_to_run: int | None = None
     remote_warnings: tuple[str, ...] = ()
 
-    def task_key(self, inputs: Mapping[str, ArtifactRef]) -> str:
+    def task_key(
+        self, inputs: Mapping[str, ArtifactRef], earlier: EarlierResults | None = None
+    ) -> str:
+        """Return the result key, or the one that the step had with ``earlier`` code."""
+        operation = OperationIdentity.from_operation(self.operation)
+        semantic = self.parameters.semantic
+        if earlier is not None:
+            changed = {
+                "code_sha256": earlier.code_sha256,
+                "environment_sha256": earlier.environment_sha256,
+            }
+            operation = operation.model_copy(update=changed)
+            if not earlier.keeps_order:
+                semantic = {name: value for name, value in semantic.items() if name != ORDER}
         return semantic_task_key(
-            OperationIdentity.from_operation(self.operation),
-            self.parameters.semantic,
+            operation,
+            semantic,
             inputs,
             None if self.compute is None else compute_identity(self.compute.request),
         )

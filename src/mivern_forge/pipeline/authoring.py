@@ -39,7 +39,14 @@ from mivern_forge.pipeline.artifacts import (
     digest,
     ordered_bytes,
 )
-from mivern_forge.pipeline.carry import CarryNotConfirmed, CarryPreview, CarryRequest, preview_carry
+from mivern_forge.pipeline.carry import (
+    CarriedGroup,
+    CarriedStep,
+    CarryNotConfirmed,
+    CarryPreview,
+    CarryRequest,
+    preview_carry,
+)
 from mivern_forge.pipeline.dataset_operations import DatasetChecks
 from mivern_forge.pipeline.diagnostics import RunDiagnostics, StepFailure
 from mivern_forge.pipeline.entry_order import with_order
@@ -1000,15 +1007,18 @@ class Pipeline:
         inventory: SourceInventory,
         traces: Mapping[str, CodeTrace | None],
     ) -> CarryPreview:
-        changed = [step for step in preview.steps if step.changed]
+        carried: list[tuple[str, str, CarriedStep | CarriedGroup]] = [
+            (step.step, step.made_by_step, step) for step in preview.steps
+        ]
+        carried += [
+            (item.step, item.step, group) for item in preview.parts for group in item.groups
+        ]
+        changed = [(step, item) for step, _, item in carried if item.changed]
         if not changed:
             return preview
         current = read_provenance(
             collect_provenance(
-                {
-                    step.step: trace.files if (trace := traces[step.step]) else ()
-                    for step in changed
-                },
+                {step: trace.files if (trace := traces[step]) else () for step, _ in changed},
                 state.workspace,
                 inventory,
                 base_dir=self.base_dir,
@@ -1016,25 +1026,46 @@ class Pipeline:
             )
         )
         origins = {
-            run: read_provenance(state.run_details(run)) for run in {s.run_id for s in changed}
+            run: read_provenance(state.run_details(run))
+            for run in {item.run_id for _, item in changed}
         }
-        steps = []
-        for step in preview.steps:
-            if step.changed:
-                changes = compare_provenance(
-                    origins[step.run_id],
-                    current,
-                    before_step=step.made_by_step,
-                    step=step.step,
-                    changed=step.changed,
-                )
-                details = {}
-                for part in step.changed:
-                    lines, explained = provenance_lines(part, changes)
-                    details[part] = lines if explained else (*lines, *step.change_details[part])
-                step = step.model_copy(update={"change_details": details})
-            steps.append(step)
-        return CarryPreview(steps=tuple(steps))
+
+        def describe(
+            step: str, before_step: str, item: CarriedStep | CarriedGroup
+        ) -> dict[str, tuple[str, ...]]:
+            if not item.changed:
+                return {}
+            changes = compare_provenance(
+                origins[item.run_id],
+                current,
+                before_step=before_step,
+                step=step,
+                changed=item.changed,
+            )
+            details = {}
+            for part in item.changed:
+                lines, explained = provenance_lines(part, changes)
+                details[part] = lines if explained else (*lines, *item.change_details[part])
+            return details
+
+        steps = tuple(
+            step.model_copy(update={"change_details": describe(step.step, step.made_by_step, step)})
+            for step in preview.steps
+        )
+        parts = tuple(
+            item.model_copy(
+                update={
+                    "groups": tuple(
+                        group.model_copy(
+                            update={"change_details": describe(item.step, item.step, group)}
+                        )
+                        for group in item.groups
+                    )
+                }
+            )
+            for item in preview.parts
+        )
+        return CarryPreview(steps=steps, parts=parts)
 
     def run(
         self,
@@ -1169,8 +1200,11 @@ class Pipeline:
             )
         except CarryNotConfirmed as error:
             traces = {
-                step.step: registry.require(spec.steps[step.step].operation).trace
-                for step in error.preview.steps
+                name: registry.require(spec.steps[name].operation).trace
+                for name in (
+                    *(item.step for item in error.preview.steps),
+                    *(item.step for item in error.preview.parts),
+                )
             }
             preview = self._describe_carry(error.preview, runner.state, inventory, traces)
             raise CarryNotConfirmed(error.summary, preview) from None

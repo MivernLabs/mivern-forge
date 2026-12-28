@@ -40,16 +40,20 @@ _GATHER = "mivern.forge.parts@1"
 
 @dataclass
 class PartGroup:
-    """The parts of one step in one invocation. ``left`` has those that can still end."""
+    """The parts of one step in one invocation. ``left`` has those that can still end.
+
+    ``taken`` has the outputs of the parts that took a carried result when Forge opened the list.
+    """
 
     step: PlannedStep
     parts: PartList
     steps: dict[str, PlannedStep]
     failed: set[str]
+    taken: dict[str, dict[str, ArtifactRef]] = field(default_factory=dict)
     left: set[str] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.left = self.steps.keys() - self.failed
+        self.left = self.steps.keys() - self.failed - self.taken.keys()
 
     @property
     def stopped(self) -> bool:
@@ -213,6 +217,20 @@ def list_identity(ref: ArtifactRef) -> dict[str, JsonValue]:
     return identity.model_dump(mode="json")
 
 
+def problem_lines(step: str, parts: PartList, errors: Mapping[str, str]) -> list[str]:
+    """Name each part with its value and its problem, up to the limit of failed parts."""
+    names = parts.names(step)
+    lines = []
+    for name, error in list(errors.items())[:MAX_FAILED_PARTS]:
+        position = part_position(name)
+        equal = names.count(name) - 1
+        same = f" and {equal} equal part{'s' if equal > 1 else ''}" if equal else ""
+        lines.append(f"  Part {position}{same}, {shown_value(parts.values[position])}. {error}")
+    if len(errors) > MAX_FAILED_PARTS:
+        lines.append(f"  And {len(errors) - MAX_FAILED_PARTS} more")
+    return lines
+
+
 def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collection[str]) -> str:
     """Name the parts that failed, and say how to go on. ``done`` has the parts with a result."""
     names = group.parts.names(group.step.name)
@@ -221,14 +239,7 @@ def failure_message(group: PartGroup, errors: Mapping[str, str], done: Collectio
     if group.stopped:
         lines[0] += f", and Forge stops a step after {MAX_FAILED_PARTS} different ones"
     lines[0] += "."
-    for name, error in list(errors.items())[:MAX_FAILED_PARTS]:
-        position = part_position(name)
-        value = shown_value(group.parts.values[position])
-        equal = names.count(name) - 1
-        same = f" and {equal} equal part{'s' if equal > 1 else ''}" if equal else ""
-        lines.append(f"  Part {position}{same}, {value}. {error}")
-    if len(errors) > MAX_FAILED_PARTS:
-        lines.append(f"  And {len(errors) - MAX_FAILED_PARTS} more")
+    lines += problem_lines(group.step.name, group.parts, errors)
     saved = sum(name in done for name in names)
     reuse = (
         "it takes these results too"

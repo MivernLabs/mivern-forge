@@ -9,6 +9,11 @@ _ANSI = re.compile(
 )
 
 
+def counted(number: int, noun: str) -> str:
+    """Write a number with its noun, such as ``1 part`` or ``2,000 parts``."""
+    return f"{number:,} {noun}" if number == 1 else f"{number:,} {noun}s"
+
+
 def clean_text(text: str) -> str:
     """Keep saved text on Forge's own line and remove terminal controls."""
     text = _ANSI.sub("", text).translate(str.maketrans("\n\r\t", "   "))
