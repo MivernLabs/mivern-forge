@@ -1474,3 +1474,46 @@ def test_wrapper_that_succeeds_leaves_no_upload_behind(project: Project) -> None
     assert project.provider.wait(project.submit(launch)).succeeded
     assert (root / "upload-ended").exists()
     assert not [name for name in project.volume() if "/checkpoints/" in name]
+
+
+@pytest.mark.parametrize("project", [False], indirect=True)
+def test_tracked_source_path_stays_out_of_the_downstream_remote_job(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mivern_forge import Pipeline, Step, Workspace
+    from mivern_forge.adapters.files import FilesAdapter
+
+    monkeypatch.setattr("mivern_forge.compute.remote_job.saved_keys", lambda: iter(()))
+    source = project.write("private-tracked-source/rows.txt", "synthetic input")
+    data = Step("data", FilesAdapter().read, inputs={"path": str(source)})
+    Pipeline("tracked-local", [data], base_dir=project.root).run(project.workspace, run_id="local")
+    record = Workspace(project.workspace).run("local")
+    assert str(source) in json.dumps(record.source)
+    result = record.steps["data"].result
+    assert result is not None
+
+    project.write(
+        "tracked_steps.py",
+        "from pathlib import Path\ndef inspect(data: Path) -> str:\n    return data.read_text()\n",
+    )
+    step = project.plan(
+        {
+            "data": {
+                "operation": "files.read",
+                "inputs": {"path": str(source)},
+            },
+            "inspect": {
+                "operation": {"python": "./tracked_steps.py:inspect"},
+                "inputs": {"data": "step://data/result"},
+                "compute": {},
+            },
+        },
+        adapters={"files": {"type": "files"}},
+    )
+    job = project.build(project.launch(step, {"data": result.outputs["result"]}))
+    assert "private-tracked-source" not in job.task
+    assert all(
+        b"private-tracked-source" not in content
+        for name, content in job.files.items()
+        if name.startswith("code/") and isinstance(content, bytes)
+    )

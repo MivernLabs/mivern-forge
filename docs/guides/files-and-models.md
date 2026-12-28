@@ -226,6 +226,8 @@ forge: 09:29:21Z ✓ Run edited succeeded in 0.05s, 3 steps done
 
 Use `files.read_folder` to track a whole folder. Forge hashes the relative names and bytes of the tracked files during planning. The read step checks the digest as it copies each tracked file and stores the saved result in the workspace. A later step can read that saved result in this process, in a local compute process, or on Modal or Vast.ai. Leave `compute` off the read step so Forge copies files from your machine.
 
+Forge records the path as you wrote it, including an absolute path, a path above the pipeline folder, or one set with `--set`. See it in [`forge compare`](https://docs.mivern.ai/forge/reference/cli/compare) and [`forge explain`](https://docs.mivern.ai/forge/reference/cli/explain). The saved path is local run metadata. The file name and bytes, or the names and bytes inside a folder, still decide reuse.
+
 If the input folder contains the workspace, pass a subfolder or move the workspace outside the input folder with `--workspace` (`workspace` in Python).
 
 The same export limits apply during planning and copying. To raise them, set `limits` on the read step in YAML or pass `ArtifactLimits` to `Step` in Python. For large datasets, see [pinned Parquet shards](https://docs.mivern.ai/forge/guides/bind-a-dataset) and [fetching from the Hub](https://docs.mivern.ai/forge/guides/fetch-from-the-hub).

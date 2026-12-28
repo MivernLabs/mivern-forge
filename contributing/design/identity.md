@@ -380,6 +380,10 @@ the file or directory through the ordinary artifact verification path. See
 [`FilesAdapter`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/adapters/files.py)
 and [its tests](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_files_adapter.py).
 
+The run's source metadata also records the supplied path for display. It preserves the user's
+spelling outside the plan snapshot and result keys. A new run that reuses or carries a result
+records its own path. Resume and retry keep the path saved at registration.
+
 ### Files sent to a worker
 
 This section is Done

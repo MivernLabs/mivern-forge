@@ -70,6 +70,19 @@ The result comes from run one.
 The result key is the same as in run one.
 ```
 
+Explain a change to a file tracked by a step named `data`:
+
+~~~bash
+forge explain candidate data --against baseline --workspace runs
+~~~
+
+~~~text
+candidate  data  succeeded
+No reusable saved result was available.
+Tracked files changed since run baseline
+  data  ./private/rows.txt (7885008b4e76) to ./candidate/rows.txt (53002a13080a)
+~~~
+
 ## Exit codes and option rules
 
 | Exit code | Meaning |
@@ -79,7 +92,8 @@ The result key is the same as in run one.
 | `2` | CLI usage error. |
 | `130` | Ctrl-C interrupted Forge. |
 
-- Text output lists only the parts of the task key that changed. Pass `--json` to see `parts`, `previous_parts`, `changed_parts`, `decision`, `reason`, `source_files`, `packages`, `python`, `system`, `problems`, `warnings`, `identity_version`, and `previous_identity_version`.
+- Text output lists changed parts of the task key and paths of tracked files used by the step. A changed file shows both saved paths alongside their short digests. An older run supplies only a digest.
+- Pass `--json` to see `parts`, `previous_parts`, `changed_parts`, `decision`, `reason`, `source_files`, `packages`, `python`, `system`, `problems`, `warnings`, `identity_version`, and `previous_identity_version`. The `tracked_files` and `previous_tracked_files` fields map step names to records with `path` and `sha256`.
 - When a changed value has the same entries in a different order, Forge notes the reorder. With `--json`, `reordered` lists those names under `params` or `each`.
 - When `code_sha256` or `environment_sha256` changes, Forge uses saved provenance to list the changed source files, packages, Python version, or system. If provenance was not recorded for both runs, Forge says so.
 - For traced Python files, comments do not change `code_sha256`. Files listed explicitly in `code_dependencies` are hashed as whole files, so comment edits there do change the digest.
