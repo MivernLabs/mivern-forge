@@ -14,7 +14,7 @@ from pytest import MonkeyPatch
 from remote_fakes import FakeFiles, FakeProvider, install_fake_location
 
 from mivern_forge.cli import main
-from mivern_forge.compute import remote_follow, targets
+from mivern_forge.compute import modal_image, remote_follow, targets
 from mivern_forge.compute.copies import Check
 from mivern_forge.compute.locked_image import LockedBuild
 from mivern_forge.compute.modal_limits import FINISH_MARGIN_SECONDS
@@ -60,10 +60,8 @@ def run(arguments: list[str]) -> int:
         check()
         log.parent.mkdir(parents=True, exist_ok=True)
         if any(wheel.sha256 == "0" * 64 for wheel in image.identity.wheels):
-            log.write_text("Hash mismatch for the wheel\n")
-            raise ProviderRefused(
-                f"Modal could not build the locked image. Hash mismatch. See {log}"
-            )
+            log.write_text("Hash mismatch for the pydantic wheel\n")
+            raise ProviderRefused(modal_image._failure(log))
         if "cpu-parts" in arguments:
             assert waiting.wait(10), "The other two parts did not wait for the shared build"
         if "gpu" in arguments and "--resume" not in arguments:

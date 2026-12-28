@@ -24,6 +24,8 @@ from mivern_forge.compute.remote import ProviderRefused, ProviderUnavailable
 
 IMAGE_KIND = "modal-image"
 _IMAGE_ID = r"im-[a-zA-Z0-9]+"
+# Modal 1.7.0 has no type for a build that ended because the app of its first caller stopped.
+_SHUT_DOWN = "terminated due to external shut-down"
 _TIMEOUT = 3600
 _POLL_SECONDS = 0.25
 BuildImage = Callable[[LockedBuild, Path, Check], str]
@@ -109,7 +111,7 @@ def _process(request: bytes, log_path: Path, deadline: float, check: Check) -> d
 
 
 def _failure(log: Path, image_id: str = "") -> str:
-    lines: deque[str] = deque(maxlen=10)
+    lines: deque[str] = deque(maxlen=15)
     unauthorized = mismatch = False
     with log.open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
@@ -210,7 +212,10 @@ def _main() -> None:
         }
     except ProviderRefused as error:
         cause = error.__cause__
-        if isinstance(cause, ImageBuildError):
+        if isinstance(cause, ImageBuildError) and _SHUT_DOWN in str(cause):
+            print(error, file=sys.stderr)
+            result = {"state": "unavailable"}
+        elif isinstance(cause, ImageBuildError):
             print(error, file=sys.stderr)
             result = {"state": "failed", "image": cause.image_id or ""}
         else:

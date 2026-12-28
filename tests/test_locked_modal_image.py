@@ -713,6 +713,58 @@ def test_no_build_without_approval_or_for_carried_step(
     assert Workspace(project.workspace).run("carried").carry_choice("fit") is not None
 
 
+def test_build_that_another_process_stopped_is_asked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = """
+import sys
+from modal.exception import ImageBuildError
+from mivern_forge.compute import modal_image
+from mivern_forge.compute.modal import _provider_call
+
+def build(base, pylock, environment):
+    if sys.argv[1] == "0":
+        with _provider_call():
+            # The text of the SDK after Forge was killed during a live build.
+            raise ImageBuildError(
+                "Image build for im-old terminated due to external shut-down. Please try again.",
+                "im-old",
+            )
+    return "im-new"
+
+modal_image._build = build
+modal_image._main()
+"""
+    launch = subprocess.Popen
+    calls: list[int] = []
+
+    def spawn(
+        command: tuple[str, ...],
+        *,
+        stdin: BinaryIO,
+        stdout: BinaryIO,
+        stderr: BinaryIO,
+        env: Mapping[str, str],
+        start_new_session: bool,
+    ) -> subprocess.Popen[bytes]:
+        calls.append(len(calls))
+        return launch(
+            (command[0], "-c", program, str(calls[-1])),
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            env=env,
+            start_new_session=start_new_session,
+        )
+
+    image = _resolve(EXAMPLE)
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    monkeypatch.setattr("mivern_forge.compute.copies.RETRY_WAITS", (0.0,))
+    log = tmp_path / "image.log"
+    assert modal_image.build_in_process(image, log, lambda: None, environment=None) == "im-new"
+    assert calls == [0, 1]
+
+
 @pytest.mark.parametrize("kind", ["image", "no-image", "invalid", "missing"])
 def test_build_worker_reports_failure_to_controller(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str

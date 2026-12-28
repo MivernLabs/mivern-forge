@@ -319,8 +319,9 @@ class Acceptance:
         lock.write_text(lock.read_text().replace(wheel.sha256, "0" * 64))
         failure = _forge(*self.command(pipeline, "bad-hash"), expected=1)
         assert (
-            "hash mismatch" in failure.lower()
-            and "Modal could not build the locked image" in failure
+            "Modal could not build the locked image" in failure
+            and "A wheel does not match its hash" in failure
+            and "pydantic" in failure
         ), failure
         assert not Workspace(self.workspace).run("bad-hash").steps["measure"].attempts
         return "A wrong wheel hash failed the build before the first attempt."
