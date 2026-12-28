@@ -12,6 +12,10 @@ This file lists the changes to Mivern Forge that users can see. The format follo
 - See the saved paths of tracked files and folders in `forge compare` and `forge explain`. Forge still identifies each tracked file by its content digest. See [Compare and rank runs](https://docs.mivern.ai/forge/guides/compare-runs#rank-a-sweep).
 - Set `ArtifactLimits` on a `TableExport` step to publish sharded Parquet tables above the default 8 GiB or 4,096 files, or raise `max_source_bytes` and `max_shards` on `ParquetAdapter` for larger pinned sources. See [Raise a limit](https://docs.mivern.ai/forge/reference/limits#raise-a-limit).
 
+### Fixed
+
+- When a run fails before a step starts, `forge show` now names the `forge logs` command that prints the reason.
+
 ## [0.3.0] - 2026-12-27
 
 Forge's version is part of what decides reuse. After the upgrade from 0.2.0, each cached step runs once more, and `--resume` and `forge retry` refuse a run that an older version started. Finish those runs before you upgrade. To keep a result instead, see [Carry a result into a new run](https://docs.mivern.ai/forge/guides/carry-a-result).

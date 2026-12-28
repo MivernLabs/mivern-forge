@@ -49,7 +49,8 @@ def provenance_lines(part: str, changes: ProvenanceChanges) -> tuple[tuple[str, 
         labels = tuple(change for change in (changes.python, changes.system) if change is not None)
         if labels:
             details = (*labels, *(details or ()))
-        what = "packages"
+        # Forge does not know the packages of a registry image.
+        what = "packages" if details is None else "packages on this machine"
     if details:
         return (
             tuple(
