@@ -3,7 +3,7 @@
 This page says when Forge runs a step again and when it reuses a saved result. The rules for a
 local step are Done, with and without a compute request, and so are the keys that Forge plans for a
 step in an image. Every new local run uses them and saves `identity_version` 2
-([authoring.py, lines 331 to 633](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L331-L633)). The
+([authoring.py, lines 331 to 643](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/authoring.py#L331-L643)). The
 rules for a remote worker are Proposed and come with phase 3a. The labels and terms are explained
 in [How to read this page](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#how-to-read-this-page) and
 [Terms](https://github.com/MivernLabs/mivern-forge/blob/main/contributing/design/guarantees.md#terms).
@@ -380,11 +380,9 @@ the file or directory through the ordinary artifact verification path. See
 [`FilesAdapter`](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/adapters/files.py)
 and [its tests](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_files_adapter.py).
 
-### Sharded Parquet tables
-
-`Step.limits` controls `TableExport` publication. It includes the generated `table.json` in the byte and entry counts. Omitted fields keep the table defaults, so declarations preserve which fields the author set. These limits stay outside the plan and task keys. The `ParquetAdapter` constructor settings remain part of the source binding identity. See [the table codec](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/datasets/table.py) and [the declaration exporter](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/declarations.py).
-
-A reader verifies the closed inventory and manifest digests without applying the producer's publication caps again. The descriptor and footer retain their 1 MiB bounds. Both the workspace and a worker use the ordinary artifact store and table codec. See [the store](https://github.com/MivernLabs/mivern-forge/blob/main/src/mivern_forge/pipeline/storage.py) and [the local regression test](https://github.com/MivernLabs/mivern-forge/blob/main/tests/test_forge_table_dataset.py).
+The run's source metadata also records the supplied path for display. It preserves the user's
+spelling outside the plan snapshot and result keys. A new run that reuses or carries a result
+records its own path. Resume and retry keep the path saved at registration.
 
 ### Files sent to a worker
 
